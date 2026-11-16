@@ -14,6 +14,11 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Each discovery scan range can name the map its devices go on and where on it: down the right-
+  or left-hand column, or along the bottom or top row of the cards already there. Clicking Add
+  puts the device on that map only, in the next free spot, so a batch no longer piles up on one
+  spot. With overlapping ranges the most specific one decides; a range with no map uses the
+  default map, as before. The review queue shows where each host will go.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can
