@@ -142,7 +142,7 @@ export const OUTAGE_COLUMNS: { id: OutageColumnId; label: string; hint?: string;
     { id: 'ended', label: 'Ended', timed: true, hint: 'blank while ongoing' },
     { id: 'duration', label: 'Duration' },
     { id: 'state', label: 'State' },
-    { id: 'cause', label: 'Cause', hint: 'unreachable, or the service from a Dude import' },
+    { id: 'cause', label: 'Cause' },
     { id: 'maps', label: 'Maps', hint: 'the maps the device is on' },
 ];
 
