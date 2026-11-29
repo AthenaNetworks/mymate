@@ -9,13 +9,13 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
-import { MagnifyingGlass, MapPin, X } from '@phosphor-icons/react';
+import { CaretDoubleRight, ListBullets, MagnifyingGlass, MapPin, X } from '@phosphor-icons/react';
 import { useDeviceList } from '../../devices/api/getDevices';
 import { useUpdateDevice } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices } from '../api/sites';
-import { LayerToggle, loadLayerPrefs, persistLayerPrefs, type LayerPrefs } from './geoLayers';
+import { LayerToggle, loadLayerPrefs, loadPlacePanelCollapsed, persistLayerPrefs, persistPlacePanelCollapsed, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
 import type { Device, DeviceStatus } from '../../../types';
 
@@ -75,6 +75,24 @@ export function GeoView() {
     const placingId = placing?.id ?? null;
     const [address, setAddress] = useState('');
 
+    // The "Place devices" panel collapses to a list button in the corner. Your own collapse /
+    // expand is remembered; picking a device to place also tucks the panel away so the map is
+    // clear to click, and opens it again afterwards if it was open (ready for the next device).
+    const [panelCollapsed, setPanelCollapsed] = useState(loadPlacePanelCollapsed);
+    const reopenAfterPlacing = useRef(false);
+    const setPanel = (collapsed: boolean) => {
+        reopenAfterPlacing.current = false;
+        setPanelCollapsed(collapsed);
+        persistPlacePanelCollapsed(collapsed);
+    };
+    const startPlacing = (d: Device) => {
+        if (!panelCollapsed) {
+            reopenAfterPlacing.current = true;
+            setPanelCollapsed(true); // not remembered: it's for this placement only
+        }
+        setPlacing(d);
+    };
+
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
     // Devices with no coordinates anywhere up their chain, a page at a time from the server.
     const { data: unplacedPage } = useDeviceList({ geo: 'unplaced', per_page: UNPLACED_PAGE, fields: 'summary' }, { enabled: isAdmin });
@@ -82,6 +100,13 @@ export function GeoView() {
     const unplacedTotal = unplacedPage?.meta.total ?? 0;
     const placingRef = useRef<number | null>(null);
     placingRef.current = placingId;
+    // A placement finished or was cancelled: put the panel back if picking the device tucked it away.
+    useEffect(() => {
+        if (placingId === null && reopenAfterPlacing.current) {
+            reopenAfterPlacing.current = false;
+            setPanelCollapsed(false);
+        }
+    }, [placingId]);
 
     const save = (id: number, lat: number, lng: number) =>
         update.mutate({ id, latitude: Number(lat.toFixed(7)), longitude: Number(lng.toFixed(7)) });
@@ -236,16 +261,49 @@ export function GeoView() {
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}
-            {isAdmin && (
-                <div className="absolute right-3 top-3 z-[500] w-72 rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
-                    <div className="flex items-center justify-between px-1">
+            {isAdmin && panelCollapsed && (
+                // Collapsed: a list button in the corner with the unplaced count, or - while a
+                // device waits to be dropped - a pill naming it. Either one opens the panel.
+                <button
+                    type="button"
+                    onClick={() => setPanel(false)}
+                    aria-label={placing ? `Placing ${placing.name} - show Place devices` : `Show Place devices (${unplacedTotal} unplaced)`}
+                    title={placing ? `Placing ${placing.name} - tap the map to drop it` : 'Place devices'}
+                    className={`absolute right-3 top-3 z-[500] flex h-11 items-center justify-center gap-2 rounded-full bg-surface/95 text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors hover:text-white ${
+                        placing ? 'max-w-[calc(100vw-1.5rem)] pl-3 pr-3.5 ring-emerald-400/45' : 'w-11 ring-white/15'
+                    }`}
+                >
+                    <ListBullets weight="bold" className="h-5 w-5 shrink-0" />
+                    {placing ? (
+                        <span className="truncate text-xs font-semibold text-emerald-200">Placing {placing.name}</span>
+                    ) : (
+                        unplacedTotal > 0 && (
+                            <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-amber-950 ring-2 ring-surface">
+                                {unplacedTotal > 999 ? '999+' : unplacedTotal}
+                            </span>
+                        )
+                    )}
+                </button>
+            )}
+            {isAdmin && !panelCollapsed && (
+                <div className="absolute right-3 top-3 z-[500] w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
+                    <div className="flex items-center gap-2 px-1">
                         <span className="text-xs font-semibold text-white/80">Place devices</span>
-                        <span className="text-[11px] text-white/40">{unplacedTotal} unplaced</span>
+                        <span className="flex-1 text-[11px] text-white/40">{unplacedTotal} unplaced</span>
+                        <button
+                            type="button"
+                            onClick={() => setPanel(true)}
+                            aria-label="Collapse Place devices"
+                            title="Collapse"
+                            className="-my-1.5 -mr-1.5 grid h-9 w-9 place-items-center rounded-lg text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80"
+                        >
+                            <CaretDoubleRight weight="bold" className="h-4 w-4" />
+                        </button>
                     </div>
                     {placingId != null ? (
                         <div className="mt-2 space-y-2">
                             <p className="px-1 text-[11px] leading-snug text-emerald-300/90">
-                                Click the map to drop <span className="font-semibold">{placing?.name}</span>, or find an address:
+                                Click or tap the map to drop <span className="font-semibold">{placing?.name}</span>, or find an address:
                             </p>
                             {config?.geocoder_enabled && (
                                 <div className="flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1.5 ring-1 ring-white/10">
@@ -272,7 +330,7 @@ export function GeoView() {
                                 unplaced.map((d) => (
                                     <li key={d.id}>
                                         <button
-                                            onClick={() => setPlacing(d)}
+                                            onClick={() => startPlacing(d)}
                                             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5"
                                         >
                                             <MapPin weight="bold" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
