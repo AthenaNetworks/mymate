@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { GearSix, Warning } from '@phosphor-icons/react';
 import { useOutageHistogram, useOutages } from '../api/getOutages';
 import { StatusDot } from '../../../components/StatusDot';
+import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
 import { displayName } from '../../../lib/deviceName';
 import { relativeTime } from '../../../lib/relativeTime';
+import { useMediaQuery } from '../../../lib/useMediaQuery';
 import { useMaps } from '../../maps/api/maps';
 import { mapsInTreeOrder } from '../../maps/lib/mapTree';
 import { useShowOnMap } from '../../maps/lib/useShowOnMap';
@@ -14,6 +16,7 @@ import {
     OUTAGE_RANGES,
     loadOutagePrefs,
     loadOutageSettings,
+    moveColumn,
     sameFilters,
     saveOutagePrefs,
     saveOutageSettings,
@@ -215,17 +218,21 @@ export function OutagesView() {
             header: 'Device',
             cell: (o, name) => (
                 <td key="device" className="px-4 py-2.5 font-medium text-white/85">
-                    {/* The device's icon, drawn as on the map: custom icon, product photo, vendor mark or type. */}
+                    {/* Beside the name (a setting): nothing, the type badge as on the Devices page, or the
+                        device's icon drawn as on the map - custom icon, product photo, vendor mark or type. */}
                     <span className="flex items-center gap-2.5">
-                        <DeviceGlyph
-                            deviceId={o.device_id}
-                            vendor={o.device_vendor}
-                            model={o.device_model}
-                            type={o.device_type}
-                            icon={o.device_icon}
-                            iconColor={o.device_icon_color}
-                            className="h-5 w-5 shrink-0"
-                        />
+                        {settings.deviceFormat === 'icon' && (
+                            <DeviceGlyph
+                                deviceId={o.device_id}
+                                vendor={o.device_vendor}
+                                model={o.device_model}
+                                type={o.device_type}
+                                icon={o.device_icon}
+                                iconColor={o.device_icon_color}
+                                className="h-5 w-5 shrink-0"
+                            />
+                        )}
+                        {settings.deviceFormat === 'label' && <DeviceTypeBadge type={o.device_type ?? 'unknown'} className="h-6 w-7" />}
                         <span className="min-w-0">{name}</span>
                     </span>
                 </td>
@@ -302,6 +309,50 @@ export function OutagesView() {
         },
     };
     const shown = settings.columns.filter((c) => c.visible);
+
+    // Dragging a header moves its column (desktop: a mouse or trackpad). While dragging, `drop` is
+    // where it would land, drawn as a line at that header's left or right edge.
+    const canDragColumns = useMediaQuery('(pointer: fine)');
+    const [dragging, setDragging] = useState<OutageColumnId | null>(null);
+    const [drop, setDrop] = useState<{ id: OutageColumnId; side: 'before' | 'after'; x: number } | null>(null);
+    // Where letting go would actually change the order (not on itself, or right beside where it is).
+    const dropMoves =
+        dragging !== null &&
+        drop !== null &&
+        moveColumn(settings.columns, dragging, drop.id, drop.side)
+            .filter((c) => c.visible)
+            .some((c, i) => c.id !== shown[i].id);
+    const endDrag = () => {
+        setDragging(null);
+        setDrop(null);
+    };
+    const dragProps = (id: OutageColumnId) =>
+        canDragColumns
+            ? {
+                  draggable: true,
+                  onDragStart: (e: DragEvent<HTMLTableCellElement>) => {
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', id); // Firefox won't start a drag without data
+                      setDragging(id);
+                  },
+                  onDragOver: (e: DragEvent<HTMLTableCellElement>) => {
+                      if (dragging === null) return; // something else being dragged over the page
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const th = e.currentTarget;
+                      const r = th.getBoundingClientRect();
+                      const side = e.clientX < r.left + r.width / 2 ? 'before' : 'after';
+                      const x = th.offsetLeft + (side === 'after' ? th.offsetWidth : 0);
+                      if (drop?.id !== id || drop.side !== side || drop.x !== x) setDrop({ id, side, x });
+                  },
+                  onDrop: (e: DragEvent<HTMLTableCellElement>) => {
+                      e.preventDefault();
+                      if (dragging !== null && drop && dropMoves) setSettings({ ...settings, columns: moveColumn(settings.columns, dragging, drop.id, drop.side) });
+                      endDrag();
+                  },
+                  onDragEnd: endDrag,
+              }
+            : {};
 
     const mapName = mapId !== null ? maps?.find((m) => m.id === mapId)?.name : undefined;
     const typeNames = DEVICE_TYPE_OPTIONS.filter((o) => deviceTypes.includes(o.value)).map((o) => o.label.toLowerCase());
@@ -452,12 +503,27 @@ export function OutagesView() {
                         <p className="text-sm text-white/45">No outages recorded{emptyNote ? ` (${emptyNote})` : ''}.</p>
                     </div>
                 ) : (
-                    <div className="overflow-x-auto rounded-2xl ring-1 ring-white/[0.06]">
+                    <div
+                        className="relative overflow-x-auto rounded-2xl ring-1 ring-white/[0.06]"
+                        onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null);
+                        }}
+                    >
+                        {drop && dropMoves && (
+                            <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-emerald-400" style={{ left: drop.x }} />
+                        )}
                         <table className="w-full min-w-[42rem] text-left text-sm">
                             <thead className="bg-white/[0.03] text-[11px] uppercase tracking-wide text-white/40">
                                 <tr>
                                     {shown.map((c) => (
-                                        <th key={c.id} title={c.id === 'state' && stateDotOnly ? 'State' : undefined} className={`${columns[c.id].thClass ?? 'px-4 py-2.5'} font-medium`}>
+                                        <th
+                                            key={c.id}
+                                            title={c.id === 'state' && stateDotOnly ? 'State' : canDragColumns ? 'Drag to move this column' : undefined}
+                                            {...dragProps(c.id)}
+                                            className={`${columns[c.id].thClass ?? 'px-4 py-2.5'} font-medium ${canDragColumns ? 'cursor-grab select-none active:cursor-grabbing' : ''} ${
+                                                dragging === c.id ? 'opacity-40' : ''
+                                            }`}
+                                        >
                                             {columns[c.id].header}
                                         </th>
                                     ))}

@@ -132,6 +132,8 @@ export type OutageColumnId = 'device' | 'ip' | 'started' | 'ended' | 'duration' 
 export type OutageTimeFormat = 'relative' | 'datetime';
 /** The State column: the dot and its word, or just the dot (a narrow column; the word on hover). */
 export type OutageStateFormat = 'dot-text' | 'dot';
+/** Beside the device's name: nothing, its type badge (RTR, SW...) as on the Devices page, or its icon. */
+export type OutageDeviceFormat = 'none' | 'label' | 'icon';
 
 export const OUTAGE_COLUMNS: { id: OutageColumnId; label: string; hint?: string; timed?: boolean }[] = [
     { id: 'device', label: 'Device' },
@@ -155,6 +157,7 @@ export interface OutageSettings {
     startedFormat: OutageTimeFormat;
     endedFormat: OutageTimeFormat;
     stateFormat: OutageStateFormat;
+    deviceFormat: OutageDeviceFormat;
 }
 
 /** Today's columns as before; the new ones start hidden, so nothing changes until asked for. */
@@ -175,7 +178,23 @@ export const DEFAULT_OUTAGE_SETTINGS: OutageSettings = {
     startedFormat: 'relative',
     endedFormat: 'relative',
     stateFormat: 'dot-text',
+    deviceFormat: 'icon',
 };
+
+/**
+ * The columns with `id` moved to just before or after `targetId` (dragging a header in the list).
+ * Hidden columns stay where they are relative to the rest. Unknown ids leave the list as it is.
+ */
+export function moveColumn(columns: OutageColumn[], id: OutageColumnId, targetId: OutageColumnId, side: 'before' | 'after'): OutageColumn[] {
+    if (id === targetId) return columns;
+    const moving = columns.find((c) => c.id === id);
+    if (!moving) return columns;
+    const rest = columns.filter((c) => c.id !== id);
+    const at = rest.findIndex((c) => c.id === targetId);
+    if (at < 0) return columns;
+    rest.splice(side === 'before' ? at : at + 1, 0, moving);
+    return rest;
+}
 
 const SETTINGS_KEY = 'mymate.outages.settings.v1';
 
@@ -201,6 +220,7 @@ function readColumns(raw: unknown): OutageColumn[] {
 
 const readFormat = (v: unknown): OutageTimeFormat => (v === 'datetime' ? 'datetime' : 'relative');
 const readStateFormat = (v: unknown): OutageStateFormat => (v === 'dot' ? 'dot' : 'dot-text');
+const readDeviceFormat = (v: unknown): OutageDeviceFormat => (v === 'none' || v === 'label' ? v : 'icon');
 
 export function loadOutageSettings(): OutageSettings {
     try {
@@ -212,6 +232,7 @@ export function loadOutageSettings(): OutageSettings {
             startedFormat: readFormat(raw.startedFormat),
             endedFormat: readFormat(raw.endedFormat),
             stateFormat: readStateFormat(raw.stateFormat),
+            deviceFormat: readDeviceFormat(raw.deviceFormat),
         };
     } catch {
         return DEFAULT_OUTAGE_SETTINGS;

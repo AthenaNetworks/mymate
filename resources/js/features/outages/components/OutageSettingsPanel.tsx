@@ -9,6 +9,7 @@ import {
     OUTAGE_RANGES,
     sameFilters,
     type OutageColumn,
+    type OutageDeviceFormat,
     type OutageFilters,
     type OutageSettings,
     type OutageStateFilter,
@@ -71,7 +72,8 @@ export function OutageSettingsPanel({
         JSON.stringify(settings.columns) === JSON.stringify(DEFAULT_COLUMNS) &&
         settings.startedFormat === 'relative' &&
         settings.endedFormat === 'relative' &&
-        settings.stateFormat === 'dot-text';
+        settings.stateFormat === 'dot-text' &&
+        settings.deviceFormat === 'icon';
 
     return createPortal(
         <>
@@ -174,7 +176,7 @@ export function OutageSettingsPanel({
                             type="button"
                             className={linkBtn}
                             disabled={columnsAreDefault}
-                            onClick={() => onChange({ ...settings, columns: DEFAULT_COLUMNS, startedFormat: 'relative', endedFormat: 'relative', stateFormat: 'dot-text' })}
+                            onClick={() => onChange({ ...settings, columns: DEFAULT_COLUMNS, startedFormat: 'relative', endedFormat: 'relative', stateFormat: 'dot-text', deviceFormat: 'icon' })}
                         >
                             Reset columns
                         </button>
@@ -185,7 +187,10 @@ export function OutageSettingsPanel({
                         const format = c.id === 'started' ? settings.startedFormat : c.id === 'ended' ? settings.endedFormat : null;
                         return (
                             <div key={c.id} className="flex min-h-[2rem] items-center gap-2 rounded-lg px-1 hover:bg-white/[0.03]">
-                                <label className={`flex min-w-0 flex-1 items-center gap-2 text-[13px] ${c.id === 'device' ? 'text-white/45' : 'cursor-pointer text-white/85'}`}>
+                                <label
+                                    title={c.id === 'device' ? 'Always shown' : undefined}
+                                    className={`flex min-w-0 flex-1 items-center gap-2 text-[13px] ${c.id === 'device' ? 'text-white/60' : 'cursor-pointer text-white/85'}`}
+                                >
                                     <input
                                         type="checkbox"
                                         checked={c.visible}
@@ -194,11 +199,7 @@ export function OutageSettingsPanel({
                                         className="accent-emerald-500"
                                     />
                                     <span className="shrink-0">{meta.label}</span>
-                                    {c.id === 'device' ? (
-                                        <span className="truncate text-[11px]">always shown</span>
-                                    ) : (
-                                        meta.hint && <span className="truncate text-[11px] text-white/40">{meta.hint}</span>
-                                    )}
+                                    {c.id !== 'device' && meta.hint && <span className="truncate text-[11px] text-white/40">{meta.hint}</span>}
                                 </label>
                                 {format !== null && (
                                     <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label={`${meta.label} shows`}>
@@ -211,6 +212,22 @@ export function OutageSettingsPanel({
                                                 className={pill(format === f, true)}
                                             >
                                                 {f === 'relative' ? 'Relative' : 'Date & time'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {c.id === 'device' && (
+                                    <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Beside the device's name">
+                                        {(['none', 'label', 'icon'] as OutageDeviceFormat[]).map((f) => (
+                                            <button
+                                                key={f}
+                                                type="button"
+                                                aria-pressed={settings.deviceFormat === f}
+                                                onClick={() => onChange({ ...settings, deviceFormat: f })}
+                                                title={f === 'none' ? 'Just the name' : f === 'label' ? 'Its type badge (RTR, SW...), as on the Devices page' : 'Its icon, drawn as on the map'}
+                                                className={pill(settings.deviceFormat === f, true)}
+                                            >
+                                                {f === 'none' ? 'None' : f === 'label' ? 'Label' : 'Icon'}
                                             </button>
                                         ))}
                                     </div>
@@ -256,7 +273,7 @@ export function OutageSettingsPanel({
                         );
                     })}
                     <p className="px-1 pt-1 text-[11px] text-white/45">
-                        The list shows the columns in this order, top to bottom = left to right. Dates and times are in your browser&apos;s time zone; hover a time to see the other format, or a State dot to see Down or Recovered.
+                        The list shows the columns in this order, top to bottom = left to right. Dates and times are in your browser&apos;s time zone; hover a time to see the other format, or a State dot to see Down or Recovered. On a computer you can also drag a column's header in the list to move it.
                     </p>
                 </div>
 
