@@ -13,6 +13,13 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- The Geo page's Place devices panel can be collapsed to a small list button in the top-right
+  corner (with the number of unplaced devices), so it no longer covers most of the map on a phone.
+  It starts collapsed and remembers whether you last left it open or collapsed. Picking a device to
+  place tucks the panel away so the map is clear to tap, shows which device is waiting, and opens
+  the panel again afterwards if it was open.
+
 ## [2.2.0] - 2026-11-22
 
 ### Added

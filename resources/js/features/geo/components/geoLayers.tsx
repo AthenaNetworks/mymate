@@ -44,6 +44,30 @@ export function persistLayerPrefs(prefs: LayerPrefs): void {
     }
 }
 
+/**
+ * Whether the Geo page's "Place devices" panel is collapsed to its button, remembered across
+ * reloads. It starts collapsed, so the map is what you see first (on a phone the open panel
+ * covers most of it); after that it stays the way you last left it.
+ */
+const PLACE_PANEL_KEY = 'mymate.geo.placePanelCollapsed';
+
+export function loadPlacePanelCollapsed(): boolean {
+    if (typeof window === 'undefined') return true;
+    try {
+        return window.localStorage.getItem(PLACE_PANEL_KEY) !== 'false';
+    } catch {
+        return true;
+    }
+}
+
+export function persistPlacePanelCollapsed(collapsed: boolean): void {
+    try {
+        window.localStorage.setItem(PLACE_PANEL_KEY, collapsed ? 'true' : 'false');
+    } catch {
+        /* storage disabled - the button still works for this visit */
+    }
+}
+
 /** One layer pill. Emerald when the layer is on, glass when it's off. */
 export function LayerToggle({ label, on, onClick, title }: { label: string; on: boolean; onClick: () => void; title: string }) {
     return (
