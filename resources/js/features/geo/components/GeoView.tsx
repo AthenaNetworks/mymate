@@ -10,7 +10,7 @@ import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { CaretDoubleRight, ListBullets, MagnifyingGlass, MapPin, X } from '@phosphor-icons/react';
-import { useDeviceList } from '../../devices/api/getDevices';
+import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
 import { useUpdateDevice } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
@@ -95,9 +95,23 @@ export function GeoView() {
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
     // Devices with no coordinates anywhere up their chain, a page at a time from the server.
-    const { data: unplacedPage } = useDeviceList({ geo: 'unplaced', per_page: UNPLACED_PAGE, fields: 'summary' }, { enabled: isAdmin });
+    // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
+    // filtering what's loaded: that way it also finds devices past the first page.
+    const [search, setSearch] = useState('');
+    const query = useDebounced(search.trim());
+    const searching = query !== '';
+    const { data: unplacedPage, isPlaceholderData: listStale } = useDeviceList(
+        { geo: 'unplaced', per_page: UNPLACED_PAGE, fields: 'summary', q: query || undefined },
+        { enabled: isAdmin },
+    );
     const unplaced = unplacedPage?.data ?? [];
-    const unplacedTotal = unplacedPage?.meta.total ?? 0;
+    const listTotal = unplacedPage?.meta.total ?? 0; // matches while searching
+    // The header and the collapsed badge always count every unplaced device, so while searching
+    // that comes from its own one-row request.
+    const { data: allUnplaced } = useDeviceList({ geo: 'unplaced', per_page: 1, fields: 'summary' }, { enabled: isAdmin && searching });
+    const unplacedTotal = searching ? (allUnplaced?.meta.total ?? listTotal) : listTotal;
+    // Enter takes the top match, but only once the list shows the results for what's typed.
+    const resultsCurrent = query === search.trim() && !listStale;
     const placingRef = useRef<number | null>(null);
     placingRef.current = placingId;
     // A placement finished or was cancelled: put the panel back if picking the device tucked it away.
@@ -289,7 +303,15 @@ export function GeoView() {
                 <div className="absolute right-3 top-3 z-[500] w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
                     <div className="flex items-center gap-2 px-1">
                         <span className="text-xs font-semibold text-white/80">Place devices</span>
-                        <span className="flex-1 text-[11px] text-white/40">{unplacedTotal} unplaced</span>
+                        <span className="flex-1 text-[11px] text-white/40">
+                            {searching ? (
+                                <>
+                                    <span className="font-semibold text-emerald-300">{listTotal}</span> of {unplacedTotal} unplaced
+                                </>
+                            ) : (
+                                `${unplacedTotal} unplaced`
+                            )}
+                        </span>
                         <button
                             type="button"
                             onClick={() => setPanel(true)}
@@ -323,27 +345,94 @@ export function GeoView() {
                             </button>
                         </div>
                     ) : (
-                        <ul className="mt-2 max-h-72 space-y-0.5 overflow-auto">
-                            {unplaced.length === 0 ? (
-                                <li className="px-2 py-3 text-center text-[11px] text-white/35">Every device is placed.</li>
-                            ) : (
-                                unplaced.map((d) => (
-                                    <li key={d.id}>
-                                        <button
-                                            onClick={() => startPlacing(d)}
-                                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5"
-                                        >
-                                            <MapPin weight="bold" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                                            <span className="min-w-0 flex-1 truncate">{d.name}</span>
-                                            <span className="shrink-0 font-mono text-[10px] text-white/35">{d.mgmt_ip}</span>
-                                        </button>
+                        <>
+                            {/* Search: kept while a device is placed, so a run of similar names
+                                (ap-floor3-...) is quick. Esc clears it, then collapses the panel. */}
+                            <div className="relative mt-2">
+                                <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+                                <input
+                                    type="search"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                            if (search !== '') setSearch('');
+                                            else setPanel(true);
+                                        } else if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            if (searching && resultsCurrent && unplaced[0]) startPlacing(unplaced[0]);
+                                        }
+                                    }}
+                                    placeholder="Search name or IP"
+                                    aria-label="Search unplaced devices"
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    className="w-full rounded-lg bg-white/[0.04] py-1.5 pl-8 pr-8 text-base text-white ring-1 ring-white/10 outline-none transition placeholder:text-white/30 focus:ring-emerald-400/45 sm:text-[13px] [&::-webkit-search-cancel-button]:hidden"
+                                />
+                                {search !== '' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSearch('')}
+                                        aria-label="Clear search"
+                                        className="absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-md text-white/40 hover:bg-white/5 hover:text-white/80"
+                                    >
+                                        <X weight="bold" className="h-3 w-3" />
+                                    </button>
+                                )}
+                            </div>
+                            <ul className="mt-2 max-h-72 space-y-0.5 overflow-auto">
+                                {unplaced.length === 0 ? (
+                                    <li className="px-2 py-3 text-center text-[11px] text-white/35">
+                                        {searching ? `No unplaced devices match "${query}".` : 'Every device is placed.'}
                                     </li>
-                                ))
+                                ) : (
+                                    unplaced.map((d, i) => (
+                                        <li key={d.id}>
+                                            <button
+                                                onClick={() => startPlacing(d)}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5 ${
+                                                    searching && i === 0 ? 'bg-white/[0.04] ring-1 ring-emerald-400/25' : ''
+                                                }`}
+                                            >
+                                                <MapPin weight="bold" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                                                <span className="min-w-0 flex-1 truncate">
+                                                    <Highlight text={d.name} query={query} />
+                                                </span>
+                                                <span className="shrink-0 font-mono text-[10px] text-white/35">
+                                                    <Highlight text={d.mgmt_ip ?? ''} query={query} />
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))
+                                )}
+                            </ul>
+                            {(searching ? listTotal > 0 : listTotal > UNPLACED_PAGE) && (
+                                <p className="mt-1.5 border-t border-white/[0.06] px-1.5 pt-1.5 text-[11px] text-white/35">
+                                    {!searching
+                                        ? `Showing ${UNPLACED_PAGE} of ${listTotal}. Search to find the rest.`
+                                        : listTotal > UNPLACED_PAGE
+                                          ? `Showing the first ${UNPLACED_PAGE} of ${listTotal} matches. Keep typing to narrow it.`
+                                          : 'Enter places the top match. Esc clears.'}
+                                </p>
                             )}
-                        </ul>
+                        </>
                     )}
                 </div>
             )}
         </div>
+    );
+}
+
+/** `text` with the part matching the search (the server's case-insensitive "contains") picked out. */
+function Highlight({ text, query }: { text: string; query: string }) {
+    const at = query === '' ? -1 : text.toLowerCase().indexOf(query.toLowerCase());
+    if (at < 0) return <>{text}</>;
+    return (
+        <>
+            {text.slice(0, at)}
+            <mark className="rounded-sm bg-emerald-400/20 px-px text-emerald-100">{text.slice(at, at + query.length)}</mark>
+            {text.slice(at + query.length)}
+        </>
     );
 }

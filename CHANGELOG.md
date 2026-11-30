@@ -19,6 +19,11 @@ of commit subjects.
   It starts collapsed and remembers whether you last left it open or collapsed. Picking a device to
   place tucks the panel away so the map is clear to tap, shows which device is waiting, and opens
   the panel again afterwards if it was open.
+- Place devices on the Geo page has a search box at the top of its list. It searches every
+  unplaced device by name, IP, vendor or model, not just the 200 the list shows, and the header
+  reads "4 of 312 unplaced" while it's in use. Enter places the top match and Esc clears the
+  search. The search stays put after a device is placed, so a run of similar names is quick to
+  work through.
 
 ## [2.2.0] - 2026-11-22
 
