@@ -23,7 +23,8 @@ of commit subjects.
   unplaced device by name, IP, vendor or model, not just the 200 the list shows, and the header
   reads "4 of 312 unplaced" while it's in use. Enter places the top match and Esc clears the
   search. The search stays put after a device is placed, so a run of similar names is quick to
-  work through.
+  work through. The panel is wider on tablets and desktops, and each device's name
+  gets its own line (wrapping to a second rather than being cut off), with its IP underneath.
 
 ## [2.2.0] - 2026-11-22
 

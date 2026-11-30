@@ -300,7 +300,8 @@ export function GeoView() {
                 </button>
             )}
             {isAdmin && !panelCollapsed && (
-                <div className="absolute right-3 top-3 z-[500] w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
+                // Wider from tablets up so long device names fit; phones keep the narrow panel.
+                <div className="absolute right-3 top-3 z-[500] w-72 max-w-[calc(100vw-1.5rem)] sm:w-80 lg:w-[26rem] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
                     <div className="flex items-center gap-2 px-1">
                         <span className="text-xs font-semibold text-white/80">Place devices</span>
                         <span className="flex-1 text-[11px] text-white/40">
@@ -389,18 +390,25 @@ export function GeoView() {
                                 ) : (
                                     unplaced.map((d, i) => (
                                         <li key={d.id}>
+                                            {/* The name gets the whole row (wrapping to a second line rather
+                                                than cut off), with the IP under it; the tooltip has both in full. */}
                                             <button
                                                 onClick={() => startPlacing(d)}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5 ${
+                                                title={d.mgmt_ip ? `${d.name} (${d.mgmt_ip})` : d.name}
+                                                className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5 ${
                                                     searching && i === 0 ? 'bg-white/[0.04] ring-1 ring-emerald-400/25' : ''
                                                 }`}
                                             >
-                                                <MapPin weight="bold" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                                                <span className="min-w-0 flex-1 truncate">
-                                                    <Highlight text={d.name} query={query} />
-                                                </span>
-                                                <span className="shrink-0 font-mono text-[10px] text-white/35">
-                                                    <Highlight text={d.mgmt_ip ?? ''} query={query} />
+                                                <MapPin weight="bold" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                                                <span className="flex min-w-0 flex-1 flex-col gap-px">
+                                                    <span className="line-clamp-2 leading-snug [overflow-wrap:anywhere]">
+                                                        <Highlight text={d.name} query={query} />
+                                                    </span>
+                                                    {d.mgmt_ip && (
+                                                        <span className="font-mono text-[10px] text-white/35">
+                                                            <Highlight text={d.mgmt_ip} query={query} />
+                                                        </span>
+                                                    )}
                                                 </span>
                                             </button>
                                         </li>
