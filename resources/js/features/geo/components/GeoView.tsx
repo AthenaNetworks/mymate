@@ -15,6 +15,7 @@ import { useUpdateDevice } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices } from '../api/sites';
+import { GoToLocation } from './GoToLocation';
 import { LayerToggle, loadLayerPrefs, loadPlacePanelCollapsed, persistLayerPrefs, persistPlacePanelCollapsed, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
 import type { Device, DeviceStatus } from '../../../types';
@@ -269,7 +270,9 @@ export function GeoView() {
             <div ref={containerRef} className="h-full flex-1 bg-surface" style={{ zIndex: 0 }} />
 
             {/* Layer toggles - what's on the map is a matter of what the operator is doing. */}
-            <div className="absolute bottom-4 left-3 z-[500] flex gap-1.5">
+            <div className="absolute bottom-4 left-3 z-[500] flex items-center gap-1.5">
+                {/* Go to an address or a latitude/longitude. */}
+                <GoToLocation map={mapReady ? mapRef.current : null} geocoderEnabled={!!config?.geocoder_enabled} />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
             </div>
