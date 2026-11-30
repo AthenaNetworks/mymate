@@ -15,7 +15,11 @@ type ChartStyle = { fill: boolean; stacked: boolean; color_mode?: GraphColorMode
 // Colour carries series identity (validated categorical palette, or a per-series override);
 // interface out is dashed; the combined total is a bold neutral line. Axes/grid/total read from
 // CSS vars so they stay legible in both light and dark (the old hardcoded white vanished on white).
-const W = 760;
+// The drawing is laid out at the chart's real width up to MAX_W (scaled up past that, as before),
+// so on a phone the axis labels stay full size and the plot keeps its height instead of shrinking
+// to a sliver. MIN_W keeps the plot usable inside very narrow containers.
+const MAX_W = 760;
+const MIN_W = 280;
 const H = 260;
 const PAD = { t: 14, r: 16, b: 26, l: 60 };
 
@@ -50,6 +54,17 @@ type Drawn = { line: Line; top: (number | null)[]; base: number[] | null; sc: (v
 export function GraphChart({ data, style, svgRef, legendRef }: { data: GraphData; style?: ChartStyle | null; svgRef?: React.Ref<SVGSVGElement>; legendRef?: React.MutableRefObject<PngLegend | null> }) {
     const [hover, setHover] = useState<number | null>(null);
     const wrap = useRef<HTMLDivElement>(null);
+    const [W, setW] = useState(MAX_W);
+    useEffect(() => {
+        const el = wrap.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(([entry]) => {
+            const w = Math.round(entry.contentRect.width);
+            if (w > 0) setW(Math.min(MAX_W, Math.max(MIN_W, w)));
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
 
     const { fill, stacked } = style ?? DEFAULT_STYLE;
     const palette = style?.palette?.length ? style.palette : GRAPH_PALETTE;
@@ -182,7 +197,7 @@ export function GraphChart({ data, style, svgRef, legendRef }: { data: GraphData
     const ticks = [0, 0.5, 1];
     const noData = drawn.length === 0 || drawn.every((d) => d.line.values.every((v) => v == null));
 
-    function onMove(e: React.MouseEvent) {
+    function onMove(e: React.PointerEvent) {
         const rect = wrap.current?.getBoundingClientRect();
         if (!rect || times.length === 0) return;
         const px = ((e.clientX - rect.left) / rect.width) * W;
@@ -194,7 +209,9 @@ export function GraphChart({ data, style, svgRef, legendRef }: { data: GraphData
 
     return (
         <div className="space-y-2">
-            <div ref={wrap} className="relative" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+            {/* Pointer events so a tap or a sideways drag reads values on a touch screen; the tooltip stays
+                put after a tap (a mouse clears it on leaving), and vertical drags still scroll the page. */}
+            <div ref={wrap} className="relative touch-pan-y" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHover(null); }}>
                 <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Custom graph">
                     {ticks.map((f, i) => {
                         const yp = PAD.t + (1 - f) * (H - PAD.t - PAD.b);
