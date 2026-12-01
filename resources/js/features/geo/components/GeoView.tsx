@@ -27,6 +27,12 @@ import type { Device, DeviceStatus } from '../../../types';
 
 const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f5e', unknown: '#52525b' };
 
+/** A pulse's life (three 0.7s rings, see .geo-pulse in app.css), how close together two changes at
+ *  one pin or cluster share a pulse, and how many can show at once (a site losing power). */
+const PULSE_MS = 2200;
+const PULSE_MERGE_MS = 500;
+const PULSE_MAX = 40;
+
 // Pins come from the compact geo feed (GitHub #22), not the full device list: id, name, status
 // and the effective coordinates the backend resolves (own pin, else site, else uplink). A device
 // sitting at a placed site is therefore "placed" without an own pin, so it shows on the map and
@@ -66,7 +72,7 @@ export function GeoView() {
     const { data: config } = useMapConfig();
     // Status changes arrive live; the feed is re-read only as a backup (Settings > Engine).
     useMapChannel();
-    const { data: geoDevices } = useGeoDevices(config?.geo_refresh_seconds);
+    const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
     const { data: backhauls } = useBackhauls();
     const update = useUpdateDevice();
     const geocode = useGeocode();
@@ -134,8 +140,50 @@ export function GeoView() {
     // Which device each marker is, and which cluster each cluster bubble is (by the id its icon
     // carries), so a right-click or long-press on either can be resolved to devices.
     const markerDevice = useRef(new WeakMap<L.Marker, number>());
-    // Each pin's last status, so the cluster bubbles' down ring is redrawn when one changes.
+    // Each device's last status, so a change recolours its pin, redraws the cluster rings and pulses.
     const lastStatus = useRef(new Map<number, string>());
+    // The pulses showing now, by pin (p{id}) or cluster bubble (c{stamp}).
+    const pulses = useRef(new Map<string, { marker: L.Marker; down: boolean; at: number }>());
+    // Back from a hidden tab: the reload that follows catches up on what happened meanwhile, and
+    // that shouldn't replay as a burst of pulses. Set while hidden, cleared once that reload is in.
+    const catchingUp = useRef(false);
+    const catchUpFetchSeen = useRef(false);
+    const clearPulses = () => {
+        for (const p of pulses.current.values()) p.marker.remove();
+        pulses.current.clear();
+    };
+    /**
+     * Pulse a pin (`big` false) or cluster bubble red (down) or green (recovered), as its own
+     * non-interactive marker in the pulse pane above the pins. A second change at the same spot
+     * within PULSE_MERGE_MS joins the pulse there, turning it red if either went down.
+     */
+    const showPulse = (map: L.Map, key: string, at: L.LatLng, down: boolean, big: boolean) => {
+        const now = performance.now();
+        const cur = pulses.current.get(key);
+        if (cur && now - cur.at < PULSE_MERGE_MS) {
+            if (down && !cur.down) {
+                cur.down = true;
+                cur.marker.getElement()?.querySelector<HTMLElement>('.geo-pulse')?.style.setProperty('--c', STATUS_COLOR.down);
+            }
+            return;
+        }
+        if (!cur && pulses.current.size >= PULSE_MAX) return;
+        cur?.marker.remove();
+        const size = big ? 40 : 14;
+        const icon = L.divIcon({
+            className: '',
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2],
+            html: `<div class="geo-pulse" style="--c:${down ? STATUS_COLOR.down : STATUS_COLOR.up};--grow:${big ? 2.1 : 3.4}"></div>`,
+        });
+        const marker = L.marker(at, { icon, pane: 'geoPulse', interactive: false, keyboard: false }).addTo(map);
+        const rec = { marker, down, at: now };
+        pulses.current.set(key, rec);
+        window.setTimeout(() => {
+            marker.remove();
+            if (pulses.current.get(key) === rec) pulses.current.delete(key);
+        }, PULSE_MS);
+    };
     // Whether the map still shows the opening view (Fit to view's icon turns green once it
     // doesn't); fittingRef marks the moves Fit to view makes itself.
     const [fitted, setFitted] = useState(true);
@@ -180,6 +228,10 @@ export function GeoView() {
         const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
         L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
         mapRef.current = map;
+        // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
+        const pulsePane = map.createPane('geoPulse');
+        pulsePane.style.zIndex = '650';
+        pulsePane.style.pointerEvents = 'none';
 
         // One cluster group holds every device marker. chunkedLoading keeps the main thread
         // free while thousands are added; spiderfy fans out the co-located devices at a site
@@ -337,6 +389,8 @@ export function GeoView() {
             if (!fittingRef.current) setFitted(false);
         });
         map.on('moveend', () => { fittingRef.current = false; });
+        // Clusters regroup on zoom, so a pulse would be left where a bubble used to be.
+        map.on('zoomstart', clearPulses);
 
         // Click the map to drop the device currently being placed.
         map.on('click', (e: L.LeafletMouseEvent) => {
@@ -355,6 +409,7 @@ export function GeoView() {
             el.removeEventListener('touchend', onTouchEnd, true);
             el.removeEventListener('touchcancel', cancelPress, true);
             setMenu(null);
+            clearPulses();
             map.remove();
             mapRef.current = null;
             clusterRef.current = null;
@@ -374,6 +429,33 @@ export function GeoView() {
         const seen = new Set<number>();
         const toAdd: L.Marker[] = [];
         let statusChanged = false;
+
+        // What changed status since the last pass, across every placed device (shown or filtered
+        // out): those pins get their new colour, the cluster rings are redrawn, and a real up <->
+        // down flip pulses. A device seen for the first time (the first load) doesn't count.
+        const restyle = new Set<number>();
+        const flips = new Map<number, boolean>(); // device id -> went down (false: recovered)
+        for (const d of placed) {
+            const prev = lastStatus.current.get(d.id);
+            if (prev === d.status) continue;
+            if (prev !== undefined) {
+                restyle.add(d.id);
+                statusChanged = true;
+                if ((prev === 'up' && d.status === 'down') || (prev === 'down' && d.status === 'up')) flips.set(d.id, d.status === 'down');
+            }
+            lastStatus.current.set(d.id, d.status);
+        }
+        // Pulse only what you're there to see: not in a hidden tab, nor the catch-up after one.
+        const map = mapRef.current;
+        const pulsing = flips.size > 0 && map !== null && layers.pulse && layers.sites && document.visibilityState === 'visible' && !catchingUp.current;
+        // A flip shows on its pin when that's on screen, otherwise on the cluster bubble it's in;
+        // nothing when it's off screen.
+        const pulseAt = (id: number, marker: L.Marker) => {
+            const parent = cluster.getVisibleParent(marker);
+            if (!parent || !map) return;
+            const big = parent !== marker;
+            showPulse(map, big ? `c${L.Util.stamp(parent)}` : `p${id}`, parent.getLatLng(), flips.get(id) === true, big);
+        };
 
         for (const d of visible) {
             seen.add(d.id);
@@ -411,11 +493,7 @@ export function GeoView() {
                 // Only touch what changed: setIcon swaps the pin's element, and doing that to every
                 // pin on each update would pull it from under a finger mid-press.
                 if (!marker.getLatLng().equals(pos)) marker.setLatLng(pos);
-                if (lastStatus.current.get(d.id) !== d.status) marker.setIcon(pinIcon(d.status, d.id));
-            }
-            if (lastStatus.current.get(d.id) !== d.status) {
-                if (lastStatus.current.has(d.id)) statusChanged = true;
-                lastStatus.current.set(d.id, d.status);
+                if (restyle.has(d.id)) marker.setIcon(pinIcon(d.status, d.id));
             }
         }
         if (toAdd.length) cluster.addLayers(toAdd);
@@ -423,12 +501,59 @@ export function GeoView() {
         // Drop markers for devices no longer placed, or now hidden by the filter.
         const toRemove: L.Marker[] = [];
         for (const [id, marker] of markersRef.current) {
-            if (!seen.has(id)) { toRemove.push(marker); markersRef.current.delete(id); }
+            if (!seen.has(id)) {
+                // Down only, and it just recovered: pulse green where it was before it goes.
+                if (pulsing && flips.has(id)) pulseAt(id, marker);
+                toRemove.push(marker);
+                markersRef.current.delete(id);
+            }
         }
         if (toRemove.length) cluster.removeLayers(toRemove);
         if (statusChanged) cluster.refreshClusters();
+        // The rest pulse once the cluster group has placed any new pins and redrawn its bubbles.
+        if (pulsing) {
+            window.setTimeout(() => {
+                for (const id of flips.keys()) {
+                    const marker = seen.has(id) ? markersRef.current.get(id) : undefined;
+                    if (marker) pulseAt(id, marker);
+                }
+            }, 0);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible, isAdmin, mapReady]);
+
+    // A hidden tab starts a catch-up: whatever the next reload finds happened while you were away,
+    // so it changes colour without pulsing. It ends once that reload is in, or soon after you're
+    // back if no reload comes (the feed was fresh).
+    useEffect(() => {
+        let fallback = 0;
+        const onVisibility = () => {
+            window.clearTimeout(fallback);
+            if (document.visibilityState === 'hidden') {
+                catchingUp.current = true;
+                catchUpFetchSeen.current = false;
+                return;
+            }
+            fallback = window.setTimeout(() => {
+                if (!catchUpFetchSeen.current) catchingUp.current = false;
+            }, 1500);
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            window.clearTimeout(fallback);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, []);
+    useEffect(() => {
+        if (!catchingUp.current || document.visibilityState !== 'visible') return;
+        if (geoFetching) catchUpFetchSeen.current = true;
+        else if (catchUpFetchSeen.current) catchingUp.current = false;
+    }, [geoFetching]);
+    // Pulse turned off, or the pins hidden: take away any still showing.
+    useEffect(() => {
+        if (!layers.pulse || !layers.sites) clearPulses();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [layers.pulse, layers.sites]);
 
     // Device-layer toggle: the cluster group leaves/joins the map whole. The markers inside it
     // stay synced by the effect above either way, so re-enabling is instant.
@@ -534,6 +659,7 @@ export function GeoView() {
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
+                <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

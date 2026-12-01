@@ -10,12 +10,15 @@
  * The per-map geo mode (GeoFlow) draws real device links, and planning wants to peel those back
  * (GitHub #22): `links` is the link lines themselves, `bandwidth` their load/capacity labels and
  * `ospf` the per-end OSPF cost badges. All three start on, same as the logical map.
+ *
+ * `pulse`: on the Geo page, a pin or cluster pulses red or green as a device goes down or
+ * recovers. On by default.
  */
-export type LayerPrefs = { sites: boolean; backhauls: boolean; weather: boolean; links: boolean; bandwidth: boolean; ospf: boolean };
+export type LayerPrefs = { sites: boolean; backhauls: boolean; weather: boolean; links: boolean; bandwidth: boolean; ospf: boolean; pulse: boolean };
 
 const LAYER_PREFS_KEY = 'mymate.geo.layers';
 
-export const LAYER_DEFAULTS: LayerPrefs = { sites: true, backhauls: true, weather: false, links: true, bandwidth: true, ospf: true };
+export const LAYER_DEFAULTS: LayerPrefs = { sites: true, backhauls: true, weather: false, links: true, bandwidth: true, ospf: true, pulse: true };
 
 export function loadLayerPrefs(): LayerPrefs {
     if (typeof window === 'undefined') return LAYER_DEFAULTS;
@@ -30,6 +33,7 @@ export function loadLayerPrefs(): LayerPrefs {
             links: pick('links'),
             bandwidth: pick('bandwidth'),
             ospf: pick('ospf'),
+            pulse: pick('pulse'),
         };
     } catch {
         return LAYER_DEFAULTS; // storage disabled or corrupt - fall back, never blank the map

@@ -1179,7 +1179,46 @@ label,
     animation: scanbar 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* Geo map: a pin or cluster bubble pulses when one of its devices goes down (red) or recovers
+   (green) live. Drawn as its own short-lived ring on top (GeoView), so a redraw of the pin can't
+   cut it off and it never takes a click. --c is the colour, --grow how far the ring spreads. */
+@keyframes geo-pulse-ring {
+    from {
+        opacity: 0.95;
+        transform: scale(1);
+    }
+    to {
+        opacity: 0;
+        transform: scale(var(--grow, 3.4));
+    }
+}
+@keyframes geo-pulse-glow {
+    0%,
+    100% {
+        opacity: 0;
+    }
+    25%,
+    70% {
+        opacity: 0.9;
+    }
+}
+.geo-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    border: 3px solid var(--c);
+    box-shadow: 0 0 12px 2px var(--c);
+    pointer-events: none;
+    animation: geo-pulse-ring 0.7s ease-out 3 forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
+    /* A steady glow in place of the spreading rings. */
+    .geo-pulse {
+        border-width: 4px;
+        transform: scale(1.5);
+        animation: geo-pulse-glow 1.8s ease-in-out forwards;
+    }
     .animate-rise,
     .animate-toast,
     .animate-cardpulse,
