@@ -30,7 +30,9 @@ of commit subjects.
   opens the one you pick with the device selected, or goes straight there when it's on just one
   map; Copy management address puts the device's IP on the clipboard; View on external Maps opens
   Google Maps, or the phone's maps app, with a pin at the device (ask for directions from there).
-  The device summary
+  On a touch screen each pin takes a press a little beyond its dot, and a long press doesn't start
+  the phone's text selection or move an admin's pin. While placing a device, tapping beside a
+  pin places it there. The device summary
   (`/api/devices/{id}/summary`) now includes `mgmt_ip`.
 - A cluster menu on the Geo page: right-click a cluster bubble, or long-press it on a phone, to list
   the devices in it, down first, then by name or by management address (the Name / Address button

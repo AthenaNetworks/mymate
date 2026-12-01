@@ -35,17 +35,21 @@ const UNPLACED_PAGE = 200;
 // How long a finger has to rest on a pin to open its menu, and how far it may drift meanwhile.
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
+/** A long press this close to a pin (px) counts as on it, for fingers that land just beside the dot. */
+const PIN_REACH = 22;
 
 /**
  * A status-coloured pin as an HTML div icon (no external marker images -> CSP-clean). It carries
  * its device id so the view's right-click / long-press handler can tell which pin was hit, and
- * turns off the phone's own long-press callout so the device menu can have the gesture.
+ * turns off the phone's own long-press callout so the device menu can have the gesture. On a
+ * touch screen an invisible 32px area round the 14px dot takes the finger too; a mouse keeps to
+ * the dot, so clicking the map right beside a pin (placing a device) still reaches the map.
  */
 function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
     const c = STATUS_COLOR[status] ?? STATUS_COLOR.unknown;
     return L.divIcon({
         className: '',
-        html: `<span data-geo-device="${id}" style="display:block;width:14px;height:14px;border-radius:50%;background:${c};box-shadow:0 0 0 3px rgba(0,0,0,0.45),0 0 8px 1px ${c}99;border:2px solid #0d0d11;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"></span>`,
+        html: `<span data-geo-device="${id}" style="position:relative;display:block;width:14px;height:14px;border-radius:50%;background:${c};box-shadow:0 0 0 3px rgba(0,0,0,0.45),0 0 8px 1px ${c}99;border:2px solid #0d0d11;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"><span class="absolute -inset-[9px] hidden rounded-full pointer-coarse:block"></span></span>`,
         iconSize: [14, 14],
         iconAnchor: [7, 7],
     });
@@ -114,8 +118,14 @@ export function GeoView() {
     const visible = useMemo(() => (filterActive(filter) ? placed.filter((d) => passesFilter(d, filter)) : placed), [placed, filter]);
     // The device and cluster menus (right-click a pin or cluster, or long-press one on a phone).
     // The handlers live on the map container, so they read the current pins through a ref.
+    // The pin a long press opened the menu for. An admin's pin is draggable, and the finger can
+    // shift it a few pixels during the press: that drag is put back rather than saved.
+    const pressedDeviceId = useRef<number | null>(null);
     const [menu, setMenu] = useState<{ kind: 'device'; target: GeoMenuTarget } | { kind: 'cluster'; target: GeoClusterTarget } | null>(null);
-    const closeMenu = useCallback(() => setMenu(null), []);
+    const closeMenu = useCallback(() => {
+        pressedDeviceId.current = null;
+        setMenu(null);
+    }, []);
     const placedById = useRef<Map<number, GeoDevice>>(new Map());
     placedById.current = useMemo(() => new Map(placed.map((d) => [d.id, d])), [placed]);
     // Which device each marker is, and which cluster each cluster bubble is (by the id its icon
@@ -230,15 +240,43 @@ export function GeoView() {
             const at = { x: clientX - rect.left, y: clientY - rect.top, width: rect.width, height: rect.height, sheet };
             setMenu(hit.kind === 'device' ? { kind: 'device', target: { device: hit.device, ...at } } : { kind: 'cluster', target: { devices: hit.devices, ...at } });
         };
-        let press: { timer: number; x: number; y: number } | null = null;
+        // A finger that lands just beside a pin (a miss on a 14px dot) still means that pin: the
+        // nearest one on screen within PIN_REACH, if it isn't hidden in a cluster.
+        const nearestPin = (clientX: number, clientY: number): Hit | null => {
+            const rect = el.getBoundingClientRect();
+            const at = L.point(clientX - rect.left, clientY - rect.top);
+            let best: { id: number; dist: number } | null = null;
+            for (const [id, m] of markersRef.current) {
+                if (!m.getElement() || cluster.getVisibleParent(m) !== m) continue;
+                const dist = map.latLngToContainerPoint(m.getLatLng()).distanceTo(at);
+                if (dist <= PIN_REACH && (!best || dist < best.dist)) best = { id, dist };
+            }
+            const device = best ? placedById.current.get(best.id) : undefined;
+            return device ? { kind: 'device', device } : null;
+        };
+        // The press also listens on the element the finger came down on: if a status update
+        // redraws that pin mid-press, the element leaves the page and the finger's later events
+        // go to it alone, never reaching the map's own listeners.
+        let press: { timer: number; x: number; y: number; target: EventTarget | null } | null = null;
         let pressedAt = 0;
         let pressFired = false; // this touch opened the menu
-        const cancelPress = () => { if (press) { window.clearTimeout(press.timer); press = null; } };
+        const unfollow = (target: EventTarget | null) => {
+            target?.removeEventListener('touchmove', onTouchMove as EventListener);
+            target?.removeEventListener('touchend', onTouchEnd as EventListener);
+            target?.removeEventListener('touchcancel', cancelPress);
+        };
+        const cancelPress = () => {
+            if (!press) return;
+            window.clearTimeout(press.timer);
+            unfollow(press.target);
+            press = null;
+        };
         // Lifting the finger after a long press would otherwise "click" whatever is now under
         // it - the sheet's backdrop - and close the menu straight away.
         const onTouchEnd = (e: TouchEvent) => {
             if (pressFired) e.preventDefault();
             pressFired = false;
+            unfollow(e.target);
             cancelPress();
         };
         const onContextMenu = (e: MouseEvent) => {
@@ -251,27 +289,39 @@ export function GeoView() {
             const touch = (e as PointerEvent).pointerType === 'touch' || window.matchMedia('(hover: none)').matches;
             openMenu(hit, e.clientX, e.clientY, touch);
         };
-        const onTouchStart = (e: TouchEvent) => {
+        function onTouchStart(e: TouchEvent) {
             cancelPress();
             pressFired = false;
-            const hit = e.touches.length === 1 ? hitAt(e.target) : null;
-            if (!hit || placingRef.current != null) return;
+            pressedDeviceId.current = null;
+            if (e.touches.length !== 1 || placingRef.current != null) return;
             const { clientX, clientY } = e.touches[0];
+            // A cluster bubble is what it says; for pins, the nearest dot wins (two pins' touch
+            // areas can overlap in a spiderfied fan, and the top one isn't always the one meant).
+            const direct = hitAt(e.target);
+            const hit = direct?.kind === 'cluster' ? direct : (nearestPin(clientX, clientY) ?? direct);
+            if (!hit) return;
+            const target = e.target;
+            target?.addEventListener('touchmove', onTouchMove as EventListener, { passive: true });
+            target?.addEventListener('touchend', onTouchEnd as EventListener, { passive: false });
+            target?.addEventListener('touchcancel', cancelPress);
             press = {
                 x: clientX,
                 y: clientY,
+                target,
                 timer: window.setTimeout(() => {
-                    press = null;
+                    // Keep following the finger (for touchend) until it lifts.
+                    if (press) press.timer = 0;
                     pressFired = true;
                     pressedAt = Date.now();
+                    if (hit.kind === 'device') pressedDeviceId.current = hit.device.id;
                     openMenu(hit, clientX, clientY, true);
                 }, LONG_PRESS_MS),
             };
-        };
-        const onTouchMove = (e: TouchEvent) => {
+        }
+        function onTouchMove(e: TouchEvent) {
             const t = e.touches[0];
-            if (press && t && Math.hypot(t.clientX - press.x, t.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
-        };
+            if (press && press.timer && t && Math.hypot(t.clientX - press.x, t.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
+        }
         el.addEventListener('contextmenu', onContextMenu, true);
         el.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
         el.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
@@ -329,13 +379,36 @@ export function GeoView() {
             if (!marker) {
                 marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin, title: d.name });
                 marker.bindTooltip(d.name, { direction: 'top', offset: [0, -8] });
-                marker.on('dragend', () => { const p = marker!.getLatLng(); save(d.id, p.lat, p.lng); });
+                const m = marker;
+                let dragFrom = m.getLatLng();
+                m.on('dragstart', () => { dragFrom = m.getLatLng(); });
+                m.on('dragend', () => {
+                    // A long press that opened the menu isn't a move, however much the finger shifted.
+                    if (pressedDeviceId.current === d.id) {
+                        m.setLatLng(dragFrom);
+                        return;
+                    }
+                    const p = m.getLatLng();
+                    save(d.id, p.lat, p.lng);
+                });
+                // While placing a device, a click on a pin (or a tap inside its touch area) places
+                // it there, as a click on the map beside it would.
+                m.on('click', (e: L.LeafletMouseEvent) => {
+                    const placingId = placingRef.current;
+                    const map = mapRef.current;
+                    if (placingId == null || !map) return;
+                    const at = map.mouseEventToLatLng(e.originalEvent);
+                    save(placingId, at.lat, at.lng);
+                    setPlacing(null);
+                });
                 markersRef.current.set(d.id, marker);
                 markerDevice.current.set(marker, d.id);
                 toAdd.push(marker);
             } else {
-                marker.setLatLng(pos);
-                marker.setIcon(pinIcon(d.status, d.id));
+                // Only touch what changed: setIcon swaps the pin's element, and doing that to every
+                // pin on each update would pull it from under a finger mid-press.
+                if (!marker.getLatLng().equals(pos)) marker.setLatLng(pos);
+                if (lastStatus.current.get(d.id) !== d.status) marker.setIcon(pinIcon(d.status, d.id));
             }
             if (lastStatus.current.get(d.id) !== d.status) {
                 if (lastStatus.current.has(d.id)) statusChanged = true;
@@ -443,7 +516,10 @@ export function GeoView() {
 
     return (
         <div className="relative flex h-full">
-            <div ref={containerRef} className="h-full flex-1 bg-surface" style={{ zIndex: 0 }} />
+            {/* No text selection or callout on the map: a long press beside a pin would otherwise
+                start iOS's text selection (on the attribution, the only text there), which
+                cancels the press before the device menu opens. */}
+            <div ref={containerRef} className="h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
