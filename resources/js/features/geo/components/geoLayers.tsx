@@ -68,6 +68,35 @@ export function persistPlacePanelCollapsed(collapsed: boolean): void {
     }
 }
 
+/**
+ * The Geo page's device filter, remembered across reloads like the layers. It stores what's
+ * hidden rather than what's shown, so a device type added later shows until someone hides it.
+ */
+export type GeoFilter = { hiddenStatus: string[]; hiddenTypes: string[] };
+
+const FILTER_KEY = 'mymate.geo.filter';
+
+export const NO_FILTER: GeoFilter = { hiddenStatus: [], hiddenTypes: [] };
+
+export function loadGeoFilter(): GeoFilter {
+    if (typeof window === 'undefined') return NO_FILTER;
+    try {
+        const raw = JSON.parse(window.localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<GeoFilter> | null;
+        const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+        return { hiddenStatus: list(raw?.hiddenStatus), hiddenTypes: list(raw?.hiddenTypes) };
+    } catch {
+        return NO_FILTER;
+    }
+}
+
+export function persistGeoFilter(filter: GeoFilter): void {
+    try {
+        window.localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
+    } catch {
+        /* storage off - the filter just isn't remembered */
+    }
+}
+
 /** One layer pill. Emerald when the layer is on, glass when it's off. */
 export function LayerToggle({ label, on, onClick, title }: { label: string; on: boolean; onClick: () => void; title: string }) {
     return (

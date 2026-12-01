@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
+import type { DeviceType } from '../../../types';
 
 export interface Site {
     id: number;
@@ -26,6 +27,7 @@ export interface GeoDevice {
     /** Management address, or null when the device has none. */
     mgmt_ip: string | null;
     status: 'up' | 'down' | 'unknown';
+    device_type: DeviceType;
     site_id: number | null;
     lat: number;
     lng: number;
@@ -34,7 +36,7 @@ export interface GeoDevice {
 }
 
 /**
- * Compact placed-device feed for the geo map (id/name/address/status/site/coords only) - a fraction of
+ * Compact placed-device feed for the geo map (id/name/address/type/status/site/coords only) - a fraction of
  * the full /devices payload. Refetched periodically so site health + device dots stay current.
  */
 export function useGeoDevices() {

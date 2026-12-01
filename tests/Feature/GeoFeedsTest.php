@@ -79,6 +79,17 @@ class GeoFeedsTest extends TestCase
         $this->assertNull($rows[$none->id]['mgmt_ip']);
     }
 
+    public function test_devices_feed_includes_the_device_type(): void
+    {
+        $router = Device::factory()->create(['device_type' => 'router', 'latitude' => 1.0, 'longitude' => 2.0]);
+        $plain = Device::factory()->create(['device_type' => 'unknown', 'latitude' => 1.0, 'longitude' => 2.0]);
+
+        $rows = collect($this->getJson('/api/geo/devices')->assertOk()->json('data'))->keyBy('id');
+
+        $this->assertSame('router', $rows[$router->id]['device_type']);
+        $this->assertSame('unknown', $rows[$plain->id]['device_type']);
+    }
+
     public function test_backhauls_feed_returns_coordinate_pairs_and_skips_unplaced_ends(): void
     {
         $a = Site::factory()->at(40.5, -100.25)->create();

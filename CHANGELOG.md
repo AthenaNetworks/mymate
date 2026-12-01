@@ -14,6 +14,12 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Filter the Geo map by device status and type: the Filter button beside Devices and Backhauls
+  shows or hides Up / Down / Unknown devices and each device type (with a Down only shortcut), and
+  is remembered in the browser. Clusters, the cluster menu and Fit to view all work on what's
+  shown, and a "149 of 883 shown · Show all" bar sits at the top of the map while anything is
+  hidden. On a phone it opens as a sheet. Cluster bubbles holding a down device get a red ring.
+  The Geo device feed (`/api/geo/devices`) now includes each device's `device_type`.
 - Fit to view on the Geo page: Leaflet's own +/- buttons are replaced by the Map page's zoom pill
   (+, -, Fit to view) in the top-left corner. Fit to view flies back to the opening view, every
   placed device in sight, and its icon turns green once the map has moved away from it. The

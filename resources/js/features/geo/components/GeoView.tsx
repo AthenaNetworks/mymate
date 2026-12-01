@@ -17,9 +17,10 @@ import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
 import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
+import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
 import { GoToLocation } from './GoToLocation';
-import { LayerToggle, loadLayerPrefs, loadPlacePanelCollapsed, persistLayerPrefs, persistPlacePanelCollapsed, type LayerPrefs } from './geoLayers';
+import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
 import type { Device, DeviceStatus } from '../../../types';
 
@@ -106,6 +107,11 @@ export function GeoView() {
     };
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
+    // Filter by status and type (remembered per browser). Only the devices that pass get pins,
+    // so clusters, the cluster menu and Fit to view all work on what's shown.
+    const [filter, setFilterState] = useState<GeoFilter>(loadGeoFilter);
+    const setFilter = (f: GeoFilter) => { setFilterState(f); persistGeoFilter(f); };
+    const visible = useMemo(() => (filterActive(filter) ? placed.filter((d) => passesFilter(d, filter)) : placed), [placed, filter]);
     // The device and cluster menus (right-click a pin or cluster, or long-press one on a phone).
     // The handlers live on the map container, so they read the current pins through a ref.
     const [menu, setMenu] = useState<{ kind: 'device'; target: GeoMenuTarget } | { kind: 'cluster'; target: GeoClusterTarget } | null>(null);
@@ -115,6 +121,8 @@ export function GeoView() {
     // Which device each marker is, and which cluster each cluster bubble is (by the id its icon
     // carries), so a right-click or long-press on either can be resolved to devices.
     const markerDevice = useRef(new WeakMap<L.Marker, number>());
+    // Each pin's last status, so the cluster bubbles' down ring is redrawn when one changes.
+    const lastStatus = useRef(new Map<number, string>());
     // Whether the map still shows the opening view (Fit to view's icon turns green once it
     // doesn't); fittingRef marks the moves Fit to view makes itself.
     const [fitted, setFitted] = useState(true);
@@ -174,8 +182,14 @@ export function GeoView() {
                 const n = c.getChildCount();
                 const id = L.Util.stamp(c);
                 clustersById.current.set(id, c);
+                // A red ring when any device in it is down, so an outage shows at any zoom.
+                const down = c.getAllChildMarkers().some((m) => {
+                    const did = markerDevice.current.get(m);
+                    return did !== undefined && placedById.current.get(did)?.status === 'down';
+                });
+                const ring = down ? 'box-shadow:0 0 0 2px #f43f5e;' : '';
                 return L.divIcon({
-                    html: `<div data-geo-cluster="${id}" style="-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"><span>${n}</span></div>`,
+                    html: `<div data-geo-cluster="${id}" style="${ring}-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"><span>${n}</span></div>`,
                     className: `marker-cluster marker-cluster-${n < 10 ? 'small' : n < 100 ? 'medium' : 'large'}`,
                     iconSize: L.point(40, 40),
                 });
@@ -306,8 +320,9 @@ export function GeoView() {
         if (!cluster) return;
         const seen = new Set<number>();
         const toAdd: L.Marker[] = [];
+        let statusChanged = false;
 
-        for (const d of placed) {
+        for (const d of visible) {
             seen.add(d.id);
             const pos: L.LatLngExpression = [d.lat, d.lng];
             let marker = markersRef.current.get(d.id);
@@ -322,17 +337,22 @@ export function GeoView() {
                 marker.setLatLng(pos);
                 marker.setIcon(pinIcon(d.status, d.id));
             }
+            if (lastStatus.current.get(d.id) !== d.status) {
+                if (lastStatus.current.has(d.id)) statusChanged = true;
+                lastStatus.current.set(d.id, d.status);
+            }
         }
         if (toAdd.length) cluster.addLayers(toAdd);
 
-        // Drop markers for devices no longer placed.
+        // Drop markers for devices no longer placed, or now hidden by the filter.
         const toRemove: L.Marker[] = [];
         for (const [id, marker] of markersRef.current) {
             if (!seen.has(id)) { toRemove.push(marker); markersRef.current.delete(id); }
         }
         if (toRemove.length) cluster.removeLayers(toRemove);
+        if (statusChanged) cluster.refreshClusters();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [placed, isAdmin, mapReady]);
+    }, [visible, isAdmin, mapReady]);
 
     // Device-layer toggle: the cluster group leaves/joins the map whole. The markers inside it
     // stay synced by the effect above either way, so re-enabling is instant.
@@ -378,12 +398,14 @@ export function GeoView() {
         setFitted(true);
         // moveend clears this; if the map was already there nothing moves, so clear it anyway.
         window.setTimeout(() => { fittingRef.current = false; }, animate ? 1000 : 0);
-        if (placed.length === 0) {
+        // What's shown, so "Down only" then Fit to view zooms to just the down devices.
+        const pins = visible.length ? visible : placed;
+        if (pins.length === 0) {
             if (animate) map.flyTo([20, 0], 2, { duration: 0.6 });
             else map.setView([20, 0], 2);
             return;
         }
-        const bounds = L.latLngBounds(placed.map((d) => [d.lat, d.lng] as L.LatLngExpression));
+        const bounds = L.latLngBounds(pins.map((d) => [d.lat, d.lng] as L.LatLngExpression));
         if (animate) map.flyToBounds(bounds, { padding: [60, 60], maxZoom: 14, duration: 0.6 });
         else map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
     };
@@ -424,6 +446,7 @@ export function GeoView() {
             <div ref={containerRef} className="h-full flex-1 bg-surface" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
+            {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
 
             {/* Layer toggles - what's on the map is a matter of what the operator is doing. */}
             <div className="absolute bottom-4 left-3 z-[500] flex items-center gap-1.5">
@@ -431,6 +454,7 @@ export function GeoView() {
                 <GoToLocation map={mapReady ? mapRef.current : null} geocoderEnabled={!!config?.geocoder_enabled} />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
+                <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

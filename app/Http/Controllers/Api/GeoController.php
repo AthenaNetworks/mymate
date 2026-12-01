@@ -58,7 +58,7 @@ class GeoController extends Controller
                 'open', 'open.device_id', '=', 'devices.id',
             )
             ->toBase()
-            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.mgmt_ip', 'devices.status', 'devices.monitored', 'devices.site_id',
+            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.mgmt_ip', 'devices.device_type', 'devices.status', 'devices.monitored', 'devices.site_id',
                 'devices.parent_device_id', 'devices.latitude', 'devices.longitude', 'open.down_since']);
 
         $sites = DB::table('sites')->whereNotNull('latitude')->whereNotNull('longitude')
@@ -87,6 +87,8 @@ class GeoController extends Controller
                 // device menu copies it, without a request per device.
                 'mgmt_ip' => $r->mgmt_ip,
                 'status' => $r->status,
+                // For the Geo page's filter by type; a device never classified counts as unknown.
+                'device_type' => $r->device_type ?? 'unknown',
                 'site_id' => $r->site_id !== null ? (int) $r->site_id : null,
                 'lat' => $lat,
                 'lng' => $lng,
