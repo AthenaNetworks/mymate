@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { AppWindow, ArrowSquareOut, CaretDown, CaretRight, ClipboardText, MapTrifold, NavigationArrow, X } from '@phosphor-icons/react';
+import { AppWindow, ArrowSquareOut, CaretDown, CaretRight, ClipboardText, MapPin, MapTrifold, X } from '@phosphor-icons/react';
 import { useDeviceSummary } from '../../device-page/api/devicePage';
 import { openDevicePage, showOnMap } from '../../device-page/lib/location';
 import { useMaps } from '../../maps/api/maps';
@@ -30,9 +30,12 @@ export const MENU_W = 320;
 const SUB_W = 320;
 export const MENU_H = 204; // header + four rows; used to keep the menu inside the view
 
-/** Turn-by-turn directions to a point in Google Maps (the maps app on a phone, if installed). */
-export function directionsUrl(lat: number, lng: number): string {
-    return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+/**
+ * A pin at a point in Google Maps: the maps app on a phone, if installed, or the website. From
+ * there the user can ask for directions themselves.
+ */
+export function externalMapsUrl(lat: number, lng: number): string {
+    return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 }
 
 export const STATUS_DOT: Record<GeoDevice['status'], string> = { up: 'bg-emerald-400', down: 'bg-rose-500', unknown: 'bg-zinc-500' };
@@ -81,7 +84,7 @@ function useDeviceActions(device: GeoDevice, onClose: () => void) {
         ip,
         openPage: () => { onClose(); openDevicePage(device.id); },
         goToMap: (mapId: number) => { onClose(); showOnMap(device.id, mapId); },
-        directions: () => { onClose(); window.open(directionsUrl(device.lat, device.lng), '_blank', 'noopener'); },
+        viewExternal: () => { onClose(); window.open(externalMapsUrl(device.lat, device.lng), '_blank', 'noopener'); },
         copyIp: async () => {
             if (!ip) return;
             onClose();
@@ -182,8 +185,8 @@ export function DevicePanel({ device, onClose, style, left, viewWidth, focus = t
                     <span className="shrink-0">{a.ip ? 'Copy management address' : 'No management address'}</span>
                     {a.ip && <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-white/45">{a.ip}</span>}
                 </button>
-                <button role="menuitem" onClick={a.directions} onMouseEnter={() => setMapsOpen(false)} className={ITEM}>
-                    <NavigationArrow className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">Directions</span>
+                <button role="menuitem" onClick={a.viewExternal} onMouseEnter={() => setMapsOpen(false)} className={ITEM}>
+                    <MapPin className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">View on external Maps</span>
                     <ArrowSquareOut className="h-3.5 w-3.5 text-white/40" />
                 </button>
             </div>
@@ -267,8 +270,8 @@ export function DeviceSheetBody({ device, onClose }: { device: GeoDevice; onClos
                     <span className="flex-1">{a.ip ? 'Copy management address' : 'No management address'}</span>
                     {a.ip && <span className="max-w-[40%] truncate font-mono text-xs text-white/45">{a.ip}</span>}
                 </button>
-                <button onClick={a.directions} className={row}>
-                    <NavigationArrow className="h-5 w-5 shrink-0 text-white/60" /> <span className="flex-1">Directions</span>
+                <button onClick={a.viewExternal} className={row}>
+                    <MapPin className="h-5 w-5 shrink-0 text-white/60" /> <span className="flex-1">View on external Maps</span>
                     <span className="text-xs text-white/45">opens your maps app</span>
                 </button>
             </div>
@@ -300,7 +303,7 @@ export function Backdrop({ onClose, children }: { onClose: () => void; children:
 
 /**
  * A device's menu on the Geo page: open its device page, show it on any map it's placed on, copy
- * its management address, or get directions to it. A right-click opens it as a small menu at the
+ * its management address, or view it on external maps. A right-click opens it as a small menu at the
  * pointer (desktop); a long press opens it as a sheet along the bottom (phone).
  */
 export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onClose: () => void }) {
