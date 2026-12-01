@@ -21,6 +21,12 @@ of commit subjects.
   map; Copy management address puts the device's IP on the clipboard; Directions opens Google
   Maps, or the phone's maps app, with directions to the pin. The device summary
   (`/api/devices/{id}/summary`) now includes `mgmt_ip`.
+- A cluster menu on the Geo page: right-click a cluster bubble, or long-press it on a phone, to list
+  the devices in it, down first, then by name or by management address (the Name / Address button
+  at the top right swaps, and the choice is remembered in the browser; addresses sort as numbers,
+  so .9 comes before .10). A filter box narrows big clusters by name or address. Picking a device
+  opens its device menu beside the list (desktop) or in place of it, with a way back (phone). The
+  Geo device feed (`/api/geo/devices`) now includes each device's `mgmt_ip`.
 - The Geo page's Place devices panel can be collapsed to a small list button in the top-right
   corner (with the number of unplaced devices), so it no longer covers most of the map on a phone.
   It starts collapsed and remembers whether you last left it open or collapsed. Picking a device to

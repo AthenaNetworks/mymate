@@ -23,6 +23,8 @@ export const siteKeys = {
 export interface GeoDevice {
     id: number;
     name: string;
+    /** Management address, or null when the device has none. */
+    mgmt_ip: string | null;
     status: 'up' | 'down' | 'unknown';
     site_id: number | null;
     lat: number;
@@ -32,7 +34,7 @@ export interface GeoDevice {
 }
 
 /**
- * Compact placed-device feed for the geo map (id/name/status/site/coords only) - a fraction of
+ * Compact placed-device feed for the geo map (id/name/address/status/site/coords only) - a fraction of
  * the full /devices payload. Refetched periodically so site health + device dots stay current.
  */
 export function useGeoDevices() {
