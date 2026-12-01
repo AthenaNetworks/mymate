@@ -14,6 +14,10 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Fit to view on the Geo page: Leaflet's own +/- buttons are replaced by the Map page's zoom pill
+  (+, -, Fit to view) in the top-left corner. Fit to view flies back to the opening view, every
+  placed device in sight, and its icon turns green once the map has moved away from it. The
+  buttons are full touch size on a phone.
 - A device menu on the Geo page: right-click a pin, or long-press it on a phone (where it opens as
   a sheet along the bottom). Open device page goes to the device's page; Show on map lists every
   map the device is placed on (sub-maps with their parent, e.g. "Tower 7 › Sector North") and

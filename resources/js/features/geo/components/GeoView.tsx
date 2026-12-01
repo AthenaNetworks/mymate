@@ -17,6 +17,7 @@ import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
 import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
+import { GeoZoomControls } from './GeoZoomControls';
 import { GoToLocation } from './GoToLocation';
 import { LayerToggle, loadLayerPrefs, loadPlacePanelCollapsed, persistLayerPrefs, persistPlacePanelCollapsed, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
@@ -114,6 +115,10 @@ export function GeoView() {
     // Which device each marker is, and which cluster each cluster bubble is (by the id its icon
     // carries), so a right-click or long-press on either can be resolved to devices.
     const markerDevice = useRef(new WeakMap<L.Marker, number>());
+    // Whether the map still shows the opening view (Fit to view's icon turns green once it
+    // doesn't); fittingRef marks the moves Fit to view makes itself.
+    const [fitted, setFitted] = useState(true);
+    const fittingRef = useRef(false);
     const clustersById = useRef(new Map<number, L.MarkerCluster>());
     // Devices with no coordinates anywhere up their chain, a page at a time from the server.
     // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
@@ -150,7 +155,8 @@ export function GeoView() {
     useEffect(() => {
         const el = containerRef.current;
         if (!config?.enabled || !el || mapRef.current) return;
-        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true });
+        // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill).
+        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
         L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
         mapRef.current = map;
 
@@ -258,7 +264,12 @@ export function GeoView() {
         el.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
         el.addEventListener('touchcancel', cancelPress, true);
         // A moving map would leave the desktop menu pointing at the wrong spot.
-        map.on('movestart', () => setMenu((m) => (m && !m.target.sheet ? null : m)));
+        map.on('movestart', () => {
+            setMenu((m) => (m && !m.target.sheet ? null : m));
+            // Any move that isn't Fit to view's own takes the map away from the opening view.
+            if (!fittingRef.current) setFitted(false);
+        });
+        map.on('moveend', () => { fittingRef.current = false; });
 
         // Click the map to drop the device currently being placed.
         map.on('click', (e: L.LeafletMouseEvent) => {
@@ -357,14 +368,33 @@ export function GeoView() {
         }
     }, [backhauls, layers.backhauls, mapReady]);
 
-    // Fit to the placed devices the first time there are any.
-    const fittedRef = useRef(false);
-    useEffect(() => {
+    // The opening view: every placed device in sight (no closer than street level), or the whole
+    // world when nothing is placed. Fit to view goes back to it, animated, recomputed from the pins
+    // as they are now - so it lands where a reload would.
+    const fitAll = (animate: boolean) => {
         const map = mapRef.current;
-        if (!map || fittedRef.current || placed.length === 0) return;
-        fittedRef.current = true;
+        if (!map) return;
+        fittingRef.current = true;
+        setFitted(true);
+        // moveend clears this; if the map was already there nothing moves, so clear it anyway.
+        window.setTimeout(() => { fittingRef.current = false; }, animate ? 1000 : 0);
+        if (placed.length === 0) {
+            if (animate) map.flyTo([20, 0], 2, { duration: 0.6 });
+            else map.setView([20, 0], 2);
+            return;
+        }
         const bounds = L.latLngBounds(placed.map((d) => [d.lat, d.lng] as L.LatLngExpression));
-        map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
+        if (animate) map.flyToBounds(bounds, { padding: [60, 60], maxZoom: 14, duration: 0.6 });
+        else map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
+    };
+
+    // Fit to the placed devices the first time there are any.
+    const fittedOnce = useRef(false);
+    useEffect(() => {
+        if (!mapRef.current || fittedOnce.current || placed.length === 0) return;
+        fittedOnce.current = true;
+        fitAll(false);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [placed, mapReady]);
 
     async function placeByAddress(device: Device) {
@@ -392,6 +422,8 @@ export function GeoView() {
     return (
         <div className="relative flex h-full">
             <div ref={containerRef} className="h-full flex-1 bg-surface" style={{ zIndex: 0 }} />
+
+            <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
 
             {/* Layer toggles - what's on the map is a matter of what the operator is doing. */}
             <div className="absolute bottom-4 left-3 z-[500] flex items-center gap-1.5">
