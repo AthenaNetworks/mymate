@@ -6,6 +6,8 @@ export interface MapConfig {
     tile_url: string;
     attribution: string;
     geocoder_enabled: boolean;
+    /** The Geo page's backup refresh of its device feed (seconds); 0 = off. Not sent to shared wallboards. */
+    geo_refresh_seconds?: number;
 }
 
 /** Tile URL + attribution for the geo overlay (from server config). */
@@ -17,6 +19,9 @@ export function useMapConfig() {
             return data.data;
         },
         staleTime: Infinity,
+        // Re-read now and then, so a page left open (a wallboard-mode screen) picks up an admin's
+        // change to the Geo backup refresh without a reload.
+        refetchInterval: 10 * 60_000,
     });
 }
 

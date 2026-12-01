@@ -216,6 +216,10 @@ return [
         // Address -> lat/lng geocoder, proxied server-side (fixed trusted host, like the
         // update check). Empty disables address lookup; drag-drop still works.
         'geocoder_url' => env('MYMATE_MAP_GEOCODER_URL', 'https://nominatim.openstreetmap.org/search'),
+        // How often the Geo page re-reads the whole device feed (seconds), as a backup to live
+        // updates: it catches what isn't broadcast (new or deleted devices, other people's pins
+        // and renames). 0 turns it off. Admin-editable (Settings > Engine).
+        'geo_refresh_interval' => (int) env('MYMATE_MAP_GEO_REFRESH_INTERVAL', 180),
         // Custom background image per logical map (GitHub #37): max upload size (KB) and the
         // largest side (px) we'll accept, so a 30k-pixel scan can't stall every browser that opens it.
         'background_max_kb' => (int) env('MYMATE_MAP_BACKGROUND_MAX_KB', 10240),

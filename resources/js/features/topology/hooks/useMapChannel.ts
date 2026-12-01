@@ -82,8 +82,16 @@ export function useMapChannel(
             const name = e.name ?? cached?.name ?? `device ${e.id}`;
 
             patchCachedDevices(qc, (id) => (id === e.id ? { status: e.status, last_change: e.last_change } : null));
+            // The Geo feed: status, and when the device went down (so the menus read "Down, 14m"
+            // straight away). An unchanged status leaves the feed alone, so no pin is redrawn.
             qc.setQueryData<GeoDevice[]>(['geo', 'devices'], (prev) =>
-                prev?.some((d) => d.id === e.id) ? prev.map((d) => (d.id === e.id ? { ...d, status: e.status } : d)) : prev,
+                prev?.some((d) => d.id === e.id && d.status !== e.status)
+                    ? prev.map((d) =>
+                          d.id === e.id
+                              ? { ...d, status: e.status, down_since: e.status === 'down' ? (e.last_change ?? new Date().toISOString()) : null }
+                              : d,
+                      )
+                    : prev,
             );
 
             // Move the device between the header tallies. Paused devices aren't counted there.
@@ -162,6 +170,8 @@ export function useMapChannel(
         connection?.bind('connected', () => {
             void qc.invalidateQueries({ queryKey: deviceKeys.all });
             void qc.invalidateQueries({ queryKey: linkKeys.all });
+            // Events sent while disconnected are lost: catch the Geo feed up too.
+            void qc.invalidateQueries({ queryKey: ['geo', 'devices'] });
         });
 
         return () => {

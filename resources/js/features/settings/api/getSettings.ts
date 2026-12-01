@@ -21,6 +21,10 @@ export function useUpdateSettings() {
             const { data } = await apiClient.put<{ data: EngineSetting[] }>('/settings', { settings });
             return data.data;
         },
-        onSuccess: (data) => qc.setQueryData(settingsKey, data),
+        onSuccess: (data) => {
+            qc.setQueryData(settingsKey, data);
+            // The Geo page's backup refresh comes through the map config: pick it up here at once.
+            void qc.invalidateQueries({ queryKey: ['map-config'] });
+        },
     });
 }

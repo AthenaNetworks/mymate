@@ -14,6 +14,14 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- The Geo map updates live: a device going down or recovering changes its pin, the cluster rings
+  and the Down only filter straight away (with "Down, 2m" in the menus), instead of on the next
+  15-second refresh. The whole device list is now only re-read as a backup, which catches new
+  or deleted devices and other people's edits: every 3 minutes by default, set by "Geo map
+  backup refresh interval (seconds)" in Settings › Engine (0 turns it off; or
+  `MYMATE_MAP_GEO_REFRESH_INTERVAL`), and also when the live connection comes back or you
+  return to the tab. The Engine tab shows a note under a setting where it has one, and flags a
+  value outside its range before you save.
 - Filter the Geo map by device status and type: the Filter button beside Devices and Backhauls
   shows or hides Up / Down / Unknown devices and each device type (with a Down only shortcut), and
   is remembered in the browser. Clusters, the cluster menu and Fit to view all work on what's

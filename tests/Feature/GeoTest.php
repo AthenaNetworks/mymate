@@ -20,6 +20,16 @@ class GeoTest extends TestCase
         $this->actingAsUser();
     }
 
+    public function test_map_config_reports_the_geo_backup_refresh(): void
+    {
+        config(['mymate.map.geo_refresh_interval' => 180]);
+        $this->getJson('/api/map-config')->assertOk()->assertJsonPath('data.geo_refresh_seconds', 180);
+
+        // An admin's Settings > Engine override wins over the config default, and 0 means off.
+        app(\App\Support\Settings::class)->set('map.geo_refresh_interval', 0);
+        $this->getJson('/api/map-config')->assertOk()->assertJsonPath('data.geo_refresh_seconds', 0);
+    }
+
     public function test_map_config_reports_the_tile_settings(): void
     {
         config(['mymate.map.tile_url' => 'https://tile.example/{z}/{x}/{y}.png', 'mymate.map.geocoder_url' => 'https://geo.example']);

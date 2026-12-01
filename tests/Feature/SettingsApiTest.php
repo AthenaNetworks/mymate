@@ -41,6 +41,45 @@ class SettingsApiTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_geo_backup_refresh_accepts_zero_for_off_but_not_below_thirty(): void
+    {
+        $this->actingAsUser();
+
+        $put = fn (int $v) => $this->putJson('/api/settings', ['settings' => [['key' => 'map.geo_refresh_interval', 'value' => $v]]]);
+
+        $put(0)->assertOk();
+        $this->assertSame(0, app(Settings::class)->getInt('map.geo_refresh_interval', 180));
+
+        $put(29)->assertStatus(422)->assertJsonPath('errors', fn ($e) => str_contains(json_encode($e), '0 (off)'));
+        $put(3601)->assertStatus(422);
+
+        $put(30)->assertOk();
+        $this->assertSame(30, app(Settings::class)->getInt('map.geo_refresh_interval', 180));
+    }
+
+    public function test_zero_stays_out_of_range_for_settings_without_an_off_value(): void
+    {
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings', ['settings' => [['key' => 'ping.interval', 'value' => 0]]])->assertStatus(422);
+    }
+
+    public function test_index_lists_the_geo_backup_refresh_last_with_its_hint(): void
+    {
+        $this->actingAsUser();
+        config(['mymate.map.geo_refresh_interval' => 180]);
+
+        $data = $this->getJson('/api/settings')->assertOk()->json('data');
+        $geo = end($data);
+
+        $this->assertSame('map.geo_refresh_interval', $geo['key']);
+        $this->assertSame(180, $geo['value']);
+        $this->assertTrue($geo['zero_off']);
+        $this->assertStringStartsWith('0 turns it off.', $geo['hint']);
+        $this->assertFalse(collect($data)->firstWhere('key', 'ping.interval')['zero_off']);
+        $this->assertNull(collect($data)->firstWhere('key', 'ping.interval')['hint']);
+    }
+
     public function test_requires_authentication(): void
     {
         $this->getJson('/api/settings')->assertUnauthorized();

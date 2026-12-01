@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Support\DeviceGeo;
+use App\Support\Settings;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,7 +19,7 @@ use Illuminate\Support\Facades\Http;
 class GeoController extends Controller
 {
     /** Tile URL + attribution for the Leaflet overlay; geo is disabled when tile_url is empty. */
-    public function config(): JsonResponse
+    public function config(Settings $settings): JsonResponse
     {
         $tileUrl = (string) config('mymate.map.tile_url', '');
 
@@ -27,6 +28,8 @@ class GeoController extends Controller
             'tile_url' => $tileUrl,
             'attribution' => (string) config('mymate.map.tile_attribution', ''),
             'geocoder_enabled' => (string) config('mymate.map.geocoder_url', '') !== '',
+            // The Geo page's backup refresh of its device feed, in seconds; 0 = off (live updates only).
+            'geo_refresh_seconds' => $settings->getInt('map.geo_refresh_interval', 180),
         ]]);
     }
 

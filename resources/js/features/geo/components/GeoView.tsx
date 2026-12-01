@@ -15,6 +15,7 @@ import { useUpdateDevice } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
+import { useMapChannel } from '../../topology/hooks/useMapChannel';
 import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
@@ -63,7 +64,9 @@ function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
 export function GeoView() {
     const isAdmin = useIsAdmin();
     const { data: config } = useMapConfig();
-    const { data: geoDevices } = useGeoDevices();
+    // Status changes arrive live; the feed is re-read only as a backup (Settings > Engine).
+    useMapChannel();
+    const { data: geoDevices } = useGeoDevices(config?.geo_refresh_seconds);
     const { data: backhauls } = useBackhauls();
     const update = useUpdateDevice();
     const geocode = useGeocode();

@@ -39,14 +39,24 @@ export interface GeoDevice {
  * Compact placed-device feed for the geo map (id/name/address/type/status/site/coords only) - a fraction of
  * the full /devices payload. Refetched periodically so site health + device dots stay current.
  */
-export function useGeoDevices() {
+/** The Geo page's backup refresh when the server hasn't said (seconds). */
+export const GEO_REFRESH_DEFAULT = 180;
+
+/**
+ * The Geo page's device feed. Status changes arrive live (useMapChannel patches this cache), so
+ * the whole feed is only re-read as a backup, every `refreshSeconds` (Settings > Engine; 0 = never),
+ * when the live connection comes back, and when the tab is shown again: it catches what isn't
+ * broadcast, such as new or deleted devices and other people's pins and renames.
+ */
+export function useGeoDevices(refreshSeconds: number = GEO_REFRESH_DEFAULT) {
     return useQuery({
         queryKey: ['geo', 'devices'],
         queryFn: async (): Promise<GeoDevice[]> => {
             const { data } = await apiClient.get<{ data: GeoDevice[] }>('/geo/devices');
             return data.data;
         },
-        refetchInterval: 15000,
+        refetchInterval: refreshSeconds > 0 ? refreshSeconds * 1000 : false,
+        refetchOnWindowFocus: true,
     });
 }
 

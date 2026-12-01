@@ -278,6 +278,10 @@ export interface EngineSetting {
     label: string;
     min: number;
     max: number;
+    /** 0 is also allowed (outside min..max) and means off. */
+    zero_off?: boolean;
+    /** A line shown under the field. */
+    hint?: string | null;
 }
 
 // A credential for the Settings screen - secrets are never returned (CredentialResource).
