@@ -21,8 +21,11 @@ export interface GeoMenuTarget {
     sheet: boolean;
 }
 
-const MENU_W = 248;
-const SUB_W = 236;
+// Sized from real map names: most are 25-35 characters (sub-maps with their parent in front run
+// to ~50), so the one-map row shows about 26 characters beside "Show on map" and the submenu
+// about 45 before truncating. The full name is always in the tooltip.
+const MENU_W = 320;
+const SUB_W = 320;
 const MENU_H = 170; // header + three rows; used to flip the menu up near the bottom edge
 
 /** Turn-by-turn directions to a point in Google Maps (the maps app on a phone, if installed). */
@@ -153,14 +156,14 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
     const left = target.x + MENU_W > target.width - 8 ? Math.max(8, target.x - MENU_W) : target.x;
     const top = target.y + MENU_H > target.height - 8 ? Math.max(8, target.height - 8 - MENU_H) : target.y;
     const subLeft = left + MENU_W + 4 + SUB_W > target.width - 8;
-    const item = 'flex h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-white/85 hover:bg-white/[0.06] focus-visible:bg-white/[0.06] focus-visible:outline-none disabled:text-white/40 disabled:hover:bg-transparent';
+    const item = 'flex h-[34px] w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-left text-[13px] text-white/85 hover:bg-white/[0.06] focus-visible:bg-white/[0.06] focus-visible:outline-none disabled:text-white/40 disabled:hover:bg-transparent';
 
     return (
         <div className="absolute inset-0 z-[1100]" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }}>
             <div
                 role="menu"
                 aria-label={device.name}
-                className="absolute w-[248px] rounded-xl bg-surface/95 text-xs shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl"
+                className="absolute w-[320px] rounded-xl bg-surface/95 text-xs shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl"
                 style={{ left, top }}
                 onContextMenu={(e) => e.preventDefault()}
             >
@@ -175,9 +178,9 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
                         ) : maps.length === 0 ? (
                             <button role="menuitem" disabled className={item}><MapTrifold className="h-4 w-4 shrink-0 text-white/30" /> <span className="flex-1">Not on any map</span></button>
                         ) : maps.length === 1 ? (
-                            <button role="menuitem" onClick={() => goToMap(maps[0].id)} onMouseEnter={() => setMapsOpen(false)} className={item}>
-                                <MapTrifold className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">Show on map</span>
-                                <span className="max-w-[110px] truncate text-xs text-white/50">{maps[0].parents}{maps[0].name}</span>
+                            <button role="menuitem" onClick={() => goToMap(maps[0].id)} onMouseEnter={() => setMapsOpen(false)} title={`${maps[0].parents}${maps[0].name}`} className={item}>
+                                <MapTrifold className="h-4 w-4 shrink-0 text-white/60" /> <span className="shrink-0">Show on map</span>
+                                <span className="min-w-0 flex-1 truncate text-right text-xs text-white/50">{maps[0].parents}{maps[0].name}</span>
                             </button>
                         ) : (
                             <button
@@ -198,10 +201,10 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
                             <div
                                 role="menu"
                                 aria-label="Show on map"
-                                className={`absolute top-[-4px] max-h-80 w-[236px] overflow-y-auto rounded-xl bg-surface/95 p-1 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl ${subLeft ? 'right-full mr-2' : 'left-full ml-2'}`}
+                                className={`absolute top-[-4px] max-h-80 w-[320px] overflow-y-auto rounded-xl bg-surface/95 p-1 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl ${subLeft ? 'right-full mr-2' : 'left-full ml-2'}`}
                             >
                                 {maps.map((m) => (
-                                    <button key={m.id} role="menuitem" onClick={() => goToMap(m.id)} className={item}>
+                                    <button key={m.id} role="menuitem" onClick={() => goToMap(m.id)} title={`${m.parents}${m.name}`} className={item}>
                                         <MapTrifold weight="bold" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
                                         <span className="min-w-0 flex-1 truncate"><span className="text-white/50">{m.parents}</span>{m.name}</span>
                                     </button>
