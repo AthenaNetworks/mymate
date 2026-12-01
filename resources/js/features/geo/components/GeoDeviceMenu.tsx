@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowSquareOut, CaretDown, CaretRight, MapTrifold, NavigationArrow, X } from '@phosphor-icons/react';
+import { AppWindow, ArrowSquareOut, CaretDown, CaretRight, ClipboardText, MapTrifold, NavigationArrow, X } from '@phosphor-icons/react';
 import { useDeviceSummary } from '../../device-page/api/devicePage';
 import { openDevicePage, showOnMap } from '../../device-page/lib/location';
 import { useMaps } from '../../maps/api/maps';
+import { copyText } from '../../../lib/copyText';
 import { relativeTime } from '../../../lib/relativeTime';
+import { pushToast } from '../../../lib/toast';
 import type { NetworkMap } from '../../../types';
 import type { GeoDevice } from '../api/sites';
 
@@ -26,7 +28,7 @@ export interface GeoMenuTarget {
 // about 45 before truncating. The full name is always in the tooltip.
 const MENU_W = 320;
 const SUB_W = 320;
-const MENU_H = 170; // header + three rows; used to flip the menu up near the bottom edge
+const MENU_H = 204; // header + four rows; used to flip the menu up near the bottom edge
 
 /** Turn-by-turn directions to a point in Google Maps (the maps app on a phone, if installed). */
 export function directionsUrl(lat: number, lng: number): string {
@@ -81,6 +83,13 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
     const openPage = () => { onClose(); openDevicePage(device.id); };
     const goToMap = (mapId: number) => { onClose(); showOnMap(device.id, mapId); };
     const directions = () => { onClose(); window.open(directionsUrl(device.lat, device.lng), '_blank', 'noopener'); };
+    const ip = summary?.mgmt_ip ?? null;
+    const copyIp = async () => {
+        if (!ip) return;
+        onClose();
+        // If the browser refuses, show the address so it can be copied by hand.
+        pushToast((await copyText(ip)) ? { title: `Copied ${ip}`, tone: 'info' } : { title: "Couldn't copy the address", detail: ip, tone: 'down' });
+    };
 
     // Name and status; `big` is the phone sheet's larger type.
     const header = (big: boolean) => (
@@ -141,6 +150,11 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
                             </>
                         )}
                         <div className="mx-2 my-1 h-px bg-white/[0.08]" />
+                        <button onClick={copyIp} disabled={!ip} className={row}>
+                            <ClipboardText className={`h-5 w-5 shrink-0 ${ip ? 'text-white/60' : 'text-white/30'}`} />
+                            <span className="flex-1">{isLoading || ip ? 'Copy management address' : 'No management address'}</span>
+                            {isLoading ? <span className="text-xs">Loading...</span> : ip && <span className="max-w-[40%] truncate font-mono text-xs text-white/45">{ip}</span>}
+                        </button>
                         <button onClick={directions} className={row}>
                             <NavigationArrow className="h-5 w-5 shrink-0 text-white/60" /> <span className="flex-1">Directions</span>
                             <span className="text-xs text-white/45">opens your maps app</span>
@@ -213,6 +227,11 @@ export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onCl
                         )}
                     </div>
                     <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
+                    <button role="menuitem" onClick={copyIp} disabled={!ip} onMouseEnter={() => setMapsOpen(false)} title={ip ?? undefined} className={item}>
+                        <ClipboardText className={`h-4 w-4 shrink-0 ${ip ? 'text-white/60' : 'text-white/30'}`} />
+                        <span className="shrink-0">{isLoading || ip ? 'Copy management address' : 'No management address'}</span>
+                        {isLoading ? <span className="flex-1 text-right text-[11px]">Loading...</span> : ip && <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-white/45">{ip}</span>}
+                    </button>
                     <button role="menuitem" onClick={directions} onMouseEnter={() => setMapsOpen(false)} className={item}>
                         <NavigationArrow className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">Directions</span>
                         <ArrowSquareOut className="h-3.5 w-3.5 text-white/40" />
