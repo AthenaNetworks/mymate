@@ -14,6 +14,11 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- A device menu on the Geo page: right-click a pin, or long-press it on a phone (where it opens as
+  a sheet along the bottom). Open device page goes to the device's page; Show on map lists every
+  map the device is placed on (sub-maps with their parent, e.g. "Tower 7 › Sector North") and
+  opens the one you pick with the device selected, or goes straight there when it's on just one
+  map; Directions opens Google Maps, or the phone's maps app, with directions to the pin.
 - The Geo page's Place devices panel can be collapsed to a small list button in the top-right
   corner (with the number of unplaced devices), so it no longer covers most of the map on a phone.
   It starts collapsed and remembers whether you last left it open or collapsed. Picking a device to

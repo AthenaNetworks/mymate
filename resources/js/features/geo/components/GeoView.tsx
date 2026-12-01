@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 // Marker clustering: an access network puts thousands of devices on a few thousand sites, all
@@ -14,7 +14,8 @@ import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
 import { useUpdateDevice } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
-import { useBackhauls, useGeoDevices } from '../api/sites';
+import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
+import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GoToLocation } from './GoToLocation';
 import { LayerToggle, loadLayerPrefs, loadPlacePanelCollapsed, persistLayerPrefs, persistPlacePanelCollapsed, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
@@ -28,12 +29,20 @@ const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f
 // is left out of the unplaced list. Dragging it still writes its own latitude/longitude.
 const UNPLACED_PAGE = 200;
 
-/** A status-coloured pin as an HTML div icon (no external marker images -> CSP-clean). */
-function pinIcon(status: DeviceStatus): L.DivIcon {
+// How long a finger has to rest on a pin to open its menu, and how far it may drift meanwhile.
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 10;
+
+/**
+ * A status-coloured pin as an HTML div icon (no external marker images -> CSP-clean). It carries
+ * its device id so the view's right-click / long-press handler can tell which pin was hit, and
+ * turns off the phone's own long-press callout so the device menu can have the gesture.
+ */
+function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
     const c = STATUS_COLOR[status] ?? STATUS_COLOR.unknown;
     return L.divIcon({
         className: '',
-        html: `<span style="display:block;width:14px;height:14px;border-radius:50%;background:${c};box-shadow:0 0 0 3px rgba(0,0,0,0.45),0 0 8px 1px ${c}99;border:2px solid #0d0d11"></span>`,
+        html: `<span data-geo-device="${id}" style="display:block;width:14px;height:14px;border-radius:50%;background:${c};box-shadow:0 0 0 3px rgba(0,0,0,0.45),0 0 8px 1px ${c}99;border:2px solid #0d0d11;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"></span>`,
         iconSize: [14, 14],
         iconAnchor: [7, 7],
     });
@@ -95,6 +104,12 @@ export function GeoView() {
     };
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
+    // The device menu (right-click a pin, or long-press one on a phone). The handlers live on the
+    // map container, so they read the current pins through a ref.
+    const [menu, setMenu] = useState<GeoMenuTarget | null>(null);
+    const closeMenu = useCallback(() => setMenu(null), []);
+    const placedById = useRef<Map<number, GeoDevice>>(new Map());
+    placedById.current = useMemo(() => new Map(placed.map((d) => [d.id, d])), [placed]);
     // Devices with no coordinates anywhere up their chain, a page at a time from the server.
     // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
     // filtering what's loaded: that way it also finds devices past the first page.
@@ -128,8 +143,9 @@ export function GeoView() {
 
     // Init the Leaflet map once.
     useEffect(() => {
-        if (!config?.enabled || !containerRef.current || mapRef.current) return;
-        const map = L.map(containerRef.current, { center: [20, 0], zoom: 2, worldCopyJump: true });
+        const el = containerRef.current;
+        if (!config?.enabled || !el || mapRef.current) return;
+        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true });
         L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
         mapRef.current = map;
 
@@ -145,6 +161,67 @@ export function GeoView() {
         backhaulLayerRef.current = L.layerGroup();
         setMapReady(true);
 
+        // Right-click a pin (or long-press it on a touch screen) for its device menu. Listening on
+        // the container in the capture phase catches pins inside clusters and spiderfied fans
+        // too, and runs before the marker's own drag handling sees the touch.
+        const pinAt = (target: EventTarget | null): GeoDevice | null => {
+            const pin = target instanceof Element ? target.closest('[data-geo-device]') : null;
+            return pin ? placedById.current.get(Number(pin.getAttribute('data-geo-device'))) ?? null : null;
+        };
+        const openMenu = (device: GeoDevice, clientX: number, clientY: number, sheet: boolean) => {
+            const rect = el.getBoundingClientRect();
+            setMenu({ device, x: clientX - rect.left, y: clientY - rect.top, width: rect.width, height: rect.height, sheet });
+        };
+        let press: { timer: number; x: number; y: number } | null = null;
+        let pressedAt = 0;
+        let pressFired = false; // this touch opened the menu
+        const cancelPress = () => { if (press) { window.clearTimeout(press.timer); press = null; } };
+        // Lifting the finger after a long press would otherwise "click" whatever is now under
+        // it - the sheet's backdrop - and close the menu straight away.
+        const onTouchEnd = (e: TouchEvent) => {
+            if (pressFired) e.preventDefault();
+            pressFired = false;
+            cancelPress();
+        };
+        const onContextMenu = (e: MouseEvent) => {
+            const device = pinAt(e.target);
+            if (!device) return;
+            e.preventDefault();
+            e.stopPropagation();
+            // Android also fires contextmenu after a long press; the press already opened it.
+            if (Date.now() - pressedAt < 1000 || placingRef.current != null) return;
+            const touch = (e as PointerEvent).pointerType === 'touch' || window.matchMedia('(hover: none)').matches;
+            openMenu(device, e.clientX, e.clientY, touch);
+        };
+        const onTouchStart = (e: TouchEvent) => {
+            cancelPress();
+            pressFired = false;
+            const device = e.touches.length === 1 ? pinAt(e.target) : null;
+            if (!device || placingRef.current != null) return;
+            const { clientX, clientY } = e.touches[0];
+            press = {
+                x: clientX,
+                y: clientY,
+                timer: window.setTimeout(() => {
+                    press = null;
+                    pressFired = true;
+                    pressedAt = Date.now();
+                    openMenu(device, clientX, clientY, true);
+                }, LONG_PRESS_MS),
+            };
+        };
+        const onTouchMove = (e: TouchEvent) => {
+            const t = e.touches[0];
+            if (press && t && Math.hypot(t.clientX - press.x, t.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
+        };
+        el.addEventListener('contextmenu', onContextMenu, true);
+        el.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+        el.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+        el.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+        el.addEventListener('touchcancel', cancelPress, true);
+        // A moving map would leave the desktop menu pointing at the wrong spot.
+        map.on('movestart', () => setMenu((m) => (m && !m.sheet ? null : m)));
+
         // Click the map to drop the device currently being placed.
         map.on('click', (e: L.LeafletMouseEvent) => {
             const id = placingRef.current;
@@ -155,6 +232,13 @@ export function GeoView() {
         });
 
         return () => {
+            cancelPress();
+            el.removeEventListener('contextmenu', onContextMenu, true);
+            el.removeEventListener('touchstart', onTouchStart, true);
+            el.removeEventListener('touchmove', onTouchMove, true);
+            el.removeEventListener('touchend', onTouchEnd, true);
+            el.removeEventListener('touchcancel', cancelPress, true);
+            setMenu(null);
             map.remove();
             mapRef.current = null;
             clusterRef.current = null;
@@ -178,14 +262,14 @@ export function GeoView() {
             const pos: L.LatLngExpression = [d.lat, d.lng];
             let marker = markersRef.current.get(d.id);
             if (!marker) {
-                marker = L.marker(pos, { icon: pinIcon(d.status), draggable: isAdmin, title: d.name });
+                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin, title: d.name });
                 marker.bindTooltip(d.name, { direction: 'top', offset: [0, -8] });
                 marker.on('dragend', () => { const p = marker!.getLatLng(); save(d.id, p.lat, p.lng); });
                 markersRef.current.set(d.id, marker);
                 toAdd.push(marker);
             } else {
                 marker.setLatLng(pos);
-                marker.setIcon(pinIcon(d.status));
+                marker.setIcon(pinIcon(d.status, d.id));
             }
         }
         if (toAdd.length) cluster.addLayers(toAdd);
@@ -431,6 +515,8 @@ export function GeoView() {
                     )}
                 </div>
             )}
+
+            {menu && <GeoDeviceMenu target={menu} onClose={closeMenu} />}
         </div>
     );
 }
