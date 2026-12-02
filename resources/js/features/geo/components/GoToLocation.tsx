@@ -298,6 +298,14 @@ export function GoToLocation({
                                     } else if (e.key === 'ArrowUp') {
                                         e.preventDefault();
                                         setHl(Math.max(0, active - 1));
+                                    } else if ((e.key === 'PageDown' || e.key === 'PageUp') && items.length > 0) {
+                                        // A page is as many rows as the list shows, less one so the
+                                        // last row of this page is the first of the next.
+                                        e.preventDefault();
+                                        const box = list.current;
+                                        const rowH = (box?.querySelector('[data-k]') as HTMLElement | null)?.offsetHeight ?? 40;
+                                        const page = Math.max(1, Math.floor((box?.clientHeight ?? 0) / rowH) - 1);
+                                        setHl(e.key === 'PageDown' ? Math.min(items.length - 1, active + page) : Math.max(0, active - page));
                                     } else if (e.key === 'Escape') {
                                         e.preventDefault();
                                         if (text !== '') {
