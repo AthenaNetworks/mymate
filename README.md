@@ -184,6 +184,11 @@ bar, which also mutes it for 15 minutes, an hour or four hours. Everything else 
   They need My Mate on **HTTPS** (see below), because browsers only allow notifications on a
   secure site. On an iPad they also need My Mate added to the Home Screen.
 
+The sound plays as soon as a device goes down or comes back. If more go the same way in the
+next 3 seconds, they don't sound again: they're counted into the spoken line, read at the end of
+those 3 seconds, and into the desktop notification, which appears at once and is updated with
+the count. A down and an up close together never play over each other.
+
 These settings are saved per browser, so muting one desk doesn't mute anyone else's. Browsers
 won't play sound until you've clicked or tapped the page once; until then the speaker button
 shows an amber dot. With several My Mate tabs open, only one of them plays. Sounds keep playing

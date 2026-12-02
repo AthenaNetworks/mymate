@@ -222,10 +222,11 @@ export function playSound(sound: AlertSound, volume: number): void {
     SYNTH[sound](volume);
 }
 
-export function speakLine(text: string, volume: number): void {
+/** Read a line out loud. `queue` waits for anything already being read; otherwise it cuts in. */
+export function speakLine(text: string, volume: number, queue = false): void {
     try {
         if (!('speechSynthesis' in window)) return;
-        window.speechSynthesis.cancel();
+        if (!queue) window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.rate = 1.05;
         u.volume = volume / 100;
@@ -293,8 +294,14 @@ export function armAlertSounds(ctx: SoundContext): () => void {
 
 // --- Announcing -----------------------------------------------------------------------------
 
-/** Anything arriving within this long shares one sound, one spoken line and one notification. */
+/**
+ * A burst: the first change in a direction plays its sound at once; more in that direction within
+ * this long (fixed from the first, not extended by later ones) make no sound of their own. They're
+ * counted into the spoken line at the end of the burst and into its desktop notification.
+ */
 export const SOUND_BURST_MS = 3000;
+/** The longest sound lasts about this long: a second sound waits this long after the first. */
+const SOUND_GAP_MS = 1300;
 
 export interface SoundEvent {
     dir: 'down' | 'up';
@@ -304,9 +311,10 @@ export interface SoundEvent {
     noun: 'device' | 'alert';
 }
 
-const buffers: Record<SoundContext, { down: SoundEvent[]; up: SoundEvent[]; timer: ReturnType<typeof setTimeout> | null }> = {
-    app: { down: [], up: [], timer: null },
-    shared: { down: [], up: [], timer: null },
+type Burst = { events: SoundEvent[]; until: number };
+const bursts: Record<SoundContext, { down: Burst | null; up: Burst | null; nextSoundAt: number }> = {
+    app: { down: null, up: null, nextSoundAt: 0 },
+    shared: { down: null, up: null, nextSoundAt: 0 },
 };
 
 function summary(events: SoundEvent[], dir: 'down' | 'up'): string {
@@ -316,56 +324,60 @@ function summary(events: SoundEvent[], dir: 'down' | 'up'): string {
     return `${events.length} ${dir === 'down' ? 'devices down' : 'back up'}`;
 }
 
-function flush(ctx: SoundContext) {
-    const buf = buffers[ctx];
-    const { down, up } = buf;
-    buf.down = [];
-    buf.up = [];
-    buf.timer = null;
+/** The burst's desktop notification: the first change at once, then the same one updated with the count. */
+function notify(dir: 'down' | 'up', events: SoundEvent[]): void {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const names = events.slice(0, 3).map((e) => e.line);
+    const more = events.length - names.length;
+    try {
+        new Notification(summary(events, dir), {
+            body: events.length === 1 ? 'My Mate' : names.join('\n') + (more > 0 ? `\nand ${more} more` : ''),
+            tag: `mymate-alert-sounds-${dir}`, // the same tag replaces it in place, quietly
+        });
+    } catch {
+        /* some browsers only allow notifications from a service worker */
+    }
+}
 
+/** The end of a burst: its spoken line, now that the sound has played and the count is known. */
+function endBurst(ctx: SoundContext, dir: 'down' | 'up', b: Burst): void {
+    const state = bursts[ctx];
+    if (state[dir] === b) state[dir] = null;
+    const p = prefs[ctx];
+    if (ctx === 'shared' || !leader || isSoundMuted(p) || !p.speak) return;
+    // Spoken lines queue behind each other, so a down and an up ending together are both read.
+    speakLine(summary(b.events, dir), p.speechVolume, true);
+}
+
+/** A change to announce. Callers decide what counts (source, alert types, real flips). */
+export function announce(ctx: SoundContext, e: SoundEvent): void {
     const p = prefs[ctx];
     if (!leader || isSoundMuted(p)) return;
     // A shared wallboard always plays the defaults and never speaks or notifies.
     const shared = ctx === 'shared';
-    const firing = shared ? SOUND_DEFAULTS.firingSound : p.firingSound;
-    const resolved = shared ? SOUND_DEFAULTS.resolvedSound : p.resolvedSound;
+    const sound = shared ? (e.dir === 'down' ? SOUND_DEFAULTS.firingSound : SOUND_DEFAULTS.resolvedSound) : e.dir === 'down' ? p.firingSound : p.resolvedSound;
+    // "No sound" for a direction keeps that direction quiet: no sound, no spoken line, no notification.
+    if (sound === 'off') return;
+
+    const state = bursts[ctx];
+    const now = Date.now();
+    const current = state[e.dir];
+    if (current && now < current.until) {
+        current.events.push(e);
+        if (!shared && p.notify) notify(e.dir, current.events);
+        return;
+    }
+
+    const b: Burst = { events: [e], until: now + SOUND_BURST_MS };
+    state[e.dir] = b;
+    // Never on top of the other direction's sound: wait out the rest of its gap.
+    const at = Math.max(now, state.nextSoundAt);
+    state.nextSoundAt = at + SOUND_GAP_MS;
     const volume = shared ? SOUND_DEFAULTS.volume : p.volume;
-
-    // "No sound" for a direction keeps that direction quiet: no sound, no spoken line.
-    const playDown = down.length > 0 && firing !== 'off';
-    const playUp = up.length > 0 && resolved !== 'off';
-    const lines: string[] = [];
-    if (playDown) {
-        playSound(firing, volume);
-        lines.push(summary(down, 'down'));
-    }
-    if (playUp) {
-        // After a down sound, wait for it to finish rather than play over it.
-        if (playDown) setTimeout(() => playSound(resolved, volume), 1300);
-        else playSound(resolved, volume);
-        lines.push(summary(up, 'up'));
-    }
-    if (shared || lines.length === 0) return;
-
-    if (p.speak) {
-        const text = lines.join('. ');
-        // Let the sound play first.
-        setTimeout(() => speakLine(text, p.speechVolume), playDown && playUp ? 2200 : 900);
-    }
-    if (p.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try {
-            new Notification(lines[0], { body: lines.slice(1).join('\n') || 'My Mate', tag: 'mymate-alert-sounds' });
-        } catch {
-            /* some browsers only allow notifications from a service worker */
-        }
-    }
-}
-
-/** Queue a sound for this burst. Callers decide what counts (source, alert types, real flips). */
-export function announce(ctx: SoundContext, e: SoundEvent): void {
-    const buf = buffers[ctx];
-    buf[e.dir].push(e);
-    if (buf.timer === null) buf.timer = setTimeout(() => flush(ctx), SOUND_BURST_MS);
+    if (at > now) setTimeout(() => playSound(sound, volume), at - now);
+    else playSound(sound, volume);
+    if (!shared && p.notify) notify(e.dir, b.events);
+    setTimeout(() => endBurst(ctx, e.dir, b), SOUND_BURST_MS);
 }
 
 /** Ask for desktop notification permission. Resolves to whether they're allowed. */

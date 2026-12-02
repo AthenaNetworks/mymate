@@ -24,8 +24,11 @@ of commit subjects.
   - reading alerts out loud, with its own volume;
   - desktop notifications, which need HTTPS.
 
-  Settings are per browser, and sound is off until you turn it on. Alerts that arrive together share one
-  sound, and with several tabs open only one plays. A shared wallboard link starts silent; its
+  Settings are per browser, and sound is off until you turn it on. The first change plays its
+  sound straight away; more in the same direction over the next 3 seconds don't sound again, and
+  are counted into the spoken line (read at the end of those 3 seconds, after the sound) and the
+  desktop notification (shown at once, then updated with the count). With several tabs open only
+  one plays. A shared wallboard link starts silent; its
   own speaker button turns sound on for that screen.
 - On a phone, everything right of the menu button in the top bar (the logo included) now slides
   sideways instead of running off the screen, so the sound, wallboard and sign-out buttons and
