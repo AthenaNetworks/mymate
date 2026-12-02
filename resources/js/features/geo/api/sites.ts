@@ -24,6 +24,8 @@ export const siteKeys = {
 export interface GeoDevice {
     id: number;
     name: string;
+    /** Friendly name shown in place of the hostname, when set. */
+    alias?: string | null;
     /** Management address, or null when the device has none. */
     mgmt_ip: string | null;
     status: 'up' | 'down' | 'unknown';

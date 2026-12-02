@@ -1213,7 +1213,32 @@ label,
     animation: geo-pulse-ring var(--ring, 0.7s) ease-out var(--rings, 3) forwards;
 }
 
+/* Geo map: the device just picked from search, ringed in blue (not a status colour) for a few
+   seconds so it's easy to spot among its neighbours. */
+@keyframes geo-found {
+    0%,
+    100% {
+        transform: scale(1.6);
+    }
+    50% {
+        transform: scale(2.4);
+    }
+}
+.geo-found {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    border: 3px solid #60a5fa;
+    box-shadow: 0 0 0 2px #fff, 0 0 14px 3px #60a5fa;
+    pointer-events: none;
+    transform: scale(1.6);
+    animation: geo-found 1s ease-in-out 3;
+}
+
 @media (prefers-reduced-motion: reduce) {
+    .geo-found {
+        animation: none;
+    }
     /* A steady glow in place of the spreading rings. */
     .geo-pulse {
         border-width: 4px;

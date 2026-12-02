@@ -67,12 +67,16 @@ of commit subjects.
   search. The search stays put after a device is placed, so a run of similar names is quick to
   work through. The panel is wider on tablets and desktops, and each device's name
   gets its own line (wrapping to a second rather than being cut off), with its IP underneath.
-- Go to a place on the Geo map: the crosshair button in the bottom-left corner takes an address
-  or a latitude/longitude and flies the map there, dropping a marker (click it to remove it).
+- Search the Geo map: the search button in the bottom-left corner (or press /) finds a device by
+  name, alias or IP as you type, down devices first, and picking one flies the map in until it's
+  its own pin (fanning out devices that share a spot) and rings it in blue with its name for a few
+  seconds. Devices the filter hides aren't listed; a note says how many more match. Devices with
+  no location are listed as Not placed, and admins can pick one to place it. The same box goes to
+  an address or a latitude/longitude and drops a marker there (click it to remove it).
   Coordinates can be decimal ("29.7604, -95.3698"), with N/S/E/W, in degrees, minutes and seconds
   ("29°45'37"N 95°22'11"W"), or a pasted map link, and are read in the browser. Addresses use the
-  same lookup as placing a device; with lookup turned off on the server, it takes coordinates
-  only. The last few places are remembered in the browser.
+  same lookup as placing a device; with lookup turned off on the server, it takes devices and
+  coordinates only. The last few searches are remembered in the browser.
 
 ### Changed
 - Clicking a cluster on the Geo map zooms in a little less: it leaves room around the devices

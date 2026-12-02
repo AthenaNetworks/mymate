@@ -16,6 +16,7 @@ import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
 import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
 import { useMapChannel } from '../../topology/hooks/useMapChannel';
+import { displayName } from '../../../lib/deviceName';
 import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
@@ -34,6 +35,8 @@ const PULSE_RING_MS = 700;
 /** How close together two changes at one pin or cluster share a pulse, and how many can show at
  *  once (a site losing power). */
 const PULSE_MERGE_MS = 500;
+/** How long a device picked from search stays ringed. */
+const FOUND_MS = 3500;
 const PULSE_MAX = 40;
 
 // Pins come from the compact geo feed (GitHub #22), not the full device list: id, name, status
@@ -241,6 +244,23 @@ export function GeoView() {
             marker.remove();
             if (pulses.current.get(key) === rec) pulses.current.delete(key);
         }, pulseMs + 100);
+    };
+    // The device just picked from search: a blue ring and its name for a few seconds.
+    const found = useRef<L.Marker | null>(null);
+    const clearFound = () => {
+        found.current?.remove();
+        found.current = null;
+    };
+    const ringFound = (map: L.Map, at: L.LatLng, label: string) => {
+        clearFound();
+        const icon = L.divIcon({ className: '', iconSize: [14, 14], iconAnchor: [7, 7], html: '<div class="geo-found"></div>' });
+        const m = L.marker(at, { icon, pane: 'geoPulse', interactive: false, keyboard: false });
+        m.bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -16] });
+        m.addTo(map);
+        found.current = m;
+        window.setTimeout(() => {
+            if (found.current === m) clearFound();
+        }, FOUND_MS);
     };
     // Whether the map still shows the opening view (Fit to view's icon turns green once it
     // doesn't); fittingRef marks the moves Fit to view makes itself.
@@ -455,8 +475,9 @@ export function GeoView() {
             if (!fittingRef.current) setFitted(false);
         });
         map.on('moveend', () => { fittingRef.current = false; });
-        // Clusters regroup on zoom, so a pulse would be left where a bubble used to be.
+        // Clusters regroup on zoom, so a pulse (or the search ring) would be left where a bubble used to be.
         map.on('zoomstart', clearPulses);
+        map.on('zoomstart', clearFound);
 
         // Click the map to drop the device currently being placed.
         map.on('click', (e: L.LeafletMouseEvent) => {
@@ -476,6 +497,7 @@ export function GeoView() {
             el.removeEventListener('touchcancel', cancelPress, true);
             setMenu(null);
             clearPulses();
+            clearFound();
             map.remove();
             mapRef.current = null;
             clusterRef.current = null;
@@ -677,6 +699,40 @@ export function GeoView() {
         else map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
     };
 
+    /**
+     * A device picked from search: fly in until it's its own pin (the zoom its cluster splits at,
+     * and at least street level), fan out the spot if it shares one with others, then ring it.
+     * The same steps as the cluster library's zoomToShowLayer, but flying, like the rest here.
+     */
+    const goToDevice = (id: number) => {
+        const map = mapRef.current;
+        const cluster = clusterRef.current;
+        if (!map || !cluster) return;
+        if (!layers.sites) toggleLayer('sites'); // the pins have to be on the map to find one
+        const marker = markersRef.current.get(id);
+        const device = placedById.current.get(id);
+        if (!marker || !device) return;
+        const parent = (marker as unknown as { __parent?: ClusterInternals }).__parent;
+        const maxZoom = map.getMaxZoom();
+        const zoom = Math.min(maxZoom, Math.max(parent ? parent._zoom + 1 : 0, 15, Math.round(map.getZoom())));
+        let done = false;
+        const arrive = () => {
+            if (done) return;
+            done = true;
+            const shownAs = cluster.getVisibleParent(marker);
+            const label = displayName(device);
+            if (shownAs && shownAs !== marker) {
+                // Still grouped at the deepest zoom: devices at one spot. Fan them out first.
+                cluster.once('spiderfied', () => ringFound(map, marker.getLatLng(), label));
+                (shownAs as L.MarkerCluster).spiderfy();
+            } else ringFound(map, marker.getLatLng(), label);
+        };
+        clearFound();
+        map.once('moveend', () => window.setTimeout(arrive, 0));
+        window.setTimeout(arrive, 2000); // in case nothing moved
+        map.flyTo(marker.getLatLng(), zoom, { duration: 0.8 });
+    };
+
     // Fit to the placed devices the first time there are any.
     const fittedOnce = useRef(false);
     useEffect(() => {
@@ -721,7 +777,14 @@ export function GeoView() {
             {/* Layer toggles - what's on the map is a matter of what the operator is doing. */}
             <div className="absolute bottom-4 left-3 z-[500] flex items-center gap-1.5">
                 {/* Go to an address or a latitude/longitude. */}
-                <GoToLocation map={mapReady ? mapRef.current : null} geocoderEnabled={!!config?.geocoder_enabled} />
+                <GoToLocation
+                    map={mapReady ? mapRef.current : null}
+                    geocoderEnabled={!!config?.geocoder_enabled}
+                    devices={visible}
+                    allDevices={placed}
+                    onPickDevice={goToDevice}
+                    onPlaceDevice={isAdmin ? startPlacing : undefined}
+                />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
