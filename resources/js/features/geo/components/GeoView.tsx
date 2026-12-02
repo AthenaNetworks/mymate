@@ -48,14 +48,15 @@ const PIN_REACH = 22;
 /**
  * Room to leave around a cluster's devices when clicking it zooms in, so the outer sub-clusters
  * land clear of the window edge and the controls (zoom pill top-left, Filter top-right, layer
- * toggles bottom-left) instead of half off-screen. Smaller on a phone so the zoom still goes in.
+ * toggles bottom-left) instead of half off-screen. A little less on a small screen so the zoom
+ * still goes in, but never under three quarters of it.
  */
 function clusterZoomPadding(map: L.Map): { paddingTopLeft: L.Point; paddingBottomRight: L.Point } {
     const size = map.getSize();
-    const scale = Math.min(1, Math.min(size.x, size.y) / 600);
+    const scale = Math.max(0.75, Math.min(1, Math.min(size.x, size.y) / 600));
     return {
-        paddingTopLeft: L.point(Math.round(80 * scale), Math.round(80 * scale)),
-        paddingBottomRight: L.point(Math.round(72 * scale), Math.round(72 * scale)),
+        paddingTopLeft: L.point(Math.round(120 * scale), Math.round(120 * scale)),
+        paddingBottomRight: L.point(Math.round(110 * scale), Math.round(110 * scale)),
     };
 }
 
@@ -87,9 +88,11 @@ function zoomIntoCluster(map: L.Map, cluster: L.MarkerCluster, maxZoom: number):
         children = children.flatMap((ch) => ch._childClusters);
     }
 
+    // Every move centres on the devices themselves (inside the padding), not on the bubble, which
+    // sits at their weighted middle and can be well off to one side of them.
     const opts = { duration: 0.6 };
-    if (fitZoom > zoom) map.flyTo(c.getLatLng(), zoom, opts);
-    else if (fitZoom <= mapZoom) map.flyTo(c.getLatLng(), mapZoom + 1, opts); // fitting wouldn't zoom in
+    if (fitZoom > zoom) map.flyToBounds(bounds, { ...pad, ...opts, maxZoom: zoom }); // split by then: no further
+    else if (fitZoom <= mapZoom) map.flyTo(bounds.getCenter(), mapZoom + 1, opts); // fitting wouldn't zoom in
     else map.flyToBounds(bounds, { ...pad, ...opts });
 }
 
