@@ -13,8 +13,9 @@ const RECENT_MAX = 4;
 /** Zoom for coordinates (about street level) and for an address (the placing box's level). */
 const COORD_ZOOM = 16;
 const ADDRESS_ZOOM = 14;
-/** How many device matches to list, and how many not-yet-placed ones under them. */
-const DEVICE_MAX = 8;
+/** How many device matches to list (past that, a note asks for more letters), and how many
+ *  not-yet-placed ones under them. */
+const DEVICE_MAX = 255;
 const UNPLACED_MAX = 3;
 const STATUS_DOT: Record<string, string> = { up: 'bg-emerald-400', down: 'bg-rose-500', unknown: 'bg-zinc-500' };
 
@@ -135,13 +136,13 @@ export function GoToLocation({
     const isCoords = coords !== null && !('error' in coords);
     const lookForDevices = n !== '' && !isCoords;
 
-    const { shown, hidden } = useMemo(() => {
-        if (!lookForDevices) return { shown: [] as GeoDevice[], hidden: 0 };
+    const { shown, total, hidden } = useMemo(() => {
+        if (!lookForDevices) return { shown: [] as GeoDevice[], total: 0, hidden: 0 };
         const hits = devices.filter((d) => matches(d, n));
         const ids = new Set(hits.map((d) => d.id));
         const hidden = allDevices.filter((d) => !ids.has(d.id) && matches(d, n)).length;
         hits.sort((a, b) => (a.status === 'down' ? 0 : 1) - (b.status === 'down' ? 0 : 1) || displayName(a).localeCompare(displayName(b)));
-        return { shown: hits.slice(0, DEVICE_MAX), hidden };
+        return { shown: hits.slice(0, DEVICE_MAX), total: hits.length, hidden };
     }, [devices, allDevices, n, lookForDevices]);
 
     // Devices with no location: the server searches them (name, IP, vendor, model).
@@ -323,7 +324,14 @@ export function GoToLocation({
 
                     {query !== '' && (
                         <div ref={list} className="mt-1.5 max-h-72 overflow-y-auto">
-                            {(shown.length > 0 || unplaced.length > 0) && <p className="mx-2 mb-0.5 mt-1.5 text-[11px] text-white/35">Devices</p>}
+                            {(shown.length > 0 || unplaced.length > 0) && (
+                                <p className="mx-2 mb-0.5 mt-1.5 text-[11px] text-white/35">Devices{total > 0 && ` · ${total}`}</p>
+                            )}
+                            {total > shown.length && (
+                                <p className="mx-2 mb-1 text-[11.5px] text-amber-300">
+                                    Showing {shown.length} of {total}. Keep typing to narrow it down.
+                                </p>
+                            )}
                             {shown.map((d) => {
                                 const k = i++;
                                 const name = displayName(d);
