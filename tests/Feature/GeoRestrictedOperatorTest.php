@@ -10,12 +10,13 @@ use App\Models\SiteLink;
 use App\Models\User;
 use App\Models\UserGroup;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
  * The Geo page's feeds for restricted operators (GitHub #28): they may call them, see only their
- * own devices (still positioned through uplinks they can't see), and only the backhauls between
- * sites holding their devices.
+ * own devices (still positioned through uplinks they can't see), only the backhauls between
+ * sites holding their devices, and can look up addresses for the Geo search.
  */
 class GeoRestrictedOperatorTest extends TestCase
 {
@@ -134,11 +135,17 @@ class GeoRestrictedOperatorTest extends TestCase
         $this->assertSame([], $this->getJson('/api/geo/backhauls')->assertOk()->json('data'));
     }
 
-    public function test_geocode_stays_off_limits_to_restricted_operators(): void
+    public function test_a_restricted_operator_can_look_up_an_address(): void
     {
+        config(['mymate.map.geocoder_url' => 'https://geo.example/search']);
+        Http::fake(['geo.example/*' => Http::response([['lat' => '39.6', 'lon' => '-119.25', 'display_name' => 'Fernley']])]);
+
         $this->actingAs($this->restrictedTo($this->north));
 
-        $this->getJson('/api/geocode?q=somewhere')->assertForbidden();
+        $this->getJson('/api/geocode?q=Fernley')
+            ->assertOk()
+            ->assertJsonPath('data.lat', 39.6)
+            ->assertJsonPath('data.label', 'Fernley');
     }
 
     public function test_admins_and_unrestricted_operators_still_get_everything(): void
