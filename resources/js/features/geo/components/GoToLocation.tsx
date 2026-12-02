@@ -91,6 +91,7 @@ export function GoToLocation({
     const [recent, setRecent] = useState<string[]>(loadRecent);
     const wrap = useRef<HTMLDivElement>(null);
     const input = useRef<HTMLInputElement>(null);
+    const list = useRef<HTMLDivElement>(null);
     const marker = useRef<L.Marker | null>(null);
 
     // The marker belongs to this map; take it away with the component or the map.
@@ -157,6 +158,10 @@ export function GoToLocation({
         ...(query && (isCoords || geocoderEnabled) ? [{ kind: 'place' as const, query }] : []),
     ];
     const active = Math.min(hl, Math.max(0, items.length - 1));
+    // Arrow keys move the highlight; keep it in view when it goes past the list's edge.
+    useEffect(() => {
+        list.current?.querySelector(`[data-k="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, [active, query]);
 
     const remember = (q: string) => {
         const next = [q, ...recent.filter((r) => r !== q)].slice(0, RECENT_MAX);
@@ -317,7 +322,7 @@ export function GoToLocation({
                     </form>
 
                     {query !== '' && (
-                        <div className="mt-1.5 max-h-72 overflow-y-auto">
+                        <div ref={list} className="mt-1.5 max-h-72 overflow-y-auto">
                             {(shown.length > 0 || unplaced.length > 0) && <p className="mx-2 mb-0.5 mt-1.5 text-[11px] text-white/35">Devices</p>}
                             {shown.map((d) => {
                                 const k = i++;
@@ -325,7 +330,7 @@ export function GoToLocation({
                                 // With an alias shown, the hostname goes underneath (it may be what matched).
                                 const host = d.alias?.trim() ? d.name : null;
                                 return (
-                                    <button key={`d${d.id}`} type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={row(k === active)}>
+                                    <button key={`d${d.id}`} data-k={k} type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={row(k === active)}>
                                         <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[d.status] ?? STATUS_DOT.unknown}`} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-[13px] text-white/90"><Hit text={name} n={n} /></span>
@@ -340,7 +345,7 @@ export function GoToLocation({
                             {unplaced.map((d) => {
                                 const k = i++;
                                 return (
-                                    <button key={`u${d.id}`} type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={row(k === active)}>
+                                    <button key={`u${d.id}`} data-k={k} type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={row(k === active)}>
                                         <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[d.status] ?? STATUS_DOT.unknown}`} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-[13px] text-white/90"><Hit text={displayName(d)} n={n} /></span>
@@ -365,7 +370,7 @@ export function GoToLocation({
                                 return (
                                     <>
                                         {k > 0 && <p className="mx-2 mb-0.5 mt-2 text-[11px] text-white/35">Or</p>}
-                                        <button type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={`${row(k === active)} text-[13px] text-white/80`}>
+                                        <button data-k={k} type="button" onClick={() => pick(items[k])} onMouseEnter={() => setHl(k)} className={`${row(k === active)} text-[13px] text-white/80`}>
                                             {isCoords ? `Go to ${query}` : `Look up "${query}" as an address`}
                                         </button>
                                     </>
