@@ -72,6 +72,11 @@ of commit subjects.
   same lookup as placing a device; with lookup turned off on the server, it takes coordinates
   only. The last few places are remembered in the browser.
 
+### Changed
+- Clicking a cluster on the Geo map zooms in a little less: it leaves room around the devices
+  inside, so the sub-clusters land clear of the window edges and the map controls instead of
+  half off-screen, and it flies there smoothly like Fit to view instead of jumping.
+
 ## [2.2.0] - 2026-11-22
 
 ### Added

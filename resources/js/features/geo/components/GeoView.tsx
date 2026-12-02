@@ -46,6 +46,54 @@ const LONG_PRESS_SLOP = 10;
 const PIN_REACH = 22;
 
 /**
+ * Room to leave around a cluster's devices when clicking it zooms in, so the outer sub-clusters
+ * land clear of the window edge and the controls (zoom pill top-left, Filter top-right, layer
+ * toggles bottom-left) instead of half off-screen. Smaller on a phone so the zoom still goes in.
+ */
+function clusterZoomPadding(map: L.Map): { paddingTopLeft: L.Point; paddingBottomRight: L.Point } {
+    const size = map.getSize();
+    const scale = Math.min(1, Math.min(size.x, size.y) / 600);
+    return {
+        paddingTopLeft: L.point(Math.round(80 * scale), Math.round(80 * scale)),
+        paddingBottomRight: L.point(Math.round(72 * scale), Math.round(72 * scale)),
+    };
+}
+
+/** The leaflet.markercluster internals the click zoom reads (stable through 1.5.x, untyped). */
+type ClusterInternals = L.MarkerCluster & { _zoom: number; _childCount: number; _childClusters: ClusterInternals[] };
+
+/**
+ * Clicking a cluster: the library's own zoom (MarkerCluster.zoomToBounds) fits the devices with no
+ * padding, so the outermost ones sit on the window edge, and it jumps there. This follows the same
+ * steps but with padding, flying there like Fit to view. A cluster that stays one bubble down to
+ * max zoom (a site's co-located devices) is left alone: the library spiderfies it.
+ */
+function zoomIntoCluster(map: L.Map, cluster: L.MarkerCluster, maxZoom: number): void {
+    const c = cluster as ClusterInternals;
+    let bottom = c;
+    while (bottom._childClusters.length === 1) bottom = bottom._childClusters[0];
+    if (bottom._zoom === maxZoom && bottom._childCount === c._childCount) return;
+
+    const pad = clusterZoomPadding(map);
+    const bounds = c.getBounds();
+    const fitZoom = map.getBoundsZoom(bounds, false, pad.paddingTopLeft.add(pad.paddingBottomRight));
+    const mapZoom = map.getZoom();
+
+    // The zoom at which every device in it is its own pin; past that there's nothing more to split.
+    let zoom = c._zoom + 1;
+    let children = c._childClusters.slice();
+    while (children.length > 0 && fitZoom > zoom) {
+        zoom++;
+        children = children.flatMap((ch) => ch._childClusters);
+    }
+
+    const opts = { duration: 0.6 };
+    if (fitZoom > zoom) map.flyTo(c.getLatLng(), zoom, opts);
+    else if (fitZoom <= mapZoom) map.flyTo(c.getLatLng(), mapZoom + 1, opts); // fitting wouldn't zoom in
+    else map.flyToBounds(bounds, { ...pad, ...opts });
+}
+
+/**
  * A status-coloured pin as an HTML div icon (no external marker images -> CSP-clean). It carries
  * its device id so the view's right-click / long-press handler can tell which pin was hit, and
  * turns off the phone's own long-press callout so the device menu can have the gesture. On a
@@ -243,6 +291,9 @@ export function GeoView() {
             chunkedLoading: true,
             maxClusterRadius: 48,
             spiderfyOnMaxZoom: true,
+            // Clicking a cluster zooms in with room around it (zoomIntoCluster, below); the library
+            // still spiderfies a cluster that doesn't split by max zoom.
+            zoomToBoundsOnClick: false,
             iconCreateFunction: (c) => {
                 const n = c.getChildCount();
                 const id = L.Util.stamp(c);
@@ -262,6 +313,11 @@ export function GeoView() {
         });
         cluster.addTo(map);
         clusterRef.current = cluster;
+        cluster.on('clusterclick clusterkeypress', (e: L.LeafletEvent) => {
+            const key = (e as L.LeafletKeyboardEvent).originalEvent;
+            if (e.type === 'clusterkeypress' && key?.key !== 'Enter') return;
+            zoomIntoCluster(map, e.layer as L.MarkerCluster, map.getMaxZoom());
+        });
 
         // Backhaul lines live in their own group, under the markers, so the toggle can add and
         // remove them without touching the cluster.
