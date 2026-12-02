@@ -59,6 +59,7 @@ type ShellState = {
     mapGridSize: number; // dot spacing AND snap grid, in flow px
     mapGridColorDark: string; // dot colour on the dark theme (hex)
     mapGridColorLight: string; // dot colour on the light theme (hex)
+    mapPortals: 'shown' | 'hidden' | null; // portals toggle; null = never chosen, follow the server default
     wallboard: boolean; // big-screen / TV presentation mode
     mapToolsCollapsed: boolean; // map tools panel folded to a slim rail on the right (lg+ only)
     navCollapsed: boolean; // workspace menu folded into the top bar's hamburger at lg+ too (below lg it always is)
@@ -124,6 +125,7 @@ type Persisted = Pick<
     | 'mapGridSize'
     | 'mapGridColorDark'
     | 'mapGridColorLight'
+    | 'mapPortals'
     | 'wallboard'
     | 'mapToolsCollapsed'
     | 'navCollapsed'
@@ -169,6 +171,7 @@ let state: ShellState = {
     mapGridSize: clampGridSize(saved.mapGridSize ?? MAP_GRID_DEFAULT_SIZE),
     mapGridColorDark: saved.mapGridColorDark ?? MAP_GRID_DEFAULT_COLOR.dark,
     mapGridColorLight: saved.mapGridColorLight ?? MAP_GRID_DEFAULT_COLOR.light,
+    mapPortals: saved.mapPortals === 'shown' || saved.mapPortals === 'hidden' ? saved.mapPortals : null,
     wallboard: saved.wallboard ?? false,
     mapToolsCollapsed: saved.mapToolsCollapsed ?? false,
     navCollapsed: saved.navCollapsed ?? false,
@@ -185,13 +188,13 @@ function persist(): void {
     try {
         const {
             selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, dashboardAll, dashboardIds, dashboardCycleS,
+            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
         } = state;
         window.localStorage.setItem(
             STORAGE_KEY,
             JSON.stringify({
                 selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, dashboardAll, dashboardIds, dashboardCycleS,
+                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
             }),
         );
     } catch {
@@ -421,6 +424,19 @@ export function setMapGrid(on: boolean): void {
 
 export function useMapGrid(): boolean {
     return useSyncExternalStore(subscribe, () => state.mapGrid);
+}
+
+// Inter-map portals: this browser's own show/hide choice from the map toolbar, persisted like the
+// dot grid. null until the user first clicks, so the server default (MYMATE_MAP_PORTALS_DEFAULT)
+// applies. portalVisibility.ts combines the two; read it through usePortalsShown(), not this.
+export function setMapPortals(choice: 'shown' | 'hidden'): void {
+    if (state.mapPortals === choice) return;
+    state = { ...state, mapPortals: choice };
+    emit();
+}
+
+export function useMapPortals(): 'shown' | 'hidden' | null {
+    return useSyncExternalStore(subscribe, () => state.mapPortals);
 }
 
 export function setMapGridSize(size: number): void {

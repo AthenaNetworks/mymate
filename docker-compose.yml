@@ -37,8 +37,9 @@ services:
       REVERB_APP_SECRET: ${REVERB_APP_SECRET:-}
       SANCTUM_STATEFUL_DOMAINS: localhost:9443,localhost,127.0.0.1
       CORS_ALLOWED_ORIGINS: https://localhost:9443
-      # Inter-map portals on the map page: "hidden" opens every map without them, and "false"
-      # for the toggle removes the toolbar's show/hide portals control.
+      # Inter-map portals on the map page: "hidden" opens maps without them until a user picks
+      # otherwise (remembered per browser), and "false" for the toggle removes the toolbar's
+      # show/hide portals control so everyone gets the default.
       # MYMATE_MAP_PORTALS_DEFAULT: hidden
       # MYMATE_MAP_PORTALS_TOGGLE: "false"
     ports:
