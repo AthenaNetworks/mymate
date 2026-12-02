@@ -13,6 +13,14 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Show or hide portals on the map page. A new open-door/closed-door toggle on the map toolbar
+  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
+  to devices on other maps, along with their dashed lines. Two environment variables control it:
+  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
+  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. The toggle
+  isn't remembered: a reload goes back to the default. Hidden portals keep their saved positions.
+
 ## [2.2.0] - 2026-11-22
 
 ### Added
