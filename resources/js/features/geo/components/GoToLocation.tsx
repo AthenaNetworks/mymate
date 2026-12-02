@@ -73,6 +73,7 @@ export function GoToLocation({
     allDevices,
     onPickDevice,
     onPlaceDevice,
+    zoomMax = COORD_ZOOM,
 }: {
     map: L.Map | null;
     geocoderEnabled: boolean;
@@ -83,6 +84,8 @@ export function GoToLocation({
     onPickDevice: (id: number) => void;
     /** Admins: start placing a device that has no location yet. */
     onPlaceDevice?: (d: Device) => void;
+    /** The closest it flies by itself (MYMATE_GEOMAP_AUTO_ZOOM_MAX). */
+    zoomMax?: number;
 }) {
     const geocode = useGeocode();
     const [open, setOpen] = useState(false);
@@ -212,7 +215,7 @@ export function GoToLocation({
         }
         if (coords) {
             const label = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
-            show(coords.lat, coords.lng, label, COORD_ZOOM);
+            show(coords.lat, coords.lng, label, Math.min(COORD_ZOOM, zoomMax));
             remember(query);
             setMessage({ text: `Went to ${label}.`, tone: 'ok' });
             return;
@@ -232,7 +235,7 @@ export function GoToLocation({
             setMessage({ text: `Nothing found for "${query}". Try adding the city or state.`, tone: 'err' });
             return;
         }
-        show(hit.lat, hit.lng, hit.label, ADDRESS_ZOOM);
+        show(hit.lat, hit.lng, hit.label, Math.min(ADDRESS_ZOOM, zoomMax));
         remember(query);
         setMessage({ text: hit.label, tone: 'ok' });
     }

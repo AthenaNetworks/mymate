@@ -69,22 +69,34 @@ function clusterZoomPadding(map: L.Map): { paddingTopLeft: L.Point; paddingBotto
 /** The leaflet.markercluster internals the click zoom reads (stable through 1.5.x, untyped). */
 type ClusterInternals = L.MarkerCluster & { _zoom: number; _childCount: number; _childClusters: ClusterInternals[] };
 
+/** The closest the map zooms by itself when the server doesn't say (MYMATE_GEOMAP_AUTO_ZOOM_MAX). */
+const AUTO_ZOOM_MAX = 16;
+
 /**
  * Clicking a cluster: the library's own zoom (MarkerCluster.zoomToBounds) fits the devices with no
  * padding, so the outermost ones sit on the window edge, and it jumps there. This follows the same
  * steps but with padding, flying there like Fit to view. A cluster that stays one bubble down to
  * max zoom (a site's co-located devices) is left alone: the library spiderfies it.
+ *
+ * It never zooms past `cap` (MYMATE_GEOMAP_AUTO_ZOOM_MAX), so a small group doesn't land at
+ * building level with no context: clicked at or past the cap the cluster fans out where it is,
+ * and if it's still one bubble when the zoom reaches the cap, it fans out there.
  */
-function zoomIntoCluster(map: L.Map, cluster: L.MarkerCluster, maxZoom: number): void {
+function zoomIntoCluster(map: L.Map, group: L.MarkerClusterGroup, cluster: L.MarkerCluster, maxZoom: number, cap: number): void {
     const c = cluster as ClusterInternals;
     let bottom = c;
     while (bottom._childClusters.length === 1) bottom = bottom._childClusters[0];
     if (bottom._zoom === maxZoom && bottom._childCount === c._childCount) return;
 
+    const mapZoom = map.getZoom();
+    if (mapZoom >= cap) {
+        cluster.spiderfy();
+        return;
+    }
+
     const pad = clusterZoomPadding(map);
     const bounds = c.getBounds();
     const fitZoom = map.getBoundsZoom(bounds, false, pad.paddingTopLeft.add(pad.paddingBottomRight));
-    const mapZoom = map.getZoom();
 
     // The zoom at which every device in it is its own pin; past that there's nothing more to split.
     let zoom = c._zoom + 1;
@@ -97,9 +109,21 @@ function zoomIntoCluster(map: L.Map, cluster: L.MarkerCluster, maxZoom: number):
     // Every move centres on the devices themselves (inside the padding), not on the bubble, which
     // sits at their weighted middle and can be well off to one side of them.
     const opts = { duration: 0.6 };
-    if (fitZoom > zoom) map.flyToBounds(bounds, { ...pad, ...opts, maxZoom: zoom }); // split by then: no further
-    else if (fitZoom <= mapZoom) map.flyTo(bounds.getCenter(), mapZoom + 1, opts); // fitting wouldn't zoom in
-    else map.flyToBounds(bounds, { ...pad, ...opts });
+    const splitZoom = Math.min(zoom, cap);
+    if (fitZoom > splitZoom) map.flyToBounds(bounds, { ...pad, ...opts, maxZoom: splitZoom }); // split by then: no further
+    else if (fitZoom <= mapZoom) map.flyTo(bounds.getCenter(), Math.min(mapZoom + 1, cap), opts); // fitting wouldn't zoom in
+    else map.flyToBounds(bounds, { ...pad, ...opts, maxZoom: cap });
+
+    // Landed at the cap with the devices still one bubble: fan it out there.
+    const markers = cluster.getAllChildMarkers();
+    map.once('moveend', () =>
+        window.setTimeout(() => {
+            if (Math.round(map.getZoom()) < cap) return;
+            const shownAs = new Set(markers.map((m) => group.getVisibleParent(m)));
+            const [only] = shownAs;
+            if (shownAs.size === 1 && only && !markers.includes(only)) (only as L.MarkerCluster).spiderfy();
+        }, 0),
+    );
 }
 
 /**
@@ -130,6 +154,10 @@ export function GeoView() {
     // Status changes arrive live; the feed is re-read only as a backup (Settings > Engine).
     useMapChannel();
     const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
+    // The closest the map zooms by itself (MYMATE_GEOMAP_AUTO_ZOOM_MAX); a ref for the map's own handlers.
+    const autoZoomMax = config?.geo_auto_zoom_max ?? AUTO_ZOOM_MAX;
+    const autoZoomMaxRef = useRef(autoZoomMax);
+    autoZoomMaxRef.current = autoZoomMax;
     const { data: backhauls } = useBackhauls();
     const update = useUpdateDevice();
     const geocode = useGeocode();
@@ -346,7 +374,7 @@ export function GeoView() {
         cluster.on('clusterclick clusterkeypress', (e: L.LeafletEvent) => {
             const key = (e as L.LeafletKeyboardEvent).originalEvent;
             if (e.type === 'clusterkeypress' && key?.key !== 'Enter') return;
-            zoomIntoCluster(map, e.layer as L.MarkerCluster, map.getMaxZoom());
+            zoomIntoCluster(map, cluster, e.layer as L.MarkerCluster, map.getMaxZoom(), Math.min(map.getMaxZoom(), autoZoomMaxRef.current));
         });
 
         // Backhaul lines live in their own group, under the markers, so the toggle can add and
@@ -695,8 +723,9 @@ export function GeoView() {
             return;
         }
         const bounds = L.latLngBounds(pins.map((d) => [d.lat, d.lng] as L.LatLngExpression));
-        if (animate) map.flyToBounds(bounds, { padding: [60, 60], maxZoom: 14, duration: 0.6 });
-        else map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
+        const maxZoom = Math.min(14, autoZoomMax);
+        if (animate) map.flyToBounds(bounds, { padding: [60, 60], maxZoom, duration: 0.6 });
+        else map.fitBounds(bounds, { padding: [60, 60], maxZoom });
     };
 
     /**
@@ -714,7 +743,10 @@ export function GeoView() {
         if (!marker || !device) return;
         const parent = (marker as unknown as { __parent?: ClusterInternals }).__parent;
         const maxZoom = map.getMaxZoom();
-        const zoom = Math.min(maxZoom, Math.max(parent ? parent._zoom + 1 : 0, 15, Math.round(map.getZoom())));
+        // Where it leaves its cluster, at least 15, but never past the auto-zoom ceiling (it fans
+        // out there instead); if you've zoomed in further yourself, it stays at your zoom.
+        const cap = Math.min(maxZoom, autoZoomMaxRef.current);
+        const zoom = Math.max(Math.round(map.getZoom()), Math.min(cap, Math.max(parent ? parent._zoom + 1 : 0, Math.min(15, cap))));
         let done = false;
         const arrive = () => {
             if (done) return;
@@ -784,6 +816,7 @@ export function GeoView() {
                     allDevices={placed}
                     onPickDevice={goToDevice}
                     onPlaceDevice={isAdmin ? startPlacing : undefined}
+                    zoomMax={autoZoomMax}
                 />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />

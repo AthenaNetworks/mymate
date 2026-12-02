@@ -1595,6 +1595,9 @@ paths:
                       geo_pulse_ms:
                         type: integer
                         description: How long the Geo page pulses a pin or cluster when a device goes down or recovers (MYMATE_GEOMAP_ALERT_PULSE_MS, 300-6000); 0 = pulses off.
+                      geo_auto_zoom_max:
+                        type: integer
+                        description: The closest the Geo page zooms by itself, for search, cluster clicks and coordinates (MYMATE_GEOMAP_AUTO_ZOOM_MAX, 10-19).
 
   # ------------------------------------------------------------------ Links
   /links:

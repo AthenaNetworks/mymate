@@ -22,6 +22,11 @@ of commit subjects.
   it off; it's on by default and remembered in the browser. Reduced motion gets a soft glow.
   `MYMATE_GEOMAP_ALERT_PULSE_MS` sets how long a pulse lasts, 300 to 6000 ms (2100 by default);
   `0` turns pulses off for everyone and hides the Pulse button.
+- The Geo map no longer zooms itself in to building level. Picking a device from search, clicking
+  a cluster, going to coordinates or an address, and Fit to view stop at zoom 16 (about street
+  level, set by `MYMATE_GEOMAP_AUTO_ZOOM_MAX`, 10 to 19); devices still grouped there fan out
+  instead, and clicking a cluster at or past that zoom fans it out where it is. Zooming by hand
+  still goes to the map's closest, 19.
 - The Geo map updates live: a device going down or recovering changes its pin, the cluster rings
   and the Down only filter straight away (with "Down, 2m" in the menus), instead of on the next
   15-second refresh. The whole device list is now only re-read as a backup, which catches new

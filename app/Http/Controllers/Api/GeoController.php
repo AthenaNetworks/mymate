@@ -32,6 +32,8 @@ class GeoController extends Controller
             'geo_refresh_seconds' => $settings->getInt('map.geo_refresh_interval', 180),
             // How long the Geo page's status pulse lasts (ms); 0 = pulses off for everyone.
             'geo_pulse_ms' => self::pulseMs(),
+            // The closest the Geo page zooms by itself (search, cluster clicks, coordinates).
+            'geo_auto_zoom_max' => max(10, min(19, (int) config('mymate.geomap.auto_zoom_max', 16))),
         ]]);
     }
 

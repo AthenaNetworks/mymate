@@ -10,6 +10,8 @@ export interface MapConfig {
     geo_refresh_seconds?: number;
     /** How long a status pulse lasts on the Geo page (ms, 300-6000); 0 = pulses off for everyone. */
     geo_pulse_ms?: number;
+    /** The closest the Geo page zooms by itself (search, cluster clicks, coordinates), 10-19. */
+    geo_auto_zoom_max?: number;
 }
 
 /** Tile URL + attribution for the geo overlay (from server config). */

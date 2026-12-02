@@ -236,6 +236,10 @@ return [
         // to 300-6000 (anything outside is pulled to the nearest end); 0 turns pulses off for
         // everyone. Each browser's Pulse button can still turn them off for that browser.
         'alert_pulse_ms' => (int) env('MYMATE_GEOMAP_ALERT_PULSE_MS', 2100),
+        // The closest the map zooms by itself: picking a device from search, clicking a cluster,
+        // going to coordinates. Devices still grouped at this zoom are fanned out instead of
+        // zooming further. Zooming by hand still goes to the map's limit (19). Kept to 10-19.
+        'auto_zoom_max' => (int) env('MYMATE_GEOMAP_AUTO_ZOOM_MAX', 16),
     ],
 
     // Public wallboard embedding (GitHub #15). Default origins allowed to frame /wall/{token} in an
