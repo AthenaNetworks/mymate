@@ -30,6 +30,21 @@ class GeoTest extends TestCase
         $this->getJson('/api/map-config')->assertOk()->assertJsonPath('data.geo_refresh_seconds', 0);
     }
 
+    public function test_map_config_reports_the_geo_pulse_length(): void
+    {
+        $pulse = function (mixed $env) {
+            config(['mymate.geomap.alert_pulse_ms' => $env]);
+
+            return $this->getJson('/api/map-config')->assertOk()->json('data.geo_pulse_ms');
+        };
+
+        $this->assertSame(2100, $pulse(2100)); // the default
+        $this->assertSame(4500, $pulse(4500));
+        $this->assertSame(0, $pulse(0)); // off for everyone
+        $this->assertSame(300, $pulse(50)); // kept to 300-6000
+        $this->assertSame(6000, $pulse(60000));
+    }
+
     public function test_map_config_reports_the_tile_settings(): void
     {
         config(['mymate.map.tile_url' => 'https://tile.example/{z}/{x}/{y}.png', 'mymate.map.geocoder_url' => 'https://geo.example']);

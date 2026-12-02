@@ -30,7 +30,17 @@ class GeoController extends Controller
             'geocoder_enabled' => (string) config('mymate.map.geocoder_url', '') !== '',
             // The Geo page's backup refresh of its device feed, in seconds; 0 = off (live updates only).
             'geo_refresh_seconds' => $settings->getInt('map.geo_refresh_interval', 180),
+            // How long the Geo page's status pulse lasts (ms); 0 = pulses off for everyone.
+            'geo_pulse_ms' => self::pulseMs(),
         ]]);
+    }
+
+    /** MYMATE_GEOMAP_ALERT_PULSE_MS, kept to 300-6000 ms so a typo can't make it invisible or endless; 0 = off. */
+    private static function pulseMs(): int
+    {
+        $ms = (int) config('mymate.geomap.alert_pulse_ms', 2100);
+
+        return $ms <= 0 ? 0 : max(300, min(6000, $ms));
     }
 
     /**

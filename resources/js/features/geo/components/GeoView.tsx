@@ -27,9 +27,12 @@ import type { Device, DeviceStatus } from '../../../types';
 
 const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f5e', unknown: '#52525b' };
 
-/** A pulse's life (three 0.7s rings, see .geo-pulse in app.css), how close together two changes at
- *  one pin or cluster share a pulse, and how many can show at once (a site losing power). */
-const PULSE_MS = 2200;
+/** A pulse's length when the server doesn't say (MYMATE_GEOMAP_ALERT_PULSE_MS): three 0.7s rings. */
+const PULSE_DEFAULT_MS = 2100;
+/** A ring's natural pace: a pulse is as many rings of about this long as fit its length. */
+const PULSE_RING_MS = 700;
+/** How close together two changes at one pin or cluster share a pulse, and how many can show at
+ *  once (a site losing power). */
 const PULSE_MERGE_MS = 500;
 const PULSE_MAX = 40;
 
@@ -208,6 +211,8 @@ export function GeoView() {
      * non-interactive marker in the pulse pane above the pins. A second change at the same spot
      * within PULSE_MERGE_MS joins the pulse there, turning it red if either went down.
      */
+    // How long a pulse lasts (MYMATE_GEOMAP_ALERT_PULSE_MS); 0 means the server has them off.
+    const pulseMs = config?.geo_pulse_ms ?? PULSE_DEFAULT_MS;
     const showPulse = (map: L.Map, key: string, at: L.LatLng, down: boolean, big: boolean) => {
         const now = performance.now();
         const cur = pulses.current.get(key);
@@ -221,11 +226,13 @@ export function GeoView() {
         if (!cur && pulses.current.size >= PULSE_MAX) return;
         cur?.marker.remove();
         const size = big ? 40 : 14;
+        // As many rings as fit the length at about their natural pace, stretched to fill it exactly.
+        const rings = Math.max(1, Math.round(pulseMs / PULSE_RING_MS));
         const icon = L.divIcon({
             className: '',
             iconSize: [size, size],
             iconAnchor: [size / 2, size / 2],
-            html: `<div class="geo-pulse" style="--c:${down ? STATUS_COLOR.down : STATUS_COLOR.up};--grow:${big ? 2.1 : 3.4}"></div>`,
+            html: `<div class="geo-pulse" style="--c:${down ? STATUS_COLOR.down : STATUS_COLOR.up};--grow:${big ? 2.1 : 3.4};--ring:${Math.round(pulseMs / rings)}ms;--rings:${rings};--len:${pulseMs}ms"></div>`,
         });
         const marker = L.marker(at, { icon, pane: 'geoPulse', interactive: false, keyboard: false }).addTo(map);
         const rec = { marker, down, at: now };
@@ -233,7 +240,7 @@ export function GeoView() {
         window.setTimeout(() => {
             marker.remove();
             if (pulses.current.get(key) === rec) pulses.current.delete(key);
-        }, PULSE_MS);
+        }, pulseMs + 100);
     };
     // Whether the map still shows the opening view (Fit to view's icon turns green once it
     // doesn't); fittingRef marks the moves Fit to view makes itself.
@@ -506,7 +513,7 @@ export function GeoView() {
         }
         // Pulse only what you're there to see: not in a hidden tab, nor the catch-up after one.
         const map = mapRef.current;
-        const pulsing = flips.size > 0 && map !== null && layers.pulse && layers.sites && document.visibilityState === 'visible' && !catchingUp.current;
+        const pulsing = flips.size > 0 && map !== null && pulseMs > 0 && layers.pulse && layers.sites && document.visibilityState === 'visible' && !catchingUp.current;
         // A flip shows on its pin when that's on screen, otherwise on the cluster bubble it's in;
         // nothing when it's off screen.
         const pulseAt = (id: number, marker: L.Marker) => {
@@ -608,11 +615,11 @@ export function GeoView() {
         if (geoFetching) catchUpFetchSeen.current = true;
         else if (catchUpFetchSeen.current) catchingUp.current = false;
     }, [geoFetching]);
-    // Pulse turned off, or the pins hidden: take away any still showing.
+    // Pulse turned off (here, or for everyone on the server), or the pins hidden: take away any still showing.
     useEffect(() => {
-        if (!layers.pulse || !layers.sites) clearPulses();
+        if (!layers.pulse || !layers.sites || pulseMs === 0) clearPulses();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [layers.pulse, layers.sites]);
+    }, [layers.pulse, layers.sites, pulseMs]);
 
     // Device-layer toggle: the cluster group leaves/joins the map whole. The markers inside it
     // stay synced by the effect above either way, so re-enabling is instant.
@@ -718,7 +725,8 @@ export function GeoView() {
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
-                <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />
+                {/* Hidden when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
+                {pulseMs > 0 && <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />}
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

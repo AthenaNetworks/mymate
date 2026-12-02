@@ -8,6 +8,8 @@ export interface MapConfig {
     geocoder_enabled: boolean;
     /** The Geo page's backup refresh of its device feed (seconds); 0 = off. Not sent to shared wallboards. */
     geo_refresh_seconds?: number;
+    /** How long a status pulse lasts on the Geo page (ms, 300-6000); 0 = pulses off for everyone. */
+    geo_pulse_ms?: number;
 }
 
 /** Tile URL + attribution for the geo overlay (from server config). */

@@ -20,6 +20,8 @@ of commit subjects.
   a tab that was in the background. With Down only on, a recovered device pulses green where it
   was before it leaves the map. The new Pulse button beside Devices, Backhauls and Filter turns
   it off; it's on by default and remembered in the browser. Reduced motion gets a soft glow.
+  `MYMATE_GEOMAP_ALERT_PULSE_MS` sets how long a pulse lasts, 300 to 6000 ms (2100 by default);
+  `0` turns pulses off for everyone and hides the Pulse button.
 - The Geo map updates live: a device going down or recovering changes its pin, the cluster rings
   and the Down only filter straight away (with "Down, 2m" in the menus), instead of on the next
   15-second refresh. The whole device list is now only re-read as a backup, which catches new

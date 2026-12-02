@@ -230,6 +230,14 @@ return [
         'image_max_px' => (int) env('MYMATE_MAP_IMAGE_MAX_PX', 4096),
     ],
 
+    // The Geo map page (/geo).
+    'geomap' => [
+        // How long a pin or cluster pulses when a device goes down or recovers live, in ms. Kept
+        // to 300-6000 (anything outside is pulled to the nearest end); 0 turns pulses off for
+        // everyone. Each browser's Pulse button can still turn them off for that browser.
+        'alert_pulse_ms' => (int) env('MYMATE_GEOMAP_ALERT_PULSE_MS', 2100),
+    ],
+
     // Public wallboard embedding (GitHub #15). Default origins allowed to frame /wall/{token} in an
     // iframe, space or comma separated (eg "https://intranet.example.com https://*.example.org").
     // Empty = no embedding. Admins override this in Settings > Security (App\Support\WallEmbedSettings);
