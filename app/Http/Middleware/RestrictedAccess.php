@@ -21,6 +21,8 @@ class RestrictedAccess
     private const ALLOWED = [
         'user', 'account.password', 'map.config',
         'maps', 'links', 'interfaces', 'devices', 'probes',
+        // The Geo page's feeds; GeoController scopes both to the operator's devices.
+        'geo.devices', 'geo.backhauls',
     ];
 
     /** Carve-outs inside an allowed prefix that stay off-limits (config backups carry secrets). */

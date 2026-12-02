@@ -13,6 +13,12 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Fixed
+- The Geo page is no longer empty for operators restricted to certain maps, directly or through a
+  group. They see their own devices, including ones placed through an uplink on a map they can't
+  see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
+  devices.
+
 ## [2.2.0] - 2026-11-22
 
 ### Added
