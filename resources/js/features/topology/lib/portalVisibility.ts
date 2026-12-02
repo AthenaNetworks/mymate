@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { setMapPortals, useMapPortals } from '../../../lib/shellStore';
 
 /**
  * Whether the map page draws inter-map portals (the cards for links that lead to a device on
@@ -6,9 +6,12 @@ import { useSyncExternalStore } from 'react';
  *
  * The starting state and whether users may change it come from the server's environment
  * (MYMATE_MAP_PORTALS_DEFAULT / MYMATE_MAP_PORTALS_TOGGLE), handed over as meta tags by the blade
- * shell - only emitted when they differ from the defaults (shown, toggle offered). The toolbar
- * toggle lasts for this page load only (it carries across map switches, not reloads), so the
- * environment stays the one lasting setting until there's a Settings page entry for it.
+ * shell - only emitted when they differ from the defaults (shown, toggle offered).
+ *
+ * A user's toolbar choice is remembered per browser (shellStore's `mapPortals`, like the dot
+ * grid). Until they first click, the server default applies, so a later change to it still
+ * reaches them. With the toggle turned off the stored choice is ignored, not deleted: everyone
+ * gets the default, and each browser's choice comes back if the toggle is turned on again.
  */
 
 function meta(name: string): string | null {
@@ -22,21 +25,14 @@ export const PORTALS_SHOWN_BY_DEFAULT = meta('mymate:map-portals') !== 'hidden';
 /** Users get the show/hide toggle (MYMATE_MAP_PORTALS_TOGGLE isn't turned off). */
 export const PORTALS_TOGGLE_ALLOWED = meta('mymate:map-portals-toggle') !== '0';
 
-let shown = PORTALS_SHOWN_BY_DEFAULT;
-const listeners = new Set<() => void>();
-
-function subscribe(fn: () => void): () => void {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-}
-
-/** Show or hide portals. A no-op when the administrator has turned the toggle off. */
+/** Show or hide portals, remembering the choice in this browser. A no-op when the toggle is off. */
 export function setPortalsShown(next: boolean): void {
-    if (!PORTALS_TOGGLE_ALLOWED || next === shown) return;
-    shown = next;
-    listeners.forEach((fn) => fn());
+    if (!PORTALS_TOGGLE_ALLOWED) return;
+    setMapPortals(next ? 'shown' : 'hidden');
 }
 
 export function usePortalsShown(): boolean {
-    return useSyncExternalStore(subscribe, () => shown);
+    const choice = useMapPortals();
+    if (!PORTALS_TOGGLE_ALLOWED || choice === null) return PORTALS_SHOWN_BY_DEFAULT;
+    return choice === 'shown';
 }
