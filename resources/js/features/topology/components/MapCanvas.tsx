@@ -14,7 +14,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, Columns, Cube, Door, DoorOpen, DotsNine, DotsThreeVertical, Globe, Graph, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, Plus, PushPin, Rows, Sparkle, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, Columns, Cube, DoorOpen, DotsNine, DotsThreeVertical, Globe, Graph, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, Plus, PushPin, Rows, Sparkle, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -1062,11 +1062,8 @@ export function MapCanvas() {
                                     </div>
                                     {PORTALS_TOGGLE_ALLOWED && (
                                         <div className="flex gap-1 px-1 pb-1.5">
-                                            <button onClick={() => { setPortalsShown(true); setToolsMenu(false); }} aria-pressed={portalsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${portalsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
+                                            <button onClick={() => { setPortalsShown(!portalsShown); setToolsMenu(false); }} aria-pressed={portalsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${portalsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
                                                 <DoorOpen weight="bold" className="h-4 w-4" /> Portals
-                                            </button>
-                                            <button onClick={() => { setPortalsShown(false); setToolsMenu(false); }} aria-pressed={!portalsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${!portalsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
-                                                <Door weight="bold" className="h-4 w-4" /> Hidden
                                             </button>
                                         </div>
                                     )}
@@ -1170,15 +1167,18 @@ export function MapCanvas() {
                         </button>
                     </div>
                     </div>
-                    {/* Inter-map portals: open door shows them, closed door hides them. The starting state is
-                        MYMATE_MAP_PORTALS_DEFAULT; MYMATE_MAP_PORTALS_TOGGLE=false removes this control. */}
+                    {/* Inter-map portals on/off, one door button like the dot grid (lit while shown). The starting
+                        state is MYMATE_MAP_PORTALS_DEFAULT; MYMATE_MAP_PORTALS_TOGGLE=false removes this control. */}
                     {PORTALS_TOGGLE_ALLOWED && (
-                        <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
-                            <button onClick={() => setPortalsShown(true)} title="Show portals to other maps" aria-label="Show portals to other maps" aria-pressed={portalsShown} className={edgeBtn(portalsShown)}>
+                        <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
+                            <button
+                                onClick={() => setPortalsShown(!portalsShown)}
+                                title={portalsShown ? 'Hide portals to other maps' : 'Show portals to other maps'}
+                                aria-label="Portals to other maps"
+                                aria-pressed={portalsShown}
+                                className={edgeBtn(portalsShown)}
+                            >
                                 <DoorOpen weight="bold" className="h-4 w-4" />
-                            </button>
-                            <button onClick={() => setPortalsShown(false)} title="Hide portals to other maps" aria-label="Hide portals to other maps" aria-pressed={!portalsShown} className={edgeBtn(!portalsShown)}>
-                                <Door weight="bold" className="h-4 w-4" />
                             </button>
                         </div>
                     )}
