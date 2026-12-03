@@ -12,7 +12,7 @@ export function GeoZoomControls({ map, fitted, onFit }: { map: L.Map | null; fit
     const btn = 'grid h-11 w-11 place-items-center text-white/55 transition-colors duration-200 ease-fluid hover:bg-white/5 hover:text-white active:scale-95 sm:h-8 sm:w-8';
 
     return (
-        <div className="mm-zoom absolute left-3 top-3 z-[500] flex flex-col overflow-hidden rounded-full bg-surface/80 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.7)] ring-1 ring-white/10 backdrop-blur-xl">
+        <div className="mm-zoom absolute left-3 top-3 z-10 flex flex-col overflow-hidden rounded-full bg-surface/80 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.7)] ring-1 ring-white/10 backdrop-blur-xl">
             <button onClick={() => map.zoomIn()} title="Zoom in" aria-label="Zoom in" className={btn}>
                 <Plus weight="bold" className="h-4 w-4" />
             </button>

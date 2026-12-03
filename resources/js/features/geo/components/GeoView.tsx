@@ -806,8 +806,12 @@ export function GeoView() {
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
 
-            {/* Layer toggles - what's on the map is a matter of what the operator is doing. */}
-            <div className="absolute bottom-4 left-3 z-[500] flex items-center gap-1.5">
+            {/* Layer toggles - what's on the map is a matter of what the operator is doing.
+                Layers on this page: the map container is zIndex 0, which keeps Leaflet's own panes
+                (400+) inside it, so the overlays only need to clear 0. Controls are z-10; this
+                toolbar and the device/cluster menus are z-30, so the phone Filter sheet it holds
+                still covers the top bar (z-20), and everything stays under the nav drawer (z-40). */}
+            <div className="absolute bottom-4 left-3 z-30 flex items-center gap-1.5">
                 {/* Go to an address or a latitude/longitude. */}
                 <GoToLocation
                     map={mapReady ? mapRef.current : null}
@@ -834,7 +838,7 @@ export function GeoView() {
                     onClick={() => setPanel(false)}
                     aria-label={placing ? `Placing ${placing.name} - show Place devices` : `Show Place devices (${unplacedTotal} unplaced)`}
                     title={placing ? `Placing ${placing.name} - tap the map to drop it` : 'Place devices'}
-                    className={`absolute right-3 top-3 z-[500] flex h-11 items-center justify-center gap-2 rounded-full bg-surface/95 text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors hover:text-white ${
+                    className={`absolute right-3 top-3 z-10 flex h-11 items-center justify-center gap-2 rounded-full bg-surface/95 text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors hover:text-white ${
                         placing ? 'max-w-[calc(100vw-1.5rem)] pl-3 pr-3.5 ring-emerald-400/45' : 'w-11 ring-white/15'
                     }`}
                 >
@@ -852,7 +856,7 @@ export function GeoView() {
             )}
             {isAdmin && !panelCollapsed && (
                 // Wider from tablets up so long device names fit; phones keep the narrow panel.
-                <div className="absolute right-3 top-3 z-[500] w-72 max-w-[calc(100vw-1.5rem)] sm:w-80 lg:w-[26rem] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
+                <div className="absolute right-3 top-3 z-10 w-72 max-w-[calc(100vw-1.5rem)] sm:w-80 lg:w-[26rem] rounded-2xl bg-surface/95 p-3 ring-1 ring-white/10 backdrop-blur-xl">
                     <div className="flex items-center gap-2 px-1">
                         <span className="text-xs font-semibold text-white/80">Place devices</span>
                         <span className="flex-1 text-[11px] text-white/40">

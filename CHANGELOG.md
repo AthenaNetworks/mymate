@@ -89,6 +89,11 @@ of commit subjects.
   sub-clusters land clear of the window edges and the map controls instead of half off-screen,
   and it flies there smoothly like Fit to view instead of jumping.
 
+### Fixed
+- On the Geo page the menu from the top-left button opened underneath the map's controls (the
+  zoom pill, the Devices/Backhauls/Filter buttons and the Place devices panel). They now sit
+  below it, as on the Map page.
+
 ## [2.2.0] - 2026-11-22
 
 ### Added

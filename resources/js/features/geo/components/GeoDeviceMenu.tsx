@@ -197,7 +197,7 @@ export function DevicePanel({ device, onClose, style, left, viewWidth, focus = t
 /** Phone sheet chrome, shared with the cluster list. */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
     return (
-        <div className="absolute inset-0 z-[1100]">
+        <div className="absolute inset-0 z-30">
             <button aria-label="Close menu" tabIndex={-1} className="absolute inset-0 bg-black/50" onClick={onClose} />
             <section role="dialog" aria-label={label} className="absolute inset-x-0 bottom-0 flex max-h-[85%] flex-col rounded-t-2xl bg-surface px-3 pb-5 pt-2 shadow-[0_-20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
                 <div className="mx-auto mb-2.5 h-1 w-10 shrink-0 rounded-full bg-white/20" />
@@ -292,7 +292,7 @@ export function useEscape(onClose: () => void) {
 export function Backdrop({ onClose, children }: { onClose: () => void; children: ReactNode }) {
     return (
         <div
-            className="absolute inset-0 z-[1100]"
+            className="absolute inset-0 z-30"
             onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
             onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }}
         >

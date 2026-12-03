@@ -92,11 +92,11 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
 
             {open && (
                 <>
-                    <button aria-label="Close filter" tabIndex={-1} className="fixed inset-0 z-[1090] cursor-default bg-black/50 sm:bg-transparent" onClick={() => setOpen(false)} />
+                    <button aria-label="Close filter" tabIndex={-1} className="fixed inset-0 z-10 cursor-default bg-black/50 sm:bg-transparent" onClick={() => setOpen(false)} />
                     <section
                         role="dialog"
                         aria-label="Filter devices"
-                        className="fixed inset-x-0 bottom-0 z-[1100] flex flex-col gap-3.5 rounded-t-2xl bg-surface px-4 pb-5 pt-2 shadow-[0_-20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 sm:absolute sm:inset-x-auto sm:bottom-11 sm:left-0 sm:w-[360px] sm:gap-3 sm:rounded-2xl sm:bg-surface/95 sm:p-3 sm:pt-3 sm:backdrop-blur-xl"
+                        className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-3.5 rounded-t-2xl bg-surface px-4 pb-5 pt-2 shadow-[0_-20px_50px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 sm:absolute sm:inset-x-auto sm:bottom-11 sm:left-0 sm:w-[360px] sm:gap-3 sm:rounded-2xl sm:bg-surface/95 sm:p-3 sm:pt-3 sm:backdrop-blur-xl"
                     >
                         <div className="mx-auto h-1 w-10 rounded-full bg-white/20 sm:hidden" />
                         <div className="flex items-center gap-2">
@@ -165,7 +165,7 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
 /** "Showing 149 of 883 devices · Show all" across the top of the map while a filter hides any. */
 export function GeoFilterBar({ shown, total, onClear }: { shown: number; total: number; onClear: () => void }) {
     return (
-        <div role="status" className="absolute left-[68px] right-[68px] top-3 z-[500] flex justify-center sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+        <div role="status" className="absolute left-[68px] right-[68px] top-3 z-10 flex justify-center sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
             <div className="flex h-9 items-center gap-2 rounded-full bg-surface/95 pl-3.5 pr-1.5 text-xs text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 ring-emerald-400/35 backdrop-blur-xl">
                 <Funnel weight="bold" className="hidden h-3.5 w-3.5 text-emerald-300 sm:block" />
                 <span className="whitespace-nowrap">
