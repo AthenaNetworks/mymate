@@ -24,6 +24,7 @@ import { GeoZoomControls } from './GeoZoomControls';
 import { GoToLocation } from './GoToLocation';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
+import { StatusDot } from '../../../components/StatusDot';
 import type { Device, DeviceStatus } from '../../../types';
 
 const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f5e', unknown: '#52525b' };
@@ -943,31 +944,45 @@ export function GeoView() {
                                         {searching ? `No unplaced devices match "${query}".` : 'Every device is placed.'}
                                     </li>
                                 ) : (
-                                    unplaced.map((d, i) => (
-                                        <li key={d.id}>
-                                            {/* The name gets the whole row (wrapping to a second line rather
-                                                than cut off), with the IP under it; the tooltip has both in full. */}
-                                            <button
-                                                onClick={() => startPlacing(d)}
-                                                title={d.mgmt_ip ? `${d.name} (${d.mgmt_ip})` : d.name}
-                                                className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5 ${
-                                                    searching && i === 0 ? 'bg-white/[0.04] ring-1 ring-emerald-400/25' : ''
-                                                }`}
-                                            >
-                                                <MapPin weight="bold" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                                                <span className="flex min-w-0 flex-1 flex-col gap-px">
-                                                    <span className="line-clamp-2 leading-snug [overflow-wrap:anywhere]">
-                                                        <Highlight text={d.name} query={query} />
+                                    unplaced.map((d, i) => {
+                                        // Status as of when the list loaded (it reloads on search, placing
+                                        // and reopening). Spelled out after the IP when it isn't up, so the
+                                        // dot's colour is never the only signal.
+                                        const issue = d.status !== 'up' ? d.status : null;
+                                        const detail = [d.mgmt_ip, issue].filter(Boolean).join(' - ');
+                                        return (
+                                            <li key={d.id}>
+                                                {/* The name gets the whole row (wrapping to a second line rather
+                                                    than cut off), with the IP under it; the tooltip has both in full. */}
+                                                <button
+                                                    onClick={() => startPlacing(d)}
+                                                    title={detail ? `${d.name} (${detail})` : d.name}
+                                                    className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-white/80 transition-colors hover:bg-white/5 ${
+                                                        searching && i === 0 ? 'bg-white/[0.04] ring-1 ring-emerald-400/25' : ''
+                                                    }`}
+                                                >
+                                                    <span className="mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center">
+                                                        <StatusDot status={d.status} />
                                                     </span>
-                                                    {d.mgmt_ip && (
-                                                        <span className="font-mono text-[10px] text-white/35">
-                                                            <Highlight text={d.mgmt_ip} query={query} />
+                                                    <span className="flex min-w-0 flex-1 flex-col gap-px">
+                                                        <span className="line-clamp-2 leading-snug [overflow-wrap:anywhere]">
+                                                            <Highlight text={d.name} query={query} />
                                                         </span>
-                                                    )}
-                                                </span>
-                                            </button>
-                                        </li>
-                                    ))
+                                                        {detail && (
+                                                            <span className="font-mono text-[10px] text-white/35">
+                                                                {d.mgmt_ip && <Highlight text={d.mgmt_ip} query={query} />}
+                                                                {issue && (
+                                                                    <span className={issue === 'down' ? 'text-rose-300/80' : ''}>
+                                                                        {d.mgmt_ip ? ' - ' : ''}{issue}
+                                                                    </span>
+                                                                )}
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        );
+                                    })
                                 )}
                             </ul>
                             {(searching ? listTotal > 0 : listTotal > UNPLACED_PAGE) && (

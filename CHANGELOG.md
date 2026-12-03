@@ -84,6 +84,9 @@ of commit subjects.
   coordinates only. The last few searches are remembered in the browser.
 
 ### Changed
+- The Geo page's list of unplaced devices shows each device's status dot in place of the map pin,
+  and spells out a status other than up after the IP, for example "10.1.2.3 - down". The status
+  is as of when the list loaded; it refreshes when you search, place a device or reopen the list.
 - Clicking a cluster on the Geo map zooms in a little less: it leaves room around the devices
   inside and centres on them (not on the bubble, which can sit well off to one side), so the
   sub-clusters land clear of the window edges and the map controls instead of half off-screen,
