@@ -13,6 +13,25 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
+  shared. The address follows the map you're on, and Back and Forward step between the maps you've
+  opened. Only the number matters, so links keep working after a map is renamed. A link to a map
+  that's been deleted, or that you can't see, opens the default map and says so.
+- Search the map list: the map selector opens with a search box at the top that filters maps by
+  name as you type (every word has to match, in any order). Arrow keys move through the matches,
+  Enter opens one, and Esc clears the search, then closes the list.
+- Hovering a link between two devices on the map (the line or its label) shows the two devices
+  and the port the link uses on each end, with each port's state, speed, description, optical
+  levels and OSPF cost, plus the link's medium, capacity and live load each way.
+- Show or hide portals on the map page. A new door toggle on the map toolbar
+  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
+  to devices on other maps, along with their dashed lines. Two environment variables control it:
+  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
+  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
+  browser remembers its own choice; until someone clicks the toggle they follow the default.
+  Hidden portals keep their saved positions.
+
 ### Fixed
 - In the Docker image nothing updated live - status dots, toasts, link colours - until the page was
   reloaded: the browser connected with a Reverb key fixed when the image was built, which didn't
@@ -33,31 +52,8 @@ of commit subjects.
   group. They see their own devices, including ones placed through an uplink on a map they can't
   see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
   devices. They can also look up addresses from the Geo page.
-### Added
-- Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
-  shared. The address follows the map you're on, and Back and Forward step between the maps you've
-  opened. Only the number matters, so links keep working after a map is renamed. A link to a map
-  that's been deleted, or that you can't see, opens the default map and says so.
-
-### Fixed
 - A public wallboard keeps its /wall/... address. The page used to change it to / as it loaded, so
   a screen that reloaded showed the login page instead of the wallboard.
-### Added
-- Search the map list: the map selector opens with a search box at the top that filters maps by
-  name as you type (every word has to match, in any order). Arrow keys move through the matches,
-  Enter opens one, and Esc clears the search, then closes the list.
-### Added
-- Hovering a link between two devices on the map (the line or its label) shows the two devices
-  and the port the link uses on each end, with each port's state, speed, description, optical
-  levels and OSPF cost, plus the link's medium, capacity and live load each way.
-### Added
-- Show or hide portals on the map page. A new door toggle on the map toolbar
-  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
-  to devices on other maps, along with their dashed lines. Two environment variables control it:
-  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
-  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
-  browser remembers its own choice; until someone clicks the toggle they follow the default.
-  Hidden portals keep their saved positions.
 
 ## [2.2.0] - 2026-11-22
 
