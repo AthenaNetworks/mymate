@@ -11,7 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class LinkSuggestion extends Model
 {
-    public const PROTOCOLS = ['lldp', 'cdp', 'mndp'];
+    /** fdb: placed from a switch's forwarding table and ARP (#106), not a neighbour protocol. */
+    public const PROTOCOLS = ['lldp', 'cdp', 'mndp', 'fdb'];
 
     protected $fillable = [
         'a_device_id', 'a_interface_id', 'b_device_id', 'b_interface_id',

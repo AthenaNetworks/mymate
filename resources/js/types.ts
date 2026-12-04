@@ -847,7 +847,7 @@ export interface LinkSuggestion {
     id: number;
     a: LinkSuggestionEnd;
     b: LinkSuggestionEnd;
-    protocol: 'lldp' | 'cdp' | 'mndp';
+    protocol: 'lldp' | 'cdp' | 'mndp' | 'fdb';
     status: 'new' | 'ignored';
     first_seen_at: string;
     last_seen_at: string;

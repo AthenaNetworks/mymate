@@ -13,12 +13,21 @@ use Throwable;
 
 /**
  * Read a centrally polled device's neighbour tables (GitHub #85): LLDP-MIB and the CDP cache over
- * SNMP, or /ip/neighbor over the RouterOS API. Best-effort like the other discovery reads: a
+ * SNMP, or /ip/neighbor over the RouterOS API. Plus its MAC tables (#106): the bridge forwarding
+ * table and the ARP cache. Best-effort like the other discovery reads: a
  * device without LLDP, or one that times out, gives empty tables, never an exception. Agent-polled
  * devices are read by their agent instead (DiscoverInterfacesJob hands them over).
  */
 class ReadNeighbors
 {
+    /** LLDP, then the CDP cache. Each table's key column comes first. */
+    private const NEIGHBOR_TABLES = [
+        [NeighborTables::LLDP_REM_CHASSIS_ID, NeighborTables::LLDP_REM_SYS_NAME, NeighborTables::LLDP_REM_PORT_ID,
+            NeighborTables::LLDP_REM_PORT_ID_SUBTYPE, NeighborTables::LLDP_REM_PORT_DESC, NeighborTables::LLDP_REM_MAN_ADDR,
+            NeighborTables::LLDP_LOC_PORT_ID, NeighborTables::LLDP_LOC_PORT_DESC],
+        [NeighborTables::CDP_DEVICE_ID, NeighborTables::CDP_DEVICE_PORT, NeighborTables::CDP_ADDRESS_TYPE, NeighborTables::CDP_ADDRESS],
+    ];
+
     public function __construct(
         private SnmpClient $snmp,
         private RouterOsClient $routerOs,
@@ -47,17 +56,18 @@ class ReadNeighbors
         $cred = SnmpCredential::fromCredential($device->credential);
         $walks = [];
         // Each table's key column first: no LLDP or CDP neighbours means the rest of that table
-        // isn't worth asking for, which keeps this cheap on the many devices without either. A
+        // isn't worth asking for, which keeps this cheap on the many devices without either. The
+        // MAC tables follow (#106); the plain bridge table only when there's no Q-BRIDGE one. A
         // walk that throws is a transport failure (the device went quiet), so stop there.
-        $tables = [
-            [NeighborTables::LLDP_REM_CHASSIS_ID, NeighborTables::LLDP_REM_SYS_NAME, NeighborTables::LLDP_REM_PORT_ID,
-                NeighborTables::LLDP_REM_PORT_ID_SUBTYPE, NeighborTables::LLDP_REM_PORT_DESC, NeighborTables::LLDP_REM_MAN_ADDR,
-                NeighborTables::LLDP_LOC_PORT_ID, NeighborTables::LLDP_LOC_PORT_DESC],
-            [NeighborTables::CDP_DEVICE_ID, NeighborTables::CDP_DEVICE_PORT, NeighborTables::CDP_ADDRESS_TYPE, NeighborTables::CDP_ADDRESS],
-        ];
         try {
-            foreach ($tables as $columns) {
+            foreach ([...self::NEIGHBOR_TABLES, ...NeighborTables::MAC_TABLES] as $columns) {
+                if ($columns[0] === NeighborTables::BRIDGE_FDB_PORT && isset($walks[NeighborTables::QBRIDGE_FDB_PORT])) {
+                    continue;
+                }
                 foreach ($columns as $i => $oid) {
+                    if (isset($walks[$oid])) {
+                        continue; // dot1dBasePortIfIndex is in both bridge groups
+                    }
                     $rows = $this->snmp->walk($device->mgmt_ip, $cred, $oid);
                     if ($rows === [] && $i === 0) {
                         break;
@@ -102,10 +112,24 @@ class ReadNeighbors
         ));
         try {
             $rows = $conn->query('/ip/neighbor/print');
+            // The bridge hosts and ARP table place hosts without LLDP (#106). Best-effort: a
+            // router without a bridge, or a user without the right policy, just gives nothing.
+            $extra = [];
+            foreach (['fdb' => '/interface/bridge/host/print', 'arp' => '/ip/arp/print'] as $key => $cmd) {
+                try {
+                    $extra[$key] = array_values(array_filter($conn->query($cmd), 'is_array'));
+                } catch (Throwable) {
+                    $extra[$key] = [];
+                }
+            }
         } finally {
             $conn->close();
         }
 
-        return new NeighborTables(routeros: array_values(array_filter($rows, 'is_array')));
+        return new NeighborTables(
+            routeros: array_values(array_filter($rows, 'is_array')),
+            routerosFdb: $extra['fdb'],
+            routerosArp: $extra['arp'],
+        );
     }
 }
