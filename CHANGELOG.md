@@ -96,6 +96,19 @@ of commit subjects.
   `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
   browser remembers its own choice; until someone clicks the toggle they follow the default.
   Hidden portals keep their saved positions.
+- Map notes can be copied, pasted and duplicated, including from one map to another.
+  Right-click a note to Copy, Duplicate, Edit or Delete it. Edit is handy for a note that is all
+  link, which leaves nowhere to double-click. With several notes selected, the menu acts on all of
+  them (Edit is for one note at a time). Right-click an empty part of the map to paste where you clicked, or to add a
+  new note there. Ctrl+C, Ctrl+V and Ctrl+D (⌘ on a Mac) do the same when the map has focus.
+  Pasted notes keep their text, colours, size and arrangement, and arrive selected so they can be
+  moved straight away. A copy is kept in the browser, so it survives a reload and can be pasted
+  in another tab. Right-clicking in a note being edited, or on a link in a note, still gives the
+  browser's own menu. Admin only, and not during history playback.
+
+### Changed
+- Deleting a note on the map now asks first, the way deleting a device does - from the note's
+  right-click menu (one note or a selection) and from the delete button on the note itself.
 
 ### Fixed
 - Clicking an outage, or a device's Show on map arrow on the Devices page, now opens a map the
