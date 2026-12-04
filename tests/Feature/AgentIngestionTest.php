@@ -315,6 +315,19 @@ class AgentIngestionTest extends TestCase
         $this->assertSame('snmp', $device->geo_source);
     }
 
+    public function test_agent_discovery_removes_ports_the_device_no_longer_has(): void
+    {
+        $agent = Agent::factory()->create();
+        $device = Device::factory()->create(['agent_id' => $agent->id]);
+        $discover = fn (array $interfaces) => app(IngestAgentResults::class)($agent, ['discovery' => [['device_id' => $device->id, 'interfaces' => $interfaces]]]);
+
+        $discover([['if_index' => 1, 'name' => '1'], ['if_index' => 2, 'name' => '2']]);
+        $discover([['if_index' => 100000, 'name' => '1'], ['if_index' => 100001, 'name' => '2']]);
+        $discover([]); // nothing read this time: keep what's there
+
+        $this->assertSame([100000, 100001], \App\Models\NetworkInterface::where('device_id', $device->id)->orderBy('if_index')->pluck('if_index')->all());
+    }
+
     public function test_ingest_discovery_reads_the_routeros_version_from_old_and_new_agents(): void
     {
         // GH #60. Older agents send sysDescr only; newer ones add mtxr_version for builds that
