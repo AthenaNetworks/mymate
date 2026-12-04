@@ -5,6 +5,7 @@ namespace App\Actions\Agent;
 use App\Actions\Devices\CaptureDeviceFacts;
 use App\Actions\Devices\UpgradeDevice;
 use App\Actions\Links\RecordNeighbors;
+use App\Actions\Polling\PruneStaleInterfaces;
 use App\Actions\Outages\RecordOutage;
 use App\Actions\Polling\PollProbes;
 use App\Actions\Polling\PollSensors;
@@ -250,6 +251,10 @@ class IngestAgentResults
             }
             $iface->save();
         }
+        app(PruneStaleInterfaces::class)($device->id, array_values(array_map(
+            fn ($row) => (int) $row['if_index'],
+            array_filter($interfaces, fn ($row) => isset($row['if_index'])),
+        )));
 
         $device->forceFill([
             'discovered_at' => now(),
@@ -538,7 +543,9 @@ class IngestAgentResults
             DB::table('ping_samples')->insert($rows);
         }
         if ($frames !== [] && config('mymate.device_metrics.broadcast', true)) {
-            LiveBroadcast::send(new DeviceLatencyUpdated($frames));
+            // Split to stay under Reverb's message size: one event for a whole shard (or agent)
+            // was refused as "Payload too large", so the latency readouts never updated live.
+            LiveBroadcast::sendFrames(static fn (array $chunk) => new DeviceLatencyUpdated($chunk), $frames);
         }
     }
 

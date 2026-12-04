@@ -6,6 +6,7 @@ use App\Actions\Polling\DiscoverInterfaces;
 use App\Enums\PollMethod;
 use App\Models\Credential;
 use App\Models\Device;
+use App\Models\Link;
 use App\Models\NetworkInterface;
 use App\Services\Snmp\SnmpClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -143,5 +144,40 @@ class DiscoverInterfacesTest extends TestCase
         $this->assertDatabaseHas('interfaces', [
             'device_id' => $device->id, 'if_index' => 1, 'name' => 'ether1-uplink', 'speed_mbps' => 10000,
         ]);
+    }
+
+    public function test_ports_the_device_no_longer_has_are_removed_and_their_links_follow_the_renamed_port(): void
+    {
+        // An Aruba 1930 moved its ports from ifIndex 1.. to 100000.. (#106): the old rows stayed,
+        // each named like a live one, and a link drawn on the old one showed no traffic.
+        $device = $this->snmpDevice();
+        $peer = Device::factory()->create();
+        $peerPort = NetworkInterface::create(['device_id' => $peer->id, 'if_index' => 1, 'name' => 'ether1']);
+        $this->fakeSnmp([1 => '1', 2 => '2', 3 => '3'], []);
+        app(DiscoverInterfaces::class)($device);
+        $old = fn (int $i) => NetworkInterface::where('device_id', $device->id)->where('if_index', $i)->value('id');
+        $link = Link::create(['a_device_id' => $device->id, 'a_interface_id' => $old(1), 'b_device_id' => $peer->id, 'b_interface_id' => $peerPort->id]);
+        $orphan = Link::create(['a_device_id' => $device->id, 'a_interface_id' => $old(3), 'b_device_id' => $peer->id, 'b_interface_id' => null]);
+
+        // Port 3 has no twin under the new numbering, so its link keeps it.
+        $this->fakeSnmp([100000 => '1', 100001 => '2'], []);
+        app(DiscoverInterfaces::class)($device);
+
+        $ports = NetworkInterface::where('device_id', $device->id)->orderBy('if_index')->pluck('if_index')->all();
+        $this->assertSame([3, 100000, 100001], $ports);
+        $this->assertSame(NetworkInterface::where('device_id', $device->id)->where('if_index', 100000)->value('id'), $link->fresh()->a_interface_id);
+        $this->assertNotNull($orphan->fresh());
+    }
+
+    public function test_a_failed_or_empty_discovery_removes_nothing(): void
+    {
+        $device = $this->snmpDevice();
+        $this->fakeSnmp([1 => 'ether1', 2 => 'ether2'], []);
+        app(DiscoverInterfaces::class)($device);
+
+        $this->fakeSnmp([], []);
+        app(DiscoverInterfaces::class)($device);
+
+        $this->assertSame(2, NetworkInterface::where('device_id', $device->id)->count());
     }
 }

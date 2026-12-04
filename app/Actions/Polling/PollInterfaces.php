@@ -43,14 +43,18 @@ class PollInterfaces
         $deviceFrames = [];
         $sampleRows = [];
         $failed = 0;
+        $errors = [];  // device id => why its poll failed
+        $answered = []; // device ids whose poll worked
 
         foreach ($devices as $device) {
             try {
                 $result = ($this->pollDevice)($device);
+                $answered[] = $device->id;
             } catch (\Throwable $e) {
                 // One black-holing/erroring device must not take the batch down.
                 // (Driver exceptions carry host + transport error only, never creds.)
                 $failed++;
+                $errors[$device->id] = mb_substr($e->getMessage(), 0, 500);
                 EngineLog::warning('poll: device poll failed', [
                     'device_id' => $device->id,
                     'device' => $device->name,
@@ -106,6 +110,7 @@ class PollInterfaces
         }
 
         $this->recordHistory($sampleRows);
+        $this->recordPollErrors($devices, $errors, $answered);
         $broadcastBytes = $this->broadcast($deviceFrames);
 
         // Heartbeat (debug): one line per batch so cadence + failure rate are visible.
@@ -123,6 +128,30 @@ class PollInterfaces
         ]);
 
         return count($deviceFrames);
+    }
+
+    /**
+     * Keep each device's `poll_error` in step (#106): set to why its poll failed, cleared once
+     * one works. Only rows that change are written, so a healthy fleet costs one cheap query.
+     *
+     * @param  \Illuminate\Support\Collection<int, Device>  $devices
+     * @param  array<int, string>  $errors
+     * @param  list<int>  $answered
+     */
+    private function recordPollErrors($devices, array $errors, array $answered): void
+    {
+        try {
+            if ($answered !== []) {
+                DB::table('devices')->whereIn('id', $answered)->whereNotNull('poll_error')->update(['poll_error' => null]);
+            }
+            foreach ($errors as $id => $error) {
+                if ($devices->firstWhere('id', $id)?->poll_error !== $error) {
+                    DB::table('devices')->where('id', $id)->update(['poll_error' => $error]);
+                }
+            }
+        } catch (\Throwable $e) {
+            EngineLog::warning('poll: could not record poll errors', ['error' => $e->getMessage()]);
+        }
     }
 
     /**

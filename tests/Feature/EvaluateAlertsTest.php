@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\Alerts\EvaluateAlerts;
 use App\Enums\AgentStatus;
 use App\Enums\AlertCondition;
+use App\Enums\PollMethod;
 use App\Enums\BackupStatus;
 use App\Enums\DeviceStatus;
 use App\Enums\DeviceType;
@@ -221,6 +222,38 @@ class EvaluateAlertsTest extends TestCase
         $device->update(['backup_status' => BackupStatus::Ok]);
         app(EvaluateAlerts::class)();
         $this->assertSame('resolved', AlertEvent::firstOrFail()->status);
+    }
+
+    public function test_poll_failed_fires_for_an_up_device_whose_polling_stopped_and_resolves_when_it_works(): void
+    {
+        Http::fake();
+        $policy = $this->policyWithSlack(AlertCondition::PollFailed);
+        $make = fn (string $name, array $attrs) => Device::factory()->create([
+            'name' => $name, 'status' => DeviceStatus::Up, 'poll_method' => PollMethod::Snmp, 'monitored' => true, ...$attrs,
+        ]);
+        $port = fn (Device $d, $lastTs) => NetworkInterface::create(['device_id' => $d->id, 'if_index' => 1, 'name' => 'ether1', 'last_ts' => $lastTs]);
+
+        $stale = $make('SW-STALE', ['poll_error' => 'SNMP walk failed for 10.0.0.1: Unknown user name']);
+        $port($stale, now()->subHour());
+        $never = $make('SW-NEVER', ['poll_error' => 'SNMP walk failed for 10.0.0.2: Timeout']);
+        $port($never, null);
+        $port($make('SW-FRESH', []), now()); // polling fine
+        $port($make('SW-NEW', []), null);    // not polled yet, no error: too early to say
+        $port($make('SW-DOWN', ['status' => DeviceStatus::Down, 'poll_error' => 'Timeout']), now()->subHour()); // device-down covers it
+        $make('SW-NOPORTS', ['poll_error' => 'Timeout']); // no ports, nothing polled for traffic
+
+        app(EvaluateAlerts::class)();
+
+        $keys = AlertEvent::where('status', 'firing')->pluck('dedupe_key')->sort()->values()->all();
+        $this->assertSame(["device:{$stale->id}:poll", "device:{$never->id}:poll"], $keys);
+        $this->assertStringContainsString('Unknown user name', AlertEvent::where('dedupe_key', "device:{$stale->id}:poll")->value('message'));
+
+        // The credential is fixed: the next poll stamps the ports and clears the error.
+        NetworkInterface::where('device_id', $stale->id)->update(['last_ts' => now()]);
+        $stale->update(['poll_error' => null]);
+        app(EvaluateAlerts::class)();
+        $this->assertSame('resolved', AlertEvent::where('dedupe_key', "device:{$stale->id}:poll")->value('status'));
+        $this->assertSame(1, $policy->events()->where('status', 'firing')->count());
     }
 
     public function test_high_metric_fires_when_cpu_is_over_threshold_and_resolves_when_it_drops(): void
