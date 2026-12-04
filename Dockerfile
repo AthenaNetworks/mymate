@@ -54,12 +54,14 @@ FROM docker.io/library/composer:2 AS composer
 # would otherwise ship an old PHP. 8.4.27 fixes CVE-2026-109618 / CVE-2026-109619 (RCE).
 FROM docker.io/library/php:8.4.27-fpm-bookworm AS runtime
 
-# The servers we run under supervisor (openssl, for the self-signed HTTPS cert, is already
+# Debian's security updates first (the base image can trail them, eg libbrotli1 in GitHub #114),
+# then the servers we run under supervisor (openssl, for the self-signed HTTPS cert, is already
 # in the base image). mtr-tiny backs the live device trace and the Tools traceroute - the
 # distro package is fine here (unlike fping we need no particular version), and its mtr-packet
 # helper ships with cap_net_raw so traces work without extra privileges. iputils-ping backs
 # the Tools ping (the slim base image has no ping).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         nginx supervisor tini postgresql-client procps libcap2-bin ca-certificates git mtr-tiny iputils-ping \
     && rm -rf /var/lib/apt/lists/*
