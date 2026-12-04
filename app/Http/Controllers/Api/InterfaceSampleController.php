@@ -8,15 +8,17 @@ use App\Actions\History\GetPingSamples;
 use App\Actions\History\GetSensorSamples;
 use App\Models\Sensor;
 use App\Actions\History\GetInterfaceSamples;
+use App\Http\Controllers\Concerns\ResolvesSampleWindow;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\NetworkInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 
 class InterfaceSampleController extends Controller
 {
+    use ResolvesSampleWindow;
+
     /**
      * GET /api/interfaces/{interface}/samples?from&to
      * Returns a bucketed util/bps series for the chart. Defaults to the last
@@ -72,21 +74,5 @@ class InterfaceSampleController extends Controller
         [$from, $to] = $this->window($request);
 
         return response()->json(['data' => $get($sensor->id, $device->id, $from, $to)]);
-    }
-
-    /** @return array{0: Carbon, 1: Carbon} [from, to] */
-    private function window(Request $request): array
-    {
-        $validated = $request->validate([
-            'from' => ['nullable', 'date'],
-            'to' => ['nullable', 'date'],
-        ]);
-
-        $to = isset($validated['to']) ? Carbon::parse($validated['to']) : now();
-        $from = isset($validated['from'])
-            ? Carbon::parse($validated['from'])
-            : $to->copy()->subSeconds((int) config('mymate.history.default_window', 3600));
-
-        return [$from, $to];
     }
 }

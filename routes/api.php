@@ -347,7 +347,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::apiResource('links', LinkController::class)->only(['index', 'store', 'update', 'destroy']);
 
     // Site-to-site backhauls: bind an end / set the intended role, and the two-direction
-    // throughput series behind the geo map's hover + click drill-down (GitHub #85).
+    // throughput series behind the geo map's hover + click drill-down (GitHub #94).
     Route::patch('site-links/{siteLink}', [SiteLinkController::class, 'update'])->name('site-links.update');
     Route::get('site-links/{siteLink}/throughput', [SiteLinkController::class, 'throughput'])->name('site-links.throughput');
 

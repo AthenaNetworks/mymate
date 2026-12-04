@@ -125,14 +125,15 @@ class GeoController extends Controller
         $sites = $restricted !== null
             ? Device::query()->whereNotNull('site_id')->distinct()->pluck('site_id')->all()
             : null;
+        $visible = $restricted !== null ? array_flip($restricted->visibleDeviceIds()) : null;
 
         $rows = SiteLink::query()
-            ->with(['siteA', 'siteB', 'aInterface', 'bInterface'])
+            ->with(SiteLink::livenessRelations())
             ->when($sites !== null, fn ($q) => $q->whereIn('site_a_id', $sites)->whereIn('site_b_id', $sites))
             ->get()
             ->filter(fn (SiteLink $l): bool => $l->siteA?->isPlaced() && $l->siteB?->isPlaced())
-            ->map(function (SiteLink $l): array {
-                return [
+            ->map(function (SiteLink $l) use ($visible): array {
+                $row = [
                     'id' => $l->id,
                     'media_type' => $l->media_type,
                     'role' => $l->role,
@@ -142,6 +143,8 @@ class GeoController extends Controller
                     'a_interface_id' => $l->a_interface_id,
                     'b_interface_id' => $l->b_interface_id,
                 ] + SiteLinkLiveness::evaluate($l);
+
+                return $visible === null || $l->endsVisibleTo($visible) ? $row : SiteLinkLiveness::withheld($row);
             })
             ->values();
 

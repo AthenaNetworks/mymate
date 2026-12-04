@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
+use App\Models\NetworkInterface;
 use App\Models\Site;
 use App\Models\SiteLink;
 use App\Models\User;
@@ -161,6 +162,52 @@ class GeoRestrictedOperatorTest extends TestCase
             $this->actingAs($user);
             $this->assertSame($expected, $this->feedIds());
             $this->assertSame([$link->id], collect($this->getJson('/api/geo/backhauls')->assertOk()->json('data'))->pluck('id')->all());
+        }
+    }
+
+    private function port(Device $device): NetworkInterface
+    {
+        return NetworkInterface::factory()->create([
+            'device_id' => $device->id, 'oper_status' => 'up', 'speed_mbps' => 1000,
+            'bps_in' => 1_000_000, 'bps_out' => 2_000_000, 'last_ts' => now(),
+        ]);
+    }
+
+    public function test_backhaul_live_fields_are_only_filled_when_both_bound_devices_are_visible(): void
+    {
+        $a = Site::factory()->at(40.0, -100.0)->create();
+        $b = Site::factory()->at(41.0, -101.0)->create();
+        $c = Site::factory()->at(42.0, -102.0)->create();
+        $mineAtA = $this->on($this->north, Device::factory()->create(['site_id' => $a->id]));
+        $mineAtB = $this->on($this->north, Device::factory()->create(['site_id' => $b->id]));
+        $this->on($this->north, Device::factory()->create(['site_id' => $c->id]));
+        // A hidden router at site c carries the b-c circuit, alongside the operator's own device there.
+        $hiddenAtC = $this->on($this->south, Device::factory()->create(['site_id' => $c->id]));
+
+        $ab = SiteLink::create([
+            'site_a_id' => $a->id, 'site_b_id' => $b->id,
+            'a_interface_id' => $this->port($mineAtA)->id, 'b_interface_id' => $this->port($mineAtB)->id,
+        ]);
+        $bc = SiteLink::create([
+            'site_a_id' => $b->id, 'site_b_id' => $c->id,
+            'a_interface_id' => $this->port($mineAtB)->id, 'b_interface_id' => $this->port($hiddenAtC)->id,
+            'role' => 'backup',
+        ]);
+
+        $this->actingAs($this->restrictedTo($this->north));
+
+        $rows = collect($this->getJson('/api/geo/backhauls')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame([$ab->id, $bc->id], $rows->keys()->sort()->values()->all());
+
+        $this->assertSame('up', $rows[$ab->id]['state']);
+        $this->assertSame($ab->a_interface_id, $rows[$ab->id]['a_interface_id']);
+        $this->assertNotNull($rows[$ab->id]['bps_ab']);
+
+        // Still drawn, with what the operator may know (role, coordinates), but nothing from the ports.
+        $hidden = $rows[$bc->id];
+        $this->assertSame('backup', $hidden['role']);
+        foreach (['state', 'reason', 'a_interface_id', 'b_interface_id', 'bps_ab', 'bps_ba', 'util', 'capacity_ab_mbps', 'sampled_at'] as $key) {
+            $this->assertNull($hidden[$key], $key);
         }
     }
 }
