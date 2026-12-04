@@ -12,10 +12,14 @@ export const NOTE_PREFIX = 'note:';
 export const noteNodeId = (id: number) => `${NOTE_PREFIX}${id}`;
 export const noteId = (nodeId: string) => Number(nodeId.slice(NOTE_PREFIX.length));
 
-/** How far a duplicate lands from its original - enough to see both, close enough to read as a copy. */
+/** How far a duplicate (or a repeated keyboard paste) lands from its original - enough to see both, close enough to read as a copy. */
 const DUPLICATE_OFFSET = 24;
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+// navigator.platform is deprecated: use User-Agent Client Hints where the browser has them
+// (Chromium), else the user agent string.
+const PLATFORM =
+    typeof navigator === 'undefined' ? '' : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent);
+const IS_MAC = /mac|iphone|ipad/i.test(PLATFORM);
 /** Shortcut label for a menu, e.g. "⌘C" on a Mac, "Ctrl+C" elsewhere. */
 export const shortcut = (key: string) => (IS_MAC ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -38,12 +42,14 @@ export function useNoteClipboard({
     mapId,
     enabled,
     notes,
+    nodes,
     canvasEl,
     setNodes,
 }: {
     mapId: number | null;
     enabled: boolean;
     notes: MapNote[];
+    nodes: Node[];
     canvasEl: HTMLElement | null;
     setNodes: Dispatch<SetStateAction<Node[]>>;
 }) {
@@ -56,6 +62,23 @@ export function useNoteClipboard({
     const pointer = useRef<XY | null>(null);
     // Nodes to select when they first appear - pasted notes arrive with the map refetch.
     const pendingSelect = useRef<Set<string>>(new Set());
+    // The last keyboard paste: where it went and how many times in a row, so pressing paste
+    // again without moving the pointer steps each copy down and right instead of stacking them.
+    const lastKeyPaste = useRef<{ x: number; y: number; n: number } | null>(null);
+
+    // Once a pending node is on the canvas the rebuild has selected it: forget it, so it can't
+    // be picked up again later.
+    useEffect(() => {
+        const pending = pendingSelect.current;
+        if (pending.size === 0) return;
+        for (const n of nodes) pending.delete(n.id);
+    }, [nodes]);
+
+    // Another map: nothing from this one is still on its way.
+    useEffect(() => {
+        pendingSelect.current = new Set();
+        lastKeyPaste.current = null;
+    }, [mapId]);
 
     /** Content + current on-canvas position (a drag may not be saved yet) of these notes. */
     const copyable = useCallback(
@@ -97,10 +120,14 @@ export function useNoteClipboard({
                 {
                     // The new notes are selected, so they can be nudged into place straight away.
                     // The refetch may land before or after this, so cover both.
-                    onSuccess: (created) => {
+                    onSuccess: ({ created, failed }) => {
                         const ids = new Set(created.map((c) => noteNodeId(c.id)));
                         pendingSelect.current = ids;
                         selectOnly(ids);
+                        // Some saved, some didn't: say so. The ones that saved are selected.
+                        if (failed > 0) {
+                            pushToast({ title: `${verb === 'paste' ? 'Pasted' : 'Duplicated'} ${created.length} of ${items.length} notes`, detail: `${failed} couldn't be saved`, tone: 'down' });
+                        }
                     },
                     onError: () => pushToast({ title: `Couldn't ${verb} the ${items.length === 1 ? 'note' : 'notes'}`, tone: 'down' }),
                 },
@@ -141,7 +168,13 @@ export function useNoteClipboard({
     const remove = useCallback(
         (ids: number[]) => {
             if (mapId === null) return;
-            ids.forEach((id) => deleteMapNote.mutate({ mapId, noteId: id }));
+            ids.forEach((id) =>
+                deleteMapNote.mutate(
+                    { mapId, noteId: id },
+                    // Keyed, so several failures from one multi-delete show as one toast.
+                    { onError: () => pushToast({ title: ids.length === 1 ? "Couldn't delete the note" : "Couldn't delete some of the notes", tone: 'down', key: 'note-delete-failed' }) },
+                ),
+            );
         },
         [mapId, deleteMapNote],
     );
@@ -158,7 +191,8 @@ export function useNoteClipboard({
     // Keyboard shortcuts. Read through a ref so the listener is attached once, not per render.
     const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
     onKey.current = (e: KeyboardEvent) => {
-        if (!enabled || mapId === null || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        // A held key auto-repeats: one press, one copy / paste / duplicate.
+        if (e.repeat || !enabled || mapId === null || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
         // Only when the map has focus: never while typing (a note being edited included), and not
         // while a dialog or menu elsewhere on the page holds focus.
         if (isTyping(e.target)) return;
@@ -172,10 +206,13 @@ export function useNoteClipboard({
             copy(ids);
         } else if (key === 'v') {
             if (getMapClipboard() === null) return;
-            const at = keyboardPastePoint();
-            if (at === null) return;
+            const base = keyboardPastePoint();
+            if (base === null) return;
             e.preventDefault();
-            pasteAt(at);
+            const last = lastKeyPaste.current;
+            const n = last !== null && Math.abs(last.x - base.x) < 1 && Math.abs(last.y - base.y) < 1 ? last.n + 1 : 0;
+            lastKeyPaste.current = { x: base.x, y: base.y, n };
+            pasteAt({ x: base.x + n * DUPLICATE_OFFSET, y: base.y + n * DUPLICATE_OFFSET });
         } else if (key === 'd') {
             const ids = selectedNoteIds();
             if (ids.length === 0) return;
@@ -201,7 +238,7 @@ export function useNoteClipboard({
         }, []),
         /**
          * For the node rebuild: should this newly-appeared node start selected? A pure read (a
-         * state updater may run twice); stale ids are harmless, as note ids are never reused.
+         * state updater may run twice); the id is forgotten once the node is on the canvas.
          */
         isPendingSelect: useCallback((nodeId: string) => pendingSelect.current.has(nodeId), []),
     };

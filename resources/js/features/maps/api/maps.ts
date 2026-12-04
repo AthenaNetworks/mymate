@@ -326,21 +326,33 @@ export function useCreateMapNote() {
 
 export type NewMapNote = { text: string; x: number; y: number; color: string | null; background: string | null; size: MapNoteSize | null };
 
+/** What a multi-note create made: the notes that saved, and how many didn't. */
+export type CreatedMapNotes = { created: MapNote[]; failed: number };
+
 /**
  * Create several styled notes on one map - paste and duplicate. Posted one at a time so they
- * keep their order, and the map is refetched once at the end rather than once per note. If one
- * fails, the ones already made stay (the refetch still runs) and the error is passed on.
+ * keep their order, and the map is refetched once at the end rather than once per note. A note
+ * that fails doesn't stop the rest: the result says how many failed, and only if none saved at
+ * all does the mutation fail.
  */
 export function useCreateMapNotes() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async ({ mapId, notes }: { mapId: number; notes: NewMapNote[] }): Promise<MapNote[]> => {
+        mutationFn: async ({ mapId, notes }: { mapId: number; notes: NewMapNote[] }): Promise<CreatedMapNotes> => {
             const created: MapNote[] = [];
+            let failed = 0;
+            let lastError: unknown = null;
             for (const n of notes) {
-                const { data } = await apiClient.post<{ data: MapNote }>(`/maps/${mapId}/notes`, n);
-                created.push(data.data);
+                try {
+                    const { data } = await apiClient.post<{ data: MapNote }>(`/maps/${mapId}/notes`, n);
+                    created.push(data.data);
+                } catch (e) {
+                    failed++;
+                    lastError = e;
+                }
             }
-            return created;
+            if (created.length === 0 && lastError !== null) throw lastError;
+            return { created, failed };
         },
         onSettled: (_d, _e, { mapId }) => qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) }),
     });

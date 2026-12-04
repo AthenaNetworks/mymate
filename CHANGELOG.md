@@ -49,7 +49,8 @@ of commit subjects.
   new note there. Ctrl+C, Ctrl+V and Ctrl+D (⌘ on a Mac) do the same when the map has focus.
   Pasted notes keep their text, colours, size and arrangement, and arrive selected so they can be
   moved straight away. A copy is kept in the browser, so it survives a reload and can be pasted
-  in another tab. Admin only, and not during history playback.
+  in another tab. Right-clicking in a note being edited, or on a link in a note, still gives the
+  browser's own menu. Admin only, and not during history playback.
 
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's

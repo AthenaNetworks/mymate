@@ -132,6 +132,13 @@ const edgeBtn = (active: boolean): string =>
         active ? 'bg-white/10 text-emerald-300 ring-1 ring-white/15' : 'text-white/45 hover:text-white/80'
     }`;
 
+/** Right-clicks on these keep the browser's menu: text being edited, and links. */
+function keepsBrowserMenu(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false; // an Element, not HTMLElement: an icon inside a link is SVG
+    if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return true;
+    return target.closest('a') !== null;
+}
+
 /** A note's first line, minus any Markdown marker in front - how a menu or dialog names it. */
 function noteHeading(text: string | undefined): string {
     return (text ?? '').split('\n')[0].replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').trim();
@@ -275,7 +282,7 @@ export function MapCanvas() {
     // Free-text annotations (GitHub #11). A label placed on the geo map (GitHub #52) belongs there.
     const mapNotes = useMemo(() => (mapDetail?.map_notes ?? []).filter((n) => n.latitude == null), [mapDetail]);
     // Copy / paste / duplicate notes, across maps (right-click menus + Ctrl/Cmd C, V, D).
-    const noteClip = useNoteClipboard({ mapId: activeMapId, enabled: canDrag, notes: mapNotes, canvasEl, setNodes });
+    const noteClip = useNoteClipboard({ mapId: activeMapId, enabled: canDrag, notes: mapNotes, nodes, canvasEl, setNodes });
     const mapImages = useMemo(() => mapDetail?.map_images ?? [], [mapDetail]); // placed pictures (GitHub #53)
     const childDeviceLinks = useMemo(() => mapDetail?.child_device_links ?? [], [mapDetail]); // real device links crossing child maps (GitHub #9)
 
@@ -976,6 +983,9 @@ export function MapCanvas() {
                 // (focus ring + the inspector follows along). Admin-only, like every write here.
                 // Notes get their own menu below; other node types keep the browser's own menu.
                 onNodeContextMenu={(e, node) => {
+                    // Text being edited in a note, or a link in one: the browser's own menu, for
+                    // spelling, paste, "copy link" and the like.
+                    if (keepsBrowserMenu(e.target)) return;
                     // A note: copy / duplicate / delete. Right-clicking one of several selected
                     // notes acts on all of them; otherwise it becomes the selection first, so the
                     // target is plain to see.
@@ -995,6 +1005,30 @@ export function MapCanvas() {
                     // to edit them all; a card outside it gets the single-device menu as before.
                     const selection = node.selected ? selectedDevices.map((n) => Number(n.id)) : [];
                     setNodeMenu({ deviceId: Number(node.id), x: e.clientX, y: e.clientY, selectionIds: selection.length >= 2 ? selection : undefined });
+                }}
+                // Right-click a box (shift-drag) selection: React Flow lays a rectangle over the
+                // selected cards, so the node menu above never fires. Any device in it gets the
+                // device menu (for the card under the pointer, editing them all); notes alone get
+                // the note menu, acting on every selected note.
+                onSelectionContextMenu={(e, selected) => {
+                    const devs = selected.filter((n) => n.type === 'device');
+                    if (devs.length > 0) {
+                        if (!isAdmin) return;
+                        e.preventDefault();
+                        const under = document
+                            .elementsFromPoint(e.clientX, e.clientY)
+                            .map((el) => el.closest('.react-flow__node')?.getAttribute('data-id'))
+                            .find((id) => id != null && devs.some((d) => d.id === id));
+                        const deviceId = Number(under ?? devs[0].id);
+                        selectDevice(deviceId);
+                        const ids = devs.map((n) => Number(n.id));
+                        setNodeMenu({ deviceId, x: e.clientX, y: e.clientY, selectionIds: ids.length >= 2 ? ids : undefined });
+                        return;
+                    }
+                    const noteIds = selected.filter((n) => n.type === 'note').map((n) => noteId(n.id));
+                    if (noteIds.length === 0 || !canDrag || activeMapId === null) return;
+                    e.preventDefault();
+                    setNoteMenu({ ids: noteIds, x: e.clientX, y: e.clientY });
                 }}
                 // Click the empty canvas to deselect - the inspector then shows the map tools.
                 onPaneClick={() => selectDevice(null)}
@@ -1560,7 +1594,7 @@ export function MapCanvas() {
             )}
 
             {/* Hover a device link -> the two devices, the port on each end, and the load each way. */}
-            {linkHover && !historyLinkId && !nodeMenu && (() => {
+            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && (() => {
                 const link = links?.find((l) => l.id === linkHover.linkId);
                 if (!link) return null;
                 const dev = (id: number) => devices?.find((d) => d.id === id);
