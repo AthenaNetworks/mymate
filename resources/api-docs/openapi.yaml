@@ -1341,6 +1341,43 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Ok" }
+  /maps/{map}/links/{link}/position:
+    parameters:
+      - $ref: "#/components/parameters/MapId"
+      - name: link
+        in: path
+        required: true
+        description: Link id (a link that crosses to another map, shown here as a portal).
+        schema: { type: integer }
+    patch:
+      tags: [Maps]
+      summary: Save an inter-map portal's position on a map
+      description: >-
+        Admin only. Pins where the portal for this link sits on this map. A portal with no saved
+        position is drawn next to its device and follows it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [x, y]
+              properties: { x: { type: number }, y: { type: number } }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+    delete:
+      tags: [Maps]
+      summary: Reset an inter-map portal's position on a map
+      description: >-
+        Admin only. Forgets the saved position on this map (other maps keep theirs), so the portal
+        is drawn next to its device again and follows it. Resetting one that was never moved is a
+        no-op.
+      responses:
+        "204": { description: Reset. }
   /maps/{map}/notes:
     parameters: [ { $ref: "#/components/parameters/MapId" } ]
     post:
