@@ -36,12 +36,13 @@ of commit subjects.
   your name can always be reached.
 - The Geo page gets a set of everyday tools: search for a device, an address or coordinates
   (bottom-left, or press /); a device menu on right-click or long press (open its page, show it on
-  a map, copy its management address, view it on external maps); a cluster menu listing the
+  a map, copy its management address, view it on external maps, and for admins move its pin, the
+  way to move one on a touch screen, where pins no longer drag); a cluster menu listing the
   devices in a cluster; a Filter by device status and type; the Map page's zoom pill with Fit to
   view; and a Place devices panel that collapses and can be searched.
 - The Geo map updates live: a device going down or recovering changes its pin and cluster at once,
   with a short pulse (`MYMATE_GEOMAP_ALERT_PULSE_MS`, `0` turns pulses off). The whole device list
-  is re-read only as a backup, every 3 minutes by default (Settings > Maps, or
+  is re-read only as a backup, every 3 minutes by default (Settings > Geo map, or
   `MYMATE_GEOMAP_REFRESH_INTERVAL`; `0` turns it off). Zooms the map makes by itself stop at street
   level (`MYMATE_GEOMAP_AUTO_ZOOM_MAX`, 16 by default), fanning out devices still grouped there.
 - A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a

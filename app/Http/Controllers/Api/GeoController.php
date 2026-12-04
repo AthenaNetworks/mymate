@@ -30,7 +30,7 @@ class GeoController extends Controller
             'attribution' => (string) config('mymate.map.tile_attribution', ''),
             'geocoder_enabled' => (string) config('mymate.map.geocoder_url', '') !== '',
             // The Geo page's backup refresh of its device feed, in seconds; 0 = off (live updates only).
-            'geo_refresh_seconds' => $settings->getInt('map.geo_refresh_interval', 180),
+            'geo_refresh_seconds' => $settings->getInt('geomap.refresh_interval', 180),
             // How long the Geo page's status pulse lasts (ms); 0 = pulses off for everyone.
             'geo_pulse_ms' => self::pulseMs(),
             // The closest the Geo page zooms by itself (search, cluster clicks, coordinates).

@@ -22,10 +22,14 @@ import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
 import { GoToLocation } from './GoToLocation';
+import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device, DeviceStatus } from '../../../types';
+
+/** A device being placed (or its pin moved): all the panel needs to show and save it. */
+type PlacingDevice = Pick<Device, 'id' | 'name'>;
 
 const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f5e', unknown: '#52525b' };
 
@@ -67,8 +71,21 @@ function clusterZoomPadding(map: L.Map): { paddingTopLeft: L.Point; paddingBotto
     };
 }
 
-/** The leaflet.markercluster internals the click zoom reads (stable through 1.5.x, untyped). */
-type ClusterInternals = L.MarkerCluster & { _zoom: number; _childCount: number; _childClusters: ClusterInternals[] };
+/**
+ * The leaflet.markercluster internals the click zoom and search read (stable through 1.5.x, the
+ * version package.json pins, and untyped): a cluster's zoom level, its device count and the
+ * clusters it splits into.
+ */
+type ClusterInternals = { _zoom: number; _childCount: number; _childClusters: unknown[] };
+
+/** A cluster's internals, or null if the library no longer has them as expected (callers fall back). */
+function internals(c: unknown): ClusterInternals | null {
+    const x = c as Partial<ClusterInternals> | null | undefined;
+    return x && typeof x._zoom === 'number' && typeof x._childCount === 'number' && Array.isArray(x._childClusters) ? (x as ClusterInternals) : null;
+}
+
+/** The clusters `c` splits into, those that read as expected. */
+const childClusters = (c: ClusterInternals): ClusterInternals[] => c._childClusters.map(internals).filter((x): x is ClusterInternals => x !== null);
 
 /** The closest the map zooms by itself when the server doesn't say (MYMATE_GEOMAP_AUTO_ZOOM_MAX). */
 const AUTO_ZOOM_MAX = 16;
@@ -84,27 +101,33 @@ const AUTO_ZOOM_MAX = 16;
  * and if it's still one bubble when the zoom reaches the cap, it fans out there.
  */
 function zoomIntoCluster(map: L.Map, group: L.MarkerClusterGroup, cluster: L.MarkerCluster, maxZoom: number, cap: number): void {
-    const c = cluster as ClusterInternals;
+    const mapZoom = map.getZoom();
+    const pad = clusterZoomPadding(map);
+    const bounds = cluster.getBounds();
+    const c = internals(cluster);
+    if (!c) {
+        // The library changed under us: fit the devices with room, up to the cap, and leave it there.
+        if (mapZoom >= cap) cluster.spiderfy();
+        else map.flyToBounds(bounds, { ...pad, duration: 0.6, maxZoom: cap });
+        return;
+    }
     let bottom = c;
-    while (bottom._childClusters.length === 1) bottom = bottom._childClusters[0];
+    for (let only = childClusters(bottom); bottom._childClusters.length === 1 && only.length === 1; only = childClusters(bottom)) bottom = only[0];
     if (bottom._zoom === maxZoom && bottom._childCount === c._childCount) return;
 
-    const mapZoom = map.getZoom();
     if (mapZoom >= cap) {
         cluster.spiderfy();
         return;
     }
 
-    const pad = clusterZoomPadding(map);
-    const bounds = c.getBounds();
     const fitZoom = map.getBoundsZoom(bounds, false, pad.paddingTopLeft.add(pad.paddingBottomRight));
 
     // The zoom at which every device in it is its own pin; past that there's nothing more to split.
     let zoom = c._zoom + 1;
-    let children = c._childClusters.slice();
+    let children = childClusters(c);
     while (children.length > 0 && fitZoom > zoom) {
         zoom++;
-        children = children.flatMap((ch) => ch._childClusters);
+        children = children.flatMap(childClusters);
     }
 
     // Every move centres on the devices themselves (inside the padding), not on the bubble, which
@@ -152,7 +175,7 @@ function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
 export function GeoView() {
     const isAdmin = useIsAdmin();
     const { data: config } = useMapConfig();
-    // Status changes arrive live; the feed is re-read only as a backup (Settings > Engine).
+    // Status changes arrive live; the feed is re-read only as a backup (Settings > Geo map).
     useMapChannel();
     const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
     // The closest the map zooms by itself (MYMATE_GEOMAP_AUTO_ZOOM_MAX); a ref for the map's own handlers.
@@ -183,7 +206,8 @@ export function GeoView() {
     const markersRef = useRef<Map<number, L.Marker>>(new Map());
     const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
     const backhaulLayerRef = useRef<L.LayerGroup | null>(null);
-    const [placing, setPlacing] = useState<Device | null>(null); // device awaiting a click-to-place
+    // The device awaiting a click-to-place: an unplaced one, or a placed one whose pin is being moved.
+    const [placing, setPlacing] = useState<PlacingDevice | null>(null);
     const placingId = placing?.id ?? null;
     const [address, setAddress] = useState('');
 
@@ -197,7 +221,7 @@ export function GeoView() {
         setPanelCollapsed(collapsed);
         persistPlacePanelCollapsed(collapsed);
     };
-    const startPlacing = (d: Device) => {
+    const startPlacing = (d: PlacingDevice) => {
         if (!panelCollapsed) {
             reopenAfterPlacing.current = true;
             setPanelCollapsed(true); // not remembered: it's for this placement only
@@ -226,6 +250,10 @@ export function GeoView() {
     // Which device each marker is, and which cluster each cluster bubble is (by the id its icon
     // carries), so a right-click or long-press on either can be resolved to devices.
     const markerDevice = useRef(new WeakMap<L.Marker, number>());
+    // The name each pin's tooltip shows, so a rename or new alias updates it.
+    const markerLabel = useRef(new WeakMap<L.Marker, string>());
+    // A touch screen as the main pointer: pins don't drag there (see the marker sync below).
+    const coarsePointer = useMemo(() => window.matchMedia?.('(pointer: coarse)').matches ?? false, []);
     // Each device's last status, so a change recolours its pin, redraws the cluster rings and pulses.
     const lastStatus = useRef(new Map<number, string>());
     // The pulses showing now, by pin (p{id}) or cluster bubble (c{stamp}).
@@ -284,7 +312,7 @@ export function GeoView() {
         clearFound();
         const icon = L.divIcon({ className: '', iconSize: [14, 14], iconAnchor: [7, 7], html: '<div class="geo-found"></div>' });
         const m = L.marker(at, { icon, pane: 'geoPulse', interactive: false, keyboard: false });
-        m.bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -16] });
+        m.bindTooltip(textLabel(label), { permanent: true, direction: 'top', offset: [0, -16] });
         m.addTo(map);
         found.current = m;
         window.setTimeout(() => {
@@ -295,7 +323,6 @@ export function GeoView() {
     // doesn't); fittingRef marks the moves Fit to view makes itself.
     const [fitted, setFitted] = useState(true);
     const fittingRef = useRef(false);
-    const clustersById = useRef(new Map<number, L.MarkerCluster>());
     // Devices with no coordinates anywhere up their chain, a page at a time from the server.
     // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
     // filtering what's loaded: that way it also finds devices past the first page.
@@ -324,6 +351,9 @@ export function GeoView() {
         }
     }, [placingId]);
 
+    // Admins: move a placed device's pin as if placing it (pick it, then click or tap the new spot).
+    const movePin = isAdmin ? (d: GeoDevice) => startPlacing({ id: d.id, name: displayName(d) }) : undefined;
+
     const save = (id: number, lat: number, lng: number) =>
         update.mutate({ id, latitude: Number(lat.toFixed(7)), longitude: Number(lng.toFixed(7)) });
 
@@ -343,9 +373,8 @@ export function GeoView() {
         // One cluster group holds every device marker. chunkedLoading keeps the main thread
         // free while thousands are added; spiderfy fans out the co-located devices at a site
         // when you click its cluster at max zoom.
-        // The bubbles are the library's default look, plus an id so the menu handlers below can
-        // tell which cluster was pressed. The lookup only grows as clusters are rebuilt (zoom
-        // levels are built once; re-adding markers makes new ones), so it's cleared with the map.
+        // The bubbles are the library's default look, plus the cluster's Leaflet id so the menu
+        // handlers below can find which cluster was pressed among those on the map.
         const cluster = L.markerClusterGroup({
             chunkedLoading: true,
             maxClusterRadius: 48,
@@ -356,7 +385,6 @@ export function GeoView() {
             iconCreateFunction: (c) => {
                 const n = c.getChildCount();
                 const id = L.Util.stamp(c);
-                clustersById.current.set(id, c);
                 // A red ring when any device in it is down, so an outage shows at any zoom.
                 const down = c.getAllChildMarkers().some((m) => {
                     const did = markerDevice.current.get(m);
@@ -387,6 +415,15 @@ export function GeoView() {
         // Listening on the container in the capture phase catches pins inside clusters and
         // spiderfied fans too, and runs before the marker's own drag handling sees the touch.
         type Hit = { kind: 'device'; device: GeoDevice } | { kind: 'cluster'; devices: GeoDevice[] };
+        // A cluster bubble showing on the map, by its Leaflet id. Looked up when pressed rather than
+        // kept in a list, which would only grow as the clusters are rebuilt.
+        const clusterOnMap = (id: number): L.MarkerCluster | undefined => {
+            let hit: L.MarkerCluster | undefined;
+            map.eachLayer((l) => {
+                if (!hit && l instanceof L.MarkerCluster && L.Util.stamp(l) === id) hit = l;
+            });
+            return hit;
+        };
         const hitAt = (target: EventTarget | null): Hit | null => {
             if (!(target instanceof Element)) return null;
             const pin = target.closest('[data-geo-device]');
@@ -395,7 +432,7 @@ export function GeoView() {
                 return device ? { kind: 'device', device } : null;
             }
             const bubble = target.closest('[data-geo-cluster]');
-            const group = bubble ? clustersById.current.get(Number(bubble.getAttribute('data-geo-cluster'))) : undefined;
+            const group = bubble ? clusterOnMap(Number(bubble.getAttribute('data-geo-cluster'))) : undefined;
             if (!group) return null;
             const devices: GeoDevice[] = [];
             for (const m of group.getAllChildMarkers()) {
@@ -532,7 +569,6 @@ export function GeoView() {
             clusterRef.current = null;
             backhaulLayerRef.current = null;
             markersRef.current.clear();
-            clustersById.current.clear();
             setMapReady(false);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -545,7 +581,8 @@ export function GeoView() {
         if (!cluster) return;
         const seen = new Set<number>();
         const toAdd: L.Marker[] = [];
-        let statusChanged = false;
+        // Pins whose status changed: only the clusters holding them need their rings redrawn.
+        const refresh: L.Marker[] = [];
 
         // What changed status since the last pass, across every placed device (shown or filtered
         // out): those pins get their new colour, the cluster rings are redrawn, and a real up <->
@@ -557,7 +594,6 @@ export function GeoView() {
             if (prev === d.status) continue;
             if (prev !== undefined) {
                 restyle.add(d.id);
-                statusChanged = true;
                 if ((prev === 'up' && d.status === 'down') || (prev === 'down' && d.status === 'up')) flips.set(d.id, d.status === 'down');
             }
             lastStatus.current.set(d.id, d.status);
@@ -579,8 +615,12 @@ export function GeoView() {
             const pos: L.LatLngExpression = [d.lat, d.lng];
             let marker = markersRef.current.get(d.id);
             if (!marker) {
-                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin, title: d.name });
-                marker.bindTooltip(d.name, { direction: 'top', offset: [0, -8] });
+                // On a touch screen pins don't drag: the enlarged touch area would let a finger
+                // resting on one move it by accident. Admins move one there with the menu's Move pin.
+                const label = displayName(d);
+                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin && !coarsePointer, title: label });
+                marker.bindTooltip(textLabel(label), { direction: 'top', offset: [0, -8] });
+                markerLabel.current.set(marker, label);
                 const m = marker;
                 let dragFrom = m.getLatLng();
                 m.on('dragstart', () => { dragFrom = m.getLatLng(); });
@@ -610,7 +650,18 @@ export function GeoView() {
                 // Only touch what changed: setIcon swaps the pin's element, and doing that to every
                 // pin on each update would pull it from under a finger mid-press.
                 if (!marker.getLatLng().equals(pos)) marker.setLatLng(pos);
-                if (restyle.has(d.id)) marker.setIcon(pinIcon(d.status, d.id));
+                if (restyle.has(d.id)) {
+                    marker.setIcon(pinIcon(d.status, d.id));
+                    refresh.push(marker);
+                }
+                // Renamed (or given an alias) since the pin was made.
+                const label = displayName(d);
+                if (markerLabel.current.get(marker) !== label) {
+                    markerLabel.current.set(marker, label);
+                    marker.options.title = label;
+                    marker.getElement()?.setAttribute('title', label);
+                    marker.setTooltipContent(textLabel(label));
+                }
             }
         }
         if (toAdd.length) cluster.addLayers(toAdd);
@@ -626,7 +677,7 @@ export function GeoView() {
             }
         }
         if (toRemove.length) cluster.removeLayers(toRemove);
-        if (statusChanged) cluster.refreshClusters();
+        if (refresh.length) cluster.refreshClusters(refresh);
         // The rest pulse once the cluster group has placed any new pins and redrawn its bubbles.
         if (pulsing) {
             window.setTimeout(() => {
@@ -742,7 +793,8 @@ export function GeoView() {
         const marker = markersRef.current.get(id);
         const device = placedById.current.get(id);
         if (!marker || !device) return;
-        const parent = (marker as unknown as { __parent?: ClusterInternals }).__parent;
+        // The cluster it sits in (a library internal; without it, the zoom below is just street level).
+        const parent = internals((marker as unknown as { __parent?: unknown }).__parent);
         const maxZoom = map.getMaxZoom();
         // Where it leaves its cluster, at least 15, but never past the auto-zoom ceiling (it fans
         // out there instead); if you've zoomed in further yourself, it stays at your zoom.
@@ -775,7 +827,7 @@ export function GeoView() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [placed, mapReady]);
 
-    async function placeByAddress(device: Device) {
+    async function placeByAddress(device: PlacingDevice) {
         if (address.trim() === '') return;
         const hit = await geocode.mutateAsync(address.trim());
         if (!hit) { pushToast({ title: 'No match for that address', tone: 'down' }); return; }
@@ -999,8 +1051,8 @@ export function GeoView() {
                 </div>
             )}
 
-            {menu?.kind === 'device' && <GeoDeviceMenu target={menu.target} onClose={closeMenu} />}
-            {menu?.kind === 'cluster' && <GeoClusterMenu target={menu.target} onClose={closeMenu} />}
+            {menu?.kind === 'device' && <GeoDeviceMenu target={menu.target} onClose={closeMenu} onMove={movePin} />}
+            {menu?.kind === 'cluster' && <GeoClusterMenu target={menu.target} onClose={closeMenu} onMove={movePin} />}
         </div>
     );
 }

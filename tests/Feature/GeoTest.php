@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Device;
+use App\Support\Settings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -22,11 +23,11 @@ class GeoTest extends TestCase
 
     public function test_map_config_reports_the_geo_backup_refresh(): void
     {
-        config(['mymate.map.geo_refresh_interval' => 180]);
+        config(['mymate.geomap.refresh_interval' => 180]);
         $this->getJson('/api/map-config')->assertOk()->assertJsonPath('data.geo_refresh_seconds', 180);
 
-        // An admin's Settings > Engine override wins over the config default, and 0 means off.
-        app(\App\Support\Settings::class)->set('map.geo_refresh_interval', 0);
+        // An admin's Settings > Geo map override wins over the config default, and 0 means off.
+        app(Settings::class)->set('geomap.refresh_interval', 0);
         $this->getJson('/api/map-config')->assertOk()->assertJsonPath('data.geo_refresh_seconds', 0);
     }
 

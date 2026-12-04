@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { AppWindow, ArrowSquareOut, CaretDown, CaretRight, ClipboardText, MapPin, MapTrifold, X } from '@phosphor-icons/react';
+import { AppWindow, ArrowSquareOut, ArrowsOutCardinal, CaretDown, CaretRight, ClipboardText, MapPin, MapTrifold, X } from '@phosphor-icons/react';
 import { useDeviceSummary } from '../../device-page/api/devicePage';
 import { openDevicePage, showOnMap } from '../../device-page/lib/location';
 import { useMaps } from '../../maps/api/maps';
 import { copyText } from '../../../lib/copyText';
+import { displayName } from '../../../lib/deviceName';
 import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
 import type { NetworkMap } from '../../../types';
@@ -29,6 +30,11 @@ export interface GeoMenuTarget {
 export const MENU_W = 320;
 const SUB_W = 320;
 export const MENU_H = 204; // header + four rows; used to keep the menu inside the view
+/** An admin's menu has a fifth row, Move pin. */
+export const menuHeight = (canMove: boolean) => MENU_H + (canMove ? 34 : 0);
+
+/** Admins: move a placed device's pin (the explicit way on a touch screen, where pins don't drag). */
+export type OnMovePin = (device: GeoDevice) => void;
 
 /**
  * A pin at a point in Google Maps: the maps app on a phone, if installed, or the website. From
@@ -68,7 +74,7 @@ function mapParents(map: { id: number }, byId: Map<number, NetworkMap>): string 
  * on (loaded when the menu opens, from the same summary the device page uses) and the actions.
  * Every action closes the menu first.
  */
-function useDeviceActions(device: GeoDevice, onClose: () => void) {
+function useDeviceActions(device: GeoDevice, onClose: () => void, onMove?: OnMovePin) {
     const { data: summary, isLoading } = useDeviceSummary(device.id);
     const { data: allMaps } = useMaps();
     const byId = useMemo(() => new Map((allMaps ?? []).map((m) => [m.id, m])), [allMaps]);
@@ -85,6 +91,7 @@ function useDeviceActions(device: GeoDevice, onClose: () => void) {
         openPage: () => { onClose(); openDevicePage(device.id); },
         goToMap: (mapId: number) => { onClose(); showOnMap(device.id, mapId); },
         viewExternal: () => { onClose(); window.open(externalMapsUrl(device.lat, device.lng), '_blank', 'noopener'); },
+        move: onMove ? () => { onClose(); onMove(device); } : null,
         copyIp: async () => {
             if (!ip) return;
             onClose();
@@ -100,7 +107,7 @@ function DeviceHeader({ device, big }: { device: GeoDevice; big: boolean }) {
         <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[device.status]}`} />
-                <span className={`truncate font-semibold text-white ${big ? 'text-base' : 'text-[13px]'}`}>{device.name}</span>
+                <span className={`truncate font-semibold text-white ${big ? 'text-base' : 'text-[13px]'}`}>{displayName(device)}</span>
             </div>
             <div className={`pl-4 text-white/50 ${big ? 'text-xs' : 'text-[11px]'}`}>{statusText(device)}</div>
         </div>
@@ -116,15 +123,16 @@ export const ITEM = 'flex h-[34px] w-full items-center gap-2.5 whitespace-nowrap
  * the view (px) and `viewWidth` the view's width, so the maps submenu opens on whichever side has
  * room. `focus` puts the keyboard on its first item (off when it opens beside the cluster list).
  */
-export function DevicePanel({ device, onClose, style, left, viewWidth, focus = true }: {
+export function DevicePanel({ device, onClose, onMove, style, left, viewWidth, focus = true }: {
     device: GeoDevice;
     onClose: () => void;
+    onMove?: OnMovePin;
     style: CSSProperties;
     left: number;
     viewWidth: number;
     focus?: boolean;
 }) {
-    const a = useDeviceActions(device, onClose);
+    const a = useDeviceActions(device, onClose, onMove);
     const [mapsOpen, setMapsOpen] = useState(false);
     const firstItem = useRef<HTMLButtonElement>(null);
     useEffect(() => setMapsOpen(false), [device.id]);
@@ -133,7 +141,7 @@ export function DevicePanel({ device, onClose, style, left, viewWidth, focus = t
     const { maps } = a;
 
     return (
-        <div role="menu" aria-label={device.name} className={PANEL} style={style} onContextMenu={(e) => e.preventDefault()}>
+        <div role="menu" aria-label={displayName(device)} className={PANEL} style={style} onContextMenu={(e) => e.preventDefault()}>
             <div className="flex border-b border-white/[0.08] px-3 py-2.5"><DeviceHeader device={device} big={false} /></div>
             <div className="p-1">
                 <button ref={firstItem} role="menuitem" onClick={a.openPage} onMouseEnter={() => setMapsOpen(false)} className={ITEM}>
@@ -189,6 +197,11 @@ export function DevicePanel({ device, onClose, style, left, viewWidth, focus = t
                     <MapPin className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">View on external Maps</span>
                     <ArrowSquareOut className="h-3.5 w-3.5 text-white/40" />
                 </button>
+                {a.move && (
+                    <button role="menuitem" onClick={a.move} onMouseEnter={() => setMapsOpen(false)} className={ITEM}>
+                        <ArrowsOutCardinal className="h-4 w-4 shrink-0 text-white/60" /> <span className="flex-1">Move pin</span>
+                    </button>
+                )}
             </div>
         </div>
     );
@@ -216,8 +229,8 @@ export function CloseButton({ onClose }: { onClose: () => void }) {
 }
 
 /** The phone device menu: its header and items, for inside a {@link Sheet}. */
-export function DeviceSheetBody({ device, onClose }: { device: GeoDevice; onClose: () => void }) {
-    const a = useDeviceActions(device, onClose);
+export function DeviceSheetBody({ device, onClose, onMove }: { device: GeoDevice; onClose: () => void; onMove?: OnMovePin }) {
+    const a = useDeviceActions(device, onClose, onMove);
     const [mapsOpen, setMapsOpen] = useState(false);
     const firstItem = useRef<HTMLButtonElement>(null);
     useEffect(() => { firstItem.current?.focus({ preventScroll: true }); }, [device.id]);
@@ -274,6 +287,14 @@ export function DeviceSheetBody({ device, onClose }: { device: GeoDevice; onClos
                     <MapPin className="h-5 w-5 shrink-0 text-white/60" /> <span className="flex-1">View on external Maps</span>
                     <span className="text-xs text-white/45">opens your maps app</span>
                 </button>
+                {/* Pins don't drag on a touch screen (a finger on one would move it by accident):
+                    this is how an admin moves one there. */}
+                {a.move && (
+                    <button onClick={a.move} className={row}>
+                        <ArrowsOutCardinal className="h-5 w-5 shrink-0 text-white/60" /> <span className="flex-1">Move pin</span>
+                        <span className="text-xs text-white/45">then tap the new spot</span>
+                    </button>
+                )}
             </div>
         </>
     );
@@ -303,27 +324,28 @@ export function Backdrop({ onClose, children }: { onClose: () => void; children:
 
 /**
  * A device's menu on the Geo page: open its device page, show it on any map it's placed on, copy
- * its management address, or view it on external maps. A right-click opens it as a small menu at the
+ * its management address, view it on external maps, or (admins) move its pin. A right-click opens it as a small menu at the
  * pointer (desktop); a long press opens it as a sheet along the bottom (phone).
  */
-export function GeoDeviceMenu({ target, onClose }: { target: GeoMenuTarget; onClose: () => void }) {
+export function GeoDeviceMenu({ target, onClose, onMove }: { target: GeoMenuTarget; onClose: () => void; onMove?: OnMovePin }) {
     const { device } = target;
     useEscape(onClose);
 
     if (target.sheet) {
         return (
-            <Sheet label={device.name} onClose={onClose}>
-                <DeviceSheetBody device={device} onClose={onClose} />
+            <Sheet label={displayName(device)} onClose={onClose}>
+                <DeviceSheetBody device={device} onClose={onClose} onMove={onMove} />
             </Sheet>
         );
     }
 
     // At the pointer, flipped left / up when it would run off the view.
+    const h = menuHeight(!!onMove);
     const left = target.x + MENU_W > target.width - 8 ? Math.max(8, target.x - MENU_W) : target.x;
-    const top = target.y + MENU_H > target.height - 8 ? Math.max(8, target.height - 8 - MENU_H) : target.y;
+    const top = target.y + h > target.height - 8 ? Math.max(8, target.height - 8 - h) : target.y;
     return (
         <Backdrop onClose={onClose}>
-            <DevicePanel device={device} onClose={onClose} style={{ left, top }} left={left} viewWidth={target.width} />
+            <DevicePanel device={device} onClose={onClose} onMove={onMove} style={{ left, top }} left={left} viewWidth={target.width} />
         </Backdrop>
     );
 }

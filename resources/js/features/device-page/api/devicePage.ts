@@ -62,7 +62,6 @@ export function useDevicePageDevice(id: number) {
 
 export interface DeviceSummary {
     maps: { id: number; name: string }[];
-    mgmt_ip: string | null;
     agent: { id: number; name: string; status: string | null } | null;
     interfaces: number;
     open_alerts: { id: number; status: string; policy_name: string | null; message: string | null; fired_at: string | null; acknowledged: boolean }[];

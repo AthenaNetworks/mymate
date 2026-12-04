@@ -154,9 +154,6 @@ class DeviceHistoryController extends Controller
 
         return response()->json(['data' => [
             'last_upgrade' => $upgrade !== null ? GetDeviceEvents::upgradeEvent($upgrade, $upgradeBy) : null,
-            // For callers that only have the device's id and want to copy or reach it (the Geo
-            // page's device menu); null for a device without one.
-            'mgmt_ip' => $device->mgmt_ip,
             'maps' => $maps->map(fn ($m) => ['id' => $m->id, 'name' => $m->name])->values(),
             'agent' => $device->agent ? ['id' => $device->agent->id, 'name' => $device->agent->name, 'status' => $device->agent->status] : null,
             'interfaces' => $device->interfaces()->count(),

@@ -334,14 +334,4 @@ class DeviceHistoryApiTest extends TestCase
         $page = $this->getJson("/api/devices/{$device->id}/events?per_page=5&page=1&types[]=outage")->json();
         $this->assertSame(['outage', 'outage'], array_column($page['data'], 'type'));
     }
-
-    public function test_summary_includes_the_management_address(): void
-    {
-        $this->actingAsUser();
-        $device = Device::factory()->create(['mgmt_ip' => '192.0.2.41']);
-        $this->getJson("/api/devices/{$device->id}/summary")->assertOk()->assertJsonPath('data.mgmt_ip', '192.0.2.41');
-
-        $none = Device::factory()->create(['mgmt_ip' => null]);
-        $this->getJson("/api/devices/{$none->id}/summary")->assertOk()->assertJsonPath('data.mgmt_ip', null);
-    }
 }

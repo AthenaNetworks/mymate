@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowsClockwise, ArrowRight, Broadcast, ChartLine, Check, CloudArrowDown, Copy, DotsNine, Envelope, Eye, EyeSlash, Fingerprint, FloppyDisk, Gauge, GearSix, IdentificationBadge, Info, Key, LockKey, Palette, PaperPlaneTilt, Plus, PencilSimple, PlugsConnected, ShieldCheck, SpeakerHigh, Terminal, Trash, UsersFour, UsersThree, X } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowRight, Broadcast, ChartLine, Check, CloudArrowDown, Copy, DotsNine, Envelope, Eye, EyeSlash, Fingerprint, FloppyDisk, Gauge, GearSix, GlobeHemisphereWest, IdentificationBadge, Info, Key, LockKey, Palette, PaperPlaneTilt, Plus, PencilSimple, PlugsConnected, ShieldCheck, SpeakerHigh, Terminal, Trash, UsersFour, UsersThree, X } from '@phosphor-icons/react';
 import { Toggle } from '../../../components/Toggle';
 import { usePasskeys, useRegisterPasskey, useDeletePasskey, useGenerateRecoveryCodes, useSecuritySettings, useUpdateSecuritySettings, type Passkey } from '../../auth/api/passkeys';
 import { passkeysSupported } from '../../auth/lib/passkey';
@@ -52,8 +52,13 @@ function formatAgentLatency(raw: number | string): string {
     return ms < 10 ? ms.toFixed(1) : String(Math.round(ms));
 }
 
-function EngineSettings() {
-    const { data: settings } = useSettings();
+/**
+ * The editable tunables of one Settings tab (`section`): the engine's cadence and retention, or
+ * the Geo map's. They share one store and endpoint; each tab saves only its own.
+ */
+function EngineSettings({ section = 'engine' }: { section?: 'engine' | 'geomap' }) {
+    const { data: all } = useSettings();
+    const settings = all?.filter((s) => (s.section ?? 'engine') === section);
     const update = useUpdateSettings();
     const [draft, setDraft] = useState<Record<string, number>>({});
     // A value the server would refuse is flagged here, before Save. `zero_off` settings also take 0 (off).
@@ -67,7 +72,7 @@ function EngineSettings() {
         update.mutate(payload, {
             onSuccess: () => {
                 setDraft({});
-                pushToast({ title: 'Settings saved', detail: 'Applies within one loop cycle.', tone: 'info' });
+                pushToast({ title: 'Settings saved', detail: section === 'engine' ? 'Applies within one loop cycle.' : undefined, tone: 'info' });
             },
             onError: () => pushToast({ title: 'Couldn\'t save settings', tone: 'down' }),
         });
@@ -75,8 +80,17 @@ function EngineSettings() {
 
     return (
         <section className={card}>
-            <h2 className="mb-1 text-sm font-bold text-white">Engine cadence &amp; retention</h2>
-            <p className="mb-4 text-xs text-white/40">Changes apply within one loop cycle - no worker restart needed.</p>
+            {section === 'engine' ? (
+                <>
+                    <h2 className="mb-1 text-sm font-bold text-white">Engine cadence &amp; retention</h2>
+                    <p className="mb-4 text-xs text-white/40">Changes apply within one loop cycle - no worker restart needed.</p>
+                </>
+            ) : (
+                <>
+                    <h2 className="mb-1 text-sm font-bold text-white">Geo map</h2>
+                    <p className="mb-4 text-xs text-white/40">For everyone's Geo page. Pages already open pick up a change within ten minutes.</p>
+                </>
+            )}
             <div className="space-y-3">
                 {settings?.map((s) => {
                     const bad = invalid.includes(s);
@@ -2458,6 +2472,7 @@ const TABS: Tab[] = [
     { id: 'credentials', label: 'Credentials', icon: Key, adminOnly: true, render: () => <CredentialsSection /> },
     { id: 'sensors', label: 'Sensors', icon: Gauge, adminOnly: true, render: () => <SensorsSection /> },
     { id: 'graphs', label: 'Graphs', icon: ChartLine, adminOnly: true, render: () => <GraphDefaultsSection /> },
+    { id: 'geomap', label: 'Geo map', icon: GlobeHemisphereWest, adminOnly: true, render: () => <EngineSettings section="geomap" /> },
     // Per-browser look-and-feel - every operator gets it, read-only included.
     { id: 'sounds', label: 'Sounds', icon: SpeakerHigh, render: () => <SoundsSection /> },
     { id: 'theme', label: 'Theme', icon: Palette, render: () => <TwoCol><MapGridSection /></TwoCol> },

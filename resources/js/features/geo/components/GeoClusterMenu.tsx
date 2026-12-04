@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowsDownUp, CaretLeft, CaretRight, MagnifyingGlass } from '@phosphor-icons/react';
-import { Backdrop, CloseButton, DevicePanel, DeviceSheetBody, MENU_H, MENU_W, PANEL, Sheet, STATUS_DOT, downFor, useEscape } from './GeoDeviceMenu';
+import { Backdrop, CloseButton, DevicePanel, DeviceSheetBody, MENU_W, PANEL, Sheet, STATUS_DOT, downFor, menuHeight, useEscape, type OnMovePin } from './GeoDeviceMenu';
+import { displayName } from '../../../lib/deviceName';
 import type { GeoDevice } from '../api/sites';
 
 /**
@@ -56,7 +57,7 @@ export function addressKey(ip: string | null): string {
     return `0${ip.split('.').map((n) => n.padStart(3, '0')).join('.')}`;
 }
 
-const byName = (a: GeoDevice, b: GeoDevice) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a: GeoDevice, b: GeoDevice) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true, sensitivity: 'base' });
 const byAddress = (a: GeoDevice, b: GeoDevice) => {
     const ka = addressKey(a.mgmt_ip);
     const kb = addressKey(b.mgmt_ip);
@@ -73,6 +74,12 @@ const GROUPS: { status: GeoDevice['status']; label: string; cls: string }[] = [
 const TOP_H = 102;
 const ROW_H = 32;
 const HEAD_H = 24;
+/** Rows listed per group (a whole site can be thousands): past this, a note asks for the filter. */
+const GROUP_MAX = 200;
+const NOTE_H = 28;
+/** How long the pointer rests on a row before its device menu opens beside the list. Opening it
+ *  loads the device's maps, so sweeping down the list mustn't open (and load) every row. */
+const HOVER_MS = 250;
 
 /**
  * A marker cluster's menu on the Geo page: the devices in it, down first, then sorted by name or
@@ -80,7 +87,7 @@ const HEAD_H = 24;
  * filter for large clusters. Picking a device opens its usual device menu - beside the list on
  * desktop, in place of it on a phone (with a way back).
  */
-export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; onClose: () => void }) {
+export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoClusterTarget; onClose: () => void; onMove?: OnMovePin }) {
     useEscape(onClose);
     const [q, setQ] = useState('');
     const [sort, setSort] = useState<Sort>(loadSort);
@@ -96,11 +103,30 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
     }, [all]);
     const groups = useMemo(() => {
         const needle = q.trim().toLowerCase();
-        const shown = needle === '' ? all : all.filter((d) => d.name.toLowerCase().includes(needle) || (d.mgmt_ip ?? '').toLowerCase().includes(needle));
+        const shown =
+            needle === ''
+                ? all
+                : all.filter((d) => [d.name, d.alias, d.mgmt_ip].some((f) => f?.toLowerCase().includes(needle)));
         const sorted = [...shown].sort(sort === 'address' ? byAddress : byName);
-        return GROUPS.map((g) => ({ ...g, items: sorted.filter((d) => d.status === g.status) })).filter((g) => g.items.length > 0);
+        // Each group lists its first GROUP_MAX; `more` counts the rest, which the filter narrows to.
+        return GROUPS.map((g) => {
+            const all = sorted.filter((d) => d.status === g.status);
+            return { ...g, total: all.length, items: all.slice(0, GROUP_MAX), more: Math.max(0, all.length - GROUP_MAX) };
+        }).filter((g) => g.total > 0);
     }, [all, q, sort]);
-    const matches = groups.reduce((n, g) => n + g.items.length, 0);
+    const matches = groups.reduce((n, g) => n + g.total, 0);
+    const listed = groups.reduce((n, g) => n + g.items.length, 0);
+    const notes = groups.filter((g) => g.more > 0).length;
+    const moreNote = (g: { more: number }, big: boolean) =>
+        g.more > 0 && (
+            <p className={`px-2.5 text-white/45 ${big ? 'py-2 text-xs' : 'flex h-7 items-center text-[11px]'}`}>
+                and {g.more} more - type in the filter to narrow it down
+            </p>
+        );
+
+    // Desktop: a row's device menu opens on click, or once the pointer has rested on it.
+    const hoverTimer = useRef(0);
+    useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
 
     const toggleSort = () => {
         const next: Sort = sort === 'address' ? 'name' : 'address';
@@ -155,13 +181,13 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
 
     if (target.sheet) {
         return (
-            <Sheet label={sel ? sel.device.name : title} onClose={onClose}>
+            <Sheet label={sel ? displayName(sel.device) : title} onClose={onClose}>
                 {sel ? (
                     <>
                         <button onClick={() => setSel(null)} className="flex h-10 shrink-0 items-center gap-1.5 self-start rounded-lg pl-0.5 pr-2 text-sm font-medium text-emerald-300 active:bg-white/5">
                             <CaretLeft weight="bold" className="h-4 w-4" /> {title}
                         </button>
-                        <DeviceSheetBody device={sel.device} onClose={onClose} />
+                        <DeviceSheetBody device={sel.device} onClose={onClose} onMove={onMove} />
                     </>
                 ) : (
                     <>
@@ -177,15 +203,16 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
                         <div className="mt-2 overflow-y-auto">
                             {groups.map((g) => (
                                 <div key={g.status}>
-                                    <p className={`flex h-7 items-end px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider ${g.cls}`}>{g.label} ({g.items.length})</p>
+                                    <p className={`flex h-7 items-end px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider ${g.cls}`}>{g.label} ({g.total})</p>
                                     {g.items.map((d) => (
                                         <button key={d.id} onClick={() => setSel({ device: d, top: 0 })} className="flex h-12 w-full items-center gap-3 rounded-lg px-2 text-left text-[15px] text-white/90 active:bg-white/[0.06]">
                                             <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${STATUS_DOT[d.status]}`} />
-                                            <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                                            <span className="min-w-0 flex-1 truncate">{displayName(d)}</span>
                                             {rowEnd(d, true)}
                                             <CaretRight weight="bold" className="h-3.5 w-3.5 shrink-0 text-white/45" />
                                         </button>
                                     ))}
+                                    {moreNote(g, true)}
                                 </div>
                             ))}
                             {matches === 0 && <p className="px-2 py-3 text-sm text-white/45">No devices match.</p>}
@@ -199,17 +226,22 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
     // Desktop: at the pointer, kept inside the view; the list scrolls past a screenful. The device
     // menu opens level with the row it's for, on whichever side has room.
     const listMax = Math.max(ROW_H * 4, Math.min(420, target.height - 16 - TOP_H - 8));
-    const listH = Math.min(listMax, groups.length * HEAD_H + matches * ROW_H + 8);
+    const listH = Math.min(listMax, groups.length * HEAD_H + listed * ROW_H + notes * NOTE_H + 8);
     const panelH = TOP_H + listH;
     const left = target.x + MENU_W > target.width - 8 ? Math.max(8, target.x - MENU_W) : target.x;
     const top = target.y + panelH > target.height - 8 ? Math.max(8, target.height - 8 - panelH) : target.y;
     const devRight = left + MENU_W + 4 + MENU_W <= target.width - 8;
-    const devTop = sel ? Math.min(Math.max(sel.top - 4, 8 - top), target.height - 8 - MENU_H - top) : 0;
+    const devTop = sel ? Math.min(Math.max(sel.top - 4, 8 - top), target.height - 8 - menuHeight(!!onMove) - top) : 0;
 
     const pick = (d: GeoDevice, row: HTMLElement) => {
+        window.clearTimeout(hoverTimer.current);
         const panel = panelRef.current;
         if (!panel) return;
         setSel({ device: d, top: row.getBoundingClientRect().top - panel.getBoundingClientRect().top });
+    };
+    const pickSoon = (d: GeoDevice, row: HTMLElement) => {
+        window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = window.setTimeout(() => pick(d, row), HOVER_MS);
     };
 
     return (
@@ -227,24 +259,26 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
                 <div className="overflow-y-auto px-1 pb-1" style={{ maxHeight: listMax }} onScroll={() => sel && setSel(null)}>
                     {groups.map((g) => (
                         <div key={g.status}>
-                            <p className={`flex h-6 items-center px-2.5 text-[10px] font-semibold uppercase tracking-wider ${g.cls}`}>{g.label} ({g.items.length})</p>
+                            <p className={`flex h-6 items-center px-2.5 text-[10px] font-semibold uppercase tracking-wider ${g.cls}`}>{g.label} ({g.total})</p>
                             {g.items.map((d) => (
                                 <button
                                     key={d.id}
                                     role="menuitem"
                                     aria-haspopup="menu"
                                     aria-expanded={sel?.device.id === d.id}
-                                    onMouseEnter={(e) => pick(d, e.currentTarget)}
-                                    onFocus={(e) => pick(d, e.currentTarget)}
+                                    onMouseEnter={(e) => pickSoon(d, e.currentTarget)}
+                                    onMouseLeave={() => window.clearTimeout(hoverTimer.current)}
+                                    onFocus={(e) => pickSoon(d, e.currentTarget)}
                                     onClick={(e) => pick(d, e.currentTarget)}
                                     className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-lg pl-2.5 pr-2 text-left text-[13px] text-white/85 focus-visible:outline-none ${sel?.device.id === d.id ? 'bg-white/[0.07]' : 'hover:bg-white/[0.04]'}`}
                                 >
                                     <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[d.status]}`} />
-                                    <span className="min-w-0 flex-1 truncate" title={d.name}>{d.name}</span>
+                                    <span className="min-w-0 flex-1 truncate" title={displayName(d)}>{displayName(d)}</span>
                                     {rowEnd(d, false)}
                                     <CaretRight weight="bold" className="h-3 w-3 shrink-0 text-white/45" />
                                 </button>
                             ))}
+                            {moreNote(g, false)}
                         </div>
                     ))}
                     {matches === 0 && <p className="px-2.5 py-2.5 text-xs text-white/45">No devices match.</p>}
@@ -255,6 +289,7 @@ export function GeoClusterMenu({ target, onClose }: { target: GeoClusterTarget; 
                         key={sel.device.id}
                         device={sel.device}
                         onClose={onClose}
+                        onMove={onMove}
                         focus={false}
                         style={{ top: devTop, left: devRight ? MENU_W + 4 : -(MENU_W + 4) }}
                         left={devRight ? left + MENU_W + 4 : left - 4 - MENU_W}

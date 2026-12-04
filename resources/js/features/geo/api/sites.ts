@@ -46,7 +46,7 @@ export const GEO_REFRESH_DEFAULT = 180;
 
 /**
  * The Geo page's device feed. Status changes arrive live (useMapChannel patches this cache), so
- * the whole feed is only re-read as a backup, every `refreshSeconds` (Settings > Engine; 0 = never),
+ * the whole feed is only re-read as a backup, every `refreshSeconds` (Settings > Geo map; 0 = never),
  * when the live connection comes back, and when the tab is shown again: it catches what isn't
  * broadcast, such as new or deleted devices and other people's pins and renames.
  */

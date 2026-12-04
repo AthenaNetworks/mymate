@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { MagnifyingGlass } from '@phosphor-icons/react';
 import { useGeocode } from '../api/geo';
 import { parseCoords } from '../lib/parseCoords';
+import { textLabel } from '../lib/textLabel';
 import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
 import { displayName } from '../../../lib/deviceName';
 import type { Device } from '../../../types';
@@ -181,7 +182,8 @@ export function GoToLocation({
         if (!map) return;
         marker.current?.remove();
         const m = L.marker([lat, lng], { icon: foundIcon(), title: 'Click to remove', keyboard: false, zIndexOffset: 1000 });
-        m.bindTooltip(label, { permanent: true, direction: 'right', offset: [10, -18] });
+        // The label can be the geocoder's place name: shown as text, never as HTML.
+        m.bindTooltip(textLabel(label), { permanent: true, direction: 'right', offset: [10, -18] });
         m.on('click', () => {
             m.remove();
             if (marker.current === m) marker.current = null;
