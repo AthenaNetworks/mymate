@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { AlertConditionType } from '../types';
+import { ALERT_CONDITIONS } from './alertConditions';
 
 /**
  * Alert sounds: a short sound (and optionally a spoken line and a desktop notification) when a
@@ -18,8 +19,10 @@ import type { AlertConditionType } from '../types';
  * itself on the first one and the speaker button shows an amber dot until then.
  *
  * With several My Mate tabs open, only one plays: the first tab to be unlocked takes a Web Lock
- * and holds it until it closes, then the next one takes over. Without Web Locks (plain HTTP)
- * every tab plays.
+ * and holds it until it closes (or signs out), then the next one takes over. Without Web Locks
+ * (plain HTTP) every tab plays. Until a tab is unlocked it never plays or speaks (a suspended
+ * audio context would otherwise save every sound up and play them all at the first click), though
+ * desktop notifications still go.
  */
 
 export type SoundSource = 'devices' | 'alerts';
@@ -38,22 +41,6 @@ export const ALERT_SOUNDS: { value: AlertSound; label: string }[] = [
     { value: 'knock', label: 'Knock' },
     { value: 'soft', label: 'Soft chime down' },
     { value: 'soft-up', label: 'Soft chime up' },
-];
-
-/** The alert policy conditions, in the policy editor's order, as the Sounds tab lists them. */
-export const SOUND_ALERT_TYPES: { value: AlertConditionType; label: string }[] = [
-    { value: 'device_down', label: 'Device down / recovered' },
-    { value: 'interface_down', label: 'Interface / port down' },
-    { value: 'agent_down', label: 'Remote agent offline' },
-    { value: 'probe_down', label: 'Service probe down' },
-    { value: 'probe_slow', label: 'Service probe slow' },
-    { value: 'high_util', label: 'Sustained high utilisation' },
-    { value: 'low_throughput', label: 'Low link throughput' },
-    { value: 'high_metric', label: 'High CPU / memory / temperature' },
-    { value: 'optical_power', label: 'Fibre optical power' },
-    { value: 'backup_failed', label: 'Config backup failed' },
-    { value: 'upgrade_failed', label: 'Upgrade failed' },
-    { value: 'new_discovery', label: 'New device discovered' },
 ];
 
 export interface SoundPrefs {
@@ -103,7 +90,7 @@ function read(ctx: SoundContext): SoundPrefs {
         mutedUntil: typeof raw.mutedUntil === 'number' ? raw.mutedUntil : 0,
         source: raw.source === 'alerts' ? 'alerts' : 'devices',
         alertTypes: Array.isArray(raw.alertTypes)
-            ? raw.alertTypes.filter((t): t is AlertConditionType => SOUND_ALERT_TYPES.some((o) => o.value === t))
+            ? raw.alertTypes.filter((t): t is AlertConditionType => ALERT_CONDITIONS.some((o) => o.value === t))
             : [...d.alertTypes],
         firingSound: oneOf(raw.firingSound, ALERT_SOUNDS, d.firingSound),
         resolvedSound: oneOf(raw.resolvedSound, ALERT_SOUNDS, d.resolvedSound),
@@ -238,27 +225,44 @@ export function speakLine(text: string, volume: number, queue = false): void {
 
 // --- Unlock + one tab only --------------------------------------------------------------------
 
-let leader = typeof navigator === 'undefined' || !navigator.locks; // no Web Locks: every tab plays
-let lockContext: SoundContext | null = null;
+const hasLocks = typeof navigator !== 'undefined' && !!navigator.locks;
+let leader = !hasLocks; // no Web Locks: every tab plays
+// Lets go of the lock (or stops waiting for it); null while this tab neither holds nor wants it.
+let dropLead: (() => void) | null = null;
 
 function takeLead(ctx: SoundContext) {
-    if (!navigator.locks || lockContext) return;
-    lockContext = ctx;
-    // Held for the life of the tab; queued tabs get it in turn as earlier ones close.
+    if (!hasLocks || dropLead) return;
+    const abort = new AbortController();
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    dropLead = () => {
+        abort.abort(); // still queued: leave the queue
+        letGo(); // holding it: hand it to the next tab
+        leader = false;
+        dropLead = null;
+    };
+    // Held until the tab closes or signs out; queued tabs get it in turn.
     void navigator.locks
-        .request(`mymate-alert-sounds-${ctx}`, () => {
+        .request(`mymate-alert-sounds-${ctx}`, { signal: abort.signal }, () => {
             leader = true;
-            return new Promise<void>(() => {});
+            return held;
         })
         .catch(() => {
-            leader = true;
+            // Aborted on the way out is expected; any other failure falls back to playing here.
+            if (!abort.signal.aborted) leader = true;
         });
+}
+
+/** Give up playing for the other tabs (sign-out). The page arms itself again when it next mounts. */
+export function releaseAlertSounds(): void {
+    dropLead?.();
 }
 
 /**
  * Arm the engine for this page. Sound can only start inside a user gesture, so the first
  * click/tap/key press resumes the audio context (and primes speech on iOS); that same gesture
- * puts this tab in the queue to be the one that plays.
+ * puts this tab in the queue to be the one that plays. The function it returns disarms it again
+ * and lets go of the lock, so another tab can take over.
  */
 export function armAlertSounds(ctx: SoundContext): () => void {
     const onGesture = () => {
@@ -281,6 +285,8 @@ export function armAlertSounds(ctx: SoundContext): () => void {
         takeLead(ctx);
         emit();
     };
+    // Already unlocked (armed again after a sign-out and back in): no gesture needed to queue.
+    if (unlocked) takeLead(ctx);
     const opts = { capture: true } as const;
     window.addEventListener('pointerdown', onGesture, opts);
     window.addEventListener('keydown', onGesture, opts);
@@ -289,6 +295,7 @@ export function armAlertSounds(ctx: SoundContext): () => void {
         window.removeEventListener('pointerdown', onGesture, opts);
         window.removeEventListener('keydown', onGesture, opts);
         window.removeEventListener('touchend', onGesture, opts);
+        releaseAlertSounds();
     };
 }
 
@@ -311,7 +318,8 @@ export interface SoundEvent {
     noun: 'device' | 'alert';
 }
 
-type Burst = { events: SoundEvent[]; until: number };
+// `audible`: the page was unlocked when the burst began, so it played a sound and may speak.
+type Burst = { events: SoundEvent[]; until: number; audible: boolean };
 const bursts: Record<SoundContext, { down: Burst | null; up: Burst | null; nextSoundAt: number }> = {
     app: { down: null, up: null, nextSoundAt: 0 },
     shared: { down: null, up: null, nextSoundAt: 0 },
@@ -330,10 +338,14 @@ function notify(dir: 'down' | 'up', events: SoundEvent[]): void {
     const names = events.slice(0, 3).map((e) => e.line);
     const more = events.length - names.length;
     try {
-        new Notification(summary(events, dir), {
+        const n = new Notification(summary(events, dir), {
             body: events.length === 1 ? 'My Mate' : names.join('\n') + (more > 0 ? `\nand ${more} more` : ''),
             tag: `mymate-alert-sounds-${dir}`, // the same tag replaces it in place, quietly
         });
+        n.onclick = () => {
+            window.focus();
+            n.close();
+        };
     } catch {
         /* some browsers only allow notifications from a service worker */
     }
@@ -344,7 +356,7 @@ function endBurst(ctx: SoundContext, dir: 'down' | 'up', b: Burst): void {
     const state = bursts[ctx];
     if (state[dir] === b) state[dir] = null;
     const p = prefs[ctx];
-    if (ctx === 'shared' || !leader || isSoundMuted(p) || !p.speak) return;
+    if (ctx === 'shared' || !b.audible || !leader || isSoundMuted(p) || !p.speak) return;
     // Spoken lines queue behind each other, so a down and an up ending together are both read.
     speakLine(summary(b.events, dir), p.speechVolume, true);
 }
@@ -358,6 +370,9 @@ export function announce(ctx: SoundContext, e: SoundEvent): void {
     const sound = shared ? (e.dir === 'down' ? SOUND_DEFAULTS.firingSound : SOUND_DEFAULTS.resolvedSound) : e.dir === 'down' ? p.firingSound : p.resolvedSound;
     // "No sound" for a direction keeps that direction quiet: no sound, no spoken line, no notification.
     if (sound === 'off') return;
+    // Not unlocked yet: no sound or speech (they'd queue up on the suspended audio context and all
+    // play at the first click), only the desktop notification, which a shared wallboard never shows.
+    if (!unlocked && (shared || !p.notify)) return;
 
     const state = bursts[ctx];
     const now = Date.now();
@@ -368,14 +383,16 @@ export function announce(ctx: SoundContext, e: SoundEvent): void {
         return;
     }
 
-    const b: Burst = { events: [e], until: now + SOUND_BURST_MS };
+    const b: Burst = { events: [e], until: now + SOUND_BURST_MS, audible: unlocked };
     state[e.dir] = b;
-    // Never on top of the other direction's sound: wait out the rest of its gap.
-    const at = Math.max(now, state.nextSoundAt);
-    state.nextSoundAt = at + SOUND_GAP_MS;
-    const volume = shared ? SOUND_DEFAULTS.volume : p.volume;
-    if (at > now) setTimeout(() => playSound(sound, volume), at - now);
-    else playSound(sound, volume);
+    if (b.audible) {
+        // Never on top of the other direction's sound: wait out the rest of its gap.
+        const at = Math.max(now, state.nextSoundAt);
+        state.nextSoundAt = at + SOUND_GAP_MS;
+        const volume = shared ? SOUND_DEFAULTS.volume : p.volume;
+        if (at > now) setTimeout(() => playSound(sound, volume), at - now);
+        else playSound(sound, volume);
+    }
     if (!shared && p.notify) notify(e.dir, b.events);
     setTimeout(() => endBurst(ctx, e.dir, b), SOUND_BURST_MS);
 }

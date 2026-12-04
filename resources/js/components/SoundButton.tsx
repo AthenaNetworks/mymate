@@ -27,8 +27,8 @@ const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit'
  * lives in Settings > Sounds, which `onOpenSettings` opens. On a shared wallboard link (`shared`)
  * nobody is signed in, so there's no settings link and it starts off.
  *
- * Green = on, rose = muted (with the minutes left under it while snoozed), and an amber dot
- * while the browser is still waiting for the click it needs before it will play anything.
+ * Green = on, grey = off, rose = muted for a while (with the minutes left under it), and an amber
+ * dot while the browser is still waiting for the click it needs before it will play anything.
  */
 export function SoundButton({
     context = 'app',
@@ -136,7 +136,11 @@ export function SoundButton({
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 className={`relative rounded-lg p-1.5 transition-colors duration-300 ease-fluid hover:bg-white/5 ${
-                    muted ? 'text-rose-400/80 hover:text-rose-300' : 'text-emerald-400/90 hover:text-emerald-300'
+                    !p.enabled
+                        ? 'text-white/40 hover:text-white/80'
+                        : snoozed
+                          ? 'text-rose-400/80 hover:text-rose-300'
+                          : 'text-emerald-400/90 hover:text-emerald-300'
                 } ${className}`}
             >
                 {muted ? <SpeakerSlash weight="bold" className="h-4 w-4" /> : <SpeakerHigh weight="bold" className="h-4 w-4" />}
@@ -170,8 +174,10 @@ export function SoundButton({
                             {SNOOZES.map((s) => (
                                 <button
                                     key={s.mins}
-                                    onClick={() => setSoundPrefs(context, { enabled: true, mutedUntil: Date.now() + s.mins * 60_000 })}
-                                    className="rounded-full px-2 py-0.5 text-[11px] text-white/55 ring-1 ring-white/10 transition-colors hover:bg-white/5 hover:text-white/85"
+                                    // Only snoozes sound that's on: muting never turns it on.
+                                    disabled={!p.enabled}
+                                    onClick={() => setSoundPrefs(context, { mutedUntil: Date.now() + s.mins * 60_000 })}
+                                    className="rounded-full px-2 py-0.5 text-[11px] text-white/55 ring-1 ring-white/10 transition-colors hover:bg-white/5 hover:text-white/85 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-white/55"
                                 >
                                     {s.label}
                                 </button>

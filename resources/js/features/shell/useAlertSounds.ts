@@ -45,7 +45,8 @@ export function useAlertSounds(): void {
             // Only a real up<->down flip: the settle out of `unknown` (a new device, or the first
             // sweep after a restart) would otherwise sound for the whole fleet at once.
             if (!prev || prev === e.status || prev === 'unknown' || e.status === 'unknown') return;
-            const name = e.name ?? cached?.alias?.trim() ?? cached?.name ?? `Device ${e.id}`;
+            // The alias first, as the map shows it (the payload only carries the hostname).
+            const name = cached?.alias?.trim() || e.name || cached?.name || `Device ${e.id}`;
             announce('app', { dir: e.status === 'down' ? 'down' : 'up', line: `${name} is ${e.status === 'down' ? 'down' : 'back up'}`, noun: 'device' });
         };
 

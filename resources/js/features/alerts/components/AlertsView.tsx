@@ -16,6 +16,7 @@ import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
 import type { AlertConditionType, AlertPolicy, AlertScope, AlertTransport, MaintenanceWindow } from '../../../types';
+import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
 const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed'];
@@ -67,21 +68,6 @@ const field =
 const card = 'rounded-2xl bg-white/[0.02] p-5 ring-1 ring-white/[0.06]';
 const iconBtn = 'rounded-md p-1 text-white/40 transition-colors hover:bg-white/5 hover:text-white/80';
 
-const CONDITIONS: { value: AlertConditionType; label: string }[] = [
-    { value: 'device_down', label: 'Device down / recovered' },
-    { value: 'high_util', label: 'Sustained high utilisation' },
-    { value: 'low_throughput', label: 'Low link throughput' },
-    { value: 'interface_down', label: 'Interface / port down' },
-    { value: 'high_metric', label: 'High device metric (CPU / memory / temperature)' },
-    { value: 'optical_power', label: 'Fibre optical power (SFP Rx / Tx)' },
-    { value: 'upgrade_failed', label: 'Upgrade failed' },
-    { value: 'backup_failed', label: 'Config backup failed' },
-    { value: 'poll_failed', label: 'Polling failing (SNMP / API) while up' },
-    { value: 'probe_down', label: 'Service probe down (HTTP / TCP)' },
-    { value: 'probe_slow', label: 'Service probe slow (high response time)' },
-    { value: 'agent_down', label: 'Remote agent offline' },
-    { value: 'new_discovery', label: 'New device discovered' },
-];
 
 // Threshold means something different per condition (% util, Mbps floor, ms, metric value), so
 // a new policy - or a switch of condition - starts from that condition's own sensible default. A
@@ -136,7 +122,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold } }));
                 }}
             >
-                {CONDITIONS.map((c) => (
+                {ALERT_CONDITIONS.map((c) => (
                     <option key={c.value} value={c.value}>
                         {c.label}
                     </option>

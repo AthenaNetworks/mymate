@@ -5,13 +5,13 @@ import {
     playSound,
     requestNotifyPermission,
     setSoundPrefs,
-    SOUND_ALERT_TYPES,
     SOUND_DEFAULTS,
     speakLine,
     useSoundPrefs,
     type AlertSound,
     type SoundSource,
 } from '../../../lib/alertSound';
+import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 import { Toggle } from '../../../components/Toggle';
 
 const card = 'min-w-0 rounded-2xl bg-white/[0.02] p-5 ring-1 ring-white/[0.06]';
@@ -179,10 +179,10 @@ export function SoundsSection() {
                             <div className="mb-1.5 flex items-baseline gap-2.5 text-[13px] text-white/70">
                                 Alert types
                                 <span className="text-xs text-white/35">
-                                    {p.alertTypes.length} of {SOUND_ALERT_TYPES.length} ticked
+                                    {p.alertTypes.length} of {ALERT_CONDITIONS.length} ticked
                                 </span>
                                 <span className="ml-auto flex gap-3 text-xs">
-                                    <button type="button" onClick={() => set({ alertTypes: SOUND_ALERT_TYPES.map((t) => t.value) })} className="text-emerald-300 hover:text-emerald-200">
+                                    <button type="button" onClick={() => set({ alertTypes: ALERT_CONDITIONS.map((t) => t.value) })} className="text-emerald-300 hover:text-emerald-200">
                                         Tick all
                                     </button>
                                     <button type="button" onClick={() => set({ alertTypes: [...SOUND_DEFAULTS.alertTypes] })} className="text-emerald-300 hover:text-emerald-200">
@@ -191,7 +191,7 @@ export function SoundsSection() {
                                 </span>
                             </div>
                             <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 rounded-xl bg-white/[0.02] p-1.5 ring-1 ring-white/[0.06] sm:grid-cols-2">
-                                {SOUND_ALERT_TYPES.map((t) => (
+                                {ALERT_CONDITIONS.map((t) => (
                                     <label key={t.value} className="flex cursor-pointer items-center gap-2 rounded-lg p-1.5 text-[12.5px] text-white/75 hover:bg-white/[0.04]">
                                         <input
                                             type="checkbox"
@@ -199,7 +199,7 @@ export function SoundsSection() {
                                             onChange={(e) =>
                                                 set({
                                                     alertTypes: e.target.checked
-                                                        ? SOUND_ALERT_TYPES.map((o) => o.value).filter((v) => v === t.value || p.alertTypes.includes(v))
+                                                        ? ALERT_CONDITIONS.map((o) => o.value).filter((v) => v === t.value || p.alertTypes.includes(v))
                                                         : p.alertTypes.filter((v) => v !== t.value),
                                                 })
                                             }

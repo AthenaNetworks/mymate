@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, authUserKey, fetchCsrfCookie } from '../../../lib/apiClient';
+import { echo } from '../../../lib/echo';
+import { releaseAlertSounds } from '../../../lib/alertSound';
 import type { AuthUser } from '../../../types';
 
 export interface Credentials {
@@ -72,8 +74,15 @@ export function useLogout() {
         mutationFn: async (): Promise<void> => {
             await apiClient.post('/logout', {}, { baseURL: '/' });
         },
-        // Clear the user + all cached data so nothing leaks across a sign-out.
+        // Clear the user + all cached data so nothing leaks across a sign-out, and leave the live
+        // channels: the map and alert-sound hooks only remove their own listeners (they share the
+        // subscription), so nothing else would unsubscribe from the fleet-wide feed. This tab also
+        // stops being the one that plays alert sounds, so another signed-in tab takes over.
         onSettled: () => {
+            const me = qc.getQueryData<AuthUser | null>(authUserKey);
+            echo.leave('map');
+            if (me) echo.leave(`map.user.${me.id}`);
+            releaseAlertSounds();
             qc.setQueryData(authUserKey, null);
             qc.clear();
         },
