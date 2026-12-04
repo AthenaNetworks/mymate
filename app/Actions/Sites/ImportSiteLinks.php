@@ -13,6 +13,12 @@ use RuntimeException;
  * Columns: site_a_ref, site_b_ref (both the sites' external_ref, i.e. the OSS id), optional
  * media_type. Idempotent on a stable external_ref built from the pair, so re-running against
  * the source is a safe re-sync.
+ *
+ * What an operator set on a link (GitHub #94) survives a re-sync: its bound interfaces, role and
+ * capacity are never touched, and the media type is only filled in while nobody has picked one by
+ * hand. An existing link keeps its A/B orientation when the source lists the pair the other way
+ * round, so the bound ends and per-direction capacities stay on the right sides. A bound port
+ * whose device has since moved to another site is unbound here rather than failing the import.
  */
 class ImportSiteLinks
 {
@@ -45,9 +51,18 @@ class ImportSiteLinks
                 $ref = 'pair:'.min($a, $b).'-'.max($a, $b);
                 $link = SiteLink::firstOrNew(['external_ref' => $ref]);
                 $existed = $link->exists;
-                $link->site_a_id = $a;
-                $link->site_b_id = $b;
-                $link->media_type = ($m = trim((string) ($row['media_type'] ?? ''))) !== '' ? $m : null;
+                $reversed = $existed && (int) $link->site_a_id === (int) $b && (int) $link->site_b_id === (int) $a;
+                if (! $reversed) {
+                    $link->site_a_id = $a;
+                    $link->site_b_id = $b;
+                }
+                if (! $link->media_type_manual) {
+                    $link->media_type = ($m = trim((string) ($row['media_type'] ?? ''))) !== '' ? $m : null;
+                }
+                if ($link->a_interface_id !== null || $link->b_interface_id !== null) {
+                    $link->load(['aInterface.device', 'bInterface.device']);
+                    $link->clearMovedBindings();
+                }
                 $link->save();
 
                 $summary[$existed ? 'updated' : 'created']++;

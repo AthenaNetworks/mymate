@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Device;
+use App\Models\SiteLink;
 use App\Support\DeviceGeo;
 use App\Support\Settings;
+use App\Support\SiteLinkLiveness;
 use App\Support\Visibility;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -126,11 +128,15 @@ class GeoController extends Controller
     }
 
     /**
-     * Site-to-site backhaul links as coordinate pairs, for the geo map. Both ends resolved to
-     * their site's coordinates in SQL; only links whose sites are both placed are returned.
+     * Site-to-site backhaul links as coordinate pairs, for the geo map, with their binding and
+     * live state (GitHub #94). Only links whose sites are both placed are returned; the map colours
+     * an edge from `state`/`util` as it does for device links.
      *
      * A restricted operator (GitHub #28) gets only the links whose two sites each hold at least
-     * one device they can see, so the rest of the backbone isn't revealed.
+     * one device they can see, so the rest of the backbone isn't revealed. Of those, the bound
+     * interfaces and live numbers are only filled in when they can see the device at every bound
+     * end; otherwise those fields are null. The bound devices are loaded without the visibility
+     * scope so a hidden end still counts towards the state, but nothing from it is returned.
      */
     public function backhauls(): JsonResponse
     {
@@ -139,20 +145,28 @@ class GeoController extends Controller
         $sites = $restricted !== null
             ? Device::query()->whereNotNull('site_id')->distinct()->pluck('site_id')->all()
             : null;
+        $visible = $restricted !== null ? array_flip($restricted->visibleDeviceIds()) : null;
 
-        $rows = DB::table('site_links as l')
-            ->join('sites as a', 'a.id', '=', 'l.site_a_id')
-            ->join('sites as b', 'b.id', '=', 'l.site_b_id')
-            ->whereNotNull('a.latitude')->whereNotNull('b.latitude')
-            ->when($sites !== null, fn ($q) => $q->whereIn('l.site_a_id', $sites)->whereIn('l.site_b_id', $sites))
-            ->selectRaw('l.id, l.media_type, a.longitude AS a_lng, a.latitude AS a_lat, b.longitude AS b_lng, b.latitude AS b_lat')
+        $rows = SiteLink::query()
+            ->with(SiteLink::livenessRelations())
+            ->when($sites !== null, fn ($q) => $q->whereIn('site_a_id', $sites)->whereIn('site_b_id', $sites))
             ->get()
-            ->map(fn ($r) => [
-                'id' => (int) $r->id,
-                'media_type' => $r->media_type,
-                'a' => [(float) $r->a_lng, (float) $r->a_lat],
-                'b' => [(float) $r->b_lng, (float) $r->b_lat],
-            ]);
+            ->filter(fn (SiteLink $l): bool => $l->siteA?->isPlaced() && $l->siteB?->isPlaced())
+            ->map(function (SiteLink $l) use ($visible): array {
+                $row = [
+                    'id' => $l->id,
+                    'media_type' => $l->media_type,
+                    'role' => $l->role,
+                    'a' => [$l->siteA->longitude, $l->siteA->latitude],
+                    'b' => [$l->siteB->longitude, $l->siteB->latitude],
+                    'binding_source' => $l->binding_source,
+                    'a_interface_id' => $l->a_interface_id,
+                    'b_interface_id' => $l->b_interface_id,
+                ] + SiteLinkLiveness::evaluate($l);
+
+                return $visible === null || $l->endsVisibleTo($visible) ? $row : SiteLinkLiveness::withheld($row);
+            })
+            ->values();
 
         return response()->json(['data' => $rows]);
     }

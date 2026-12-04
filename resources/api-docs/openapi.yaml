@@ -1766,6 +1766,68 @@ paths:
       responses:
         "204": { description: Deleted. }
 
+  /site-links/{siteLink}:
+    parameters: [ { name: siteLink, in: path, required: true, schema: { type: integer } } ]
+    patch:
+      tags: [Sites]
+      summary: Bind a backhaul's ends / set its role, capacity or media type
+      description: >-
+        Admin only. A bound interface must be on a device at that end's site, and a port can be the
+        end of only one backhaul. Binding an end records `binding_source: manual` and `verified_at`;
+        unbinding the last end returns both to an unbound, imported link. A media type set here is
+        kept by later OSS imports until it is cleared (null).
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteLinkWrite" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/SiteLink" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-links/{siteLink}/throughput:
+    parameters:
+      - { name: siteLink, in: path, required: true, schema: { type: integer } }
+      - $ref: "#/components/parameters/From"
+      - $ref: "#/components/parameters/To"
+    get:
+      tags: [History]
+      summary: Backhaul throughput series, per direction
+      description: >-
+        Composited from the bound ends' interface samples: A->B is the busier of A's out and B's in,
+        B->A the reverse. Not available to restricted operators.
+      responses:
+        "200":
+          description: Bucketed samples.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ts: { type: string }
+                        bps_ab: { type: integer, nullable: true }
+                        bps_ba: { type: integer, nullable: true }
+                        util_ab: { type: number, nullable: true }
+                        util_ba: { type: number, nullable: true }
+                  meta:
+                    type: object
+                    properties:
+                      site_link_id: { type: integer }
+                      a_interface_id: { type: integer, nullable: true }
+                      b_interface_id: { type: integer, nullable: true }
+                      capacity_ab_mbps: { type: integer, nullable: true }
+                      capacity_ba_mbps: { type: integer, nullable: true }
+
   # ------------------------------------------------------------------ Geo
   /geo/devices:
     get:
@@ -1789,7 +1851,10 @@ paths:
       summary: Site-to-site backhaul feed
       responses:
         "200":
-          description: Backhauls. Coordinates are [lng, lat].
+          description: >-
+            Backhauls whose two sites are placed. Coordinates are [lng, lat]. A restricted operator
+            gets only the links between sites holding their devices, and the interface and live
+            fields are null unless they can see the device at every bound end.
           content:
             application/json:
               schema:
@@ -3315,6 +3380,58 @@ components:
         media_type: { type: string, nullable: true }
         a: { type: array, items: { type: number }, description: "[lng, lat]" }
         b: { type: array, items: { type: number }, description: "[lng, lat]" }
+        role: { type: string, enum: [primary, backup, unknown] }
+        binding_source: { type: string, enum: [import, manual] }
+        a_interface_id: { type: integer, nullable: true }
+        b_interface_id: { type: integer, nullable: true }
+        state: { type: string, nullable: true, enum: [up, degraded, down, unknown, null] }
+        reason:
+          type: string
+          nullable: true
+          enum: [unbound, device_down, oper_down, no_data, saturated, errors, ok, null]
+        bps_ab: { type: integer, nullable: true, description: "A->B: the busier of A's out and B's in" }
+        bps_ba: { type: integer, nullable: true }
+        util_ab: { type: number, nullable: true, description: "% of capacity_ab_mbps" }
+        util_ba: { type: number, nullable: true }
+        util: { type: number, nullable: true, description: "The busier direction" }
+        capacity_ab_mbps: { type: integer, nullable: true, description: "Override, else the slower bound port, else the default speed" }
+        capacity_ba_mbps: { type: integer, nullable: true }
+        sampled_at: { type: string, format: date-time, nullable: true }
+    SiteLink:
+      type: object
+      properties:
+        id: { type: integer }
+        site_a_id: { type: integer }
+        site_b_id: { type: integer }
+        media_type: { type: string, nullable: true }
+        media_type_manual: { type: boolean, description: "Set by hand; the OSS import leaves it alone" }
+        role: { type: string, enum: [primary, backup, unknown] }
+        a_interface_id: { type: integer, nullable: true }
+        b_interface_id: { type: integer, nullable: true }
+        binding_source: { type: string, enum: [import, manual] }
+        verified_at: { type: string, format: date-time, nullable: true }
+        state: { type: string, nullable: true, enum: [up, degraded, down, unknown, null] }
+        reason:
+          type: string
+          nullable: true
+          enum: [unbound, device_down, oper_down, no_data, saturated, errors, ok, null]
+        bps_ab: { type: integer, nullable: true, description: "A->B: the busier of A's out and B's in" }
+        bps_ba: { type: integer, nullable: true }
+        util_ab: { type: number, nullable: true, description: "% of capacity_ab_mbps" }
+        util_ba: { type: number, nullable: true }
+        util: { type: number, nullable: true, description: "The busier direction" }
+        capacity_ab_mbps: { type: integer, nullable: true, description: "Override, else the slower bound port, else the default speed" }
+        capacity_ba_mbps: { type: integer, nullable: true }
+        sampled_at: { type: string, format: date-time, nullable: true }
+    SiteLinkWrite:
+      type: object
+      properties:
+        a_interface_id: { type: integer, nullable: true }
+        b_interface_id: { type: integer, nullable: true }
+        role: { type: string, enum: [primary, backup, unknown] }
+        media_type: { type: string, nullable: true, enum: [fiber, wireless, other, null] }
+        capacity_ab_mbps: { type: integer, nullable: true, minimum: 1, maximum: 1000000 }
+        capacity_ba_mbps: { type: integer, nullable: true, minimum: 1, maximum: 1000000 }
 
     AlertPolicy:
       type: object

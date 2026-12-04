@@ -174,6 +174,13 @@ of commit subjects.
 ### Changed
 - The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in
   a little less, centred on its devices, so they land clear of the window edges and map controls.
+- Site-to-site backhauls can be bound to the interfaces that carry them (either end on its own)
+  and given an intended role (primary/backup) and per-direction capacity, through
+  `PATCH /api/site-links/{id}`. The geo map's backhaul feed now also reports each link's live state
+  (up, degraded, down or unknown), throughput each way and effective capacity, and
+  `GET /api/site-links/{id}/throughput` returns its two-direction throughput history. A binding,
+  role, capacity or media type set by hand survives the OSS re-import. Restricted operators only
+  get a backhaul's live fields when they can see the devices at both bound ends (#94).
 
 ### Fixed
 - Clicking an outage, or a device's Show on map arrow on the Devices page, now opens a map the
