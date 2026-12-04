@@ -5,7 +5,7 @@ import type { Device, PollMethod } from '../types';
  * One device attribute copied from the map's right-click menu ("Copy attribute"), waiting to be
  * pasted onto other devices. Same pattern as lib/mapClipboard (localStorage, synced across tabs),
  * but kept apart from it, so copying an attribute doesn't throw away copied notes and the other
- * way round.
+ * way round. Both are emptied on sign-out (lib/clipboardOwner).
  *
  * Each kind holds exactly the fields a paste sends to PATCH /devices/bulk:
  * - icon: the glyph override and its colour (both null = automatic icon)

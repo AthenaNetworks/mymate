@@ -185,6 +185,8 @@ export type AddDevicesResult = { added: number; already: number; failed: number 
  * Put several devices on another map at once (node menu > Add to another map), each at the given
  * spot - the caller passes their positions on the current map, so a group keeps its arrangement.
  * Devices already on the target are left exactly where they are there and counted as `already`.
+ * The rest go in one bulk position save (which places a device not yet on the map), so it's one
+ * request and all or nothing.
  */
 export function useAddDevicesToMap() {
     const qc = useQueryClient();
@@ -194,11 +196,11 @@ export function useAddDevicesToMap() {
             const target = await qc.fetchQuery({ queryKey: mapKeys.detail(mapId), queryFn: () => fetchMapDetail(mapId), staleTime: 0 });
             const onTarget = new Set(target.positions.map((p) => p.device_id));
             const todo = devices.filter((d) => !onTarget.has(d.deviceId));
-            const results = await Promise.allSettled(
-                todo.map((d) => apiClient.post(`/maps/${mapId}/devices`, { device_id: d.deviceId, x: d.x, y: d.y })),
-            );
-            const failed = results.filter((r) => r.status === 'rejected').length;
-            return { added: todo.length - failed, already: devices.length - todo.length, failed };
+            if (todo.length > 0) {
+                const batch: MapPositionBatch = { devices: todo.map((d) => ({ id: d.deviceId, x: d.x, y: d.y })) };
+                await apiClient.patch(`/maps/${mapId}/positions`, batch);
+            }
+            return { added: todo.length, already: devices.length - todo.length, failed: 0 };
         },
         onSettled: (_r, _e, { mapId }) => {
             qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) });
@@ -208,16 +210,24 @@ export function useAddDevicesToMap() {
     });
 }
 
+/** How many removes are in flight at once, so a big selection doesn't flood the server. */
+const REMOVE_BATCH = 10;
+
 /**
  * Take several devices off one map at once (node menu on a multi-selection). Like the single
- * remove, they stay monitored and keep their links, history and any other maps.
+ * remove, they stay monitored and keep their links, history and any other maps. Sent in batches
+ * of REMOVE_BATCH; one that fails doesn't stop the rest.
  */
 export function useRemoveDevicesFromMap() {
     const qc = useQueryClient();
     return useMutation({
         mutationFn: async ({ mapId, deviceIds }: { mapId: number; deviceIds: number[] }): Promise<{ removed: number; failed: number }> => {
-            const results = await Promise.allSettled(deviceIds.map((id) => apiClient.delete(`/maps/${mapId}/devices/${id}`)));
-            const failed = results.filter((r) => r.status === 'rejected').length;
+            let failed = 0;
+            for (let i = 0; i < deviceIds.length; i += REMOVE_BATCH) {
+                const batch = deviceIds.slice(i, i + REMOVE_BATCH);
+                const results = await Promise.allSettled(batch.map((id) => apiClient.delete(`/maps/${mapId}/devices/${id}`)));
+                failed += results.filter((r) => r.status === 'rejected').length;
+            }
             return { removed: deviceIds.length - failed, failed };
         },
         onSettled: (_r, _e, { mapId }) => {

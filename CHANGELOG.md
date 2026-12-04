@@ -74,11 +74,13 @@ of commit subjects.
   management IP are pre-filled for you to change, and the new card lands next to the original.
 - Copy a device's icon, location, poll method or parent onto other devices: right-click a device
   on the map and pick Copy attribute, then select the devices to change, right-click one of them
-  and choose Paste. The paste is all or nothing - if any device can't take it (no IP to poll, or
+  and choose Paste (pasting onto two or more devices asks first). The paste is all or nothing - if any device can't take it (no IP to poll, or
   a parent that would sit below itself), nothing changes and the problems are listed. A pasted
   location becomes each device's own pin; a pasted poll method brings its credential with it;
   copying a device with no parent and pasting it clears the parent. "Clear copied ..." empties
-  the clipboard when you're done, so nothing gets pasted by accident. Admin only.
+  the clipboard when you're done, so nothing gets pasted by accident. Copied attributes and copied
+  map notes are forgotten on sign-out, or when someone else signs in on the same browser. Admin
+  only, and not during history playback.
 
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's

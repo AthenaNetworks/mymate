@@ -8,6 +8,7 @@ import type { MapNoteSize } from '../types';
  * Not the system clipboard: `navigator.clipboard` only exists on HTTPS or localhost (a LAN
  * install on plain HTTP has none) and reading it prompts for permission. Kept in localStorage
  * instead, so a copy survives a reload and can be pasted in another tab of the same browser.
+ * Emptied on sign-out, and when another user signs in (lib/clipboardOwner).
  *
  * Only notes for now; `kind` leaves room for other map items later.
  */
@@ -47,6 +48,17 @@ export function copyNotesToClipboard(notes: CopyableNote[]): void {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
     } catch {
         // Storage off or full (private window): the copy still works in this tab.
+    }
+    emit();
+}
+
+/** Empty the clipboard, here and in every other tab (sign-out, another user signing in). */
+export function clearMapClipboard(): void {
+    current = null;
+    try {
+        window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+        // Storage off: this tab's copy is gone, which is all there was.
     }
     emit();
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MagnifyingGlass, MapTrifold, X } from '@phosphor-icons/react';
 import { useAddDevicesToMap, useMaps } from '../../maps/api/maps';
 import { useIsAdmin } from '../../auth/api/auth';
@@ -27,6 +27,15 @@ export function AddToMapDialog({
     const { data: maps } = useMaps();
     const add = useAddDevicesToMap();
     const [q, setQ] = useState('');
+
+    // Escape closes it, like the other dialogs.
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
 
     // Full path per map ("Site A / Building 2"), so two child maps with the same name are told apart.
     const paths = useMemo(() => {
@@ -74,7 +83,7 @@ export function AddToMapDialog({
     return (
         <div className="fixed inset-0 z-50 grid place-items-center p-4">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-            <div className="animate-rise relative w-full max-w-md rounded-[1.5rem] bg-white/[0.05] p-1 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
+            <div role="dialog" aria-modal="true" aria-labelledby="add-to-map-title" className="animate-rise relative w-full max-w-md rounded-[1.5rem] bg-white/[0.05] p-1 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
                 <div className="rounded-[calc(1.5rem-0.25rem)] bg-surface p-6 ring-1 ring-white/10">
                     <header className="mb-5 flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
@@ -82,11 +91,11 @@ export function AddToMapDialog({
                                 <MapTrifold weight="light" className="h-5 w-5" />
                             </span>
                             <div className="min-w-0">
-                                <h2 className="text-base font-bold tracking-tight text-white">Add to another map</h2>
+                                <h2 id="add-to-map-title" className="text-base font-bold tracking-tight text-white">Add to another map</h2>
                                 <p className="truncate text-xs text-white/40">{title} - stays on this map too</p>
                             </div>
                         </div>
-                        <button onClick={onClose} className="rounded-lg p-1 text-white/40 transition-colors hover:bg-white/5 hover:text-white/80">
+                        <button onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-white/40 transition-colors hover:bg-white/5 hover:text-white/80">
                             <X weight="bold" className="h-4 w-4" />
                         </button>
                     </header>

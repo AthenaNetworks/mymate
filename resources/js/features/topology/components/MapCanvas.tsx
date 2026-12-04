@@ -198,6 +198,8 @@ export function MapCanvas() {
     // Node menu: Copy attribute / Paste onto the selection (one all-or-nothing bulk edit).
     const attributeClip = useDeviceAttributeClip();
     const bulkUpdate = useBulkUpdateDevices();
+    // Pasting onto two or more devices asks first: it overwrites the attribute on all of them.
+    const [confirmPaste, setConfirmPaste] = useState<{ clip: DeviceAttributeClip; ids: number[] } | null>(null);
     const pasteAttribute = (clip: DeviceAttributeClip, ids: number[]) => {
         const what = ATTRIBUTE_LABEL[clip.kind];
         const where = ids.length === 1 ? '1 device' : `${ids.length} devices`;
@@ -1707,14 +1709,21 @@ export function MapCanvas() {
                             onClose={() => setNodeMenu(null)}
                             selectionCount={nodeMenu.selectionIds?.length ?? 0}
                             onBulkEdit={() => nodeMenu.selectionIds && setBulkEditIds(nodeMenu.selectionIds)}
+                            // Copy / paste / clone are writes (or lead to one): admin only, and not
+                            // while looking at the past in history playback.
                             onCopyAttribute={
-                                isAdmin
+                                canDrag
                                     ? (kind) => copyDeviceAttribute(d, kind) && pushToast({ title: `Copied ${d.name}'s ${ATTRIBUTE_LABEL[kind]}`, tone: 'info' })
                                     : undefined
                             }
-                            clip={isAdmin ? attributeClip : null}
-                            onPasteAttribute={() => attributeClip && pasteAttribute(attributeClip, nodeMenu.selectionIds ?? [d.id])}
-                            onClearAttribute={isAdmin ? clearDeviceAttributeClip : undefined}
+                            clip={canDrag ? attributeClip : null}
+                            onPasteAttribute={() => {
+                                if (!attributeClip) return;
+                                const ids = nodeMenu.selectionIds ?? [d.id];
+                                if (ids.length >= 2) setConfirmPaste({ clip: attributeClip, ids });
+                                else pasteAttribute(attributeClip, ids);
+                            }}
+                            onClearAttribute={canDrag ? clearDeviceAttributeClip : undefined}
                             onAddToMap={
                                 isAdmin
                                     ? () => {
@@ -1730,7 +1739,7 @@ export function MapCanvas() {
                                     : undefined
                             }
                             onCloneDevice={
-                                isAdmin
+                                canDrag
                                     ? () => {
                                           // Just right of the source card (its measured width + a gap), same row.
                                           const src = nodes.find((n) => n.type === 'device' && n.id === String(d.id));
@@ -1875,6 +1884,26 @@ export function MapCanvas() {
                         )
                     }
                     onClose={() => setRemoveIds(null)}
+                />
+            )}
+
+            {/* Paste a copied attribute onto a selection, after a confirmation. */}
+            {confirmPaste !== null && (
+                <ConfirmDialog
+                    title={`Paste ${ATTRIBUTE_LABEL[confirmPaste.clip.kind]} onto ${confirmPaste.ids.length} devices?`}
+                    icon={<ClipboardText weight="light" className="h-5 w-5" />}
+                    message={
+                        <>
+                            The {ATTRIBUTE_LABEL[confirmPaste.clip.kind]} copied from <span className="font-semibold text-white/85">{confirmPaste.clip.fromName}</span> replaces
+                            the current one on all {confirmPaste.ids.length} selected devices. If any of them can't take it, nothing changes.
+                        </>
+                    }
+                    confirmLabel={`Paste onto ${confirmPaste.ids.length} devices`}
+                    onConfirm={() => {
+                        pasteAttribute(confirmPaste.clip, confirmPaste.ids);
+                        setConfirmPaste(null);
+                    }}
+                    onClose={() => setConfirmPaste(null)}
                 />
             )}
 

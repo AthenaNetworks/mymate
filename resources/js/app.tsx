@@ -18,6 +18,7 @@ import { isDemo, demoCreds } from './features/demo/lib/demo';
 import { DemoChrome } from './features/demo/components/DemoChrome';
 import { isWall } from './lib/wall';
 import { PublicWallboard } from './features/wall/components/PublicWallboard';
+import { claimClipboards } from './lib/clipboardOwner';
 
 /**
  * Gate the console behind authentication: login screen until signed in.
@@ -41,6 +42,12 @@ function AuthedApp() {
     const wallboard = useWallboard();
     const demo = isDemo();
     const triedDemoLogin = useRef(false);
+
+    // Whoever signs in, the map's clipboards from someone else's session are emptied.
+    const userId = user?.id;
+    useEffect(() => {
+        if (userId !== undefined) claimClipboards(userId);
+    }, [userId]);
 
     // Demo: sign the public viewer in automatically so there's no login screen.
     useEffect(() => {
