@@ -18,7 +18,10 @@ class AlertPolicyController extends Controller
 {
     public function index(): AnonymousResourceCollection
     {
-        $policies = AlertPolicy::with('transports:id')->latest()->get();
+        // firing_count: the list's "N firing" badges, counted here as the events list is capped.
+        $policies = AlertPolicy::with('transports:id')
+            ->withCount(['events as firing_count' => fn ($q) => $q->where('status', 'firing')])
+            ->latest()->get();
         $coverage = ScopeCoverage::forScopes($policies->mapWithKeys(fn (AlertPolicy $p) => [$p->id => $p->scope])->all());
         foreach ($policies as $policy) {
             $policy->coverage = $coverage[$policy->id];
@@ -35,6 +38,7 @@ class AlertPolicyController extends Controller
             'condition' => $data['condition'],
             'params' => $data['params'] ?? [],
             'scope' => DeviceScope::normalize(DeviceScope::fromRequest($request)),
+            'overrides_fleet_wide' => $data['overrides_fleet_wide'] ?? null,
             'enabled' => $data['enabled'] ?? true,
         ]);
         $policy->transports()->sync($data['transport_ids'] ?? []);
@@ -48,7 +52,7 @@ class AlertPolicyController extends Controller
         if ($request->exists('scope')) {
             $data['scope'] = DeviceScope::normalize(DeviceScope::fromRequest($request));
         }
-        $alertPolicy->update(array_intersect_key($data, array_flip(['name', 'condition', 'params', 'scope', 'enabled'])));
+        $alertPolicy->update(array_intersect_key($data, array_flip(['name', 'condition', 'params', 'scope', 'overrides_fleet_wide', 'enabled'])));
 
         if (array_key_exists('transport_ids', $data)) {
             $alertPolicy->transports()->sync($data['transport_ids'] ?? []);

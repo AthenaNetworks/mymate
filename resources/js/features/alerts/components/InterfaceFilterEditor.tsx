@@ -1,7 +1,7 @@
 import { useQueries } from '@tanstack/react-query';
 import { useDevicesByIds } from '../../devices/api/getDevices';
 import { deviceInterfaceKeys, fetchDeviceInterfaces } from '../../topology/api/getDeviceInterfaces';
-import { listedDeviceIds } from '../../../lib/scope';
+import { listedDeviceIds, toCombination } from '../../../lib/scope';
 import type { AlertInterfaceFilter, AlertScope } from '../../../types';
 
 const field =
@@ -38,8 +38,14 @@ export function InterfaceFilterEditor({
     allowAll?: boolean;
     onChange: (f: AlertInterfaceFilter) => void;
 }) {
-    const deviceIds = listedDeviceIds(scope); // the devices the scope lists by name
-    const { data: devices } = useDevicesByIds(deviceIds); // just the scoped devices, for their names
+    const listed = listedDeviceIds(scope); // the devices the scope lists by name, less those it excepts by name
+    const { data: devices } = useDevicesByIds(listed); // just the scoped devices, for their names and types
+    // ...and less those it excepts by type, once their types are known.
+    const exceptTypes = toCombination(scope).exclude.device_types;
+    const deviceIds = listed.filter((id) => {
+        const type = devices?.find((d) => d.id === id)?.device_type;
+        return type === undefined || !exceptTypes.includes(type);
+    });
     const ifaceQueries = useQueries({
         queries: value.mode === 'selected' ? deviceIds.map((id) => ({ queryKey: deviceInterfaceKeys(id), queryFn: () => fetchDeviceInterfaces(id) })) : [],
     });

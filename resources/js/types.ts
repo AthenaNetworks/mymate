@@ -595,10 +595,11 @@ export interface ScopeRule {
  * Targeting - which devices an alert policy, maintenance window or custom sensor covers. Either the
  * original single choice (`type` + its field), or combinations: `include` (types OR'd, maps OR'd,
  * types AND maps, listed devices added) minus `exclude` (anything matching any of it). Saved scopes
- * may be either; the editor always writes combinations (lib/scope.ts). App\Support\DeviceScope.
+ * may be either; the editor always writes combinations, with `type: 'combination'` (lib/scope.ts).
+ * App\Support\DeviceScope.
  */
 export interface AlertScope {
-    type?: 'all' | 'device_type' | 'map' | 'devices';
+    type?: 'all' | 'device_type' | 'map' | 'devices' | 'combination';
     device_type?: DeviceType;
     map_id?: number;
     device_ids?: number[];
@@ -688,8 +689,12 @@ export interface AlertPolicy {
     condition_label: string;
     params: AlertPolicyParams;
     scope: AlertScope;
+    /** Take devices over from a fleet-wide policy for the same condition: null = automatic. */
+    overrides_fleet_wide: boolean | null;
     enabled: boolean;
     transport_ids: number[];
+    /** List only: how many of its alerts are firing now. */
+    firing_count?: number;
     /** List only: what the scope covers now (devices matched, a few names, listed devices by id). */
     coverage?: ScopeCoverage;
 }

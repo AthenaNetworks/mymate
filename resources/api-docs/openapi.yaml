@@ -3143,8 +3143,12 @@ components:
         condition_label: { type: string }
         params: { type: object }
         scope: { $ref: "#/components/schemas/Scope" }
+        overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }
         transport_ids: { type: array, items: { type: integer } }
+        firing_count:
+          type: integer
+          description: Only in the list (GET /alert-policies). How many of the policy's alerts are firing now.
         coverage:
           type: object
           description: >-
@@ -3173,6 +3177,7 @@ components:
             duration_minutes: { type: integer, minimum: 0, maximum: 1440 }
             suppress_dependent: { type: boolean }
         scope: { $ref: "#/components/schemas/Scope" }
+        overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }
         transport_ids: { type: array, items: { type: integer } }
     AlertEvent:
@@ -3374,15 +3379,26 @@ components:
         only devices placed directly on that map). Or combinations: `include` - device types (any of
         them) AND maps (any of them), plus listed devices - minus `exclude`, where a device matching
         any of its fields is removed. Empty or missing lists don't restrict; nothing set anywhere
-        means every device. Saved scopes are stored cleaned, and a fleet-wide one is returned as
-        `{type: all}`.
+        means every device. A combination is saved and returned with `type: combination`; sending
+        it without the type works too. Saved scopes are stored cleaned, and a fleet-wide one is
+        returned as `{type: all}`.
       properties:
-        type: { type: string, enum: [all, device_type, map, devices] }
+        type: { type: string, enum: [all, device_type, map, devices, combination] }
         device_type: { type: string, enum: [router, switch, ap, server, internet, unknown], description: "When type=device_type." }
         map_id: { type: integer, description: "When type=map." }
         device_ids: { type: array, items: { type: integer }, description: "When type=devices." }
         include: { $ref: "#/components/schemas/ScopeRule" }
         exclude: { $ref: "#/components/schemas/ScopeRule" }
+
+    OverridesFleetWide:
+      type: boolean
+      nullable: true
+      description: >-
+        Whether this scoped policy takes its devices over from a fleet-wide policy for the same
+        condition, so they alert from this one only. null (the default) = automatic: it does when
+        the scope has include rules (device types, maps or devices, or an original single-choice
+        scope other than all) and doesn't when it only excludes, eg everything except access
+        points. true / false force it. Has no effect on a fleet-wide policy.
 
     ScopeRule:
       type: object

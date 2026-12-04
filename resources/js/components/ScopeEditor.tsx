@@ -3,7 +3,7 @@ import { CaretDown, CaretRight, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds } from '../features/devices/api/getDevices';
 import { useMaps } from '../features/maps/api/maps';
 import { useScopePreview } from '../features/alerts/api/scopePreview';
-import { SCOPE_DEVICE_TYPES, toCombination, type FullScope } from '../lib/scope';
+import { SCOPE_DEVICE_TYPES, toCombination } from '../lib/scope';
 import type { AlertScope, DeviceType, NetworkMap, ScopeRule } from '../types';
 
 const RESULTS = 50;
@@ -32,7 +32,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
     const [showExclude, setShowExclude] = useState(hasExclusions);
     const { data: preview } = useScopePreview(full);
 
-    const setSide = (side: keyof FullScope, patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });
+    const setSide = (side: 'include' | 'exclude', patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });
 
     return (
         <div className="space-y-3 rounded-xl bg-white/[0.02] p-2.5 ring-1 ring-white/[0.06]">

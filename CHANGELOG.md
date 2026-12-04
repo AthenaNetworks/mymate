@@ -22,7 +22,14 @@ of commit subjects.
   Lab map and two devices". The editor shows how many devices the choice matches, with a few of
   their names, and policy, window and sensor lists describe it in a line. Existing single-type,
   single-map and device-list scopes keep working unchanged (a map still means just that map), and
-  are saved in the new form the next time they're edited.
+  are saved in the new form the next time they're edited. Downgrading below this release treats
+  every scope saved in the new form as fleet-wide, so put those back by hand if you roll back.
+- Alert policies have a "With a fleet-wide policy" setting. A narrower policy has always taken its
+  devices over from a fleet-wide policy for the same condition, so one outage isn't sent twice
+  (#32); on Automatic (the default) that now happens only when the policy picks devices in by type,
+  map or name. A policy that only has exceptions, like "everything except access points", alerts
+  alongside the fleet-wide one instead of silently taking nearly every device from it. "Only this
+  policy alerts" and "Both policies alert" force it either way. Existing policies behave as before.
 - The Alerts page's policy list shows each policy in full instead of one line cut off at the edge.
   Under the name and condition, Applies to lists the device types, maps (with "+ sub-maps") and
   devices by name, and Except lists what's left out, in rose so an exclusion stands out. A last

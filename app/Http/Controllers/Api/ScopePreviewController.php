@@ -26,12 +26,16 @@ class ScopePreviewController extends Controller
     {
         $data = $request->validate(ScopeRules::rules());
         $scope = DeviceScope::normalize($data['scope'] ?? null);
-        $ids = DeviceScope::resolve($scope);
+        ['ids' => $ids, 'except' => $except] = DeviceScope::resolveParts($scope);
 
         $total = Device::withoutGlobalScopes()->count();
         $query = Device::withoutGlobalScopes();
-        if ($ids !== null) {
-            $query->whereIn('id', $ids);
+        // Ids inlined, not bound one by one (Postgres caps a query at 65535 parameters); an
+        // "every device except" scope filters on the shorter excluded list.
+        if ($except !== null) {
+            $query->whereIntegerNotInRaw('id', $except);
+        } elseif ($ids !== null) {
+            $query->whereIntegerInRaw('id', $ids);
         }
 
         return response()->json(['data' => [

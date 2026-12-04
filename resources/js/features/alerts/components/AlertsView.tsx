@@ -12,10 +12,10 @@ import {
     type MaintenanceWindowInput,
 } from '../api/maintenanceWindows';
 import { useAlertTransports, useSaveAlertTransport, useDeleteAlertTransport, useTestTransport, type AlertTransportInput } from '../api/alertTransports';
-import { useAlertEvents, useAckAlertEvent, useFiringAlerts } from '../api/alertEvents';
+import { useAlertEvents, useAckAlertEvent } from '../api/alertEvents';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
-import { describeScope } from '../../../lib/scope';
+import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope';
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
 import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
@@ -83,6 +83,47 @@ const DEFAULT_THRESHOLD: Partial<Record<AlertConditionType, number>> = {
     high_metric: 90,
 };
 
+/**
+ * Whether a scoped policy takes its devices over from a fleet-wide policy for the same condition
+ * (GitHub #32), so one outage doesn't notify twice. Automatic does for a scope that picks devices
+ * in, and doesn't for one that only has exceptions ("everything except access points"), which
+ * would otherwise take nearly the whole fleet from the fleet-wide policy.
+ */
+function FleetWideOverrideField({
+    value,
+    scope,
+    onChange,
+}: {
+    value: boolean | null;
+    scope: AlertPolicyInput['scope'];
+    onChange: (v: boolean | null) => void;
+}) {
+    const automatic = hasIncludeRules(scope);
+    const choice = value === null ? 'auto' : value ? 'take' : 'share';
+    return (
+        <>
+            <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                <span>With a fleet-wide policy</span>
+                <select
+                    className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                    value={choice}
+                    onChange={(e) => onChange(e.target.value === 'auto' ? null : e.target.value === 'take')}
+                >
+                    <option value="auto">Automatic ({automatic ? 'only this one alerts' : 'both alert'})</option>
+                    <option value="take">Only this policy alerts</option>
+                    <option value="share">Both policies alert</option>
+                </select>
+            </label>
+            <p className="px-1 text-[11px] text-white/35">
+                When a policy for the same condition covers every device, it normally stays quiet about the devices
+                this one covers, so a problem isn't sent twice. Automatic does that when Applies to picks devices
+                (types, maps or devices), but not when it only has exceptions - "everything except access points"
+                would otherwise silence the fleet-wide policy for nearly every device.
+            </p>
+        </>
+    );
+}
+
 function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; transports: AlertTransport[]; onDone: () => void }) {
     const save = useSaveAlertPolicy();
     const [form, setForm] = useState<AlertPolicyInput>({
@@ -98,6 +139,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
         },
         scope: initial?.scope ?? { type: 'all' },
+        overrides_fleet_wide: initial?.overrides_fleet_wide ?? null,
         enabled: initial?.enabled ?? true,
         transport_ids: initial?.transport_ids ?? [],
     });
@@ -134,6 +176,13 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             </select>
             {SCOPED_CONDITIONS.includes(form.condition) && (
                 <ScopeEditor scope={form.scope ?? { type: 'all' }} onChange={(s) => set('scope', s)} />
+            )}
+            {SCOPED_CONDITIONS.includes(form.condition) && !isFleetWide(form.scope) && (
+                <FleetWideOverrideField
+                    value={form.overrides_fleet_wide ?? null}
+                    scope={form.scope}
+                    onChange={(v) => set('overrides_fleet_wide', v)}
+                />
             )}
             {form.condition === 'device_down' && (
                 <>
@@ -687,6 +736,9 @@ function PolicyRow({
                         {triggers.map((t) => (
                             <span key={t}>{t}</span>
                         ))}
+                        {scoped && p.overrides_fleet_wide !== null && !isFleetWide(p.scope) && (
+                            <span>{p.overrides_fleet_wide ? 'Takes over from fleet-wide policies' : 'Alerts alongside fleet-wide policies'}</span>
+                        )}
                         {transports !== undefined &&
                             (nowhere ? (
                                 <span className="text-amber-300">No enabled transports</span>
@@ -769,9 +821,6 @@ export function AlertsView() {
     const { data: maps } = useMaps(); // map names for the scope summaries
     const { data: transports } = useAlertTransports();
     const { data: events } = useAlertEvents();
-    const { data: firingEvents } = useFiringAlerts(true); // per-policy "N firing" badges
-    const firingByPolicy = new Map<number, number>();
-    for (const e of firingEvents ?? []) firingByPolicy.set(e.policy_id, (firingByPolicy.get(e.policy_id) ?? 0) + 1);
     const [policyDetails, togglePolicyDetails] = usePolicyDetails();
     const delPolicy = useDeleteAlertPolicy();
     const delTransport = useDeleteAlertTransport();
@@ -866,7 +915,7 @@ export function AlertsView() {
                                     details={policyDetails}
                                     maps={maps}
                                     transports={transports}
-                                    firing={firingByPolicy.get(p.id) ?? 0}
+                                    firing={p.firing_count ?? 0}
                                     isAdmin={isAdmin}
                                     onEdit={() => { setEditingPolicy(p.id); setAddingPolicy(false); }}
                                     onDelete={() => setDeletingPolicy(p)}

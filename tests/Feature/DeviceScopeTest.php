@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Actions\Alerts\EvaluateAlerts;
 use App\Enums\AlertCondition;
+use App\Enums\BackupStatus;
 use App\Enums\DeviceStatus;
 use App\Enums\DeviceType;
 use App\Models\AlertEvent;
@@ -178,6 +179,7 @@ class DeviceScopeTest extends TestCase
         $this->assertSame(['type' => 'map', 'map_id' => 7], DeviceScope::normalize(['type' => 'map', 'map_id' => '7', 'extra' => 'x']));
         $this->assertSame(
             [
+                'type' => 'combination',
                 'include' => ['device_types' => ['router', 'switch'], 'map_ids' => [3, 9], 'submaps' => true, 'device_ids' => []],
                 'exclude' => ['device_types' => [], 'map_ids' => [], 'submaps' => false, 'device_ids' => [4]],
             ],
@@ -192,6 +194,7 @@ class DeviceScopeTest extends TestCase
     {
         $this->actingAsUser();
         $scope = [
+            'type' => 'combination',
             'include' => ['device_types' => ['router', 'switch'], 'map_ids' => [$this->site->id], 'submaps' => false, 'device_ids' => []],
             'exclude' => ['device_types' => ['ap'], 'map_ids' => [$this->lab->id], 'submaps' => true, 'device_ids' => [$this->d['loose-server']->id]],
         ];
@@ -219,7 +222,7 @@ class DeviceScopeTest extends TestCase
         $post(['include' => ['submaps' => 'sometimes']])->assertStatus(422)->assertJsonValidationErrors('scope.include.submaps');
         // The two shapes can't be mixed.
         $post(['type' => 'map', 'map_id' => $this->site->id, 'include' => ['device_types' => ['router']]])
-            ->assertStatus(422)->assertJsonValidationErrors('scope.type');
+            ->assertStatus(422)->assertJsonValidationErrors('scope.include');
         // The original shape still validates as before.
         $post(['type' => 'device_type', 'device_type' => 'toaster'])->assertStatus(422)->assertJsonValidationErrors('scope.device_type');
     }
@@ -278,5 +281,177 @@ class DeviceScopeTest extends TestCase
 
         // Only the Building switch: the AP is excluded and the Lab router is out of scope.
         $this->assertSame(["device:{$this->d['bldg-switch']->id}"], AlertEvent::where('alert_policy_id', $policy->id)->pluck('dedupe_key')->all());
+    }
+
+    /** A device_down-style policy with its own transport. */
+    private function policy(AlertCondition $condition, ?array $scope, ?bool $overrides = null): AlertPolicy
+    {
+        $policy = AlertPolicy::factory()->create(['condition' => $condition, 'scope' => $scope, 'overrides_fleet_wide' => $overrides]);
+        $policy->transports()->attach(AlertTransport::factory()->create());
+
+        return $policy;
+    }
+
+    /** @return list<string> the dedupe keys a policy has open, sorted */
+    private function keysOf(AlertPolicy $policy): array
+    {
+        $keys = AlertEvent::where('alert_policy_id', $policy->id)->pluck('dedupe_key')->all();
+        sort($keys);
+
+        return $keys;
+    }
+
+    private function key(string $name): string
+    {
+        return "device:{$this->d[$name]->id}";
+    }
+
+    /** "Everything except access points" beside a fleet-wide policy, with a router and an AP down. */
+    private function fleetAndAllButAps(?bool $overrides): array
+    {
+        Http::fake();
+        $fleet = $this->policy(AlertCondition::DeviceDown, null);
+        $allButAps = $this->policy(AlertCondition::DeviceDown, ['type' => 'combination', 'exclude' => ['device_types' => ['ap']]], $overrides);
+        foreach (['site-router', 'bldg-ap'] as $name) {
+            $this->d[$name]->update(['status' => DeviceStatus::Down]);
+        }
+        app(EvaluateAlerts::class)();
+
+        return [$fleet, $allButAps];
+    }
+
+    public function test_an_exclude_only_scope_does_not_take_devices_from_the_fleet_wide_policy_by_default(): void
+    {
+        [$fleet, $allButAps] = $this->fleetAndAllButAps(null);
+
+        // The fleet-wide policy still alerts on both; the other leaves its excluded AP out.
+        $this->assertEqualsCanonicalizing([$this->key('site-router'), $this->key('bldg-ap')], $this->keysOf($fleet));
+        $this->assertSame([$this->key('site-router')], $this->keysOf($allButAps));
+    }
+
+    public function test_an_exclude_only_scope_set_to_override_takes_its_devices_over(): void
+    {
+        [$fleet, $allButAps] = $this->fleetAndAllButAps(true);
+
+        $this->assertSame([$this->key('bldg-ap')], $this->keysOf($fleet));
+        $this->assertSame([$this->key('site-router')], $this->keysOf($allButAps));
+    }
+
+    public function test_a_scope_with_include_rules_set_not_to_override_leaves_the_fleet_wide_policy_alone(): void
+    {
+        Http::fake();
+        $fleet = $this->policy(AlertCondition::DeviceDown, null);
+        $routers = $this->policy(AlertCondition::DeviceDown, ['type' => 'combination', 'include' => ['device_types' => ['router']]], false);
+        $this->d['site-router']->update(['status' => DeviceStatus::Down]);
+        app(EvaluateAlerts::class)();
+
+        $this->assertSame([$this->key('site-router')], $this->keysOf($fleet));
+        $this->assertSame([$this->key('site-router')], $this->keysOf($routers));
+    }
+
+    public function test_include_rules_and_old_shape_scopes_still_take_devices_over_by_default(): void
+    {
+        Http::fake();
+        $fleet = $this->policy(AlertCondition::DeviceDown, null);
+        $oldShape = $this->policy(AlertCondition::DeviceDown, ['type' => 'device_type', 'device_type' => 'router']);
+        $combined = $this->policy(AlertCondition::DeviceDown, ['type' => 'combination', 'include' => ['device_ids' => [$this->d['bldg-switch']->id]]]);
+        foreach (['site-router', 'bldg-switch', 'bldg-ap'] as $name) {
+            $this->d[$name]->update(['status' => DeviceStatus::Down]);
+        }
+        app(EvaluateAlerts::class)();
+
+        // The router and the listed switch belong to the narrower policies; only the AP is left.
+        $this->assertSame([$this->key('bldg-ap')], $this->keysOf($fleet));
+        $this->assertSame([$this->key('site-router')], $this->keysOf($oldShape));
+        $this->assertSame([$this->key('bldg-switch')], $this->keysOf($combined));
+    }
+
+    public function test_an_exclude_only_scope_alerts_the_same_as_listing_the_rest(): void
+    {
+        // backup_failed filters in the database, where "all except" uses the excluded ids.
+        Http::fake();
+        foreach (['site-router', 'bldg-ap', 'lab-router'] as $name) {
+            $this->d[$name]->update(['backup_status' => BackupStatus::Failed, 'backup_message' => 'timeout']);
+        }
+        $allButAps = $this->policy(AlertCondition::BackupFailed, ['type' => 'combination', 'exclude' => ['device_types' => ['ap']]], false);
+        $listed = $this->policy(AlertCondition::BackupFailed, ['type' => 'devices', 'device_ids' => $this->ids(['site-router', 'site-switch', 'bldg-switch', 'lab-router', 'loose-server'])], false);
+        app(EvaluateAlerts::class)();
+
+        $expected = ["{$this->key('lab-router')}:backup", "{$this->key('site-router')}:backup"];
+        sort($expected);
+        $this->assertSame($expected, $this->keysOf($allButAps));
+        $this->assertSame($expected, $this->keysOf($listed));
+    }
+
+    public function test_resolve_parts_gives_the_excluded_ids_for_an_exclude_only_scope(): void
+    {
+        $parts = DeviceScope::resolveParts(['type' => 'combination', 'exclude' => ['device_types' => ['ap']]]);
+        $this->assertSame($this->ids(['bldg-ap']), $parts['except']);
+        $this->assertSame($this->ids(['site-router', 'site-switch', 'bldg-switch', 'lab-router', 'loose-server']), $parts['ids']);
+
+        // With include rules the ids are the whole answer.
+        $this->assertNull(DeviceScope::resolveParts(['include' => ['device_types' => ['router']], 'exclude' => ['map_ids' => [$this->lab->id]]])['except']);
+        $this->assertSame(['ids' => null, 'except' => null], DeviceScope::resolveParts(null));
+    }
+
+    public function test_has_include_rules(): void
+    {
+        $this->assertFalse(DeviceScope::hasIncludeRules(null));
+        $this->assertFalse(DeviceScope::hasIncludeRules(['type' => 'all']));
+        $this->assertTrue(DeviceScope::hasIncludeRules(['type' => 'map', 'map_id' => $this->site->id]));
+        $this->assertTrue(DeviceScope::hasIncludeRules(['type' => 'devices', 'device_ids' => [1]]));
+        $this->assertFalse(DeviceScope::hasIncludeRules(['type' => 'combination', 'exclude' => ['device_types' => ['ap']]]));
+        $this->assertTrue(DeviceScope::hasIncludeRules(['include' => ['device_ids' => [1]]]));
+    }
+
+    public function test_a_maintenance_window_with_a_combination_scope_suppresses_its_devices(): void
+    {
+        Http::fake();
+        MaintenanceWindow::create([
+            'name' => 'Site work', 'starts_at' => now()->subMinute(), 'ends_at' => now()->addHour(), 'enabled' => true,
+            'scope' => ['type' => 'combination', 'include' => ['map_ids' => [$this->site->id], 'submaps' => true], 'exclude' => ['device_types' => ['ap']]],
+        ]);
+        $fleet = $this->policy(AlertCondition::DeviceDown, null);
+        foreach (['bldg-switch', 'bldg-ap', 'lab-router'] as $name) {
+            $this->d[$name]->update(['status' => DeviceStatus::Down]);
+        }
+        app(EvaluateAlerts::class)();
+
+        // The Building switch is under the window; the AP is excepted from it and the Lab router outside it.
+        $this->assertEqualsCanonicalizing([$this->key('bldg-ap'), $this->key('lab-router')], $this->keysOf($fleet));
+    }
+
+    public function test_the_override_setting_is_saved_returned_and_validated(): void
+    {
+        $this->actingAsUser();
+        $scope = ['type' => 'combination', 'exclude' => ['device_types' => ['ap']]];
+
+        $id = $this->postJson('/api/alert-policies', ['name' => 'All but APs', 'condition' => 'device_down', 'scope' => $scope])
+            ->assertCreated()
+            ->assertJsonPath('data.overrides_fleet_wide', null)
+            ->assertJsonPath('data.scope.type', 'combination')
+            ->json('data.id');
+
+        $this->putJson("/api/alert-policies/{$id}", ['overrides_fleet_wide' => true])->assertOk()->assertJsonPath('data.overrides_fleet_wide', true);
+        $this->assertTrue(AlertPolicy::find($id)->overrides_fleet_wide);
+        $this->putJson("/api/alert-policies/{$id}", ['overrides_fleet_wide' => null])->assertOk()->assertJsonPath('data.overrides_fleet_wide', null);
+        $this->assertNull(AlertPolicy::find($id)->overrides_fleet_wide);
+
+        $this->putJson("/api/alert-policies/{$id}", ['overrides_fleet_wide' => 'sometimes'])
+            ->assertStatus(422)->assertJsonValidationErrors('overrides_fleet_wide');
+    }
+
+    public function test_the_policy_list_counts_every_firing_alert(): void
+    {
+        $this->actingAsUser();
+        $policy = AlertPolicy::factory()->create(['name' => 'Busy']);
+        // More than the events list's 200 rows, plus some that aren't firing.
+        foreach (range(1, 205) as $i) {
+            AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$i}", 'status' => 'firing', 'message' => 'down', 'fired_at' => now()]);
+        }
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => 'device:999', 'status' => 'resolved', 'message' => 'down', 'fired_at' => now()]);
+
+        $row = collect($this->getJson('/api/alert-policies')->assertOk()->json('data'))->firstWhere('name', 'Busy');
+        $this->assertSame(205, $row['firing_count']);
     }
 }

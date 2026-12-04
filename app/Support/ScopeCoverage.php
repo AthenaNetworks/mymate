@@ -42,14 +42,20 @@ final class ScopeCoverage
         $fleetSample = null; // every fleet-wide scope shares one sample
         $out = [];
         foreach ($scopes as $key => $scope) {
-            $ids = DeviceScope::resolve($scope);
+            ['ids' => $ids, 'except' => $except] = DeviceScope::resolveParts($scope);
             if ($ids === null) {
                 $fleetSample ??= Device::withoutGlobalScopes()->orderBy('name')->limit(self::SAMPLE)->pluck('name')->all();
                 $sample = $fleetSample;
             } else {
+                // Ids inlined, not bound one by one (Postgres caps a query at 65535 parameters);
+                // an "every device except" scope filters on the shorter excluded list.
                 $sample = $ids === []
                     ? []
-                    : Device::withoutGlobalScopes()->whereIn('id', $ids)->orderBy('name')->limit(self::SAMPLE)->pluck('name')->all();
+                    : Device::withoutGlobalScopes()
+                        ->when($except !== null,
+                            fn ($q) => $q->whereIntegerNotInRaw('id', $except),
+                            fn ($q) => $q->whereIntegerInRaw('id', $ids))
+                        ->orderBy('name')->limit(self::SAMPLE)->pluck('name')->all();
             }
 
             $out[$key] = [

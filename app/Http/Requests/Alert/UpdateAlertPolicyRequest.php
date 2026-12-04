@@ -41,6 +41,9 @@ class UpdateAlertPolicyRequest extends FormRequest
             // Targeting - limit the policy to a device subset. null/all = fleet-wide.
             // Targeting, in either scope shape (shared with the other scoped features).
             ...ScopeRules::rules(),
+            // Whether a scoped policy takes its devices over from a fleet-wide policy for the
+            // same condition (GitHub #32): null = automatic, true / false = always / never.
+            'overrides_fleet_wide' => ['nullable', 'boolean'],
             'enabled' => ['sometimes', 'boolean'],
             'transport_ids' => ['sometimes', 'array'],
             'transport_ids.*' => ['integer', 'exists:alert_transports,id'],

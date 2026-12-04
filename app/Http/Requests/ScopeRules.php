@@ -8,7 +8,8 @@ use Illuminate\Validation\Rule;
 /**
  * Validation for a targeting `scope` (alert policies, maintenance windows, custom sensors), in
  * either shape App\Support\DeviceScope reads: the original single choice (`type` + its field), or
- * combinations with exclusions (`include` / `exclude`). The two can't be mixed in one scope.
+ * combinations with exclusions (`type: combination` with `include` / `exclude`; the type may be left
+ * out). The two can't be mixed in one scope.
  * Shared so the three features can't drift apart.
  */
 final class ScopeRules
@@ -24,7 +25,7 @@ final class ScopeRules
         $rules = [
             'scope' => ['nullable', 'array'],
             // The original single-choice shape.
-            'scope.type' => ['nullable', Rule::in(['all', 'device_type', 'map', 'devices']), 'prohibits:scope.include,scope.exclude'],
+            'scope.type' => ['nullable', Rule::in(['all', 'device_type', 'map', 'devices', 'combination'])],
             'scope.device_type' => ['nullable', 'required_if:scope.type,device_type', Rule::enum(DeviceType::class)],
             'scope.map_id' => ['nullable', 'required_if:scope.type,map', 'integer', 'exists:maps,id'],
             'scope.device_ids' => ['nullable', 'required_if:scope.type,devices', 'array', 'max:'.self::MAX_DEVICES],
@@ -34,7 +35,7 @@ final class ScopeRules
         // Combinations: the same fields on each side.
         foreach (['include', 'exclude'] as $side) {
             $rules += [
-                "scope.{$side}" => ['sometimes', 'array'],
+                "scope.{$side}" => ['sometimes', 'array', 'prohibited_if:scope.type,all,device_type,map,devices'],
                 "scope.{$side}.device_types" => ['sometimes', 'array', 'max:'.count(DeviceType::cases())],
                 "scope.{$side}.device_types.*" => ['distinct', Rule::enum(DeviceType::class)],
                 "scope.{$side}.map_ids" => ['sometimes', 'array', 'max:'.self::MAX_MAPS],

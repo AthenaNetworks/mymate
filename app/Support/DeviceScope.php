@@ -21,8 +21,13 @@ use Illuminate\Http\Request;
  *
  *  - Combinations with exclusions:
  *
- *        {include: {device_types[], map_ids[], submaps, device_ids[]},
+ *        {type: combination,
+ *         include: {device_types[], map_ids[], submaps, device_ids[]},
  *         exclude: {device_types[], map_ids[], submaps, device_ids[]}}
+ *
+ *    `type: combination` is written on save so the shape can be told apart (and so a server
+ *    rolled back to a release without combinations sees an unknown type rather than nothing);
+ *    a combination sent without it is still read.
  *
  *    Include: within a field any value matches (OR); across device_types and map_ids a device
  *    must match each field that's set (AND) - "routers or switches on map 4 or 9". device_ids are
@@ -41,17 +46,49 @@ class DeviceScope
      */
     public static function resolve(?array $scope): ?array
     {
+        return self::resolveParts($scope)['ids'];
+    }
+
+    /**
+     * resolve(), plus - for a scope that's every device except some ("everything but the access
+     * points") - the excluded ids in `except`, so a caller can filter with the short list of
+     * what's left out instead of the long list of what's left in. `except` is null otherwise.
+     *
+     * @param  array<string, mixed>|null  $scope
+     * @return array{ids: array<int>|null, except: array<int>|null}
+     */
+    public static function resolveParts(?array $scope): array
+    {
         $scope ??= [];
         if (self::isCombination($scope)) {
             return self::resolveCombination($scope);
         }
 
-        return match ($scope['type'] ?? 'all') {
+        $ids = match ($scope['type'] ?? 'all') {
             'device_type' => Device::withoutGlobalScopes()->where('device_type', $scope['device_type'] ?? '')->pluck('id')->all(),
             'map' => DeviceMapPosition::where('map_id', (int) ($scope['map_id'] ?? 0))->pluck('device_id')->unique()->values()->all(),
             'devices' => array_values(array_map('intval', $scope['device_ids'] ?? [])),
             default => null, // 'all'
         };
+
+        return ['ids' => $ids, 'except' => null];
+    }
+
+    /**
+     * True when the scope picks devices in (a type, a map, listed devices) rather than starting
+     * from every device. A scope that only excludes ("all except access points") has none. The
+     * original single-choice shapes other than `all` always do.
+     *
+     * @param  array<string, mixed>|null  $scope
+     */
+    public static function hasIncludeRules(?array $scope): bool
+    {
+        $scope ??= [];
+        if (self::isCombination($scope)) {
+            return ! self::isEmptySide(self::side($scope['include'] ?? []));
+        }
+
+        return in_array($scope['type'] ?? 'all', ['device_type', 'map', 'devices'], true);
     }
 
     /**
@@ -78,7 +115,7 @@ class DeviceScope
             };
         }
 
-        $out = ['include' => self::side($scope['include'] ?? []), 'exclude' => self::side($scope['exclude'] ?? [])];
+        $out = ['type' => 'combination', 'include' => self::side($scope['include'] ?? []), 'exclude' => self::side($scope['exclude'] ?? [])];
 
         return self::isEmptySide($out['include']) && self::isEmptySide($out['exclude']) ? null : $out;
     }
@@ -98,14 +135,15 @@ class DeviceScope
         return is_array($scope) ? $scope : null;
     }
 
-    /** True for the include/exclude shape (rather than the original `type` one). */
+    /** True for the include/exclude shape (rather than the original single choice). */
     public static function isCombination(array $scope): bool
     {
-        return array_key_exists('include', $scope) || array_key_exists('exclude', $scope);
+        return ($scope['type'] ?? null) === 'combination'
+            || array_key_exists('include', $scope) || array_key_exists('exclude', $scope);
     }
 
-    /** @return array<int>|null */
-    private static function resolveCombination(array $scope): ?array
+    /** @return array{ids: array<int>|null, except: array<int>|null} */
+    private static function resolveCombination(array $scope): array
     {
         $inc = self::side($scope['include'] ?? []);
         $exc = self::side($scope['exclude'] ?? []);
@@ -129,8 +167,9 @@ class DeviceScope
         $excluded = self::excluded($exc);
 
         if ($matched === null && $excluded === []) {
-            return null; // fleet-wide, nothing taken out
+            return ['ids' => null, 'except' => null]; // fleet-wide, nothing taken out
         }
+        $except = $matched === null ? $excluded : null; // every device but these
         $matched ??= Device::withoutGlobalScopes()->pluck('id')->all();
         $ids = array_values(array_unique([...array_map('intval', $matched), ...$inc['device_ids']]));
         if ($excluded !== []) {
@@ -138,8 +177,11 @@ class DeviceScope
             $ids = array_values(array_filter($ids, static fn (int $id): bool => ! isset($drop[$id])));
         }
         sort($ids);
+        if ($except !== null) {
+            sort($except);
+        }
 
-        return $ids;
+        return ['ids' => $ids, 'except' => $except];
     }
 
     /**

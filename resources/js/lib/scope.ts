@@ -17,8 +17,12 @@ export const SCOPE_DEVICE_TYPES: { value: DeviceType; label: string }[] = [
     { value: 'unknown', label: 'Unknown' },
 ];
 
-/** Fully spelled-out combination: every list present, submaps a real boolean. */
+/**
+ * Fully spelled-out combination: every list present, submaps a real boolean, and the
+ * `combination` type so the saved shape can be told apart from the original single choice.
+ */
 export interface FullScope {
+    type: 'combination';
     include: Required<ScopeRule>;
     exclude: Required<ScopeRule>;
 }
@@ -33,18 +37,19 @@ export function toCombination(scope: AlertScope | null | undefined): FullScope {
         submaps: r?.submaps ?? false,
         device_ids: r?.device_ids ?? [],
     });
-    if (!scope) return { include: emptyRule(), exclude: emptyRule() };
-    if (scope.include || scope.exclude) return { include: rule(scope.include), exclude: rule(scope.exclude) };
+    const type = 'combination' as const;
+    if (!scope) return { type, include: emptyRule(), exclude: emptyRule() };
+    if (scope.type === 'combination' || scope.include || scope.exclude) return { type, include: rule(scope.include), exclude: rule(scope.exclude) };
     switch (scope.type) {
         case 'device_type':
-            return { include: { ...emptyRule(), device_types: scope.device_type ? [scope.device_type] : [] }, exclude: emptyRule() };
+            return { type, include: { ...emptyRule(), device_types: scope.device_type ? [scope.device_type] : [] }, exclude: emptyRule() };
         case 'map':
             // The old single-map scope never included sub-maps.
-            return { include: { ...emptyRule(), map_ids: scope.map_id ? [scope.map_id] : [] }, exclude: emptyRule() };
+            return { type, include: { ...emptyRule(), map_ids: scope.map_id ? [scope.map_id] : [] }, exclude: emptyRule() };
         case 'devices':
-            return { include: { ...emptyRule(), device_ids: scope.device_ids ?? [] }, exclude: emptyRule() };
+            return { type, include: { ...emptyRule(), device_ids: scope.device_ids ?? [] }, exclude: emptyRule() };
         default:
-            return { include: emptyRule(), exclude: emptyRule() };
+            return { type, include: emptyRule(), exclude: emptyRule() };
     }
 }
 
@@ -56,9 +61,18 @@ export function isFleetWide(scope: AlertScope | null | undefined): boolean {
     return ruleEmpty(s.include) && ruleEmpty(s.exclude);
 }
 
-/** The devices a scope lists by name (to include), eg for picking their ports. */
+/**
+ * The devices a scope lists by name (to include), eg for picking their ports - less any it also
+ * excepts by name. (Exceptions by type are for the caller, which has the devices' types.)
+ */
 export function listedDeviceIds(scope: AlertScope | null | undefined): number[] {
-    return toCombination(scope).include.device_ids;
+    const { include, exclude } = toCombination(scope);
+    return include.device_ids.filter((id) => !exclude.device_ids.includes(id));
+}
+
+/** True when the scope picks devices in (types, maps, listed devices) rather than starting from every device. */
+export function hasIncludeRules(scope: AlertScope | null | undefined): boolean {
+    return !ruleEmpty(toCombination(scope).include);
 }
 
 function typeNames(types: DeviceType[]): string {
