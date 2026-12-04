@@ -64,7 +64,7 @@ class SettingsApiTest extends TestCase
         $this->putJson('/api/settings', ['settings' => [['key' => 'ping.interval', 'value' => 0]]])->assertStatus(422);
     }
 
-    public function test_index_lists_the_geo_backup_refresh_last_with_its_hint(): void
+    public function test_index_lists_the_geo_backup_refresh_last_with_its_hint_and_section(): void
     {
         $this->actingAsUser();
         config(['mymate.geomap.refresh_interval' => 180]);
@@ -76,6 +76,9 @@ class SettingsApiTest extends TestCase
         $this->assertSame(180, $geo['value']);
         $this->assertTrue($geo['zero_off']);
         $this->assertStringStartsWith('0 turns it off.', $geo['hint']);
+        // It's shown on its own Settings tab, not with the engine's cadence and retention.
+        $this->assertSame('geomap', $geo['section']);
+        $this->assertSame('engine', collect($data)->firstWhere('key', 'ping.interval')['section']);
         $this->assertFalse(collect($data)->firstWhere('key', 'ping.interval')['zero_off']);
         $this->assertNull(collect($data)->firstWhere('key', 'ping.interval')['hint']);
     }
