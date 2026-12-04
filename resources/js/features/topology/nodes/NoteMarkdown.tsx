@@ -9,20 +9,20 @@ const WEB_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 /**
  * Links that hand off to a local tool, so a note can jump straight to the gear it describes:
  * Winbox, SSH/telnet, Remote Desktop, VNC, file transfer (WinSCP/FileZilla), remote support
- * (AnyDesk, TeamViewer) and chat (Teams, Slack). Opened in the same tab: a new one would only sit
+ * (AnyDesk, TeamViewer) and Slack. Opened in the same tab: a new one would only sit
  * blank while the OS launches the app. Kept to tools that open a session - nothing that runs a
  * file. Adding one here is all it takes to allow it.
  */
 const APP_SCHEMES = new Set([
     'winbox', 'ssh', 'telnet', 'rdp', 'vnc', 'sftp', 'scp',
-    'anydesk', 'teamviewer10', 'tvcontrol1', 'msteams', 'slack',
+    'anydesk', 'teamviewer10', 'tvcontrol1', 'slack',
 ]);
 /**
  * Local apps whose link wraps a web address - `microsoft-edge:https://...` opens the page in
- * Edge, `onenote:https://...` opens a OneNote page in the desktop app. Treated as app links, and
- * only allowed when what they wrap is an http(s) URL, so nothing else can ride along inside.
+ * Edge. Treated as app links, and only allowed when what they wrap is an http(s) URL, so nothing
+ * else can ride along inside.
  */
-const WRAPPER_SCHEMES = new Set(['microsoft-edge', 'onenote']);
+const WRAPPER_SCHEMES = new Set(['microsoft-edge']);
 
 /**
  * The href a note link may use, or null to show it as plain text. Only absolute URLs on the

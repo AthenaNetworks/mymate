@@ -15,11 +15,11 @@ of commit subjects.
 
 ### Added
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
-  wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions, AnyDesk
-  (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`), Teams (`msteams:`) and Slack
-  (`slack:`). `microsoft-edge:https://...` opens a page in Microsoft Edge, and
-  `onenote:https://...` opens a OneNote page in the desktop app; both must wrap a web address.
-  Like the existing Winbox and SSH links, these show as plain text on the public wallboard.
+  wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
+  existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and
+  Slack (`slack:`), and `microsoft-edge:https://...` opens a page in Microsoft Edge (it must wrap
+  a web address). Like the existing Winbox and SSH links, these show as plain text on the public
+  wallboard.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can
