@@ -50,6 +50,14 @@ of commit subjects.
 - Hovering a link between two devices on the map (the line or its label) shows the two devices
   and the port the link uses on each end, with each port's state, speed, description, optical
   levels and OSPF cost, plus the link's medium, capacity and live load each way.
+### Added
+- Show or hide portals on the map page. A new door toggle on the map toolbar
+  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
+  to devices on other maps, along with their dashed lines. Two environment variables control it:
+  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
+  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
+  browser remembers its own choice; until someone clicks the toggle they follow the default.
+  Hidden portals keep their saved positions.
 
 ## [2.2.0] - 2026-11-22
 
