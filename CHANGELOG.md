@@ -27,6 +27,8 @@ of commit subjects.
 - The traffic and health charts that open from the map could show the line, and the values in the
   tooltip, for a time beside the one under the mouse when the window was short and wide. They now
   follow the mouse whatever the window's shape.
+- Non-admins can collapse the map's side panel when no device is selected ("Select a device on
+  the map."), as they already could with a device selected.
 
 ## [2.2.0] - 2026-11-22
 
