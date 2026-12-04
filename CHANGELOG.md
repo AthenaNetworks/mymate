@@ -33,6 +33,15 @@ of commit subjects.
   group. They see their own devices, including ones placed through an uplink on a map they can't
   see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
   devices. They can also look up addresses from the Geo page.
+### Added
+- Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
+  shared. The address follows the map you're on, and Back and Forward step between the maps you've
+  opened. Only the number matters, so links keep working after a map is renamed. A link to a map
+  that's been deleted, or that you can't see, opens the default map and says so.
+
+### Fixed
+- A public wallboard keeps its /wall/... address. The page used to change it to / as it loaded, so
+  a screen that reloaded showed the login page instead of the wallboard.
 
 ## [2.2.0] - 2026-11-22
 
