@@ -15,8 +15,8 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
-import { DeviceDialog, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
 import { MapPortalNode } from '../nodes/MapPortalNode';
@@ -38,6 +38,7 @@ import { MapBreadcrumb } from '../../maps/components/MapBreadcrumb';
 import { MapSearch } from './MapSearch';
 import { MapNodeMenu, type NodeMenuState } from './MapNodeMenu';
 import { BulkEditDevicesDialog } from '../../devices/components/BulkEditDevicesDialog';
+import { AddToMapDialog } from './AddToMapDialog';
 import { MapPortalMenu, type PortalMenuState } from './MapPortalMenu';
 import { CanvasMenu } from './CanvasMenu';
 import { shortcut, useNoteClipboard } from '../hooks/useNoteClipboard';
@@ -48,7 +49,7 @@ import { MapBackground } from './MapBackground';
 import { OspfCostControl } from './OspfCostControl';
 import { GridArrangeDialog, type GridArrangeChoice } from './GridArrangeDialog';
 import { ConfirmDialog } from '../../../components/Dialog';
-import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
+import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useRemoveDevicesFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
 import { useMapChannel } from '../hooks/useMapChannel';
 import { useMapCanvasPlayback } from '../hooks/useMapCanvasPlayback';
 import { PlaybackBadge, PlaybackBar } from '../../geo/components/PlaybackBar';
@@ -69,6 +70,8 @@ import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib
 import { selectDevice, setActiveMap, setEdgeAttach, setEdgeStyle, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeAttach, useEdgeStyle, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
 import { clearMapFocus, useMapFocusRequest } from '../../../lib/mapFocus';
+import { ATTRIBUTE_LABEL, attributeChanges, clearDeviceAttributeClip, copyDeviceAttribute, useDeviceAttributeClip, type DeviceAttributeClip } from '../../../lib/deviceAttributeClipboard';
+import { bulkErrorMessages, useBulkUpdateDevices } from '../../devices/api/bulkUpdateDevices';
 import { fmtDuration } from '../../device-page/lib/format';
 import type { AlertStateChangedPayload, Device, DeviceRebootedPayload, DeviceStatus, FaceSensorReading, InterfaceUtilUpdatedPayload } from '../../../types';
 
@@ -189,7 +192,29 @@ export function MapCanvas() {
     const deleteLink = useDeleteLink();
     const addToMap = useAddDeviceToMap();
     const removeFromMap = useRemoveDeviceFromMap();
+    const removeManyFromMap = useRemoveDevicesFromMap();
+    // Node menu on a multi-selection > Remove from this map: waits for a confirmation.
+    const [removeIds, setRemoveIds] = useState<number[] | null>(null);
     const updateDevice = useUpdateDevice(); // node menu: clear a parent without opening the picker
+    // Node menu: Copy attribute / Paste onto the selection (one all-or-nothing bulk edit).
+    const attributeClip = useDeviceAttributeClip();
+    const bulkUpdate = useBulkUpdateDevices();
+    // Pasting onto two or more devices asks first: it overwrites the attribute on all of them.
+    const [confirmPaste, setConfirmPaste] = useState<{ clip: DeviceAttributeClip; ids: number[] } | null>(null);
+    const pasteAttribute = (clip: DeviceAttributeClip, ids: number[]) => {
+        const what = ATTRIBUTE_LABEL[clip.kind];
+        const where = ids.length === 1 ? '1 device' : `${ids.length} devices`;
+        bulkUpdate.mutate(
+            { ids, changes: attributeChanges(clip) },
+            {
+                onSuccess: () => pushToast({ title: `Pasted ${what} to ${where}`, detail: `From ${clip.fromName}`, tone: 'info' }),
+                onError: (err) => pushToast({ title: `Couldn't paste the ${what} - nothing was changed`, detail: (() => {
+                        const msgs = bulkErrorMessages(err);
+                        return msgs.length > 4 ? `${msgs.slice(0, 4).join(' ')} (+${msgs.length - 4} more)` : msgs.join(' ');
+                    })(), tone: 'down' }),
+            },
+        );
+    };
     const { fitView, screenToFlowPosition } = useReactFlow();
     const theme = useTheme();
     const highContrast = useContrast() === 'high';
@@ -220,7 +245,8 @@ export function MapCanvas() {
     const [deviceUtil, setDeviceUtil] = useState<Record<number, number | null>>({});
     const [deviceLoad, setDeviceLoad] = useState<Record<number, number | null>>({});
     // Add-device / add-internet-object dialog (null = closed). defaults preset the internet stub.
-    const [deviceDialog, setDeviceDialog] = useState<{ defaults?: DeviceDialogDefaults } | null>(null);
+    // `near`: a clone (node menu > New device from this) lands beside its source card, not mid-screen.
+    const [deviceDialog, setDeviceDialog] = useState<{ defaults?: DeviceDialogDefaults; near?: { x: number; y: number } } | null>(null);
     const [pending, setPending] = useState<PendingLink | null>(null);
     const [historyLinkId, setHistoryLinkId] = useState<number | null>(null);
     // Pointer over a device link (its wire or its label) -> the ports-on-each-end hover card.
@@ -257,6 +283,8 @@ export function MapCanvas() {
     const [parentForId, setParentForId] = useState<number | null>(null); // parent picker
     const [deleteDeviceId, setDeleteDeviceId] = useState<number | null>(null); // delete confirmation
     const [bulkEditIds, setBulkEditIds] = useState<number[] | null>(null); // bulk edit of a multi-selection
+    // Node menu > Add to another map: the devices (with where they sit here) + the header label.
+    const [addToOtherMap, setAddToOtherMap] = useState<{ devices: { deviceId: number; x: number; y: number }[]; title: string } | null>(null);
     // Arrange in grid (Tidy menu): the settings dialog, then "click where it goes" on the map.
     // The cards are captured when Arrange is pressed, so the click only has to say where.
     const [gridDialog, setGridDialog] = useState(false);
@@ -1695,11 +1723,55 @@ export function MapCanvas() {
                                     { onError: () => pushToast({ title: 'Couldn\'t clear the parent', tone: 'down' }) },
                                 )
                             }
-                            onRemoveFromMap={() => activeMapId !== null && removeFromMap.mutate({ mapId: activeMapId, deviceId: d.id })}
+                            onRemoveFromMap={() => {
+                                if (activeMapId === null) return;
+                                // A whole selection loses its layout here, so that one asks first; one device goes straight off.
+                                if (nodeMenu.selectionIds) setRemoveIds(nodeMenu.selectionIds);
+                                else removeFromMap.mutate({ mapId: activeMapId, deviceId: d.id });
+                            }}
                             onDelete={() => setDeleteDeviceId(d.id)}
                             onClose={() => setNodeMenu(null)}
                             selectionCount={nodeMenu.selectionIds?.length ?? 0}
                             onBulkEdit={() => nodeMenu.selectionIds && setBulkEditIds(nodeMenu.selectionIds)}
+                            // Copy / paste / clone are writes (or lead to one): admin only, and not
+                            // while looking at the past in history playback.
+                            onCopyAttribute={
+                                canDrag
+                                    ? (kind) => copyDeviceAttribute(d, kind) && pushToast({ title: `Copied ${d.name}'s ${ATTRIBUTE_LABEL[kind]}`, tone: 'info' })
+                                    : undefined
+                            }
+                            clip={canDrag ? attributeClip : null}
+                            onPasteAttribute={() => {
+                                if (!attributeClip) return;
+                                const ids = nodeMenu.selectionIds ?? [d.id];
+                                if (ids.length >= 2) setConfirmPaste({ clip: attributeClip, ids });
+                                else pasteAttribute(attributeClip, ids);
+                            }}
+                            onClearAttribute={canDrag ? clearDeviceAttributeClip : undefined}
+                            onAddToMap={
+                                isAdmin
+                                    ? () => {
+                                          const ids = nodeMenu.selectionIds ?? [d.id];
+                                          // Where each card sits right now (a fresh drag may not be saved yet), else its saved spot.
+                                          const live = new Map(nodes.filter((n) => n.type === 'device').map((n) => [Number(n.id), n.position]));
+                                          const list = ids.map((id) => {
+                                              const p = live.get(id) ?? posById[id] ?? { x: 0, y: 0 };
+                                              return { deviceId: id, x: p.x, y: p.y };
+                                          });
+                                          setAddToOtherMap({ devices: list, title: ids.length === 1 ? d.name : `${ids.length} devices` });
+                                      }
+                                    : undefined
+                            }
+                            onCloneDevice={
+                                canDrag
+                                    ? () => {
+                                          // Just right of the source card (its measured width + a gap), same row.
+                                          const src = nodes.find((n) => n.type === 'device' && n.id === String(d.id));
+                                          const near = src ? { x: src.position.x + (src.measured?.width ?? 200) + 48, y: src.position.y } : undefined;
+                                          setDeviceDialog({ defaults: cloneDefaults(d), near });
+                                      }
+                                    : undefined
+                            }
                         />
                     );
                 })()}
@@ -1801,6 +1873,69 @@ export function MapCanvas() {
                     );
                 })()}
 
+            {/* Take a whole selection off this map, after a confirmation. */}
+            {removeIds !== null && activeMapId !== null && (
+                <ConfirmDialog
+                    title={`Remove ${removeIds.length} devices from this map?`}
+                    icon={<EyeSlash weight="light" className="h-5 w-5" />}
+                    message={
+                        <>
+                            They come off this map only: they stay monitored, keep their links and history, and stay on any other maps.
+                            Their arrangement here is lost - add them back and they'll need placing again.
+                        </>
+                    }
+                    confirmLabel="Remove from map"
+                    busy={removeManyFromMap.isPending}
+                    onConfirm={() =>
+                        removeManyFromMap.mutate(
+                            { mapId: activeMapId, deviceIds: removeIds },
+                            {
+                                onSuccess: ({ removed, failed }) => {
+                                    setRemoveIds(null);
+                                    if (selectedDeviceId !== null && removeIds.includes(selectedDeviceId)) selectDevice(null);
+                                    const what = (n: number) => (n === 1 ? '1 device' : `${n} devices`);
+                                    pushToast(
+                                        failed > 0
+                                            ? { title: `Couldn't remove ${what(failed)}`, detail: removed > 0 ? `${what(removed)} removed.` : undefined, tone: 'down' }
+                                            : { title: `Removed ${what(removed)} from this map`, tone: 'info' },
+                                    );
+                                },
+                                onError: () => {
+                                    setRemoveIds(null);
+                                    pushToast({ title: 'Couldn\'t remove the devices', tone: 'down' });
+                                },
+                            },
+                        )
+                    }
+                    onClose={() => setRemoveIds(null)}
+                />
+            )}
+
+            {/* Paste a copied attribute onto a selection, after a confirmation. */}
+            {confirmPaste !== null && (
+                <ConfirmDialog
+                    title={`Paste ${ATTRIBUTE_LABEL[confirmPaste.clip.kind]} onto ${confirmPaste.ids.length} devices?`}
+                    icon={<ClipboardText weight="light" className="h-5 w-5" />}
+                    message={
+                        <>
+                            The {ATTRIBUTE_LABEL[confirmPaste.clip.kind]} copied from <span className="font-semibold text-white/85">{confirmPaste.clip.fromName}</span> replaces
+                            the current one on all {confirmPaste.ids.length} selected devices. If any of them can't take it, nothing changes.
+                        </>
+                    }
+                    confirmLabel={`Paste onto ${confirmPaste.ids.length} devices`}
+                    onConfirm={() => {
+                        pasteAttribute(confirmPaste.clip, confirmPaste.ids);
+                        setConfirmPaste(null);
+                    }}
+                    onClose={() => setConfirmPaste(null)}
+                />
+            )}
+
+            {/* Put the right-clicked device (or the selection) on another map as well. */}
+            {addToOtherMap !== null && activeMapId !== null && (
+                <AddToMapDialog currentMapId={activeMapId} devices={addToOtherMap.devices} title={addToOtherMap.title} onClose={() => setAddToOtherMap(null)} />
+            )}
+
             {/* Re-home a device onto its real uplink - from the node menu or the inspector. */}
             {parentForId !== null && devices?.some((d) => d.id === parentForId) && (
                 <SetParentDialog device={devices.find((d) => d.id === parentForId)!} onClose={() => setParentForId(null)} />
@@ -1826,7 +1961,7 @@ export function MapCanvas() {
                             selectDevice(d.id); // inspector offers "Add to this map" if they change their mind
                             return;
                         }
-                        const pos = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+                        const pos = deviceDialog.near ?? screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
                         addToMap.mutate({ mapId: activeMapId, deviceId: d.id, x: pos.x, y: pos.y }, { onSuccess: () => selectDevice(d.id) });
                     }}
                 />

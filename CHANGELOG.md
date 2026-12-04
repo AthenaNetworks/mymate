@@ -117,6 +117,24 @@ of commit subjects.
   every card ends up on the snap grid. A card with an unmoved portal beside it gets a cell wide
   enough for the portal too, so the portal doesn't land on the next card. Esc cancels, and Undo
   tidy reverts it.
+- Remove from this map works on a multi-selection too: right-click one of the selected cards and
+  choose Remove N devices from this map. It asks first, since their arrangement on the map is lost.
+  They stay monitored and on any other maps.
+- Right-click a device on the map and choose Add to another map to show it on a second map as
+  well. It stays on the current map. With several devices selected, they're all added and keep
+  their arrangement. Any already on the chosen map are left where they are there.
+- Right-click a device on the map and choose New device from this to open Add device with its
+  settings already filled in: poll method, credential, device type and agent. The name and
+  management IP are pre-filled for you to change, and the new card lands next to the original.
+- Copy a device's icon, location, poll method or parent onto other devices: right-click a device
+  on the map and pick Copy attribute, then select the devices to change, right-click one of them
+  and choose Paste (pasting onto two or more devices asks first). The paste is all or nothing - if any device can't take it (no IP to poll, or
+  a parent that would sit below itself), nothing changes and the problems are listed. A pasted
+  location becomes each device's own pin; a pasted poll method brings its credential with it;
+  copying a device with no parent and pasting it clears the parent. "Clear copied ..." empties
+  the clipboard when you're done, so nothing gets pasted by accident. Copied attributes and copied
+  map notes are forgotten on sign-out, or when someone else signs in on the same browser. Admin
+  only, and not during history playback.
 
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's

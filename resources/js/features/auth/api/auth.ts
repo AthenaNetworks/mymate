@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, authUserKey, fetchCsrfCookie } from '../../../lib/apiClient';
+import { clearClipboards } from '../../../lib/clipboardOwner';
 import type { AuthUser } from '../../../types';
 
 export interface Credentials {
@@ -72,10 +73,12 @@ export function useLogout() {
         mutationFn: async (): Promise<void> => {
             await apiClient.post('/logout', {}, { baseURL: '/' });
         },
-        // Clear the user + all cached data so nothing leaks across a sign-out.
+        // Clear the user + all cached data so nothing leaks across a sign-out - the map's
+        // clipboards included.
         onSettled: () => {
             qc.setQueryData(authUserKey, null);
             qc.clear();
+            clearClipboards();
         },
     });
 }

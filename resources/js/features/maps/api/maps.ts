@@ -19,13 +19,15 @@ export function useMaps() {
     });
 }
 
+async function fetchMapDetail(id: number): Promise<MapDetail> {
+    const { data } = await apiClient.get<{ data: MapDetail }>(`/maps/${id}`);
+    return data.data;
+}
+
 export function useMap(id: number | null) {
     return useQuery({
         queryKey: id === null ? (['maps', 'pending'] as const) : mapKeys.detail(id),
-        queryFn: async (): Promise<MapDetail> => {
-            const { data } = await apiClient.get<{ data: MapDetail }>(`/maps/${id}`);
-            return data.data;
-        },
+        queryFn: () => fetchMapDetail(id as number),
         enabled: id !== null,
     });
 }
@@ -172,6 +174,65 @@ export function useAddDeviceToMap() {
             qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) });
             qc.invalidateQueries({ queryKey: mapKeys.all });
             // The canvas's device set and every row's maps_count just changed.
+            qc.invalidateQueries({ queryKey: deviceKeys.all });
+        },
+    });
+}
+
+export type AddDevicesResult = { added: number; already: number; failed: number };
+
+/**
+ * Put several devices on another map at once (node menu > Add to another map), each at the given
+ * spot - the caller passes their positions on the current map, so a group keeps its arrangement.
+ * Devices already on the target are left exactly where they are there and counted as `already`.
+ * The rest go in one bulk position save (which places a device not yet on the map), so it's one
+ * request and all or nothing.
+ */
+export function useAddDevicesToMap() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ mapId, devices }: { mapId: number; devices: { deviceId: number; x: number; y: number }[] }): Promise<AddDevicesResult> => {
+            // Fresh membership of the target, so "already there" is accurate even if it's cached stale.
+            const target = await qc.fetchQuery({ queryKey: mapKeys.detail(mapId), queryFn: () => fetchMapDetail(mapId), staleTime: 0 });
+            const onTarget = new Set(target.positions.map((p) => p.device_id));
+            const todo = devices.filter((d) => !onTarget.has(d.deviceId));
+            if (todo.length > 0) {
+                const batch: MapPositionBatch = { devices: todo.map((d) => ({ id: d.deviceId, x: d.x, y: d.y })) };
+                await apiClient.patch(`/maps/${mapId}/positions`, batch);
+            }
+            return { added: todo.length, already: devices.length - todo.length, failed: 0 };
+        },
+        onSettled: (_r, _e, { mapId }) => {
+            qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) });
+            qc.invalidateQueries({ queryKey: mapKeys.all }); // device counts in the map list
+            qc.invalidateQueries({ queryKey: deviceKeys.all }); // every row's maps_count
+        },
+    });
+}
+
+/** How many removes are in flight at once, so a big selection doesn't flood the server. */
+const REMOVE_BATCH = 10;
+
+/**
+ * Take several devices off one map at once (node menu on a multi-selection). Like the single
+ * remove, they stay monitored and keep their links, history and any other maps. Sent in batches
+ * of REMOVE_BATCH; one that fails doesn't stop the rest.
+ */
+export function useRemoveDevicesFromMap() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ mapId, deviceIds }: { mapId: number; deviceIds: number[] }): Promise<{ removed: number; failed: number }> => {
+            let failed = 0;
+            for (let i = 0; i < deviceIds.length; i += REMOVE_BATCH) {
+                const batch = deviceIds.slice(i, i + REMOVE_BATCH);
+                const results = await Promise.allSettled(batch.map((id) => apiClient.delete(`/maps/${mapId}/devices/${id}`)));
+                failed += results.filter((r) => r.status === 'rejected').length;
+            }
+            return { removed: deviceIds.length - failed, failed };
+        },
+        onSettled: (_r, _e, { mapId }) => {
+            qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) });
+            qc.invalidateQueries({ queryKey: mapKeys.all });
             qc.invalidateQueries({ queryKey: deviceKeys.all });
         },
     });
