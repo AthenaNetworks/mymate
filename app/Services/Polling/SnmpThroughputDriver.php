@@ -3,6 +3,7 @@
 namespace App\Services\Polling;
 
 use App\Models\Device;
+use App\Services\Neighbors\Octets;
 use App\Services\Snmp\SnmpClient;
 use App\Services\Snmp\SnmpClientException;
 use App\Services\Snmp\SnmpCredential;
@@ -39,12 +40,12 @@ class SnmpThroughputDriver implements PortStatsDriver, ThroughputDriver
         $interfaces = [];
         foreach ($names as $index => $name) {
             $ifIndex = (int) $index;
-            $name = trim((string) $name);
+            $name = trim(Octets::utf8((string) $name));
             if ($name === '') {
                 $name = "if{$ifIndex}";
             }
 
-            $description = isset($aliases[$index]) ? trim((string) $aliases[$index]) : '';
+            $description = isset($aliases[$index]) ? trim(Octets::utf8((string) $aliases[$index])) : '';
 
             $interfaces[] = [
                 'if_index' => $ifIndex,

@@ -30,7 +30,32 @@ var neighborTables = [][]string{
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.3", // cdpCacheAddressType
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.4", // cdpCacheAddress
 	},
+	// The MAC tables (#106), for placing hosts without LLDP on their switch port. An older
+	// server drops OIDs it doesn't know, so sending these is harmless there.
+	{
+		oidQBridgeFdbPort,            // dot1qTpFdbPort
+		"1.3.6.1.2.1.17.7.1.2.2.1.3", // dot1qTpFdbStatus
+		oidBridgePortIfIndex,         // dot1dBasePortIfIndex
+	},
+	{
+		oidBridgeFdbPort,         // dot1dTpFdbPort, only when there's no Q-BRIDGE table
+		"1.3.6.1.2.1.17.4.3.1.3", // dot1dTpFdbStatus
+		oidBridgePortIfIndex,
+	},
+	{
+		"1.3.6.1.2.1.4.22.1.2", // ipNetToMediaPhysAddress
+	},
 }
+
+const (
+	oidQBridgeFdbPort    = "1.3.6.1.2.1.17.7.1.2.2.1.2"
+	oidBridgeFdbPort     = "1.3.6.1.2.1.17.4.3.1.2"
+	oidBridgePortIfIndex = "1.3.6.1.2.1.17.1.4.1.2"
+)
+
+// maxTableRows caps one walked column. A core switch's forwarding table can run to tens of
+// thousands of MACs; past this the group is left out rather than sent half-read.
+const maxTableRows = 32768
 
 // lldpLocChassisId: the device's own chassis id, so others' neighbour entries can be matched to it.
 const oidLldpLocChassisID = "1.0.8802.1.1.2.1.3.2.0"
@@ -45,12 +70,26 @@ func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll func(
 	nt := &proto.NeighborTables{Walks: map[string]map[string]string{}, Scalars: map[string]string{}}
 walk:
 	for _, columns := range neighborTables {
+		if columns[0] == oidBridgeFdbPort && nt.Walks[oidQBridgeFdbPort] != nil {
+			continue
+		}
 		for i, oid := range columns {
+			if _, done := nt.Walks[oid]; done {
+				continue // dot1dBasePortIfIndex is in both bridge groups
+			}
 			pdus, err := walkAll(oid)
 			if err != nil {
 				break walk
 			}
 			if len(pdus) == 0 && i == 0 {
+				break
+			}
+			if len(pdus) > maxTableRows {
+				for _, o := range columns[:i] {
+					if o != oidBridgePortIfIndex {
+						delete(nt.Walks, o)
+					}
+				}
 				break
 			}
 			rows := map[string]string{}

@@ -116,6 +116,7 @@ export interface Device {
     up_to_date: boolean;
     // Interface-discovery visibility.
     discovery_error: string | null;
+    poll_error?: string | null; // why the last SNMP / API poll failed (#106)
     discovered_at: string | null;
     // Resource metrics (latest poll) - the map tile can show any of these. Null = not
     // read (unsupported OID / never polled), never treated as zero.
@@ -473,7 +474,8 @@ export type AlertConditionType =
     | 'probe_down'
     | 'probe_slow'
     | 'agent_down'
-    | 'optical_power';
+    | 'optical_power'
+    | 'poll_failed';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -878,7 +880,7 @@ export interface LinkSuggestion {
     id: number;
     a: LinkSuggestionEnd;
     b: LinkSuggestionEnd;
-    protocol: 'lldp' | 'cdp' | 'mndp';
+    protocol: 'lldp' | 'cdp' | 'mndp' | 'fdb';
     status: 'new' | 'ignored';
     first_seen_at: string;
     last_seen_at: string;

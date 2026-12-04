@@ -14,7 +14,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, Columns, Cube, DotsNine, DotsThreeVertical, Globe, Graph, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, Plus, PushPin, Rows, Sparkle, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, Columns, Cube, DoorOpen, DotsNine, DotsThreeVertical, Globe, Graph, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, Plus, PushPin, Rows, Sparkle, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -28,6 +28,7 @@ import { UtilEdge, type UtilEdgeData } from '../edges/UtilEdge';
 import { MapLinkEdge } from '../edges/MapLinkEdge';
 import { ChildLinkEdge } from '../edges/ChildLinkEdge';
 import { LinkBinderDialog, type PendingLink } from './LinkBinderDialog';
+import { LinkTooltip, endOf, type LinkHover, type LinkLive } from './LinkTooltip';
 import { LinkHistoryDialog } from './LinkHistoryDialog';
 import { AddChildMapDialog } from './AddChildMapDialog';
 import { MapLinkEditor } from './MapLinkEditor';
@@ -58,6 +59,7 @@ import { alignBoxes, ALIGN_LABEL, ALIGN_MIN, type AlignKind } from '../lib/align
 import { flashPlacedDevice } from '../lib/mapToolsSession';
 import { useCaptureLayoutSnapshot, useUndoLayout, useLayoutSnapshotCount } from '../api/layoutSnapshots';
 import { bundleParallel, computeData, linkUtil, metaOf, type EdgeMeta, type UtilMap } from '../lib/edgeData';
+import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib/portalVisibility';
 import { selectDevice, setEdgeStyle, setEdgeAttach, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeStyle, useEdgeAttach, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
 import { clearMapFocus, useMapFocusRequest } from '../../../lib/mapFocus';
@@ -144,6 +146,7 @@ export function MapCanvas() {
     const { data: faceSensors } = useFaceSensors(); // custom SNMP readings shown on device cards (#40)
     const edgeStyle = useEdgeStyle(); // curved (default) / straight link geometry
     const edgeAttach = useEdgeAttach(); // 'auto' floats links to the facing side; 'fixed' keeps pinned sides
+    const portalsShown = usePortalsShown(); // inter-map portals drawn (env default, toolbar toggle)
     const layoutKind = useLayoutKind(); // last-applied auto-layout algorithm
     const selectedDeviceId = useSelectedDeviceId(); // focus its links, fade the rest
     const { data: mapDetail } = useMap(activeMapId); // membership + per-map positions + inter-map links
@@ -199,6 +202,9 @@ export function MapCanvas() {
     const [deviceDialog, setDeviceDialog] = useState<{ defaults?: DeviceDialogDefaults } | null>(null);
     const [pending, setPending] = useState<PendingLink | null>(null);
     const [historyLinkId, setHistoryLinkId] = useState<number | null>(null);
+    // Pointer over a device link (its wire or its label) -> the ports-on-each-end hover card.
+    const [linkHover, setLinkHover] = useState<LinkHover | null>(null);
+    useEffect(() => setLinkHover(null), [activeMapId]); // a link can be on more than one map
     const [deleteLinkId, setDeleteLinkId] = useState<number | null>(null);
     const [addChildMap, setAddChildMap] = useState(false); // "Add map" dialog (place a child map)
     const [addImage, setAddImage] = useState(false); // image library picker (GitHub #53)
@@ -484,7 +490,9 @@ export function MapCanvas() {
             },
         }));
         const perDevice: Record<number, number> = {};
-        const portalNodes: Node[] = interMapLinksRef.current.map((il) => {
+        // Hidden portals are simply left out; their saved positions are untouched (a position
+        // save only covers the nodes on the canvas).
+        const portalNodes: Node[] = (portalsShown ? interMapLinksRef.current : []).map((il) => {
             const base = posByIdRef.current[il.local_device_id] ?? { x: 0, y: 0 };
             const i = (perDevice[il.local_device_id] = (perDevice[il.local_device_id] ?? 0) + 1);
             // Saved drag position if the operator moved it; else auto-place near its device.
@@ -557,7 +565,7 @@ export function MapCanvas() {
                 return p ? { ...n, measured: p.measured, selected: p.selected } : n;
             });
         });
-    }, [membershipKey, setNodes, isAdmin, canDrag]);
+    }, [membershipKey, setNodes, isAdmin, canDrag, portalsShown]);
 
     // Intra-map links -> util edges; inter-map links -> dashed portal edges. Seed util.
     useEffect(() => {
@@ -570,9 +578,14 @@ export function MapCanvas() {
             sourceHandle: l.a_handle ?? undefined,
             targetHandle: l.b_handle ?? undefined,
             type: 'util',
-            data: { ...computeData(metaOf(l), linkUtil(l), statusRef.current), mediaType: l.media_type, onRemove: isAdmin ? () => requestDelete(l.id) : undefined },
+            data: {
+                ...computeData(metaOf(l), linkUtil(l), statusRef.current),
+                mediaType: l.media_type,
+                onRemove: isAdmin ? () => requestDelete(l.id) : undefined,
+                onHover: (at: { x: number; y: number } | null) => setLinkHover(at ? { linkId: l.id, ...at } : null),
+            },
         }));
-        const interEdges: Edge[] = interMapLinks.map((il) => ({
+        const interEdges: Edge[] = (portalsShown ? interMapLinks : []).map((il) => ({
             id: `inter:${il.id}`,
             source: String(il.local_device_id),
             target: `portal:${il.id}`,
@@ -626,7 +639,7 @@ export function MapCanvas() {
             }
             return { ...base, ...prev };
         });
-    }, [intraLinks, interMapLinks, mapLinks, childDeviceLinks, showChildLinks, setEdges, requestDelete, isAdmin]);
+    }, [intraLinks, interMapLinks, mapLinks, childDeviceLinks, showChildLinks, portalsShown, setEdges, requestDelete, isAdmin]);
 
     // Recolour util edges in place when live util (or the playback frame) or device status changes.
     const shownUtil = play.util ?? util;
@@ -933,7 +946,15 @@ export function MapCanvas() {
                     if (e.type === 'util') deleteLink.mutate(Number(e.id));
                     else if (e.type === 'mapLink' && activeMapId !== null) deleteMapLink.mutate({ mapId: activeMapId, mapLinkId: Number(String(e.id).replace('maplink:', '')) });
                 })}
+                // Hovering a device link's wire shows its hover card (the label reports its own hover).
+                onEdgeMouseEnter={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                onEdgeMouseMove={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                onEdgeMouseLeave={() => setLinkHover(null)}
+                // Anything that moves the map or a card under the pointer drops it.
+                onMoveStart={() => setLinkHover(null)}
+                onNodeDragStart={() => setLinkHover(null)}
                 onEdgeClick={(_, edge) => {
+                    setLinkHover(null);
                     if (edge.type === 'util') setHistoryLinkId(Number(edge.id));
                     else if (edge.type === 'mapLink') setEditMapLinkId(Number(String(edge.id).replace('maplink:', '')));
                 }}
@@ -1068,6 +1089,13 @@ export function MapCanvas() {
                                             <PushPin weight="bold" className="h-4 w-4" /> Pinned
                                         </button>
                                     </div>
+                                    {PORTALS_TOGGLE_ALLOWED && (
+                                        <div className="flex gap-1 px-1 pb-1.5">
+                                            <button onClick={() => { setPortalsShown(!portalsShown); setToolsMenu(false); }} aria-pressed={portalsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${portalsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
+                                                <DoorOpen weight="bold" className="h-4 w-4" /> Portals
+                                            </button>
+                                        </div>
+                                    )}
                                     <div className="flex gap-1 px-1 pb-1.5">
                                         <button onClick={() => { setMapGrid(!showGrid); setToolsMenu(false); }} aria-pressed={showGrid} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${showGrid ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
                                             <DotsNine weight="bold" className="h-4 w-4" /> Dot grid
@@ -1168,6 +1196,21 @@ export function MapCanvas() {
                         </button>
                     </div>
                     </div>
+                    {/* Inter-map portals on/off, one door button like the dot grid (lit while shown). The starting
+                        state is MYMATE_MAP_PORTALS_DEFAULT; MYMATE_MAP_PORTALS_TOGGLE=false removes this control. */}
+                    {PORTALS_TOGGLE_ALLOWED && (
+                        <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
+                            <button
+                                onClick={() => setPortalsShown(!portalsShown)}
+                                title={portalsShown ? 'Hide portals to other maps' : 'Show portals to other maps'}
+                                aria-label="Portals to other maps"
+                                aria-pressed={portalsShown}
+                                className={edgeBtn(portalsShown)}
+                            >
+                                <DoorOpen weight="bold" className="h-4 w-4" />
+                            </button>
+                        </div>
+                    )}
                     {/* Dot grid on/off - spacing matches the snap grid (Settings > Theme sets size + colour). */}
                     <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
                         <button
@@ -1395,6 +1438,15 @@ export function MapCanvas() {
                     }}
                 />
             )}
+
+            {/* Hover a device link -> the two devices, the port on each end, and the load each way. */}
+            {linkHover && !historyLinkId && !nodeMenu && (() => {
+                const link = links?.find((l) => l.id === linkHover.linkId);
+                if (!link) return null;
+                const dev = (id: number) => devices?.find((d) => d.id === id);
+                const live = edges.find((e) => e.id === String(link.id))?.data as LinkLive | undefined;
+                return <LinkTooltip key={link.id} hover={linkHover} link={link} a={endOf(dev(link.a_device_id))} b={endOf(dev(link.b_device_id))} live={live} />;
+            })()}
 
             {/* Single-click an edge -> history + an Edit tab to re-bind either end. */}
             {historyLinkId !== null && devices && links?.some((l) => l.id === historyLinkId) && (

@@ -158,15 +158,31 @@ func atouSafe(s string) uint64 {
 }
 
 // routerOsNeighbors reads /ip/neighbor/print (what RouterOS heard over MNDP, LLDP and CDP) for
-// link suggestions (#85). Raw rows; the server picks the fields. Nil when there's nothing.
+// link suggestions (#85), plus the bridge hosts and ARP table for placing hosts without LLDP
+// (#106). Raw rows; the server picks the fields. Nil when there's nothing.
 func routerOsNeighbors(c *routeros.Client) *proto.NeighborTables {
-	r, err := c.Run("/ip/neighbor/print")
-	if err != nil || len(r.Re) == 0 {
+	return routerOsTables(c.Run)
+}
+
+func routerOsTables(run func(sentence ...string) (*routeros.Reply, error)) *proto.NeighborTables {
+	read := func(cmd string) []map[string]string {
+		r, err := run(cmd)
+		if err != nil || r == nil || len(r.Re) == 0 || len(r.Re) > maxTableRows {
+			return nil
+		}
+		rows := make([]map[string]string, 0, len(r.Re))
+		for _, re := range r.Re {
+			rows = append(rows, re.Map)
+		}
+		return rows
+	}
+	nt := &proto.NeighborTables{
+		RouterOS:    read("/ip/neighbor/print"),
+		RouterOSFdb: read("/interface/bridge/host/print"),
+		RouterOSArp: read("/ip/arp/print"),
+	}
+	if nt.RouterOS == nil && nt.RouterOSFdb == nil && nt.RouterOSArp == nil {
 		return nil
 	}
-	rows := make([]map[string]string, 0, len(r.Re))
-	for _, re := range r.Re {
-		rows = append(rows, re.Map)
-	}
-	return &proto.NeighborTables{RouterOS: rows}
+	return nt
 }

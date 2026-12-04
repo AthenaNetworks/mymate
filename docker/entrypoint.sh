@@ -62,7 +62,14 @@ persisted_secret() {
     export "$1=$(cat "$2")"
 }
 # A key in a mounted .env counts as passed in (exporting a generated one would override it).
-grep -qE '^APP_KEY=base64:.+' .env || persisted_secret APP_KEY "$STATE_DIR/app_key" "php artisan key:generate --show --no-ansi"
+# It's still exported when the environment holds an empty APP_KEY (docker-compose.yml passes
+# `${APP_KEY:-}`): an empty variable beats .env in Laravel, so after a restart, with the key
+# already written to .env below, every request failed with "No application encryption key".
+if { [ -z "${APP_KEY:-}" ] || [ "$APP_KEY" = change-me ]; } && grep -qE '^APP_KEY=base64:.+' .env; then
+    export APP_KEY="$(sed -n 's/^APP_KEY=//p' .env | head -n 1)"
+else
+    persisted_secret APP_KEY "$STATE_DIR/app_key" "php artisan key:generate --show --no-ansi"
+fi
 persisted_secret REVERB_APP_SECRET "$STATE_DIR/reverb_app_secret" "openssl rand -hex 32"
 
 # `docker compose exec app php artisan ...` (creating the first admin, say) doesn't run through this

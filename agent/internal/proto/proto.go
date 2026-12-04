@@ -379,10 +379,14 @@ type DeviceDiscovery struct {
 // Walks is column OID -> row index -> value and Scalars OID -> value. A binary octet string (a
 // chassis MAC, a CDP address) is sent as "hex:<hex>", since raw bytes don't survive JSON.
 // RouterOS is the rows of /ip/neighbor/print for a RouterOS-API device.
+// RouterOSFdb and RouterOSArp are /interface/bridge/host/print and /ip/arp/print (#106), for
+// placing hosts without LLDP; older servers ignore them. The SNMP equivalents ride in Walks.
 type NeighborTables struct {
-	Walks    map[string]map[string]string `json:"walks,omitempty"`
-	Scalars  map[string]string            `json:"scalars,omitempty"`
-	RouterOS []map[string]string          `json:"routeros,omitempty"`
+	Walks       map[string]map[string]string `json:"walks,omitempty"`
+	Scalars     map[string]string            `json:"scalars,omitempty"`
+	RouterOS    []map[string]string          `json:"routeros,omitempty"`
+	RouterOSFdb []map[string]string          `json:"routeros_fdb,omitempty"`
+	RouterOSArp []map[string]string          `json:"routeros_arp,omitempty"`
 }
 
 // RouterOSFacts is the raw RouterOS-API facts the server needs to derive model/serial/version/geo.

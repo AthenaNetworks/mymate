@@ -114,6 +114,8 @@ worth knowing about:
 | `MYMATE_HISTORY_RETENTION_DAYS` | `14` | How many days of history to keep |
 | `MYMATE_SNMP_TIMEOUT_US` | `1000000` | SNMP timeout in microseconds, kept short to fail fast |
 | `MYMATE_LOG_LEVEL` | `info` | Set to `debug` for per tick heartbeats |
+| `MYMATE_MAP_PORTALS_DEFAULT` | `shown` | `hidden` (or `false`) opens maps without their inter-map portals, for anyone who hasn't chosen with the toolbar toggle (remembered per browser) |
+| `MYMATE_MAP_PORTALS_TOGGLE` | `true` | `false` removes the map toolbar's show/hide portals toggle, so everyone gets the default (any remembered choice is ignored) |
 
 The device secrets the seeder reads (`MYMATE_DEVICE_USER`, `MYMATE_DEVICE_PASS`,
 `MYMATE_SNMP_COMMUNITY`) come from `CREDS`.

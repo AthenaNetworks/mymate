@@ -647,14 +647,15 @@ export function DeviceInspector() {
         return (
             <InspectorShell
                 open={inspectorOpen}
-                collapsed={mapToolsCollapsed && isAdmin && stats?.total !== 0}
+                // Non-admins see a placeholder rather than map tools; it folds away the same way.
+                collapsed={mapToolsCollapsed && stats?.total !== 0}
                 rail={{
-                    title: 'Show map tools',
+                    title: isAdmin ? 'Show map tools' : 'Show device panel',
                     onExpand: () => setMapToolsCollapsed(false),
                     content: (
                         <>
                             <Stack weight="light" className="h-4 w-4" />
-                            <span className="text-xs font-semibold [writing-mode:vertical-rl]">Map tools</span>
+                            <span className="text-xs font-semibold [writing-mode:vertical-rl]">{isAdmin ? 'Map tools' : 'Device panel'}</span>
                         </>
                     ),
                 }}
@@ -929,6 +930,11 @@ export function DeviceInspector() {
                 </Section>
             ) : (
                 <Section title={`Interfaces - ${ifaces.length}`} right={ifaces.length && isAdmin ? 'capacity ✎' : undefined}>
+                    {device.poll_error && ifaces.length > 0 && (
+                        <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200 ring-1 ring-amber-400/20">
+                            Polling is failing, so these figures are stale: {device.poll_error}
+                        </p>
+                    )}
                     {ifaces.length === 0 ? (
                         <div className="space-y-2">
                             <Empty>
