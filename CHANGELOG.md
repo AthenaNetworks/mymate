@@ -46,6 +46,10 @@ of commit subjects.
 - Search the map list: the map selector opens with a search box at the top that filters maps by
   name as you type (every word has to match, in any order). Arrow keys move through the matches,
   Enter opens one, and Esc clears the search, then closes the list.
+### Added
+- Hovering a link between two devices on the map (the line or its label) shows the two devices
+  and the port the link uses on each end, with each port's state, speed, description, optical
+  levels and OSPF cost, plus the link's medium, capacity and live load each way.
 
 ## [2.2.0] - 2026-11-22
 
