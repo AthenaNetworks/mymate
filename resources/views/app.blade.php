@@ -17,6 +17,15 @@
          Not a secret: the browser sends it in the socket URL anyway. --}}
     <meta name="mymate:reverb-key" content="{{ config('broadcasting.connections.reverb.key') }}">
 
+    {{-- Inter-map portals on the map page (MYMATE_MAP_PORTALS_DEFAULT / _TOGGLE). Only emitted when
+         they differ from the defaults (shown, toggle offered), so a stock install ships nothing. --}}
+    @if(config('mymate.map.portals_default') === 'hidden')
+        <meta name="mymate:map-portals" content="hidden">
+    @endif
+    @unless(config('mymate.map.portals_toggle'))
+        <meta name="mymate:map-portals-toggle" content="0">
+    @endunless
+
     {{-- Link-preview (Open Graph + Twitter) card --}}
     <meta name="description" content="My Mate - live network monitoring, the modern way. A web-based replacement for MikroTik's The Dude: live topology map, up/down pings, SNMP/RouterOS throughput.">
     <meta property="og:type" content="website">
