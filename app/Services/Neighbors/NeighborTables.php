@@ -12,6 +12,10 @@ namespace App\Services\Neighbors;
  * Only standard MIBs (LLDP-MIB) and Cisco's CDP cache are walked, so the agent just reads these
  * OIDs and all the parsing lives here (parse()). An agent sends binary octet strings as
  * "hex:<hex>"; this server's own SNMP client returns them raw. Octets::bytes() takes either.
+ *
+ * The same walks also carry the bridge forwarding table and the ARP cache (#106), read by fdb()
+ * and arp(); for a RouterOS-API device those come as `routeros_fdb` (/interface/bridge/host)
+ * and `routeros_arp` (/ip/arp) rows.
  */
 final class NeighborTables
 {
@@ -42,12 +46,45 @@ final class NeighborTables
 
     public const CDP_DEVICE_PORT = '1.3.6.1.4.1.9.9.23.1.2.1.1.7';
 
+    /** dot1dBasePortIfIndex: bridge port number => ifIndex. */
+    public const BRIDGE_PORT_IFINDEX = '1.3.6.1.2.1.17.1.4.1.2';
+
+    /** dot1qTpFdbPort: index fdbId.mac(6 decimals) => bridge port. */
+    public const QBRIDGE_FDB_PORT = '1.3.6.1.2.1.17.7.1.2.2.1.2';
+
+    /** dot1qTpFdbStatus: same index => 3 learned, 4 self, 5 mgmt. */
+    public const QBRIDGE_FDB_STATUS = '1.3.6.1.2.1.17.7.1.2.2.1.3';
+
+    /** dot1dTpFdbPort: index mac(6 decimals) => bridge port. For switches without Q-BRIDGE. */
+    public const BRIDGE_FDB_PORT = '1.3.6.1.2.1.17.4.3.1.2';
+
+    public const BRIDGE_FDB_STATUS = '1.3.6.1.2.1.17.4.3.1.3';
+
+    /** ipNetToMediaPhysAddress: index ifIndex.a.b.c.d => MAC. */
+    public const ARP_PHYS_ADDRESS = '1.3.6.1.2.1.4.22.1.2';
+
     public const WALKS = [
         self::LLDP_LOC_PORT_ID, self::LLDP_LOC_PORT_DESC,
         self::LLDP_REM_CHASSIS_ID, self::LLDP_REM_PORT_ID_SUBTYPE, self::LLDP_REM_PORT_ID,
         self::LLDP_REM_PORT_DESC, self::LLDP_REM_SYS_NAME, self::LLDP_REM_MAN_ADDR,
         self::CDP_ADDRESS_TYPE, self::CDP_ADDRESS, self::CDP_DEVICE_ID, self::CDP_DEVICE_PORT,
+        self::BRIDGE_PORT_IFINDEX, self::QBRIDGE_FDB_PORT, self::QBRIDGE_FDB_STATUS,
+        self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::ARP_PHYS_ADDRESS,
     ];
+
+    /**
+     * The MAC tables, read after the neighbour tables, for placing hosts without LLDP on their
+     * switch port (#106). Same rule as the neighbour tables: each group's first column is its key,
+     * and an empty key column skips the rest of the group.
+     */
+    public const MAC_TABLES = [
+        [self::QBRIDGE_FDB_PORT, self::QBRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX],
+        [self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX],
+        [self::ARP_PHYS_ADDRESS],
+    ];
+
+    /** dot1qTpFdbStatus / dot1dTpFdbStatus learned(3): the only entries that say where a host is. */
+    private const FDB_LEARNED = '3';
 
     public const SCALARS = [self::LLDP_LOC_CHASSIS_ID];
 
@@ -58,11 +95,15 @@ final class NeighborTables
      * @param  array<string, array<string, string>>  $walks
      * @param  array<string, string>  $scalars
      * @param  list<array<string, string>>  $routeros
+     * @param  list<array<string, string>>  $routerosFdb
+     * @param  list<array<string, string>>  $routerosArp
      */
     public function __construct(
         public readonly array $walks = [],
         public readonly array $scalars = [],
         public readonly array $routeros = [],
+        public readonly array $routerosFdb = [],
+        public readonly array $routerosArp = [],
     ) {}
 
     /**
@@ -83,14 +124,121 @@ final class NeighborTables
             array_intersect_key((array) ($raw['scalars'] ?? []), array_flip(self::SCALARS)),
             'is_scalar',
         ));
-        $routeros = [];
-        foreach ((array) ($raw['routeros'] ?? []) as $row) {
-            if (is_array($row)) {
-                $routeros[] = array_map('strval', array_filter($row, 'is_scalar'));
+        $rows = function (string $key) use ($raw): array {
+            $out = [];
+            foreach ((array) ($raw[$key] ?? []) as $row) {
+                if (is_array($row)) {
+                    $out[] = array_map('strval', array_filter($row, 'is_scalar'));
+                }
+            }
+
+            return $out;
+        };
+
+        return new self($walks, $scalars, $rows('routeros'), $rows('routeros_fdb'), $rows('routeros_arp'));
+    }
+
+    /**
+     * Where this device has learned each MAC: one entry per MAC and port, the port given as an
+     * ifIndex (SNMP) or an interface name (RouterOS). Only learned entries count: the device's own
+     * MACs and static entries say nothing about where a host is plugged in.
+     *
+     * @return list<array{mac: string, if_index: ?int, if_name: ?string, vlan: ?int}>
+     */
+    public function fdb(): array
+    {
+        $w = fn (string $oid): array => $this->walks[$oid] ?? [];
+        $bridgePorts = $w(self::BRIDGE_PORT_IFINDEX);
+        // Bridge port to ifIndex. A switch that doesn't publish the map numbers them the same.
+        $ifIndex = fn (string $port): ?int => $bridgePorts === []
+            ? (ctype_digit($port) && $port !== '0' ? (int) $port : null)
+            : (isset($bridgePorts[$port]) && ctype_digit($bridgePorts[$port]) ? (int) $bridgePorts[$port] : null);
+
+        $out = [];
+        // Q-BRIDGE first (index fdbId.mac), the plain bridge table (index mac) when there's none.
+        [$ports, $status, $vlanPart] = $w(self::QBRIDGE_FDB_PORT) !== []
+            ? [$w(self::QBRIDGE_FDB_PORT), $w(self::QBRIDGE_FDB_STATUS), true]
+            : [$w(self::BRIDGE_FDB_PORT), $w(self::BRIDGE_FDB_STATUS), false];
+        foreach ($ports as $index => $port) {
+            $p = explode('.', (string) $index);
+            if (($status[$index] ?? self::FDB_LEARNED) !== self::FDB_LEARNED) {
+                continue;
+            }
+            $vlan = $vlanPart ? (int) array_shift($p) : null;
+            // Some switches (Grandstream GWN) put the MAC's length in front of it, as if it were
+            // a variable-length string: "1.6.16.255.224.109.2.133" rather than "1.16.255...".
+            if (count($p) === 7 && $p[0] === '6') {
+                array_shift($p);
+            }
+            if (count($p) !== 6) {
+                continue;
+            }
+            $mac = self::macFromIndex($p);
+            $if = $ifIndex((string) $port);
+            if ($mac !== null && $if !== null) {
+                $out[] = ['mac' => $mac, 'if_index' => $if, 'if_name' => null, 'vlan' => $vlan ?: null];
             }
         }
 
-        return new self($walks, $scalars, $routeros);
+        foreach ($this->routerosFdb as $row) {
+            // Skip the bridge's own MACs and anything RouterOS hasn't actually learned.
+            if (($row['local'] ?? 'false') === 'true' || ($row['invalid'] ?? 'false') === 'true') {
+                continue;
+            }
+            $mac = Octets::mac($row['mac-address'] ?? null);
+            $port = trim((string) ($row['on-interface'] ?? $row['interface'] ?? ''));
+            if ($mac !== null && $port !== '') {
+                $vid = (string) ($row['vid'] ?? '');
+                $out[] = ['mac' => $mac, 'if_index' => null, 'if_name' => $port, 'vlan' => ctype_digit($vid) ? (int) $vid : null];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The ARP cache: IPv4 address => MAC, from a router's point of view. Incomplete and failed
+     * entries are dropped.
+     *
+     * @return array<string, string>
+     */
+    public function arp(): array
+    {
+        $out = [];
+        foreach ($this->walks[self::ARP_PHYS_ADDRESS] ?? [] as $index => $value) {
+            $p = explode('.', (string) $index);
+            $mac = Octets::mac($value);
+            if (count($p) === 5 && $mac !== null) {
+                $ip = implode('.', array_slice($p, 1));
+                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                    $out[$ip] = $mac;
+                }
+            }
+        }
+        foreach ($this->routerosArp as $row) {
+            if (in_array($row['status'] ?? '', ['failed', 'incomplete'], true) || ($row['invalid'] ?? 'false') === 'true') {
+                continue;
+            }
+            $ip = (string) ($row['address'] ?? '');
+            $mac = Octets::mac($row['mac-address'] ?? null);
+            if ($mac !== null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $out[$ip] = $mac;
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param  list<string>  $decimals */
+    private static function macFromIndex(array $decimals): ?string
+    {
+        foreach ($decimals as $d) {
+            if (! ctype_digit($d) || (int) $d > 255) {
+                return null;
+            }
+        }
+
+        return Octets::mac(implode('', array_map(fn (string $d) => chr((int) $d), $decimals)));
     }
 
     /** This device's own LLDP chassis id, normalised (a MAC as aa:bb:..), or null. */

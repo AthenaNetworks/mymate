@@ -24,6 +24,7 @@ import { AlertsView } from '../alerts/components/AlertsView';
 import { UpgradesView } from '../upgrades/components/UpgradesView';
 import { BackupsView } from '../backups/components/BackupsView';
 import { ImportView } from '../import/components/ImportView';
+import { useMapRoute } from '../maps/lib/useMapRoute';
 
 /**
  * The NOC console shell: a full-width top bar over a row of [nav rail | active
@@ -41,6 +42,7 @@ export function AppShell() {
     const openOutages = useOutages('open');
     const { data: me } = useCurrentUser();
     const firingAlerts = useFiringAlerts(me !== undefined && me !== null && !me.restricted);
+    useMapRoute(); // the open map in the URL (/maps/{id}-{slug}), so it can be bookmarked
     // Alert sounds play on every page, wallboard mode included (only shared wallboard links,
     // which never render this shell, are silent by default).
     useAlertSounds();

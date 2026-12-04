@@ -36,6 +36,8 @@ class RecordNeighbors
     /** @var array<int, Collection<int, NetworkInterface>> */
     private array $interfaces = [];
 
+    public function __construct(private RecordMacTables $macTables) {}
+
     /** @return int how many suggestions were added or refreshed */
     public function __invoke(Device $device, NeighborTables $tables): int
     {
@@ -43,6 +45,8 @@ class RecordNeighbors
         if ($chassis !== null && $chassis !== $device->lldp_chassis_id) {
             $device->forceFill(['lldp_chassis_id' => $chassis])->save();
         }
+
+        ($this->macTables)($device, $tables);
 
         $n = 0;
         foreach ($tables->parse() as $neighbor) {
@@ -64,10 +68,19 @@ class RecordNeighbors
         $local = $this->localInterface($device->id, $nb);
         $far = $this->port($this->interfacesOf($remote->id), $nb->remotePorts);
 
+        return $this->suggest($device->id, $local, $remote->id, $far, $nb->protocol);
+    }
+
+    /**
+     * Queue a suggestion for a cable between two devices, either port unknown. False when an
+     * existing link already accounts for it. Also used by SuggestHostLinks (#106).
+     */
+    public function suggest(int $deviceId, ?int $local, int $remoteId, ?int $far, string $protocol): bool
+    {
         // The lower device id is always the `a` end, so both ends of a cable agree on the key.
-        [$a, $aIf, $b, $bIf] = $device->id < $remote->id
-            ? [$device->id, $local, $remote->id, $far]
-            : [$remote->id, $far, $device->id, $local];
+        [$a, $aIf, $b, $bIf] = $deviceId < $remoteId
+            ? [$deviceId, $local, $remoteId, $far]
+            : [$remoteId, $far, $deviceId, $local];
 
         if ($this->covered($a, $aIf, $b, $bIf)) {
             LinkSuggestion::where('a_device_id', $a)->where('b_device_id', $b)->get()
@@ -97,7 +110,7 @@ class RecordNeighbors
         LinkSuggestion::create([
             'a_device_id' => $a, 'a_interface_id' => $aIf, 'b_device_id' => $b, 'b_interface_id' => $bIf,
             'pair_key' => LinkSuggestion::key($a, $aIf, $b, $bIf),
-            'protocol' => $nb->protocol,
+            'protocol' => $protocol,
             'status' => $ignored ? 'ignored' : 'new',
             'first_seen_at' => $first,
             'last_seen_at' => now(),

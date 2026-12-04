@@ -36,6 +36,10 @@ Schedule::command('mymate:backup:run --scheduled')->hourly()->name('device-backu
 // scheduler; the HTTP calls are capped at mymate.cmr.timeout.
 Schedule::command('mymate:cmr:sync')->everyMinute()->name('cmr-sync')->withoutOverlapping(5)->runInBackground();
 
+// Host link suggestions (#106): match ARP-resolved MACs against the switches' forwarding tables,
+// which discovery refreshes every ~10 minutes. Cheap: a few indexed queries over those tables.
+Schedule::command('mymate:links:suggest-hosts')->everyTenMinutes()->name('host-link-suggestions')->withoutOverlapping(10);
+
 // Sweep cached RouterOS upgrade packages past the retention window (default 90 days).
 Schedule::command('mymate:routeros:prune-packages')->daily()->name('routeros-package-prune')->withoutOverlapping();
 

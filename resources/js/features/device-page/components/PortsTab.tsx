@@ -54,6 +54,11 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
 
     return (
         <div className="space-y-3">
+            {device.poll_error && (
+                <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200 ring-1 ring-amber-400/20">
+                    Polling is failing, so these figures are stale: {device.poll_error}
+                </p>
+            )}
             <div className="relative max-w-sm">
                 <MagnifyingGlass weight="light" className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                 <input
