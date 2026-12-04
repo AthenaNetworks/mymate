@@ -6,6 +6,7 @@ use App\Enums\AlertCondition;
 use App\Enums\BackupStatus;
 use App\Enums\DeviceStatus;
 use App\Enums\DiscoveryStatus;
+use App\Enums\PollMethod;
 use App\Enums\UpgradeStatus;
 use App\Models\Agent;
 use App\Models\AlertEvent;
@@ -17,6 +18,7 @@ use App\Models\NetworkInterface;
 use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
+use Carbon\Carbon;
 
 /**
  * Evaluate every enabled alert policy. For each policy we compute
@@ -251,6 +253,7 @@ class EvaluateAlerts
             // one event per agent.
             AlertCondition::AgentDown => $this->downAgents(),
             AlertCondition::OpticalPower => $this->opticalPower($policy->params ?? [], $scope),
+            AlertCondition::PollFailed => $this->failedPolls($scope),
         };
     }
 
@@ -760,6 +763,43 @@ class EvaluateAlerts
         }
         foreach ($query->get(['id', 'name', 'mgmt_ip', 'backup_message']) as $d) {
             $out["device:{$d->id}:backup"] = 'Config backup failed on '.self::label($d->name, $d->mgmt_ip).': '.($d->backup_message ?: 'unknown error').'.';
+        }
+
+        return $out;
+    }
+
+    /**
+     * Devices that answer ping but whose SNMP / RouterOS API polling has stopped working (#106),
+     * eg a credential that no longer works: the device stays green while its ports freeze. It
+     * counts once the last good poll (the newest `last_ts` on its ports) is older than ten poll
+     * intervals (at least 10 minutes), or when it has never polled and the poller has an error
+     * for it. Agent devices count by age alone, as agents don't report poll errors. Devices with
+     * no ports aren't polled for traffic, so they never fire.
+     *
+     * @param  array<int>|null  $scope
+     * @return array<string, string>
+     */
+    private function failedPolls(?array $scope): array
+    {
+        $staleAfter = now()->subSeconds(max(600, max(5, (int) config('mymate.poll.interval', 12)) * 10));
+        $query = Device::pollable()
+            ->where('status', DeviceStatus::Up)
+            ->whereIn('poll_method', PollMethod::throughputMethods())
+            ->whereExists(fn ($q) => $q->from('interfaces')->whereColumn('interfaces.device_id', 'devices.id'))
+            ->select(['id', 'name', 'mgmt_ip', 'poll_error'])
+            ->selectSub(fn ($q) => $q->from('interfaces')->whereColumn('interfaces.device_id', 'devices.id')->selectRaw('MAX(last_ts)'), 'polled_at');
+        if ($scope !== null) {
+            $query->whereIn('id', $scope);
+        }
+
+        $out = [];
+        foreach ($query->get() as $d) {
+            $polledAt = $d->polled_at !== null ? Carbon::parse($d->polled_at) : null;
+            if ($polledAt === null ? $d->poll_error === null : $polledAt->gte($staleAfter)) {
+                continue;
+            }
+            $why = $d->poll_error !== null ? ': '.$d->poll_error : '';
+            $out["device:{$d->id}:poll"] = 'Polling has stopped working on '.self::label($d->name, $d->mgmt_ip).', though it still answers ping'.$why.'.';
         }
 
         return $out;

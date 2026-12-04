@@ -36,7 +36,7 @@ class Device extends Model
         'site_id', 'site_source',
         'device_type', 'icon', 'icon_color', 'parent_device_id', 'vendor', 'model', 'serial', 'cpu', 'ram_bytes', 'arch', 'uptime_seconds', 'uptime_at',
         'os_version', 'latest_version', 'upgrade_status', 'upgrade_message', 'upgrade_at',
-        'discovery_error', 'discovered_at',
+        'discovery_error', 'discovered_at', 'poll_error',
         'cpu_pct', 'mem_used_pct', 'temp_c', 'metrics_at', 'cpu_loads',
         'signal_dbm', 'snr_db', 'ccq_pct', 'wireless_clients', 'ospf_neighbors',
         'rtt_ms', 'loss_pct', 'ping_at', 'latency_good_ms', 'latency_bad_ms',

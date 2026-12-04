@@ -61,6 +61,23 @@ class SnmpThroughputDriverTest extends TestCase
         $this->assertNull($found[1]['description']); // empty ifAlias -> null, not ''
     }
 
+    public function test_discover_decodes_utf8_descriptions_net_snmp_prints_as_hex(): void
+    {
+        // net-snmp prints a string with any non-ASCII byte as a hex dump (#106). Hex-looking text
+        // that isn't UTF-8 underneath, or is plain ASCII, is left as typed.
+        $hex = strtoupper(implode(' ', str_split(bin2hex('AP Ingeniería - 192.0.2.10'), 2)));
+        $snmp = new FakeSnmpClient;
+        $snmp->walks[$this->oids['if_name']] = [1 => 'ether1', 2 => 'ether2', 3 => 'ether3'];
+        $snmp->walks[$this->oids['if_high_speed']] = [];
+        $snmp->walks[$this->oids['if_alias']] = [1 => $hex.' ', 2 => 'AB CD', 3 => '41 42'];
+
+        $found = (new SnmpThroughputDriver($snmp))->discover($this->snmpDevice());
+
+        $this->assertSame('AP Ingeniería - 192.0.2.10', $found[0]['description']);
+        $this->assertSame('AB CD', $found[1]['description']);
+        $this->assertSame('41 42', $found[2]['description']);
+    }
+
     public function test_discover_falls_back_to_ifdescr_when_ifname_empty(): void
     {
         $snmp = new FakeSnmpClient;
