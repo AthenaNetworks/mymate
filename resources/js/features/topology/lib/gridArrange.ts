@@ -16,6 +16,10 @@ export interface GridCard {
     id: number;
     w: number;
     h: number;
+    // The room the card needs, when more than the card itself: an unmoved inter-map portal is
+    // drawn beside its device and follows it, so its cell has to leave space for the portal too.
+    reachW?: number;
+    reachH?: number;
     name: string; // the name the card shows (alias when set)
     ip: string | null;
 }
@@ -53,10 +57,10 @@ export function gridShape(count: number, cols: number, rows: number, fill: GridF
     return { cols: Math.ceil(count / r), rows: r };
 }
 
-/** Cell size in snap points: the biggest card rounded up to whole points, plus the gap. */
+/** Cell size in snap points: the biggest card (with its portals) rounded up to whole points, plus the gap. */
 export function cellSize(cards: GridCard[], o: Pick<GridOptions, 'gapX' | 'gapY' | 'snap'>): { w: number; h: number } {
-    const maxW = Math.max(1, ...cards.map((c) => c.w));
-    const maxH = Math.max(1, ...cards.map((c) => c.h));
+    const maxW = Math.max(1, ...cards.map((c) => Math.max(c.w, c.reachW ?? 0)));
+    const maxH = Math.max(1, ...cards.map((c) => Math.max(c.h, c.reachH ?? 0)));
     return { w: Math.ceil(maxW / o.snap) + o.gapX, h: Math.ceil(maxH / o.snap) + o.gapY };
 }
 
@@ -132,12 +136,15 @@ export function sortCards(cards: GridCard[], order: GridOrder): GridCard[] {
     return [...cards].sort((a, b) => (order === 'ip' ? compareIp(a.ip, b.ip) || byName(a, b) : byName(a, b)));
 }
 
-/** Top-left of every card, starting the grid at `origin` (already on a snap point). */
-export function gridPositions(cards: GridCard[], o: GridOptions, origin: { x: number; y: number }): Record<number, { x: number; y: number }> {
+/**
+ * Top-left of every card, starting the grid at `origin` (already on a snap point). The cards are
+ * placed in the order given: sort them once with sortCards, not on every pointer move.
+ */
+export function gridPositions(cards: GridCard[], o: Omit<GridOptions, 'order'>, origin: { x: number; y: number }): Record<number, { x: number; y: number }> {
     const out: Record<number, { x: number; y: number }> = {};
     const { cols, rows } = gridShape(cards.length, o.cols, o.rows, o.fill);
     const cell = cellSize(cards, o);
-    sortCards(cards, o.order).forEach((c, i) => {
+    cards.forEach((c, i) => {
         const col = o.fill === 'rows' ? i % cols : Math.floor(i / rows);
         const row = o.fill === 'rows' ? Math.floor(i / cols) : i % rows;
         out[c.id] = { x: origin.x + col * cell.w * o.snap, y: origin.y + row * cell.h * o.snap };

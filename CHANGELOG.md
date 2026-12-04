@@ -60,7 +60,9 @@ of commit subjects.
   vertical gaps in snap points, sort by name or by IP address (numerically, octet by octet, so
   10.1.1.9 comes before 10.1.1.11), and whether to fill across or down. Then click the map where the
   grid's top-left corner should go: it lands on the nearest snap point, an outline previews it, and
-  every card ends up on the snap grid. Esc cancels, and Undo tidy reverts it.
+  every card ends up on the snap grid. A card with an unmoved portal beside it gets a cell wide
+  enough for the portal too, so the portal doesn't land on the next card. Esc cancels, and Undo
+  tidy reverts it.
 
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's

@@ -48,7 +48,7 @@ import { MapBackground } from './MapBackground';
 import { OspfCostControl } from './OspfCostControl';
 import { GridArrangeDialog, type GridArrangeChoice } from './GridArrangeDialog';
 import { ConfirmDialog } from '../../../components/Dialog';
-import {  useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition  } from '../../maps/api/maps';
+import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
 import { useMapChannel } from '../hooks/useMapChannel';
 import { useMapCanvasPlayback } from '../hooks/useMapCanvasPlayback';
 import { PlaybackBadge, PlaybackBar } from '../../geo/components/PlaybackBar';
@@ -62,7 +62,7 @@ import { useUpdateLink } from '../api/updateLink';
 import { computeLayout, dependencyLayout, declump, type LayoutKind } from '../lib/layout';
 import { alignBoxes, ALIGN_LABEL, ALIGN_MIN, type AlignKind } from '../lib/align';
 import { flashPlacedDevice } from '../lib/mapToolsSession';
-import { gridPositions, nearestSnapPoint, type GridCard } from '../lib/gridArrange';
+import { gridPositions, nearestSnapPoint, sortCards, type GridCard } from '../lib/gridArrange';
 import { useCaptureLayoutSnapshot, useUndoLayout, useLayoutSnapshotCount } from '../api/layoutSnapshots';
 import { bundleParallel, computeData, linkUtil, metaOf, type EdgeMeta, type UtilMap } from '../lib/edgeData';
 import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib/portalVisibility';
@@ -128,6 +128,10 @@ const ALIGNS: { kind: AlignKind; Icon: typeof AlignLeft }[] = [
 ];
 // Fallback card size before React Flow has measured a node (matches lib/layout).
 const CARD_W = 208;
+// Where an unmoved inter-map portal is drawn: this far right of its device, each further portal
+// of the same device this far below the last.
+const PORTAL_DX = 280;
+const PORTAL_DY = 64;
 const CARD_H = 84;
 
 // Segmented-pill button for the curved/straight edge-style toggle.
@@ -531,7 +535,7 @@ export function MapCanvas() {
             const position =
                 il.portal_x != null && il.portal_y != null
                     ? { x: il.portal_x, y: il.portal_y }
-                    : { x: base.x + 280, y: base.y + (i - 1) * 64 };
+                    : { x: base.x + PORTAL_DX, y: base.y + (i - 1) * PORTAL_DY };
             return {
                 id: `portal:${il.id}`,
                 type: 'portal',
@@ -887,19 +891,31 @@ export function MapCanvas() {
         (choice: GridArrangeChoice) => {
             setGridDialog(false);
             const byId = new Map(mapDevices.map((d) => [d.id, d]));
+            const nodeById = new Map(nodes.map((n) => [n.id, n]));
             const cards: GridCard[] = selectedDevices.map((n) => {
                 const d = byId.get(Number(n.id));
-                return {
+                const card: GridCard = {
                     id: Number(n.id),
                     w: n.measured?.width ?? n.width ?? CARD_W,
                     h: n.measured?.height ?? n.height ?? CARD_H,
                     name: d ? displayName(d) : '',
                     ip: d?.mgmt_ip ?? null,
                 };
+                // Unmoved portals on show follow the card to its new spot, beside it: size its cell
+                // to take them, so they don't land on the next card. Moved ones stay where they are.
+                const portals = portalsShown
+                    ? interMapLinks.filter((il) => il.local_device_id === card.id && (il.portal_x == null || il.portal_y == null)).map((il) => nodeById.get(`portal:${il.id}`))
+                    : [];
+                if (portals.length > 0) {
+                    card.reachW = PORTAL_DX + Math.max(...portals.map((p) => p?.measured?.width ?? 0));
+                    card.reachH = (portals.length - 1) * PORTAL_DY + Math.max(...portals.map((p) => p?.measured?.height ?? 0));
+                }
+                return card;
             });
-            if (cards.length >= 2) setGridPlace({ cards, choice });
+            // Sorted once, here: the preview follows the pointer and only moves the grid.
+            if (cards.length >= 2) setGridPlace({ cards: sortCards(cards, choice.order), choice });
         },
-        [mapDevices, selectedDevices],
+        [mapDevices, selectedDevices, nodes, portalsShown, interMapLinks],
     );
 
     const cancelGridPlace = useCallback(() => {
@@ -910,8 +926,11 @@ export function MapCanvas() {
     const placeGridAt = useCallback(
         async (clientX: number, clientY: number) => {
             if (!gridPlace || activeMapId === null) return;
-            const { cards, choice } = gridPlace;
+            const { choice } = gridPlace;
+            // A card taken off the map (here or by someone else) since Arrange was pressed is left out.
+            const cards = gridPlace.cards.filter((c) => memberSet.has(c.id));
             cancelGridPlace();
+            if (cards.length === 0) return;
             const origin = nearestSnapPoint(screenToFlowPosition({ x: clientX, y: clientY }), gridSize);
             const positions = gridPositions(cards, { ...choice, snap: gridSize }, origin);
             try {
@@ -924,7 +943,7 @@ export function MapCanvas() {
             // they can be nudged or aligned straight away.
             setNodes((nds) => nds.map((n) => (n.type === 'device' && positions[Number(n.id)] ? { ...n, selected: true } : n)));
         },
-        [gridPlace, activeMapId, cancelGridPlace, screenToFlowPosition, gridSize, captureSnapshot, applyPositions, setNodes],
+        [gridPlace, activeMapId, memberSet, cancelGridPlace, screenToFlowPosition, gridSize, captureSnapshot, applyPositions, setNodes],
     );
 
     // Placement mode ends on Escape, a map switch, or opening playback (nothing moves in the past).
@@ -947,9 +966,10 @@ export function MapCanvas() {
     // Outline of where each card would land, following the pointer.
     const gridPreview = useMemo(() => {
         if (!gridPlace || !gridHover) return [];
-        const pos = gridPositions(gridPlace.cards, { ...gridPlace.choice, snap: gridSize }, gridHover);
-        return gridPlace.cards.map((c) => ({ id: c.id, x: pos[c.id].x, y: pos[c.id].y, w: c.w, h: c.h }));
-    }, [gridPlace, gridHover, gridSize]);
+        const cards = gridPlace.cards.filter((c) => memberSet.has(c.id));
+        const pos = gridPositions(cards, { ...gridPlace.choice, snap: gridSize }, gridHover);
+        return cards.map((c) => ({ id: c.id, x: pos[c.id].x, y: pos[c.id].y, w: c.w, h: c.h }));
+    }, [gridPlace, gridHover, gridSize, memberSet]);
 
     // Find-a-device search (React Flow has no built-in search - `fitView({ nodes })` is the
     // pan/zoom primitive). Selects it the same way a canvas click would (inspector + the
@@ -978,7 +998,15 @@ export function MapCanvas() {
                 onPointerMove={noteClip.trackPointer}
                 className={`absolute inset-x-0 bottom-0 ${gridPlace ? 'mm-placing' : ''}`}
                 style={{ top: toolbarH }}
-                onMouseMove={gridPlace ? (e) => setGridHover(nearestSnapPoint(screenToFlowPosition({ x: e.clientX, y: e.clientY }), gridSize)) : undefined}
+                onMouseMove={
+                    gridPlace
+                        ? (e) => {
+                              // Only a new snap point re-renders: the pointer moves far more often than that.
+                              const p = nearestSnapPoint(screenToFlowPosition({ x: e.clientX, y: e.clientY }), gridSize);
+                              setGridHover((prev) => (prev !== null && prev.x === p.x && prev.y === p.y ? prev : p));
+                          }
+                        : undefined
+                }
                 onMouseLeave={gridPlace ? () => setGridHover(null) : undefined}
             >
             <ReactFlow
@@ -995,6 +1023,8 @@ export function MapCanvas() {
                 nodesDraggable={canDrag && !gridPlace}
                 nodesConnectable={canDrag && !gridPlace}
                 elementsSelectable={!gridPlace}
+                // The cards being arranged are still selected: Backspace mustn't delete them mid-placement.
+                deleteKeyCode={gridPlace ? null : 'Backspace'}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onNodeDragStop={(_, node, dragged) => {
@@ -1058,8 +1088,9 @@ export function MapCanvas() {
                     else if (e.type === 'mapLink' && activeMapId !== null) deleteMapLink.mutate({ mapId: activeMapId, mapLinkId: Number(String(e.id).replace('maplink:', '')) });
                 })}
                 // Hovering a device link's wire shows its hover card (the label reports its own hover).
-                onEdgeMouseEnter={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
-                onEdgeMouseMove={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                // Not while placing a grid: the card would sit over the spot being picked.
+                onEdgeMouseEnter={(e, edge) => !gridPlace && edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                onEdgeMouseMove={(e, edge) => !gridPlace && edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
                 onEdgeMouseLeave={() => setLinkHover(null)}
                 // Anything that moves the map or a card under the pointer drops it.
                 onMoveStart={() => setLinkHover(null)}
@@ -1778,7 +1809,7 @@ export function MapCanvas() {
             )}
 
             {/* Hover a device link -> the two devices, the port on each end, and the load each way. */}
-            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && (() => {
+            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && !gridPlace && (() => {
                 const link = links?.find((l) => l.id === linkHover.linkId);
                 if (!link) return null;
                 const dev = (id: number) => devices?.find((d) => d.id === id);
