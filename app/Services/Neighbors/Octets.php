@@ -79,6 +79,27 @@ final class Octets
         return mb_substr(bin2hex($bytes), 0, 64);
     }
 
+    /**
+     * A unicast MAC as aa:bb:cc:dd:ee:ff, from text ("AA:BB:..", "aa-bb-..") or six bytes in any
+     * form bytes() takes. Null for anything else, and for the all-zero, broadcast and multicast
+     * addresses, which never belong to one host.
+     */
+    public static function mac(?string $value): ?string
+    {
+        $text = $value !== null ? trim($value) : '';
+        if (preg_match('/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/', $text) === 1) {
+            $mac = strtolower(str_replace('-', ':', $text));
+        } else {
+            $bytes = self::bytes($value);
+            if ($bytes === null || strlen($bytes) !== 6) {
+                return null;
+            }
+            $mac = implode(':', str_split(bin2hex($bytes), 2));
+        }
+
+        return $mac === '00:00:00:00:00:00' || (hexdec(substr($mac, 0, 2)) & 1) === 1 ? null : $mac;
+    }
+
     private static function printable(string $s): bool
     {
         return mb_check_encoding($s, 'UTF-8') && preg_match('/[\x00-\x08\x0E-\x1F\x7F]/', $s) !== 1;
