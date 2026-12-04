@@ -18,6 +18,13 @@ of commit subjects.
   credential that changed, say) now says so: the device panel and its Ports tab show why the
   last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
   10 minutes without a good poll. Agent devices are covered by the age of their last poll (#106).
+- Suggested links for hosts that don't speak LLDP (PCs, PLCs, printers, servers): discovery now
+  also reads each switch's MAC forwarding table and each router's ARP cache (SNMP BRIDGE-MIB and
+  Q-BRIDGE-MIB, or the RouterOS bridge hosts and ARP list), and a device whose address resolves
+  to a MAC learned on a switch access port is suggested on that port, marked "MAC table". Ports
+  that lead to another known device are never used, and when two ports are equally likely nothing
+  is suggested. Agents send the same tables once upgraded; older agents and servers are unaffected
+  (#106).
 - Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
   shared. The address follows the map you're on, and Back and Forward step between the maps you've
   opened. Only the number matters, so links keep working after a map is renamed. A link to a map

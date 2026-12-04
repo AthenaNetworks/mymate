@@ -6,7 +6,7 @@ import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
 import type { LinkSuggestion, LinkSuggestionEnd } from '../../../types';
 
-const protocolLabel: Record<LinkSuggestion['protocol'], string> = { lldp: 'LLDP', cdp: 'CDP', mndp: 'MNDP' };
+const protocolLabel: Record<LinkSuggestion['protocol'], string> = { lldp: 'LLDP', cdp: 'CDP', mndp: 'MNDP', fdb: 'MAC table' };
 
 function errorDetail(e: unknown): string | undefined {
     return (e as { response?: { data?: { message?: string } } })?.response?.data?.message;

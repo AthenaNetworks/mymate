@@ -2873,7 +2873,7 @@ components:
         id: { type: integer }
         a: { $ref: "#/components/schemas/LinkSuggestionEnd" }
         b: { $ref: "#/components/schemas/LinkSuggestionEnd" }
-        protocol: { type: string, enum: [lldp, cdp, mndp] }
+        protocol: { type: string, enum: [lldp, cdp, mndp, fdb], description: "fdb: placed from a switch forwarding table and ARP, for hosts without LLDP" }
         status: { type: string, enum: [new, ignored] }
         first_seen_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
