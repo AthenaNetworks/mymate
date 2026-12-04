@@ -930,6 +930,11 @@ export function DeviceInspector() {
                 </Section>
             ) : (
                 <Section title={`Interfaces - ${ifaces.length}`} right={ifaces.length && isAdmin ? 'capacity ✎' : undefined}>
+                    {device.poll_error && ifaces.length > 0 && (
+                        <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200 ring-1 ring-amber-400/20">
+                            Polling is failing, so these figures are stale: {device.poll_error}
+                        </p>
+                    )}
                     {ifaces.length === 0 ? (
                         <div className="space-y-2">
                             <Empty>

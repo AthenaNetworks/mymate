@@ -20,6 +20,7 @@ enum AlertCondition: string
     case ProbeSlow = 'probe_slow';         // a service probe's response time is over a threshold
     case AgentDown = 'agent_down';         // a remote agent stopped heart-beating (its devices go dark)
     case OpticalPower = 'optical_power';   // an SFP's optical Rx/Tx power is below/above a dBm threshold
+    case PollFailed = 'poll_failed';       // SNMP / API polling stopped working while the device answers ping
 
     public function label(): string
     {
@@ -36,6 +37,7 @@ enum AlertCondition: string
             self::ProbeSlow => 'Service probe slow (high response time)',
             self::AgentDown => 'Remote agent offline',
             self::OpticalPower => 'Fibre optical power (SFP Rx / Tx)',
+            self::PollFailed => 'Polling failing (SNMP / API) while up',
         };
     }
 }

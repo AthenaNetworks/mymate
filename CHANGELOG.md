@@ -14,6 +14,10 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
+  credential that changed, say) now says so: the device panel and its Ports tab show why the
+  last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
+  10 minutes without a good poll. Agent devices are covered by the age of their last poll (#106).
 - Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
   shared. The address follows the map you're on, and Back and Forward step between the maps you've
   opened. Only the number matters, so links keep working after a map is renamed. A link to a map
@@ -33,6 +37,14 @@ of commit subjects.
   Hidden portals keep their saved positions.
 
 ### Fixed
+- Ports a device no longer has are removed on its next discovery (#106). A switch that
+  renumbered its ports (an Aruba 1930 moving them to ifIndex 100000 and up) kept both sets, each
+  with the same names, and the link editor offered the dead ones. A link drawn on a removed port
+  moves to the live port with the same name; one with no such port keeps it.
+- Port names and descriptions with accented or other non-ASCII letters were stored as hex
+  ("41 50 20 49 6E ...") when read over SNMP; they now read as typed (#106).
+- A centrally polled SNMP device never stored its own LLDP chassis id, so neighbour suggestions
+  couldn't match other devices to it by chassis id, only by address or name (#106).
 - Docker: after `docker compose restart app` every page was a 500 error until the container was
   recreated (#107). The compose file passes an empty `APP_KEY`, which outranks the key the first
   start wrote to `.env`; the entrypoint now passes that key on when the variable is empty.

@@ -70,13 +70,19 @@ class ReadNeighbors
         } catch (Throwable) {
             return new NeighborTables($walks);
         }
+        $scalars = [];
         try {
-            $scalars = $this->snmp->get($device->mgmt_ip, $cred, NeighborTables::SCALARS);
+            // ext-snmp answers a get with numeric OIDs led by a dot (".1.0.8802..."), so the keys
+            // are brought back to the form NeighborTables looks them up by. Without this the
+            // device's own chassis id was never found, and chassis matching never worked (#106).
+            foreach ($this->snmp->get($device->mgmt_ip, $cred, NeighborTables::SCALARS) as $oid => $value) {
+                $scalars[ltrim((string) $oid, '.')] = (string) $value;
+            }
         } catch (Throwable) {
             $scalars = [];
         }
 
-        return new NeighborTables($walks, array_map('strval', $scalars));
+        return new NeighborTables($walks, $scalars);
     }
 
     private function fromRouterOs(Device $device): NeighborTables

@@ -39,6 +39,23 @@ final class Octets
     }
 
     /**
+     * A text value as people typed it. net-snmp prints any octet string with a byte outside
+     * printable ASCII as a hex dump ("41 50 20 49 6E ... C3 AD 61"), so UTF-8 text such as
+     * "Ingenieria" with an accent arrives that way (#106). A dump whose bytes are valid UTF-8 and
+     * hold at least one non-ASCII byte is decoded; anything else, "AB CD" included, is kept.
+     */
+    public static function utf8(string $value): string
+    {
+        $trimmed = trim($value);
+        if (preg_match('/^[0-9A-Fa-f]{2}(\s+[0-9A-Fa-f]{2})+$/', $trimmed) !== 1) {
+            return $value;
+        }
+        $bytes = (string) hex2bin((string) preg_replace('/\s+/', '', $trimmed));
+
+        return preg_match('/[\x80-\xFF]/', $bytes) === 1 && self::printable($bytes) ? $bytes : $value;
+    }
+
+    /**
      * An identifier to compare: a 6-byte value as a lowercase MAC (aa:bb:cc:dd:ee:ff), else the
      * text lowercased. Null when there's nothing usable.
      */
