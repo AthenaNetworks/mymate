@@ -106,6 +106,7 @@ export function useMapChannel(
         // the device's interface list so the inspector shows the port's new state straight away.
         channel.listen('.AlertStateChanged', (e: AlertStateChangedPayload) => {
             void qc.invalidateQueries({ queryKey: ['alert-events'] });
+            void qc.invalidateQueries({ queryKey: ['alert-policies'] }); // its per-policy firing counts
             if (e.interface_id !== null && e.device_id !== null) {
                 void qc.invalidateQueries({ queryKey: deviceInterfaceKeys(e.device_id) });
             }

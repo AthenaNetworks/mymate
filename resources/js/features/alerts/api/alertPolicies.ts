@@ -20,6 +20,7 @@ export interface AlertPolicyInput {
     condition: AlertConditionType;
     params?: AlertPolicyParams;
     scope?: AlertScope;
+    overrides_fleet_wide?: boolean | null;
     enabled?: boolean;
     transport_ids?: number[];
 }

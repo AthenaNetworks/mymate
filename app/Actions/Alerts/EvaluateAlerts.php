@@ -19,6 +19,7 @@ use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Evaluate every enabled alert policy. For each policy we compute
@@ -40,6 +41,15 @@ class EvaluateAlerts
      */
     private array $stillDown = [];
 
+    /**
+     * For the policy being reconciled, when its scope is every device except some: the excluded
+     * ids, so the database queries filter on that short list rather than on nearly every device
+     * id (see scopeQuery()). Null otherwise.
+     *
+     * @var array<int>|null
+     */
+    private ?array $scopeExcept = null;
+
     public function __construct(private SendAlert $sender) {}
 
     public function __invoke(): void
@@ -47,10 +57,10 @@ class EvaluateAlerts
         $guard = new MaintenanceGuard;
         $policies = AlertPolicy::where('enabled', true)->with('transports')->get();
 
-        // Resolve each policy's targeting once (a map scope hits the DB).
+        // Resolve each policy's targeting once (a map scope hits the DB); reconcile() reuses it.
         $scopes = [];
         foreach ($policies as $policy) {
-            $scopes[$policy->id] = DeviceScope::resolve($policy->scope);
+            $scopes[$policy->id] = DeviceScope::resolveParts($policy->scope);
         }
 
         // Specific-over-general (GitHub #32): a device covered by a narrower policy (map /
@@ -58,12 +68,15 @@ class EvaluateAlerts
         // same condition, or the operator gets two notifications for one event. Build, per
         // condition, the set of device ids any narrower policy claims; a fleet-wide policy then
         // skips those devices. Two narrower policies never suppress each other, so several
-        // map-specific policies on the same map all still fire.
+        // map-specific policies on the same map all still fire. Whether a scoped policy claims
+        // is its overrides_fleet_wide setting: by default one with include rules does, while one
+        // that only excludes ("everything except access points") doesn't - it would otherwise
+        // take nearly the whole fleet from the fleet-wide policy (AlertPolicy::claimsDevices()).
         $claimed = [];
         foreach ($policies as $policy) {
-            $ids = $scopes[$policy->id];
-            if ($ids === null) {
-                continue; // fleet-wide policy claims nothing specifically
+            $ids = $scopes[$policy->id]['ids'];
+            if ($ids === null || ! $policy->claimsDevices()) {
+                continue; // fleet-wide, or set not to take devices over
             }
             $cond = self::claimBucket($policy);
             $claimed[$cond] ??= [];
@@ -73,10 +86,10 @@ class EvaluateAlerts
         }
 
         foreach ($policies as $policy) {
-            $suppress = $scopes[$policy->id] === null
+            $suppress = $scopes[$policy->id]['ids'] === null
                 ? ($claimed[self::claimBucket($policy)] ?? [])
                 : [];
-            $this->reconcile($policy, $guard, $suppress);
+            $this->reconcile($policy, $guard, $scopes[$policy->id], $suppress);
         }
     }
 
@@ -103,12 +116,14 @@ class EvaluateAlerts
     }
 
     /**
+     * @param  array{ids: array<int>|null, except: array<int>|null}  $scope  the policy's resolved scope (DeviceScope::resolveParts())
      * @param  array<int, bool>  $suppressDeviceIds  device ids a narrower policy already owns
      */
-    private function reconcile(AlertPolicy $policy, MaintenanceGuard $guard, array $suppressDeviceIds = []): void
+    private function reconcile(AlertPolicy $policy, MaintenanceGuard $guard, array $scope, array $suppressDeviceIds = []): void
     {
         $this->stillDown = [];
-        $active = $this->activeConditions($policy);
+        $this->scopeExcept = $scope['except'];
+        $active = $this->activeConditions($policy, $scope['ids']);
         if ($suppressDeviceIds !== []) {
             $active = $this->dropClaimedDevices($active, $suppressDeviceIds);
         }
@@ -224,12 +239,12 @@ class EvaluateAlerts
         }
     }
 
-    /** @return array<string, string> dedupe_key => human message */
-    private function activeConditions(AlertPolicy $policy): array
+    /**
+     * @param  array<int>|null  $scope  targeting: null = fleet-wide, else the in-scope device ids
+     * @return array<string, string> dedupe_key => human message
+     */
+    private function activeConditions(AlertPolicy $policy, ?array $scope): array
     {
-        // Targeting: null = fleet-wide, else the in-scope device id set.
-        $scope = $this->scopeDeviceIds($policy);
-
         return match ($policy->condition) {
             // Dependency suppression is on by default - opt out per policy.
             AlertCondition::DeviceDown => $this->downDevices((bool) ($policy->params['suppress_dependent'] ?? true), $scope),
@@ -284,9 +299,7 @@ class EvaluateAlerts
             ->where('optical_at', '>=', $freshAfter)
             ->whereIn('device_id', Device::where('status', '!=', DeviceStatus::Down)->select('id'))
             ->with('device:id,name,mgmt_ip');
-        if ($scope !== null) {
-            $query->whereIn('device_id', $scope);
-        }
+        $this->scopeQuery($query, 'device_id', $scope);
 
         $out = [];
         $label = $dir === 'tx' ? 'Tx' : 'Rx';
@@ -391,14 +404,26 @@ class EvaluateAlerts
     }
 
     /**
-     * Resolve a policy's targeting bag to the set of device ids it covers,
-     * or `null` for fleet-wide. An explicit scope that matches nothing -> empty array (no alerts).
+     * Limit a query to the policy's scope (null = fleet-wide, no limit). The ids are inlined as
+     * integers rather than bound one parameter each, so a scope of many thousands of devices
+     * can't run into Postgres's 65535 bound-parameter limit; and an "every device except" scope
+     * filters on its excluded ids instead of the long list of the rest.
      *
-     * @return array<int>|null
+     * @param  array<int>|null  $scope
      */
-    private function scopeDeviceIds(AlertPolicy $policy): ?array
+    private function scopeQuery(Builder $query, string $column, ?array $scope): void
     {
-        return DeviceScope::resolve($policy->scope);
+        if ($scope === null) {
+            return;
+        }
+        if ($this->scopeExcept !== null) {
+            if ($this->scopeExcept !== []) {
+                $query->whereIntegerNotInRaw($column, $this->scopeExcept);
+            }
+
+            return;
+        }
+        $query->whereIntegerInRaw($column, $scope);
     }
 
     /**
@@ -635,9 +660,7 @@ class EvaluateAlerts
             ->whereHas('device', fn ($q) => $q->where('status', '!=', DeviceStatus::Down))
             ->where(fn ($q) => $q->whereNotNull('bps_in')->orWhereNotNull('bps_out'))
             ->with('device:id,name,mgmt_ip');
-        if ($scope !== null) {
-            $query->whereIn('device_id', $scope);
-        }
+        $this->scopeQuery($query, 'device_id', $scope);
         $ifaces = $filter->narrow($query)->get(['id', 'device_id', 'name', 'bps_in', 'bps_out']);
 
         foreach ($ifaces as $if) {
@@ -734,9 +757,7 @@ class EvaluateAlerts
     {
         $out = [];
         $query = Device::where('upgrade_status', UpgradeStatus::Failed);
-        if ($scope !== null) {
-            $query->whereIn('id', $scope);
-        }
+        $this->scopeQuery($query, 'id', $scope);
         foreach ($query->get(['id', 'name', 'mgmt_ip', 'upgrade_at', 'upgrade_message']) as $d) {
             // Key by the failure timestamp so a *new* failure re-fires after resolve.
             $stamp = $d->upgrade_at?->timestamp ?? 0;
@@ -758,9 +779,7 @@ class EvaluateAlerts
     {
         $out = [];
         $query = Device::where('backup_status', BackupStatus::Failed);
-        if ($scope !== null) {
-            $query->whereIn('id', $scope);
-        }
+        $this->scopeQuery($query, 'id', $scope);
         foreach ($query->get(['id', 'name', 'mgmt_ip', 'backup_message']) as $d) {
             $out["device:{$d->id}:backup"] = 'Config backup failed on '.self::label($d->name, $d->mgmt_ip).': '.($d->backup_message ?: 'unknown error').'.';
         }
@@ -788,9 +807,7 @@ class EvaluateAlerts
             ->whereExists(fn ($q) => $q->from('interfaces')->whereColumn('interfaces.device_id', 'devices.id'))
             ->select(['id', 'name', 'mgmt_ip', 'poll_error'])
             ->selectSub(fn ($q) => $q->from('interfaces')->whereColumn('interfaces.device_id', 'devices.id')->selectRaw('MAX(last_ts)'), 'polled_at');
-        if ($scope !== null) {
-            $query->whereIn('id', $scope);
-        }
+        $this->scopeQuery($query, 'id', $scope);
 
         $out = [];
         foreach ($query->get() as $d) {
@@ -836,9 +853,7 @@ class EvaluateAlerts
         $query = Device::whereNotNull($col)
             ->where($col, '>=', $threshold)
             ->where($stamp, '>=', $freshAfter);
-        if ($scope !== null) {
-            $query->whereIn('id', $scope);
-        }
+        $this->scopeQuery($query, 'id', $scope);
 
         $out = [];
         foreach ($query->get(['id', 'name', 'mgmt_ip', $col]) as $d) {
