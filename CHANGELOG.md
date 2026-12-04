@@ -29,6 +29,10 @@ of commit subjects.
   follow the mouse whatever the window's shape.
 - Non-admins can collapse the map's side panel when no device is selected ("Select a device on
   the map."), as they already could with a device selected.
+- The Geo page is no longer empty for operators restricted to certain maps, directly or through a
+  group. They see their own devices, including ones placed through an uplink on a map they can't
+  see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
+  devices. They can also look up addresses from the Geo page.
 
 ## [2.2.0] - 2026-11-22
 
