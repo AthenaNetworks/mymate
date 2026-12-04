@@ -110,8 +110,8 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
         const sorted = [...shown].sort(sort === 'address' ? byAddress : byName);
         // Each group lists its first GROUP_MAX; `more` counts the rest, which the filter narrows to.
         return GROUPS.map((g) => {
-            const all = sorted.filter((d) => d.status === g.status);
-            return { ...g, total: all.length, items: all.slice(0, GROUP_MAX), more: Math.max(0, all.length - GROUP_MAX) };
+            const inGroup = sorted.filter((d) => d.status === g.status);
+            return { ...g, total: inGroup.length, items: inGroup.slice(0, GROUP_MAX), more: Math.max(0, inGroup.length - GROUP_MAX) };
         }).filter((g) => g.total > 0);
     }, [all, q, sort]);
     const matches = groups.reduce((n, g) => n + g.total, 0);
