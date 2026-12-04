@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
+import type { DeviceType } from '../../../types';
 
 export interface Site {
     id: number;
@@ -23,7 +24,12 @@ export const siteKeys = {
 export interface GeoDevice {
     id: number;
     name: string;
+    /** Friendly name shown in place of the hostname, when set. */
+    alias?: string | null;
+    /** Management address, or null when the device has none. */
+    mgmt_ip: string | null;
     status: 'up' | 'down' | 'unknown';
+    device_type: DeviceType;
     site_id: number | null;
     lat: number;
     lng: number;
@@ -32,17 +38,27 @@ export interface GeoDevice {
 }
 
 /**
- * Compact placed-device feed for the geo map (id/name/status/site/coords only) - a fraction of
+ * Compact placed-device feed for the geo map (id/name/address/type/status/site/coords only) - a fraction of
  * the full /devices payload. Refetched periodically so site health + device dots stay current.
  */
-export function useGeoDevices() {
+/** The Geo page's backup refresh when the server hasn't said (seconds). */
+export const GEO_REFRESH_DEFAULT = 180;
+
+/**
+ * The Geo page's device feed. Status changes arrive live (useMapChannel patches this cache), so
+ * the whole feed is only re-read as a backup, every `refreshSeconds` (Settings > Geo map; 0 = never),
+ * when the live connection comes back, and when the tab is shown again: it catches what isn't
+ * broadcast, such as new or deleted devices and other people's pins and renames.
+ */
+export function useGeoDevices(refreshSeconds: number = GEO_REFRESH_DEFAULT) {
     return useQuery({
         queryKey: ['geo', 'devices'],
         queryFn: async (): Promise<GeoDevice[]> => {
             const { data } = await apiClient.get<{ data: GeoDevice[] }>('/geo/devices');
             return data.data;
         },
-        refetchInterval: 15000,
+        refetchInterval: refreshSeconds > 0 ? refreshSeconds * 1000 : false,
+        refetchOnWindowFocus: true,
     });
 }
 

@@ -39,8 +39,14 @@ class UpdateSettingsRequest extends FormRequest
                     continue;
                 }
                 $meta = Settings::SCHEMA[$key];
+                $zeroOff = $meta['zero_off'] ?? false;
+                if ($zeroOff && (int) $value === 0) {
+                    continue; // 0 = off, allowed outside the range
+                }
                 if ($value < $meta['min'] || $value > $meta['max']) {
-                    $v->errors()->add("settings.$i.value", "{$meta['label']} must be between {$meta['min']} and {$meta['max']}.");
+                    $v->errors()->add("settings.$i.value", $zeroOff
+                        ? "{$meta['label']} must be 0 (off) or between {$meta['min']} and {$meta['max']}."
+                        : "{$meta['label']} must be between {$meta['min']} and {$meta['max']}.");
                 }
             }
         });

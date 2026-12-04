@@ -148,6 +148,33 @@ class GeoRestrictedOperatorTest extends TestCase
             ->assertJsonPath('data.label', 'Fernley');
     }
 
+    public function test_the_geo_menus_and_search_only_reach_what_a_restricted_operator_may_see(): void
+    {
+        $mine = $this->on($this->north, Device::factory()->create(['name' => 'north-ap', 'latitude' => 1.0, 'longitude' => 2.0]));
+        $this->on($this->south, $mine); // also on a map they can't see
+        $theirs = $this->on($this->south, Device::factory()->create(['name' => 'south-ap', 'latitude' => 3.0, 'longitude' => 4.0]));
+        $this->on($this->north, Device::factory()->create(['name' => 'north-cpe', 'latitude' => null, 'longitude' => null]));
+        $this->on($this->south, Device::factory()->create(['name' => 'south-cpe', 'latitude' => null, 'longitude' => null]));
+
+        $this->actingAs($this->restrictedTo($this->north));
+
+        // The page's settings come through the map config, which they may read.
+        $this->getJson('/api/map-config')->assertOk()->assertJsonStructure(['data' => ['geo_refresh_seconds', 'geo_pulse_ms', 'geo_auto_zoom_max']]);
+
+        // The device menu: its summary lists only the maps they can see, and another's device is a 404.
+        $maps = collect($this->getJson("/api/devices/{$mine->id}/summary")->assertOk()->json('data.maps'))->pluck('name')->all();
+        $this->assertSame(['North'], $maps);
+        $this->getJson("/api/devices/{$theirs->id}/summary")->assertNotFound();
+
+        // The search's "Not placed" rows only hold their own devices.
+        $names = collect($this->getJson('/api/devices?geo=unplaced&q=cpe&fields=summary')->assertOk()->json('data'))->pluck('name')->all();
+        $this->assertSame(['north-cpe'], $names);
+
+        // The Geo refresh setting itself stays with admins.
+        $this->getJson('/api/settings')->assertForbidden();
+        $this->putJson('/api/settings', ['settings' => [['key' => 'geomap.refresh_interval', 'value' => 0]]])->assertForbidden();
+    }
+
     public function test_admins_and_unrestricted_operators_still_get_everything(): void
     {
         $a = Site::factory()->at(40.0, -100.0)->create();

@@ -237,6 +237,22 @@ return [
             || in_array(strtolower(trim((string) $v)), ['false', '0', 'no', 'off'], true)),
     ],
 
+    // The Geo map page (/geo).
+    'geomap' => [
+        // How often the Geo page re-reads the whole device feed (seconds), as a backup to live
+        // updates: it catches what isn't broadcast (new or deleted devices, other people's pins
+        // and renames). 0 turns it off. Admin-editable (Settings > Geo map).
+        'refresh_interval' => (int) env('MYMATE_GEOMAP_REFRESH_INTERVAL', 180),
+        // How long a pin or cluster pulses when a device goes down or recovers live, in ms. Kept
+        // to 300-6000 (anything outside is pulled to the nearest end); 0 turns pulses off for
+        // everyone. Each browser's Pulse button can still turn them off for that browser.
+        'alert_pulse_ms' => (int) env('MYMATE_GEOMAP_ALERT_PULSE_MS', 2100),
+        // The closest the map zooms by itself: picking a device from search, clicking a cluster,
+        // going to coordinates. Devices still grouped at this zoom are fanned out instead of
+        // zooming further. Zooming by hand still goes to the map's limit (19). Kept to 10-19.
+        'auto_zoom_max' => (int) env('MYMATE_GEOMAP_AUTO_ZOOM_MAX', 16),
+    ],
+
     // Public wallboard embedding (GitHub #15). Default origins allowed to frame /wall/{token} in an
     // iframe, space or comma separated (eg "https://intranet.example.com https://*.example.org").
     // Empty = no embedding. Admins override this in Settings > Security (App\Support\WallEmbedSettings);

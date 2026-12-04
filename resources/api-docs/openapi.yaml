@@ -1628,6 +1628,15 @@ paths:
                       tile_url: { type: string }
                       attribution: { type: string }
                       geocoder_enabled: { type: boolean }
+                      geo_refresh_seconds:
+                        type: integer
+                        description: How often the Geo page re-reads its device feed as a backup to live updates (Settings > Geo map, MYMATE_GEOMAP_REFRESH_INTERVAL); 0 = off.
+                      geo_pulse_ms:
+                        type: integer
+                        description: How long the Geo page pulses a pin or cluster when a device goes down or recovers (MYMATE_GEOMAP_ALERT_PULSE_MS, 300-6000); 0 = pulses off.
+                      geo_auto_zoom_max:
+                        type: integer
+                        description: The closest the Geo page zooms by itself, for search, cluster clicks and coordinates (MYMATE_GEOMAP_AUTO_ZOOM_MAX, 10-19).
 
   # ------------------------------------------------------------------ Links
   /links:
@@ -2457,6 +2466,17 @@ paths:
                         label: { type: string }
                         min: { type: integer }
                         max: { type: integer }
+                        zero_off:
+                          type: boolean
+                          description: 0 is also accepted, outside min..max, and means off.
+                        hint:
+                          type: string
+                          nullable: true
+                          description: A line shown under the field.
+                        section:
+                          type: string
+                          enum: [engine, geomap]
+                          description: The Settings tab that shows it.
     put:
       tags: [Settings]
       summary: Update engine tunables

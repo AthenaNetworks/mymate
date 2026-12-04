@@ -131,7 +131,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         ->middleware('throttle:20,1')->name('update-check');
     // Geo overlay: tile config + a server-side geocoder proxy (GitHub #11).
     Route::get('map-config', [GeoController::class, 'config'])->name('map.config');
-    // Compact placed-device feed for the geo map (id/name/status/site/coords only).
+    // Compact placed-device feed for the geo map (id/name/address/type/status/site/coords only).
     Route::get('geo/devices', [GeoController::class, 'devices'])->name('geo.devices');
     // Site-to-site backhaul links (coordinate pairs) for the geo map.
     Route::get('geo/backhauls', [GeoController::class, 'backhauls'])->name('geo.backhauls');

@@ -88,6 +88,17 @@ of commit subjects.
 - On a phone, everything right of the menu button in the top bar (the logo included) now slides
   sideways instead of running off the screen, so the sound, wallboard and sign-out buttons and
   your name can always be reached.
+- The Geo page gets a set of everyday tools: search for a device, an address or coordinates
+  (bottom-left, or press /); a device menu on right-click or long press (open its page, show it on
+  a map, copy its management address, view it on external maps, and for admins move its pin, the
+  way to move one on a touch screen, where pins no longer drag); a cluster menu listing the
+  devices in a cluster; a Filter by device status and type; the Map page's zoom pill with Fit to
+  view; and a Place devices panel that collapses and can be searched.
+- The Geo map updates live: a device going down or recovering changes its pin and cluster at once,
+  with a short pulse (`MYMATE_GEOMAP_ALERT_PULSE_MS`, `0` turns pulses off). The whole device list
+  is re-read only as a backup, every 3 minutes by default (Settings > Geo map, or
+  `MYMATE_GEOMAP_REFRESH_INTERVAL`; `0` turns it off). Zooms the map makes by itself stop at street
+  level (`MYMATE_GEOMAP_AUTO_ZOOM_MAX`, 16 by default), fanning out devices still grouped there.
 - A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
   credential that changed, say) now says so: the device panel and its Ports tab show why the
   last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
@@ -160,12 +171,17 @@ of commit subjects.
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's
   right-click menu (one note or a selection) and from the delete button on the note itself.
 
+### Changed
+- The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in
+  a little less, centred on its devices, so they land clear of the window edges and map controls.
+
 ### Fixed
 - Clicking an outage, or a device's Show on map arrow on the Devices page, now opens a map the
   device is actually on and pans to its card. The map already open is kept when the device is on it,
   a device on several maps asks which, and one on no map opens its device page. The device page's
   Show on map button pans to the card too.
 - The Outages page shows device aliases, like the rest of the app.
+- On the Geo page the menu from the top-left button opened underneath the map's controls.
 - On the Backups page a config with a long line widened the viewer past the window, hiding the
   Changes, Compare and Full config buttons until the window was resized. The viewer now keeps to
   the window and scrolls the long line instead (#100).

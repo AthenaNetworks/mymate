@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowsClockwise, ArrowRight, Broadcast, ChartLine, Check, CloudArrowDown, Copy, DotsNine, Envelope, Eye, EyeSlash, Fingerprint, FloppyDisk, Gauge, GearSix, IdentificationBadge, Info, Key, LockKey, Palette, PaperPlaneTilt, Plus, PencilSimple, PlugsConnected, ShieldCheck, SpeakerHigh, Terminal, Trash, UsersFour, UsersThree, X } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowRight, Broadcast, ChartLine, Check, CloudArrowDown, Copy, DotsNine, Envelope, Eye, EyeSlash, Fingerprint, FloppyDisk, Gauge, GearSix, GlobeHemisphereWest, IdentificationBadge, Info, Key, LockKey, Palette, PaperPlaneTilt, Plus, PencilSimple, PlugsConnected, ShieldCheck, SpeakerHigh, Terminal, Trash, UsersFour, UsersThree, X } from '@phosphor-icons/react';
 import { Toggle } from '../../../components/Toggle';
 import { usePasskeys, useRegisterPasskey, useDeletePasskey, useGenerateRecoveryCodes, useSecuritySettings, useUpdateSecuritySettings, type Passkey } from '../../auth/api/passkeys';
 import { passkeysSupported } from '../../auth/lib/passkey';
@@ -25,7 +25,7 @@ import { useMaps } from '../../maps/api/maps';
 import { useCurrentUser, useIsAdmin, useUpdatePassword } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
-import type { AgentUpgrade, Credential, GraphColorMode, Operator, OperatorGroup, RestrictedPermission } from '../../../types';
+import type { AgentUpgrade, Credential, EngineSetting, GraphColorMode, Operator, OperatorGroup, RestrictedPermission } from '../../../types';
 import { relativeTime } from '../../../lib/relativeTime';
 import { NAVIGATE_EVENT, MAP_GRID_DEFAULT_COLOR, MAP_GRID_DEFAULT_SIZE, MAP_GRID_MAX, MAP_GRID_MIN, clampGridSize, setMapGrid, setMapGridColor, setMapGridSize, useMapGrid, useMapGridColor, useMapGridSize } from '../../../lib/shellStore';
 
@@ -52,18 +52,27 @@ function formatAgentLatency(raw: number | string): string {
     return ms < 10 ? ms.toFixed(1) : String(Math.round(ms));
 }
 
-function EngineSettings() {
-    const { data: settings } = useSettings();
+/**
+ * The editable tunables of one Settings tab (`section`): the engine's cadence and retention, or
+ * the Geo map's. They share one store and endpoint; each tab saves only its own.
+ */
+function EngineSettings({ section = 'engine' }: { section?: 'engine' | 'geomap' }) {
+    const { data: all } = useSettings();
+    const settings = all?.filter((s) => (s.section ?? 'engine') === section);
     const update = useUpdateSettings();
     const [draft, setDraft] = useState<Record<string, number>>({});
+    // A value the server would refuse is flagged here, before Save. `zero_off` settings also take 0 (off).
+    const outOfRange = (s: EngineSetting, v: number) =>
+        !Number.isInteger(v) || (!(s.zero_off && v === 0) && (v < s.min || v > s.max));
+    const invalid = (settings ?? []).filter((s) => outOfRange(s, draft[s.key] ?? s.value));
 
     function save() {
-        if (!settings) return;
+        if (!settings || invalid.length) return;
         const payload = settings.map((s) => ({ key: s.key, value: draft[s.key] ?? s.value }));
         update.mutate(payload, {
             onSuccess: () => {
                 setDraft({});
-                pushToast({ title: 'Settings saved', detail: 'Applies within one loop cycle.', tone: 'info' });
+                pushToast({ title: 'Settings saved', detail: section === 'engine' ? 'Applies within one loop cycle.' : undefined, tone: 'info' });
             },
             onError: () => pushToast({ title: 'Couldn\'t save settings', tone: 'down' }),
         });
@@ -71,27 +80,48 @@ function EngineSettings() {
 
     return (
         <section className={card}>
-            <h2 className="mb-1 text-sm font-bold text-white">Engine cadence &amp; retention</h2>
-            <p className="mb-4 text-xs text-white/40">Changes apply within one loop cycle - no worker restart needed.</p>
+            {section === 'engine' ? (
+                <>
+                    <h2 className="mb-1 text-sm font-bold text-white">Engine cadence &amp; retention</h2>
+                    <p className="mb-4 text-xs text-white/40">Changes apply within one loop cycle - no worker restart needed.</p>
+                </>
+            ) : (
+                <>
+                    <h2 className="mb-1 text-sm font-bold text-white">Geo map</h2>
+                    <p className="mb-4 text-xs text-white/40">For everyone's Geo page. Pages already open pick up a change within ten minutes.</p>
+                </>
+            )}
             <div className="space-y-3">
-                {settings?.map((s) => (
-                    <label key={s.key} className="flex items-center justify-between gap-4">
-                        <span className="min-w-0 flex-1 text-sm text-white/70">{s.label}</span>
-                        <input
-                            type="number"
-                            min={s.min}
-                            max={s.max}
-                            value={draft[s.key] ?? s.value}
-                            onChange={(e) => setDraft((d) => ({ ...d, [s.key]: Number(e.target.value) }))}
-                            className={numField}
-                        />
-                    </label>
-                ))}
+                {settings?.map((s) => {
+                    const bad = invalid.includes(s);
+                    const note = bad
+                        ? s.zero_off
+                            ? `Use 0 to turn it off, or ${s.min} to ${s.max}.`
+                            : `Use ${s.min} to ${s.max}.`
+                        : s.hint;
+                    return (
+                        <div key={s.key}>
+                            <label className="flex items-center justify-between gap-4">
+                                <span className="min-w-0 flex-1 text-sm text-white/70">{s.label}</span>
+                                <input
+                                    type="number"
+                                    min={s.zero_off ? 0 : s.min}
+                                    max={s.max}
+                                    value={draft[s.key] ?? s.value}
+                                    onChange={(e) => setDraft((d) => ({ ...d, [s.key]: Number(e.target.value) }))}
+                                    aria-invalid={bad || undefined}
+                                    className={`${numField} ${bad ? 'ring-2! ring-rose-500/60!' : ''}`}
+                                />
+                            </label>
+                            {note && <p className={`mt-1 pr-28 text-xs leading-relaxed ${bad ? 'text-rose-300' : 'text-white/45'}`}>{note}</p>}
+                        </div>
+                    );
+                })}
             </div>
             <div className="mt-4 flex justify-end">
                 <button
                     onClick={save}
-                    disabled={update.isPending}
+                    disabled={update.isPending || invalid.length > 0}
                     className="rounded-full bg-emerald-500 px-5 py-2 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-40"
                 >
                     {update.isPending ? 'Saving...' : 'Save settings'}
@@ -2478,6 +2508,7 @@ const TABS: Tab[] = [
     { id: 'credentials', label: 'Credentials', icon: Key, adminOnly: true, render: () => <CredentialsSection /> },
     { id: 'sensors', label: 'Sensors', icon: Gauge, adminOnly: true, render: () => <SensorsSection /> },
     { id: 'graphs', label: 'Graphs', icon: ChartLine, adminOnly: true, render: () => <GraphDefaultsSection /> },
+    { id: 'geomap', label: 'Geo map', icon: GlobeHemisphereWest, adminOnly: true, render: () => <EngineSettings section="geomap" /> },
     // Per-browser look-and-feel - every operator gets it, read-only included.
     { id: 'sounds', label: 'Sounds', icon: SpeakerHigh, render: () => <SoundsSection /> },
     { id: 'theme', label: 'Theme', icon: Palette, render: () => <TwoCol><MapGridSection /></TwoCol> },

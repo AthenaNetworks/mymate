@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Support\DeviceGeo;
+use App\Support\Settings;
 use App\Support\Visibility;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Http;
 class GeoController extends Controller
 {
     /** Tile URL + attribution for the Leaflet overlay; geo is disabled when tile_url is empty. */
-    public function config(): JsonResponse
+    public function config(Settings $settings): JsonResponse
     {
         $tileUrl = (string) config('mymate.map.tile_url', '');
 
@@ -28,7 +29,21 @@ class GeoController extends Controller
             'tile_url' => $tileUrl,
             'attribution' => (string) config('mymate.map.tile_attribution', ''),
             'geocoder_enabled' => (string) config('mymate.map.geocoder_url', '') !== '',
+            // The Geo page's backup refresh of its device feed, in seconds; 0 = off (live updates only).
+            'geo_refresh_seconds' => $settings->getInt('geomap.refresh_interval', 180),
+            // How long the Geo page's status pulse lasts (ms); 0 = pulses off for everyone.
+            'geo_pulse_ms' => self::pulseMs(),
+            // The closest the Geo page zooms by itself (search, cluster clicks, coordinates).
+            'geo_auto_zoom_max' => max(10, min(19, (int) config('mymate.geomap.auto_zoom_max', 16))),
         ]]);
+    }
+
+    /** MYMATE_GEOMAP_ALERT_PULSE_MS, kept to 300-6000 ms so a typo can't make it invisible or endless; 0 = off. */
+    private static function pulseMs(): int
+    {
+        $ms = (int) config('mymate.geomap.alert_pulse_ms', 2100);
+
+        return $ms <= 0 ? 0 : max(300, min(6000, $ms));
     }
 
     /**
@@ -68,7 +83,7 @@ class GeoController extends Controller
                 'open', 'open.device_id', '=', 'devices.id',
             )
             ->toBase()
-            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.status', 'devices.monitored', 'devices.site_id',
+            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.mgmt_ip', 'devices.device_type', 'devices.status', 'devices.monitored', 'devices.site_id',
                 'devices.parent_device_id', 'devices.latitude', 'devices.longitude', 'open.down_since']);
 
         $sites = DB::table('sites')->whereNotNull('latitude')->whereNotNull('longitude')
@@ -94,7 +109,12 @@ class GeoController extends Controller
                 'id' => (int) $r->id,
                 'name' => $r->name,
                 'alias' => $r->alias,
+                // The cluster menu lists and sorts a cluster's devices by address, and the
+                // device menu copies it, without a request per device.
+                'mgmt_ip' => $r->mgmt_ip,
                 'status' => $r->status,
+                // For the Geo page's filter by type; a device never classified counts as unknown.
+                'device_type' => $r->device_type ?? 'unknown',
                 'site_id' => $r->site_id !== null ? (int) $r->site_id : null,
                 'lat' => $lat,
                 'lng' => $lng,

@@ -80,6 +80,30 @@ export function useMapChannel(
             }, wait);
         };
 
+        // The Geo feed: status, and when the device went down (so the menus read "Down, 14m"
+        // straight away). Batched to one cache write per frame: a site losing power flips
+        // hundreds of devices at once, and each write redraws the Geo map. An unchanged status
+        // leaves the feed alone, so no pin is redrawn.
+        const geoKey = ['geo', 'devices'];
+        let geoPending = new Map<number, { status: DeviceStatusChangedPayload['status']; last_change: string | null }>();
+        let geoFrame = 0;
+        const flushGeo = () => {
+            geoFrame = 0;
+            const changes = geoPending;
+            geoPending = new Map();
+            qc.setQueryData<GeoDevice[]>(geoKey, (prev) => {
+                if (!prev) return prev;
+                let changed = false;
+                const next = prev.map((d) => {
+                    const c = changes.get(d.id);
+                    if (!c || c.status === d.status) return d;
+                    changed = true;
+                    return { ...d, status: c.status, down_since: c.status === 'down' ? (c.last_change ?? new Date().toISOString()) : null };
+                });
+                return changed ? next : prev;
+            });
+        };
+
         // Custom broadcastAs() names -> leading dot so Echo doesn\'t prepend a namespace.
         listen('.DeviceStatusChanged', (e: DeviceStatusChangedPayload) => {
             // The payload carries the name and the old status, so this works for devices that
@@ -89,9 +113,11 @@ export function useMapChannel(
             const name = e.name ?? cached?.name ?? `device ${e.id}`;
 
             patchCachedDevices(qc, (id) => (id === e.id ? { status: e.status, last_change: e.last_change } : null));
-            qc.setQueryData<GeoDevice[]>(['geo', 'devices'], (prev) =>
-                prev?.some((d) => d.id === e.id) ? prev.map((d) => (d.id === e.id ? { ...d, status: e.status } : d)) : prev,
-            );
+            // Only while the Geo feed is loaded (the Geo page has been open).
+            if (qc.getQueryData(geoKey) !== undefined) {
+                geoPending.set(e.id, { status: e.status, last_change: e.last_change });
+                if (!geoFrame) geoFrame = requestAnimationFrame(flushGeo);
+            }
 
             // Move the device between the header tallies. Paused devices aren't counted there.
             if (prevStatus && prevStatus !== e.status && e.monitored !== false) {
@@ -170,11 +196,17 @@ export function useMapChannel(
         const onConnected = () => {
             void qc.invalidateQueries({ queryKey: deviceKeys.all });
             void qc.invalidateQueries({ queryKey: linkKeys.all });
+            // Events sent while disconnected are lost: catch the Geo feed up too.
+            void qc.invalidateQueries({ queryKey: geoKey });
         };
         connection?.bind('connected', onConnected);
 
         return () => {
             if (outageTimer !== null) clearTimeout(outageTimer);
+            if (geoFrame) {
+                cancelAnimationFrame(geoFrame);
+                flushGeo(); // don't drop what arrived this frame
+            }
             bound.forEach(([event, cb]) => channel.stopListening(event, cb));
             connection?.unbind('connected', onConnected);
         };

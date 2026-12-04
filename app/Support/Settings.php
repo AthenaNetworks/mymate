@@ -13,7 +13,10 @@ use App\Models\Setting;
  */
 class Settings
 {
-    /** Editable tunables: config-key => [min, max, label]. Default = config("mymate.$key"). */
+    /**
+     * Editable tunables: config-key => [min, max, label]. Default = config("mymate.$key").
+     * `section` is the Settings tab that shows it ('engine' when not given).
+     */
     public const SCHEMA = [
         'ping.interval' => ['min' => 1, 'max' => 3600, 'label' => 'Up/down ping interval (seconds)'],
         'poll.interval' => ['min' => 1, 'max' => 3600, 'label' => 'Throughput poll interval (seconds)'],
@@ -24,6 +27,13 @@ class Settings
         // has to outlive a day or two of the rollup job being down.
         'history.rollup_5m_days' => ['min' => 2, 'max' => 365, 'label' => '5-minute rollup retention (days)'],
         'history.rollup_1h_days' => ['min' => 1, 'max' => 3650, 'label' => 'Hourly rollup retention (days)'],
+        // The Geo page's backup refresh (read by the browser through /api/map-config). 0 is
+        // allowed outside the range and means off: live updates still carry status.
+        'geomap.refresh_interval' => [
+            'min' => 30, 'max' => 3600, 'zero_off' => true, 'section' => 'geomap',
+            'label' => 'Geo map backup refresh interval (seconds)',
+            'hint' => "0 turns it off. Device status updates live either way; this catches new devices and other people's edits.",
+        ],
     ];
 
     /** DB override if present, else the config/mymate.php default. */
@@ -47,7 +57,10 @@ class Settings
     /**
      * Effective value (override or default) + meta for every editable key - the UI form.
      *
-     * @return list<array{key:string, value:int, label:string, min:int, max:int}>
+     * `zero_off`: 0 is also accepted, outside min..max, and means off. `hint`: a line shown under
+     * the field, or null. `section`: the Settings tab it belongs on.
+     *
+     * @return list<array{key:string, value:int, label:string, min:int, max:int, zero_off:bool, hint:?string, section:string}>
      */
     public function effective(): array
     {
@@ -59,6 +72,9 @@ class Settings
                 'label' => $meta['label'],
                 'min' => $meta['min'],
                 'max' => $meta['max'],
+                'zero_off' => $meta['zero_off'] ?? false,
+                'hint' => $meta['hint'] ?? null,
+                'section' => $meta['section'] ?? 'engine',
             ];
         }
 
