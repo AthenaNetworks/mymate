@@ -170,8 +170,6 @@ of commit subjects.
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's
   right-click menu (one note or a selection) and from the delete button on the note itself.
-
-### Changed
 - The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in
   a little less, centred on its devices, so they land clear of the window edges and map controls.
 - Site-to-site backhauls can be bound to the interfaces that carry them (either end on its own)
