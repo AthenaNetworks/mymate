@@ -313,6 +313,22 @@ class PollInterfacesTest extends TestCase
         $this->assertNull($badIface->util_in); // untouched
     }
 
+    public function test_a_failed_poll_is_recorded_on_the_device_and_cleared_when_one_works(): void
+    {
+        // #106: a credential that stopped working left the device green, its ports frozen, and
+        // nothing said why.
+        Event::fake([InterfaceUtilUpdated::class]);
+        $this->bindFakeDriver();
+        [$id] = $this->makeDevices(1, 'BAD');
+
+        app(PollInterfaces::class)([$id]);
+        $this->assertSame('snmp boom', Device::find($id)->poll_error);
+
+        Device::whereKey($id)->update(['name' => 'GOOD']);
+        app(PollInterfaces::class)([$id]);
+        $this->assertNull(Device::find($id)->poll_error);
+    }
+
     public function test_respects_broadcast_disabled(): void
     {
         config(['mymate.poll.broadcast.enabled' => false]);

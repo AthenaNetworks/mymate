@@ -14,88 +14,89 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
-- The Geo map shows activity: when a device goes down or recovers, its pin pulses red or green
-  for a couple of seconds, or the cluster bubble it's in when it's grouped. Changes at one spot
-  share a pulse (red wins), at most 40 show at once, and nothing replays when you come back to
-  a tab that was in the background. With Down only on, a recovered device pulses green where it
-  was before it leaves the map. The new Pulse button beside Devices, Backhauls and Filter turns
-  it off; it's on by default and remembered in the browser. Reduced motion gets a soft glow.
-  `MYMATE_GEOMAP_ALERT_PULSE_MS` sets how long a pulse lasts, 300 to 6000 ms (2100 by default);
-  `0` turns pulses off for everyone and hides the Pulse button.
-- The Geo map no longer zooms itself in to building level. Picking a device from search, clicking
-  a cluster, going to coordinates or an address, and Fit to view stop at zoom 16 (about street
-  level, set by `MYMATE_GEOMAP_AUTO_ZOOM_MAX`, 10 to 19); devices still grouped there fan out
-  instead, and clicking a cluster at or past that zoom fans it out where it is. Zooming by hand
-  still goes to the map's closest, 19.
-- The Geo map updates live: a device going down or recovering changes its pin, the cluster rings
-  and the Down only filter straight away (with "Down, 2m" in the menus), instead of on the next
-  15-second refresh. The whole device list is now only re-read as a backup, which catches new
-  or deleted devices and other people's edits: every 3 minutes by default, set by "Geo map
-  backup refresh interval (seconds)" in Settings › Engine (0 turns it off; or
-  `MYMATE_MAP_GEO_REFRESH_INTERVAL`), and also when the live connection comes back or you
-  return to the tab. The Engine tab shows a note under a setting where it has one, and flags a
-  value outside its range before you save.
-- Filter the Geo map by device status and type: the Filter button beside Devices and Backhauls
-  shows or hides Up / Down / Unknown devices and each device type (with a Down only shortcut), and
-  is remembered in the browser. Clusters, the cluster menu and Fit to view all work on what's
-  shown, and a "149 of 883 shown · Show all" bar sits at the top of the map while anything is
-  hidden. On a phone it opens as a sheet. Cluster bubbles holding a down device get a red ring.
-  The Geo device feed (`/api/geo/devices`) now includes each device's `device_type`.
-- Fit to view on the Geo page: Leaflet's own +/- buttons are replaced by the Map page's zoom pill
-  (+, -, Fit to view) in the top-left corner. Fit to view flies back to the opening view, every
-  placed device in sight, and its icon turns green once the map has moved away from it. The
-  buttons are full touch size on a phone.
-- A device menu on the Geo page: right-click a pin, or long-press it on a phone (where it opens as
-  a sheet along the bottom). Open device page goes to the device's page; Show on map lists every
-  map the device is placed on (sub-maps with their parent, e.g. "Tower 7 › Sector North") and
-  opens the one you pick with the device selected, or goes straight there when it's on just one
-  map; Copy management address puts the device's IP on the clipboard; View on external Maps opens
-  Google Maps, or the phone's maps app, with a pin at the device (ask for directions from there).
-  On a touch screen each pin takes a press a little beyond its dot, and a long press doesn't start
-  the phone's text selection or move an admin's pin. While placing a device, tapping beside a
-  pin places it there. The device summary
-  (`/api/devices/{id}/summary`) now includes `mgmt_ip`.
-- A cluster menu on the Geo page: right-click a cluster bubble, or long-press it on a phone, to list
-  the devices in it, down first, then by name or by management address (the Name / Address button
-  at the top right swaps, and the choice is remembered in the browser; addresses sort as numbers,
-  so .9 comes before .10). A filter box narrows big clusters by name or address. Picking a device
-  opens its device menu beside the list (desktop) or in place of it, with a way back (phone). The
-  Geo device feed (`/api/geo/devices`) now includes each device's `mgmt_ip`.
-- The Geo page's Place devices panel can be collapsed to a small list button in the top-right
-  corner (with the number of unplaced devices), so it no longer covers most of the map on a phone.
-  It starts collapsed and remembers whether you last left it open or collapsed. Picking a device to
-  place tucks the panel away so the map is clear to tap, shows which device is waiting, and opens
-  the panel again afterwards if it was open.
-- Place devices on the Geo page has a search box at the top of its list. It searches every
-  unplaced device by name, IP, vendor or model, not just the 200 the list shows, and the header
-  reads "4 of 312 unplaced" while it's in use. Enter places the top match and Esc clears the
-  search. The search stays put after a device is placed, so a run of similar names is quick to
-  work through. The panel is wider on tablets and desktops, and each device's name
-  gets its own line (wrapping to a second rather than being cut off), with its IP underneath.
-- Search the Geo map: the search button in the bottom-left corner (or press /) finds a device by
-  name, alias or IP as you type, down devices first, and picking one flies the map in until it's
-  its own pin (fanning out devices that share a spot) and rings it in blue with its name for a few
-  seconds. Devices the filter hides aren't listed; a note says how many more match. Devices with
-  no location are listed as Not placed, and admins can pick one to place it. The same box goes to
-  an address or a latitude/longitude and drops a marker there (click it to remove it).
-  Coordinates can be decimal ("29.7604, -95.3698"), with N/S/E/W, in degrees, minutes and seconds
-  ("29°45'37"N 95°22'11"W"), or a pasted map link, and are read in the browser. Addresses use the
-  same lookup as placing a device; with lookup turned off on the server, it takes devices and
-  coordinates only. The last few searches are remembered in the browser.
+- The Geo page gets a set of everyday tools: search for a device, an address or coordinates
+  (bottom-left, or press /); a device menu on right-click or long press (open its page, show it on
+  a map, copy its management address, view it on external maps); a cluster menu listing the
+  devices in a cluster; a Filter by device status and type; the Map page's zoom pill with Fit to
+  view; and a Place devices panel that collapses and can be searched.
+- The Geo map updates live: a device going down or recovering changes its pin and cluster at once,
+  with a short pulse (`MYMATE_GEOMAP_ALERT_PULSE_MS`, `0` turns pulses off). The whole device list
+  is re-read only as a backup, every 3 minutes by default (Settings > Maps, or
+  `MYMATE_GEOMAP_REFRESH_INTERVAL`; `0` turns it off). Zooms the map makes by itself stop at street
+  level (`MYMATE_GEOMAP_AUTO_ZOOM_MAX`, 16 by default), fanning out devices still grouped there.
+- A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
+  credential that changed, say) now says so: the device panel and its Ports tab show why the
+  last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
+  10 minutes without a good poll. Agent devices are covered by the age of their last poll (#106).
+- Suggested links for hosts that don't speak LLDP (PCs, PLCs, printers, servers): discovery now
+  also reads each switch's MAC forwarding table and each router's ARP cache (SNMP BRIDGE-MIB and
+  Q-BRIDGE-MIB, or the RouterOS bridge hosts and ARP list), and a device whose address resolves
+  to a MAC learned on a switch access port is suggested on that port, marked "MAC table". Ports
+  that lead to another known device are never used, and when two ports are equally likely nothing
+  is suggested. Agents send the same tables once upgraded; older agents and servers are unaffected
+  (#106).
+- Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
+  shared. The address follows the map you're on, and Back and Forward step between the maps you've
+  opened. Only the number matters, so links keep working after a map is renamed. A link to a map
+  that's been deleted, or that you can't see, opens the default map and says so.
+- Search the map list: the map selector opens with a search box at the top that filters maps by
+  name as you type (every word has to match, in any order). Arrow keys move through the matches,
+  Enter opens one, and Esc clears the search, then closes the list.
+- Hovering a link between two devices on the map (the line or its label) shows the two devices
+  and the port the link uses on each end, with each port's state, speed, description, optical
+  levels and OSPF cost, plus the link's medium, capacity and live load each way.
+- Show or hide portals on the map page. A new door toggle on the map toolbar
+  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
+  to devices on other maps, along with their dashed lines. Two environment variables control it:
+  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
+  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
+  browser remembers its own choice; until someone clicks the toggle they follow the default.
+  Hidden portals keep their saved positions.
 
 ### Changed
-- The Geo page's list of unplaced devices shows each device's status dot in place of the map pin,
-  and spells out a status other than up after the IP, for example "10.1.2.3 - down". The status
-  is as of when the list loaded; it refreshes when you search, place a device or reopen the list.
-- Clicking a cluster on the Geo map zooms in a little less: it leaves room around the devices
-  inside and centres on them (not on the bubble, which can sit well off to one side), so the
-  sub-clusters land clear of the window edges and the map controls instead of half off-screen,
-  and it flies there smoothly like Fit to view instead of jumping.
+- The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in
+  a little less, centred on its devices, so they land clear of the window edges and map controls.
 
 ### Fixed
-- On the Geo page the menu from the top-left button opened underneath the map's controls (the
-  zoom pill, the Devices/Backhauls/Filter buttons and the Place devices panel). They now sit
-  below it, as on the Map page.
+- On the Geo page the menu from the top-left button opened underneath the map's controls.
+- On the Backups page a config with a long line widened the viewer past the window, hiding the
+  Changes, Compare and Full config buttons until the window was resized. The viewer now keeps to
+  the window and scrolls the long line instead (#100).
+- Ports a device no longer has are removed on its next discovery (#106). A switch that
+  renumbered its ports (an Aruba 1930 moving them to ifIndex 100000 and up) kept both sets, each
+  with the same names, and the link editor offered the dead ones. A link drawn on a removed port
+  moves to the live port with the same name; one with no such port keeps it.
+- Port names and descriptions with accented or other non-ASCII letters were stored as hex
+  ("41 50 20 49 6E ...") when read over SNMP; they now read as typed (#106).
+- A centrally polled SNMP device never stored its own LLDP chassis id, so neighbour suggestions
+  couldn't match other devices to it by chassis id, only by address or name (#106).
+- Docker: after `docker compose restart app` every page was a 500 error until the container was
+  recreated (#107). The compose file passes an empty `APP_KEY`, which outranks the key the first
+  start wrote to `.env`; the entrypoint now passes that key on when the variable is empty.
+- Docker: PHP's session upload progress is turned off (unused, and flagged by scanners as
+  CVE-2026-115560), and the image installs Debian's pending security updates when it's built
+  (#114).
+- In the Docker image nothing updated live - status dots, toasts, link colours - until the page was
+  reloaded: the browser connected with a Reverb key fixed when the image was built, which didn't
+  match the one the server ran with, and Reverb refused it. The page now tells the browser the
+  server's key, so they always match, whatever `REVERB_APP_KEY` is set to.
+- The latency readout and loss badge on internet cards didn't update live on a fleet of any size:
+  each ping sweep sent every device's latency in one message, which Reverb refused as too large.
+  It's now split into messages under the limit, from central pings and from agents alike.
+- On the device page's graphs and a port's graphs, the hover line and its tooltip sat about 66px
+  left of the mouse, the first and last bit of each graph couldn't be hovered, and dragging to zoom
+  picked a range a little earlier than the one dragged over. They now line up with the mouse.
+- The traffic and health charts that open from the map could show the line, and the values in the
+  tooltip, for a time beside the one under the mouse when the window was short and wide. They now
+  follow the mouse whatever the window's shape.
+- Non-admins can collapse the map's side panel when no device is selected ("Select a device on
+  the map."), as they already could with a device selected.
+- The Geo page is no longer empty for operators restricted to certain maps, directly or through a
+  group. They see their own devices, including ones placed through an uplink on a map they can't
+  see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
+  devices. They can also look up addresses from the Geo page.
+- A public wallboard keeps its /wall/... address. The page used to change it to / as it loaded, so
+  a screen that reloaded showed the login page instead of the wallboard.
 
 ## [2.2.0] - 2026-11-22
 

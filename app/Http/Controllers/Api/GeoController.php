@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Support\DeviceGeo;
 use App\Support\Settings;
+use App\Support\Visibility;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -61,12 +62,21 @@ class GeoController extends Controller
      * open outages grouped per device, so a racing poller that briefly leaves two open outages
      * can't emit the device twice. MIN() picks the earliest start, which is the honest answer for
      * how long the thing has actually been dark.
+     *
+     * A restricted operator (GitHub #28) gets only the devices they can see, but positions are
+     * resolved over the whole fleet: a customer device on their map often takes its position from
+     * an uplink on a map they can't see, and dropping that uplink would silently drop the device
+     * off their Geo map. The hidden uplink lends its coordinates and is never emitted.
      */
     public function devices(): JsonResponse
     {
         // Plain rows, not models: this reads the whole fleet, and 25k hydrated devices cost about
-        // 270 MB (GitHub #22). toBase() still applies the restricted-operator visibility scope.
-        $rows = Device::query()
+        // 270 MB (GitHub #22). Unscoped on purpose so uplink inheritance sees every device; what a
+        // restricted operator may see is filtered on the way out.
+        $restricted = Visibility::restrictedUser();
+        $visible = $restricted !== null ? array_flip($restricted->visibleDeviceIds()) : null;
+
+        $rows = Device::withoutGlobalScope('visibility')
             ->leftJoinSub(
                 DB::table('outages')->whereNull('ended_at')
                     ->selectRaw('device_id, MIN(started_at) AS down_since')->groupBy('device_id'),
@@ -91,7 +101,8 @@ class GeoController extends Controller
         $out = [];
         foreach ($rows as $r) {
             [$lat, $lng] = $geo[(int) $r->id];
-            if ($lat === null || ! Device::countsAsLive((bool) $r->monitored)) {
+            if ($lat === null || ! Device::countsAsLive((bool) $r->monitored)
+                || ($visible !== null && ! isset($visible[(int) $r->id]))) {
                 continue;
             }
             $out[] = [
@@ -117,13 +128,23 @@ class GeoController extends Controller
     /**
      * Site-to-site backhaul links as coordinate pairs, for the geo map. Both ends resolved to
      * their site's coordinates in SQL; only links whose sites are both placed are returned.
+     *
+     * A restricted operator (GitHub #28) gets only the links whose two sites each hold at least
+     * one device they can see, so the rest of the backbone isn't revealed.
      */
     public function backhauls(): JsonResponse
     {
+        $restricted = Visibility::restrictedUser();
+        // The Device visibility scope narrows this to the operator's own devices.
+        $sites = $restricted !== null
+            ? Device::query()->whereNotNull('site_id')->distinct()->pluck('site_id')->all()
+            : null;
+
         $rows = DB::table('site_links as l')
             ->join('sites as a', 'a.id', '=', 'l.site_a_id')
             ->join('sites as b', 'b.id', '=', 'l.site_b_id')
             ->whereNotNull('a.latitude')->whereNotNull('b.latitude')
+            ->when($sites !== null, fn ($q) => $q->whereIn('l.site_a_id', $sites)->whereIn('l.site_b_id', $sites))
             ->selectRaw('l.id, l.media_type, a.longitude AS a_lng, a.latitude AS a_lat, b.longitude AS b_lng, b.latitude AS b_lat')
             ->get()
             ->map(fn ($r) => [
