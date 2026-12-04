@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\RestrictedPermissions;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -50,6 +51,9 @@ class User extends Authenticatable implements PasskeyUser
         // Excludes this operator from a mandatory-passkey requirement (eg a wallboard/kiosk
         // account on a TV). Also a privilege - set explicitly after the admin gate, never fillable.
         'passkey_exempt' => 'boolean',
+        // Features a restricted operator is let into on top of the maps (RestrictedPermissions
+        // keys). A privilege like `restricted` - set explicitly after the admin gate, never fillable.
+        'permissions' => 'array',
         'passkey_recovery_codes' => 'array', // hashes only (App\Support\PasskeyRecovery)
         // Single sign-on: linked to an identity at the provider (issuer + subject). Set by
         // ResolveSsoUser only, never fillable. Such an account may have no password at all.
@@ -64,6 +68,9 @@ class User extends Authenticatable implements PasskeyUser
     private ?array $memoDeviceIds = null;
 
     private ?bool $memoGroupRestricted = null;
+
+    /** @var list<string>|null */
+    private ?array $memoPermissions = null;
 
     /** Linked to a single sign-on identity. */
     public function usesSso(): bool
@@ -105,6 +112,38 @@ class User extends Authenticatable implements PasskeyUser
         }
 
         return $this->memoGroupRestricted ??= $this->groups()->where('user_groups.restricted', true)->exists();
+    }
+
+    /**
+     * Features this operator may use beyond the map-viewing surface (RestrictedPermissions keys).
+     * Admins and unrestricted operators have all of them. A restricted operator has the ones
+     * granted to them directly plus those of every restricted group they're in - a grant only ever
+     * adds a feature; what its rows show stays scoped to their maps. Memoised for the request.
+     *
+     * @return list<string>
+     */
+    public function permissionKeys(): array
+    {
+        if (! $this->isRestricted()) {
+            return RestrictedPermissions::keys();
+        }
+        if ($this->memoPermissions !== null) {
+            return $this->memoPermissions;
+        }
+
+        $granted = (array) ($this->permissions ?? []);
+        $groupGrants = $this->groups()->where('user_groups.restricted', true)->pluck('user_groups.permissions');
+        foreach ($groupGrants as $list) {
+            $list = is_string($list) ? json_decode($list, true) : $list;
+            $granted = array_merge($granted, (array) ($list ?? []));
+        }
+
+        return $this->memoPermissions = RestrictedPermissions::normalise($granted);
+    }
+
+    public function hasPermission(string $key): bool
+    {
+        return in_array($key, $this->permissionKeys(), true);
     }
 
     /** Maps explicitly granted to this operator. */

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\UserGroup;
 
 use App\Models\User;
+use App\Support\RestrictedPermissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -29,6 +30,9 @@ class SaveUserGroupRequest extends FormRequest
             'name' => [...$sometimes, 'required', 'string', 'max:255', Rule::unique('user_groups', 'name')->ignore($group?->id)],
             'description' => ['sometimes', 'nullable', 'string', 'max:255'],
             'restricted' => ['sometimes', 'boolean'],
+            // Features a restricted operator is let into beyond the maps (RestrictedPermissions).
+            'permissions' => ['sometimes', 'array'],
+            'permissions.*' => ['string', 'distinct', Rule::in(RestrictedPermissions::keys())],
             'map_ids' => ['sometimes', 'array'],
             'map_ids.*' => ['integer', 'exists:maps,id'],
             'user_ids' => ['sometimes', 'array'],

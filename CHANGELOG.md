@@ -38,6 +38,36 @@ of commit subjects.
   show how many alerts it has firing, and warn when an enabled policy matches no devices or has no
   enabled transport to send to. The Details button beside Add hides all but the first line, and
   is remembered in the browser.
+- The Outages page shows each device's IP address, and can be limited to the devices on one map,
+  with its sub-maps included unless you untick Include sub-maps. The filters are remembered.
+- The Outages page has a time range (last hour up to 6 months, 24 hours by default) and a
+  histogram above the list of how many devices went down in each slice of it. The bars stack by
+  map - the top-level maps, or the sub-maps of the map you've picked - or by device type, and a
+  flapping device counts once per bar. Hover a bar for its breakdown, click it to list just
+  those outages, and click a legend entry to filter to that map or type. The histogram can be
+  collapsed. The list follows the range too (plus anything still down), and can now also be
+  filtered to device types and set to hide outages shorter than 1, 5, 10, 15 or 30 minutes.
+  A Clear button, like the Devices page's, puts the filters back to last 24 hours, any map, any
+  type, short outages shown and all outages. Each device in the list has its icon beside its name,
+  drawn as on the map: its custom icon, product photo, vendor mark or type. A settings button (the
+  gear) chooses what Clear resets to - set each filter, or take the ones on screen - and which
+  columns the list shows, in what order: Started and a new Ended column as "4m ago" or as a date
+  and time in your time zone (hover for the other), plus optional Cause and Maps columns, and the
+  State column as dot and word or as just the dot, a narrow column (hover a dot for Down or
+  Recovered), and the Device column with the device's icon, its type label (RTR, SW...) as on the
+  Devices page, or neither. On a computer you can also drag a column's header to move it.
+  Settings are kept in this browser; a first visit starts from your Clear defaults.
+  The list shows up to 500 outages, anything still down first, so a busy range can't push a
+  device that's still down off it. Rows and histogram bars can be reached with Tab and opened
+  with Enter or Space. Run migrations after upgrading: it adds two indexes to outages (by start
+  time, and the ones still open, which the menu's count reads every 15 seconds), built without
+  locking the table.
+- Restricted operators can be given extra features one at a time, per operator or per group:
+  editing an operator, or a restricted group, under Settings now has a list of what else they may
+  use beyond their maps. The first is Outages, showing only outages for the devices on their
+  maps. Nobody has it until an admin grants it, as before, and the Outages menu item and count are
+  now hidden from those without it (the page used to be listed but fail to load). Run migrations
+  after upgrading: it adds the permissions to operators and groups.
 - A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
   credential that changed, say) now says so: the device panel and its Ports tab show why the
   last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
@@ -68,6 +98,11 @@ of commit subjects.
   Hidden portals keep their saved positions.
 
 ### Fixed
+- Clicking an outage, or a device's Show on map arrow on the Devices page, now opens a map the
+  device is actually on and pans to its card. The map already open is kept when the device is on it,
+  a device on several maps asks which, and one on no map opens its device page. The device page's
+  Show on map button pans to the card too.
+- The Outages page shows device aliases, like the rest of the app.
 - On the Backups page a config with a long line widened the viewer past the window, hiding the
   Changes, Compare and Full config buttons until the window was resized. The viewer now keeps to
   the window and scrolls the long line instead (#100).

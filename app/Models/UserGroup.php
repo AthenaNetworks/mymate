@@ -19,6 +19,9 @@ class UserGroup extends Model
 
     protected $casts = [
         'restricted' => 'boolean',
+        // Features its members are let into (RestrictedPermissions keys), when the group is
+        // restricted. A privilege like `restricted`: set explicitly, never fillable.
+        'permissions' => 'array',
     ];
 
     public function users(): BelongsToMany

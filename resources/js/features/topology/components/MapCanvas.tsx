@@ -62,6 +62,7 @@ import { bundleParallel, computeData, linkUtil, metaOf, type EdgeMeta, type Util
 import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib/portalVisibility';
 import { selectDevice, setEdgeStyle, setEdgeAttach, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeStyle, useEdgeAttach, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
+import { clearMapFocus, useMapFocusRequest } from '../../../lib/mapFocus';
 import { fmtDuration } from '../../device-page/lib/format';
 import type { AlertStateChangedPayload, Device, DeviceRebootedPayload, DeviceStatus, FaceSensorReading, InterfaceUtilUpdatedPayload } from '../../../types';
 
@@ -851,6 +852,29 @@ export function MapCanvas() {
         },
         [setNodes, fitView],
     );
+
+    // "Show on map" from another page (Outages, Devices, a device's page): once this map's cards
+    // are on screen and measured, frame the requested one the same way the search box does.
+    // The request is dropped once handled, when this map turns out not to hold the device, or when
+    // the operator moves off the map it was for - so it can't fire on a later visit.
+    const focusRequest = useMapFocusRequest();
+    useEffect(() => {
+        if (!focusRequest || focusRequest.mapId !== activeMapId) return;
+        if (mapDetail?.id === activeMapId && !memberSet.has(focusRequest.deviceId)) {
+            clearMapFocus(focusRequest.nonce); // not on this map (moved off it meanwhile)
+            return;
+        }
+        const node = nodes.find((n) => n.id === String(focusRequest.deviceId) && n.type === 'device');
+        if (!node?.measured?.width) return; // not drawn yet - the next nodes change retries
+        clearMapFocus(focusRequest.nonce);
+        focusDevice(focusRequest.deviceId);
+    }, [focusRequest, activeMapId, mapDetail, memberSet, nodes, focusDevice]);
+    const focusMapRef = useRef(activeMapId);
+    useEffect(() => {
+        const left = focusMapRef.current;
+        focusMapRef.current = activeMapId;
+        if (focusRequest && left === focusRequest.mapId && activeMapId !== left) clearMapFocus(focusRequest.nonce);
+    }, [activeMapId, focusRequest]);
 
     if (isLoading) {
         return <div className="grid h-full place-items-center text-sm text-white/40">Loading map...</div>;

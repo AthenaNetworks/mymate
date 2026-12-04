@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowsIn } from '@phosphor-icons/react';
-import { setWallboard, useView, useWallboard } from '../../lib/shellStore';
+import { setView, setWallboard, useView, useWallboard } from '../../lib/shellStore';
 import { TopBar } from './TopBar';
 import { NavRail } from './NavRail';
 import { UpdateNotice } from './UpdateNotice';
@@ -37,8 +37,11 @@ import { useMapRoute } from '../maps/lib/useMapRoute';
 export function AppShell() {
     const view = useView();
     const wallboard = useWallboard();
-    const openOutages = useOutages('open');
     const { data: me } = useCurrentUser();
+    // Restricted operators only get the Outages page when they, or a restricted group they're in,
+    // have been given it (Settings > Operators / Groups); otherwise there's no page, menu item or count.
+    const canViewOutages = me?.can_view_outages !== false;
+    const openOutages = useOutages('open', {}, me !== undefined && canViewOutages);
     const firingAlerts = useFiringAlerts(me !== undefined && me !== null && !me.restricted);
     useMapRoute(); // the open map in the URL (/maps/{id}-{slug}), so it can be bookmarked
 
@@ -60,6 +63,11 @@ export function AppShell() {
         };
     }, []);
 
+    // A bookmarked /outages (or the grant taken away meanwhile) lands on the map instead.
+    useEffect(() => {
+        if (view === 'outages' && me && !canViewOutages) setView('map');
+    }, [view, me, canViewOutages]);
+
     const exitWallboard = () => {
         setWallboard(false);
         if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -75,7 +83,7 @@ export function AppShell() {
             {view === 'discovery' && <DiscoveryView />}
             {view === 'graphs' && <GraphsView />}
             {view === 'tools' && <ToolsView />}
-            {view === 'outages' && <OutagesView />}
+            {view === 'outages' && canViewOutages && <OutagesView />}
             {view === 'alerts' && <AlertsView />}
             {view === 'upgrades' && <UpgradesView />}
             {view === 'backups' && <BackupsView />}

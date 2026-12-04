@@ -3,6 +3,12 @@
 /** What the SPA must do about passkeys right after a password login. */
 export type PasskeyStage = 'verified' | 'challenge' | 'enrol' | 'none';
 
+/**
+ * A feature a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions),
+ * granted to them or to a restricted group they're in.
+ */
+export type RestrictedPermission = 'outages';
+
 /** The signed-in operator. */
 export interface AuthUser {
     id: number;
@@ -10,6 +16,8 @@ export interface AuthUser {
     email: string;
     is_admin: boolean;
     restricted?: boolean; // GitHub #28: confined to granted maps
+    permissions?: RestrictedPermission[]; // features they may use: all unless restricted, then only those granted
+    can_view_outages?: boolean; // false for a restricted operator without the outages grant
     passkey_required?: boolean; // passkeys mandatory fleet-wide
     has_passkey?: boolean;
     passkey_exempt?: boolean;
@@ -30,6 +38,7 @@ export interface Operator {
     restricted?: boolean;
     map_ids?: number[];
     group_ids?: number[]; // named groups (GitHub #28), admin view only
+    permissions?: RestrictedPermission[]; // features granted while restricted, admin view only
     passkey_exempt?: boolean; // excluded from a mandatory-passkey rule (wallboard/kiosk)
     email?: string;
     created_at?: string;
@@ -50,6 +59,7 @@ export interface OperatorGroup {
     name: string;
     description: string | null;
     restricted: boolean;
+    permissions: RestrictedPermission[]; // features its members get while the group is restricted
     map_ids: number[];
     user_ids: number[];
 }
@@ -734,11 +744,43 @@ export interface Outage {
     id: number;
     device_id: number;
     device_name: string | null;
+    device_alias: string | null;
+    device_ip: string | null; // the device's management IP now, not at the time of the outage
+    // What the row's device icon (DeviceGlyph, as on the map) is drawn from.
+    device_type: DeviceType;
+    device_vendor: string | null;
+    device_model: string | null;
+    device_icon: string | null; // custom icon key, null = automatic
+    device_icon_color: string | null;
+    device_maps: { id: number; name: string }[]; // maps it's on that this operator can open
     started_at: string;
     ended_at: string | null;
     duration_s: number | null;
     ongoing: boolean;
     cause: string | null;
+}
+
+/** Outages page time ranges (App\Support\OutageWindow::RANGES). */
+export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '1w' | '2w' | '1mo' | '2mo' | '3mo' | '6mo';
+
+/** A histogram segment: a map branch, a device type, "other" or "none" (not on a map). */
+export interface OutageHistogramGroup {
+    key: string;
+    label: string;
+    map_id: number | null;
+    type: DeviceType | null;
+    devices: number; // distinct devices in this group over the whole range
+}
+
+export interface OutageHistogram {
+    range: OutageRange;
+    group_by: 'map' | 'type';
+    from: string;
+    to: string;
+    bucket_s: number;
+    groups: OutageHistogramGroup[];
+    // Distinct devices that went down in each bar; counts by group key (each device in one group).
+    buckets: { start: string; end: string; total: number; counts: Record<string, number> }[];
 }
 
 // Live throughput event (App\Events\InterfaceUtilUpdated) - coalesced across devices.

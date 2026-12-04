@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\RestrictedPermissions;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -12,6 +13,10 @@ use Symfony\Component\HttpFoundation\Response;
  * rest, but sibling endpoints (outages, alert history, discovery, agents, config backups, settings)
  * query device-referencing tables directly and would leak names. Rather than scope each one, this
  * allows a restricted user only the endpoints the map + device inspector need and refuses the rest.
+ *
+ * Beyond that, features in RestrictedPermissions (the Outages page so far) open up for an operator
+ * granted them, directly or through a restricted group; the feature's controller still scopes the
+ * rows to their devices.
  *
  * Runs after auth:sanctum. Admins and ordinary (unrestricted) operators bypass entirely.
  */
@@ -38,6 +43,14 @@ class RestrictedAccess
 
         $name = (string) ($request->route()?->getName() ?? '');
         $allowed = self::matches($name, self::ALLOWED) && ! self::matches($name, self::DENIED);
+        if (! $allowed) {
+            foreach (RestrictedPermissions::ROUTES as $key => $prefixes) {
+                if (self::matches($name, $prefixes) && $user->hasPermission($key)) {
+                    $allowed = true;
+                    break;
+                }
+            }
+        }
 
         abort_unless($allowed, 403, 'Your account is limited to the maps you have been granted.');
 
