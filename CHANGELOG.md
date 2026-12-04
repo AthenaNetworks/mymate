@@ -68,6 +68,26 @@ of commit subjects.
   maps. Nobody has it until an admin grants it, as before, and the Outages menu item and count are
   now hidden from those without it (the page used to be listed but fail to load). Run migrations
   after upgrading: it adds the permissions to operators and groups.
+- Alert sounds. My Mate can play a sound when a device goes down or comes back, or, if you'd
+  rather, when alerts of the types you pick fire and resolve. It plays on every page and in
+  wallboard mode. A speaker button next to the wallboard button turns it on or off and mutes it
+  for 15 minutes, an hour or four hours. Settings > Sounds holds the rest:
+  - which sound plays each way, picked from one list ("Soft chime down" and "Soft chime up"
+    by default, or no sound);
+  - a volume slider;
+  - reading alerts out loud, with its own volume;
+  - desktop notifications, which need HTTPS (clicking one brings My Mate's tab forward).
+
+  Settings are per browser, and sound is off until you turn it on. The first change plays its
+  sound straight away; more in the same direction over the next 3 seconds don't sound again, and
+  are counted into the spoken line (read at the end of those 3 seconds, after the sound) and the
+  desktop notification (shown at once, then updated with the count). Browsers only allow sound
+  after a click on the page, so until then a tab stays quiet rather than saving the sounds up.
+  With several tabs open only one plays. A shared wallboard link starts silent; its own speaker
+  button turns sound on for that screen.
+- On a phone, everything right of the menu button in the top bar (the logo included) now slides
+  sideways instead of running off the screen, so the sound, wallboard and sign-out buttons and
+  your name can always be reached.
 - A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
   credential that changed, say) now says so: the device panel and its Ports tab show why the
   last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
