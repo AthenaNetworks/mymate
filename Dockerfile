@@ -15,8 +15,9 @@ RUN npm ci --no-audit --no-fund
 COPY resources ./resources
 COPY public ./public
 COPY vite.config.ts tsconfig.json ./
-# The public Pusher-protocol app key baked into the SPA (channel auth uses the per-install
-# REVERB_APP_SECRET at runtime, so this is safe to share).
+# A fallback Pusher-protocol app key for the SPA. The page normally hands the browser the key the
+# server runs with (the mymate:reverb-key meta tag), so a REVERB_APP_KEY set at runtime is what's
+# used; this only applies to a page without that tag.
 ARG VITE_REVERB_APP_KEY=mymate
 RUN VITE_REVERB_APP_KEY="$VITE_REVERB_APP_KEY" npx vite build
 
@@ -53,12 +54,14 @@ FROM docker.io/library/composer:2 AS composer
 # would otherwise ship an old PHP. 8.4.27 fixes CVE-2026-109618 / CVE-2026-109619 (RCE).
 FROM docker.io/library/php:8.4.27-fpm-bookworm AS runtime
 
-# The servers we run under supervisor (openssl, for the self-signed HTTPS cert, is already
+# Debian's security updates first (the base image can trail them, eg libbrotli1 in GitHub #114),
+# then the servers we run under supervisor (openssl, for the self-signed HTTPS cert, is already
 # in the base image). mtr-tiny backs the live device trace and the Tools traceroute - the
 # distro package is fine here (unlike fping we need no particular version), and its mtr-packet
 # helper ships with cap_net_raw so traces work without extra privileges. iputils-ping backs
 # the Tools ping (the slim base image has no ping).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         nginx supervisor tini postgresql-client procps libcap2-bin ca-certificates git mtr-tiny iputils-ping \
     && rm -rf /var/lib/apt/lists/*

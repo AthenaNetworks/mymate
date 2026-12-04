@@ -21,6 +21,9 @@ class RestrictedAccess
     private const ALLOWED = [
         'user', 'account.password', 'map.config',
         'maps', 'links', 'interfaces', 'devices', 'probes',
+        // The Geo page's feeds; GeoController scopes both to the operator's devices. The address
+        // lookup for the Geo page's search returns only coordinates, nothing from the database.
+        'geo.devices', 'geo.backhauls', 'geocode',
     ];
 
     /** Carve-outs inside an allowed prefix that stay off-limits (config backups carry secrets). */

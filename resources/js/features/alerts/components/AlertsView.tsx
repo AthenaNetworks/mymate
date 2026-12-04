@@ -21,7 +21,7 @@ import { pushToast } from '../../../lib/toast';
 import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
@@ -66,6 +66,7 @@ const CONDITIONS: { value: AlertConditionType; label: string }[] = [
     { value: 'optical_power', label: 'Fibre optical power (SFP Rx / Tx)' },
     { value: 'upgrade_failed', label: 'Upgrade failed' },
     { value: 'backup_failed', label: 'Config backup failed' },
+    { value: 'poll_failed', label: 'Polling failing (SNMP / API) while up' },
     { value: 'probe_down', label: 'Service probe down (HTTP / TCP)' },
     { value: 'probe_slow', label: 'Service probe slow (high response time)' },
     { value: 'agent_down', label: 'Remote agent offline' },
@@ -352,6 +353,13 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     agent, fleet-wide. While an agent is offline the devices it polls are rolled up into this alert
                     rather than each raising its own "device down" (turn off "Suppress dependents" on the Device down
                     policy to change that).
+                </p>
+            )}
+            {form.condition === 'poll_failed' && (
+                <p className="px-1 text-[11px] text-white/35">
+                    Fires when a device still answers ping but its SNMP or RouterOS API polling has stopped
+                    working for 10 minutes, for example after a credential change, and resolves when a poll
+                    works again. One alert per device.
                 </p>
             )}
             {form.condition === 'backup_failed' && (
