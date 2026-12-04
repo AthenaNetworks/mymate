@@ -97,8 +97,10 @@ class AuthController extends Controller
             'sso' => $user->usesSso(),
             'has_password' => $user->hasPassword(),
             'restricted' => $user->isRestricted(), // GitHub #28: confined to granted maps
-            // Whether the Outages page is theirs: always, unless restricted and not let in (Settings > Security).
-            'can_view_outages' => ! $user->isRestricted() || app(AuthSettings::class)->restrictedOutages(),
+            // Features beyond the maps they may use (RestrictedPermissions keys): all of them unless
+            // restricted, then only those granted to them or a restricted group they're in.
+            'permissions' => $user->permissionKeys(),
+            'can_view_outages' => $user->hasPermission('outages'),
             // Passkey state drives the SPA's post-login gate (enrol / 2FA challenge / straight in).
             'passkey_required' => app(AuthSettings::class)->passkeyRequired(),
             'has_passkey' => $user->passkeys()->exists(),

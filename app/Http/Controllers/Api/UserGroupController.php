@@ -7,6 +7,7 @@ use App\Http\Requests\UserGroup\SaveUserGroupRequest;
 use App\Models\UserGroup;
 use App\Support\EngineLog;
 use App\Support\RestrictedAudience;
+use App\Support\RestrictedPermissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -36,6 +37,7 @@ class UserGroupController extends Controller
         $group->fill($request->safe()->only(['name', 'description']));
         // New groups default to restricted - fail closed if the payload doesn't say.
         $group->restricted = $request->has('restricted') ? $request->boolean('restricted') : true;
+        $group->permissions = RestrictedPermissions::normalise($request->validated('permissions', []));
         $group->save();
         $this->syncRelations($group, $request);
 
@@ -51,6 +53,9 @@ class UserGroupController extends Controller
         $userGroup->fill($request->safe()->only(['name', 'description']));
         if ($request->has('restricted')) {
             $userGroup->restricted = $request->boolean('restricted');
+        }
+        if ($request->has('permissions')) {
+            $userGroup->permissions = RestrictedPermissions::normalise($request->validated('permissions'));
         }
         $userGroup->save();
         $this->syncRelations($userGroup, $request);
@@ -99,6 +104,7 @@ class UserGroupController extends Controller
             'actor_id' => $request->user()->id,
             'group_id' => $group->id,
             'restricted' => (bool) $group->restricted,
+            'permissions' => RestrictedPermissions::normalise($group->permissions),
             'ip' => $request->ip(),
         ]);
     }
@@ -111,6 +117,8 @@ class UserGroupController extends Controller
             'name' => $group->name,
             'description' => $group->description,
             'restricted' => (bool) $group->restricted,
+            // Features its members are let into when the group is restricted.
+            'permissions' => RestrictedPermissions::normalise($group->permissions),
             'map_ids' => $group->maps()->withoutGlobalScopes()->pluck('maps.id')->map(fn ($id) => (int) $id)->all(),
             'user_ids' => $group->users()->pluck('users.id')->map(fn ($id) => (int) $id)->all(),
         ];

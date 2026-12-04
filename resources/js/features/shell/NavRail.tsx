@@ -31,7 +31,7 @@ export function viewLabel(view: View): string {
 function NavContent({ outageCount, alertCount, collapsible = false }: { outageCount: number; alertCount: number; collapsible?: boolean }) {
     const view = useView();
     const { data: me } = useCurrentUser();
-    // Outages is hidden from a restricted operator unless Settings > Security lets them in.
+    // Outages is hidden from a restricted operator who hasn't been given it (directly or by a group).
     const items = ITEMS.filter((it) => it.id !== 'outages' || me?.can_view_outages !== false);
     // This install's version, from the update-check endpoint (VERSION file / MYMATE_VERSION).
     const { data: update } = useUpdateCheck();

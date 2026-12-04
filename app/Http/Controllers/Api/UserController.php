@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Support\EngineLog;
 use App\Support\PasskeyRecovery;
 use App\Support\RestrictedAudience;
+use App\Support\RestrictedPermissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -117,6 +118,7 @@ class UserController extends Controller
             'user_id' => $user->id,
             'is_admin' => $user->is_admin,
             'disabled' => $user->disabled_at !== null,
+            'permissions' => RestrictedPermissions::normalise($user->permissions),
             'ip' => $request->ip(),
         ]);
 
@@ -182,8 +184,14 @@ class UserController extends Controller
         if ($request->has('restricted')) {
             $user->restricted = $request->boolean('restricted') && ! $user->is_admin;
         }
+        // Feature grants (RestrictedPermissions) only mean something for a restricted operator, so
+        // they're kept as given but ignored otherwise; an admin's are cleared like `restricted`.
+        if ($request->has('permissions')) {
+            $user->permissions = RestrictedPermissions::normalise($request->validated('permissions'));
+        }
         if ($user->is_admin) {
             $user->restricted = false;
+            $user->permissions = [];
         }
         // Exclude this operator from a mandatory-passkey rule (wallboard/kiosk). Explicit privilege.
         if ($request->has('passkey_exempt')) {
@@ -240,6 +248,7 @@ class UserController extends Controller
             ...$base,
             'restricted' => (bool) $user->restricted,
             'map_ids' => $user->restricted ? $user->maps()->withoutGlobalScopes()->pluck('maps.id')->all() : [],
+            'permissions' => RestrictedPermissions::normalise($user->permissions),
             'group_ids' => $user->groups()->pluck('user_groups.id')->map(fn ($id) => (int) $id)->all(),
             'passkey_exempt' => (bool) $user->passkey_exempt,
             'email' => $user->email,

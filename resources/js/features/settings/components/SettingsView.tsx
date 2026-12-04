@@ -24,7 +24,7 @@ import { useMaps } from '../../maps/api/maps';
 import { useCurrentUser, useIsAdmin, useUpdatePassword } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
-import type { AgentUpgrade, Credential, GraphColorMode, Operator, OperatorGroup } from '../../../types';
+import type { AgentUpgrade, Credential, GraphColorMode, Operator, OperatorGroup, RestrictedPermission } from '../../../types';
 import { relativeTime } from '../../../lib/relativeTime';
 import { MAP_GRID_DEFAULT_COLOR, MAP_GRID_DEFAULT_SIZE, MAP_GRID_MAX, MAP_GRID_MIN, clampGridSize, setMapGrid, setMapGridColor, setMapGridSize, useMapGrid, useMapGridColor, useMapGridSize } from '../../../lib/shellStore';
 
@@ -714,6 +714,32 @@ function MapChecklist({ value, onChange }: { value: number[]; onChange: (ids: nu
     );
 }
 
+/** Features a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions). */
+const RESTRICTED_PERMISSIONS: { key: RestrictedPermission; label: string; hint: string }[] = [
+    { key: 'outages', label: 'Outages', hint: 'the Outages page, for the devices on their maps' },
+];
+
+function PermissionChecklist({ value, onChange, intro }: { value: RestrictedPermission[]; onChange: (keys: RestrictedPermission[]) => void; intro: string }) {
+    return (
+        <div className="space-y-1 px-1">
+            <p className="text-xs text-white/45">{intro}</p>
+            {RESTRICTED_PERMISSIONS.map((p) => (
+                <label key={p.key} className="flex cursor-pointer items-center gap-2.5 py-0.5 text-sm text-white/70">
+                    <input
+                        type="checkbox"
+                        checked={value.includes(p.key)}
+                        onChange={(e) => onChange(e.target.checked ? [...value, p.key] : value.filter((k) => k !== p.key))}
+                        className="h-4 w-4 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
+                    />
+                    <span>
+                        {p.label} <span className="text-xs text-white/40">- {p.hint}</span>
+                    </span>
+                </label>
+            ))}
+        </div>
+    );
+}
+
 function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void }) {
     const save = useSaveUser();
     const resetPasskeys = useResetPasskeys();
@@ -727,6 +753,7 @@ function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void 
         passkey_exempt: initial?.passkey_exempt ?? false,
         map_ids: initial?.map_ids ?? [],
         group_ids: initial?.group_ids ?? [],
+        permissions: initial?.permissions ?? [],
         disabled: initial?.disabled ?? false,
     });
     const { data: me } = useCurrentUser();
@@ -868,6 +895,11 @@ function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void 
                         <span>Restrict to specific maps - only sees the maps and devices below</span>
                     </label>
                     {form.restricted && <MapChecklist value={form.map_ids ?? []} onChange={(ids) => set('map_ids', ids)} />}
+                    <PermissionChecklist
+                        value={form.permissions ?? []}
+                        onChange={(keys) => set('permissions', keys)}
+                        intro="While restricted (here or by a group), also let them use"
+                    />
                     {(groups ?? []).length > 0 && (
                         <div className="space-y-1 px-1">
                             <p className="text-xs text-white/45">Groups - their access applies too, the most restrictive wins</p>
@@ -1112,6 +1144,7 @@ function GroupForm({ initial, onDone }: { initial?: OperatorGroup; onDone: () =>
         name: initial?.name ?? '',
         description: initial?.description ?? '',
         restricted: initial?.restricted ?? true,
+        permissions: initial?.permissions ?? [],
         map_ids: initial?.map_ids ?? [],
         user_ids: initial?.user_ids ?? [],
     });
@@ -1157,6 +1190,9 @@ function GroupForm({ initial, onDone }: { initial?: OperatorGroup; onDone: () =>
                 ))}
             </div>
             {form.restricted && <MapChecklist value={form.map_ids} onChange={(ids) => set('map_ids', ids)} />}
+            {form.restricted && (
+                <PermissionChecklist value={form.permissions} onChange={(keys) => set('permissions', keys)} intro="Also let members use" />
+            )}
             <div className="space-y-1 px-1">
                 <p className="text-xs text-white/45">Members</p>
                 {candidates.length === 0 && <p className="text-xs text-white/35">No non-admin operators yet.</p>}
@@ -1850,10 +1886,9 @@ function SecuritySection() {
     const update = useUpdateSecuritySettings();
     const [confirming, setConfirming] = useState(false);
     const required = data?.passkey_required ?? false;
-    const restrictedOutages = data?.restricted_outages ?? false;
 
     function apply(next: boolean) {
-        update.mutate({ passkey_required: next }, {
+        update.mutate(next, {
             onSuccess: () => { setConfirming(false); pushToast({ title: next ? 'Passkeys are now required' : 'Passkey requirement off', tone: 'info' }); },
             onError: () => { setConfirming(false); pushToast({ title: 'Couldn\'t change the setting', tone: 'down' }); },
         });
@@ -1864,8 +1899,8 @@ function SecuritySection() {
             <div className="mb-4 flex items-center gap-2">
                 <ShieldCheck weight="light" className="h-4 w-4 text-white/40" />
                 <div>
-                    <h2 className="text-sm font-bold text-white">Sign-in &amp; access</h2>
-                    <p className="text-xs text-white/40">Passkeys as a second factor (needs HTTPS), and what restricted operators can open.</p>
+                    <h2 className="text-sm font-bold text-white">Sign-in security</h2>
+                    <p className="text-xs text-white/40">Require every operator to use a passkey as a second factor. Needs HTTPS.</p>
                 </div>
             </div>
 
@@ -1873,27 +1908,6 @@ function SecuritySection() {
                 <span className="min-w-0 flex-1 text-sm text-white/70">Require passkeys for all operators</span>
                 <Toggle checked={required} disabled={update.isPending} onChange={(next) => (next ? setConfirming(true) : apply(false))} />
             </label>
-
-            <div className="mt-5 border-t border-white/[0.06] pt-4">
-                <label className="flex items-center justify-between gap-4">
-                    <span className="min-w-0 flex-1">
-                        <span className="block text-sm text-white/70">Restricted operators can see Outages</span>
-                        <span className="mt-0.5 block text-xs text-white/40">
-                            Only outages for devices on the maps they've been given. When off, the Outages page isn't shown to them at all.
-                        </span>
-                    </span>
-                    <Toggle
-                        checked={restrictedOutages}
-                        disabled={update.isPending}
-                        onChange={(next) =>
-                            update.mutate({ restricted_outages: next }, {
-                                onSuccess: () => pushToast({ title: next ? 'Restricted operators can now see Outages' : 'Outages hidden from restricted operators', tone: 'info' }),
-                                onError: () => pushToast({ title: 'Couldn\'t change the setting', tone: 'down' }),
-                            })
-                        }
-                    />
-                </label>
-            </div>
 
             {confirming && (
                 <ConfirmDialog

@@ -8,10 +8,11 @@ use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Models\User;
-use App\Support\AuthSettings;
 use App\Support\OutageWindow;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -279,8 +280,7 @@ class OutageHistogramTest extends TestCase
         $this->down($visible, '2026-11-17 18:10:00');
         $this->down($hidden, '2026-11-17 18:10:00');
 
-        app(AuthSettings::class)->setRestrictedOutages(true);
-        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
+        $user = User::factory()->create(['is_admin' => false, 'restricted' => true, 'permissions' => ['outages']]);
         $user->maps()->attach($mine->id);
         $this->actingAs($user);
 
@@ -288,8 +288,9 @@ class OutageHistogramTest extends TestCase
         $this->assertSame(1, $h['buckets'][23]['total']);
         $this->assertSame(['Mine'], array_column($h['groups'], 'label'));
 
-        // And not at all until an admin lets restricted operators see outages.
-        app(AuthSettings::class)->setRestrictedOutages(false);
+        // And not at all without the outages grant.
+        $user->forceFill(['permissions' => []])->save();
+        $this->actingAs($user->fresh());
         $this->getJson('/api/outages/histogram?range=24h')->assertForbidden();
     }
 
@@ -301,5 +302,26 @@ class OutageHistogramTest extends TestCase
         $this->getJson('/api/outages/histogram?range=5y')->assertUnprocessable();
         $this->getJson('/api/outages/histogram?range=24h&group_by=colour')->assertUnprocessable();
         $this->assertCount(26, $this->histogram('range=6mo')['buckets']);
+    }
+
+    public function test_a_zone_postgres_does_not_know_falls_back_to_utc(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create();
+        $this->down($device, '2026-11-17 18:10:00');
+
+        // Stand in for a Postgres whose tz database lacks a zone PHP has: refuse the bucketing
+        // query in that zone the way Postgres does.
+        DB::beforeExecuting(function (string $sql, array $bindings): void {
+            if (str_contains($sql, 'at time zone ?') && in_array('Asia/Kolkata', $bindings, true)) {
+                throw new QueryException('pgsql', $sql, $bindings, new \PDOException('SQLSTATE[22023]: Invalid parameter value: time zone "Asia/Kolkata" not recognized'));
+            }
+        });
+
+        $h = $this->histogram('range=24h&tz=Asia/Kolkata');
+
+        // Hourly bars on the UTC hour (Kolkata's would start on the half hour), and the outage counted.
+        $this->assertSame('2026-11-16T19:00:00Z', $h['from']);
+        $this->assertSame(1, array_sum(array_column($h['buckets'], 'total')));
     }
 }

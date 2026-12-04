@@ -492,7 +492,7 @@ export function OutagesView() {
                                 </button>
                             </span>
                         )}
-                        {outages && outages.length >= 500 && <span>Showing the newest 500 - narrow the range or filters to see the rest.</span>}
+                        {outages && outages.length >= 500 && <span>Showing 500: everything still down, then the newest - narrow the range or filters to see the rest.</span>}
                     </div>
                 )}
 
@@ -535,9 +535,16 @@ export function OutagesView() {
                                     return (
                                         <tr
                                             key={o.id}
+                                            tabIndex={0}
                                             onClick={(e) => go(o.device_id, name, o.device_maps, { x: e.clientX, y: e.clientY })}
+                                            onKeyDown={(e) => {
+                                                if (e.key !== 'Enter' && e.key !== ' ') return;
+                                                e.preventDefault();
+                                                const r = e.currentTarget.getBoundingClientRect(); // a map menu opens under the row
+                                                go(o.device_id, name, o.device_maps, { x: r.left + 24, y: r.bottom });
+                                            }}
                                             title={o.device_maps.length === 0 ? 'Not on any map - opens the device' : 'Show on the map'}
-                                            className="cursor-pointer transition-colors duration-200 hover:bg-white/[0.03]"
+                                            className="cursor-pointer outline-none transition-colors duration-200 hover:bg-white/[0.03] focus-visible:bg-white/[0.05] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-emerald-400/50"
                                         >
                                             {shown.map((c) => columns[c.id].cell(o, name))}
                                         </tr>

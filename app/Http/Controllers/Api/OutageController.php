@@ -14,13 +14,16 @@ use App\Support\Visibility;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Validation\Rule;
 
 /**
- * Outage timeline. Newest-first, capped. Optional filters, all applied in the query before the
+ * Outage timeline. Newest-first, capped at LIMIT rows with the ongoing ones kept first, so a busy
+ * range can't push a device that's still down off the list. Optional filters, all applied in the query before the
  * cap, so a quiet map's outages aren't crowded out by a busy one's:
  *
  *  - `device_id` (one device), `state=open|closed`
@@ -66,7 +69,11 @@ class OutageController extends Controller
             // The device's maps ride along so the page can jump to one it's on; the Map scope
             // drops any a restricted operator can't open.
             ->with(['device.mapPositions.map:id,name,parent_map_id'])
-            ->latest('started_at');
+            // Ongoing outages claim the cap first: with a busy range, ones that started before it
+            // (still down, so still listed) would otherwise sort past the 500th row and drop off.
+            ->orderByRaw('(ended_at is null) desc')
+            ->orderByDesc('started_at')
+            ->orderByDesc('id');
 
         $deviceId = (int) ($v['device_id'] ?? 0);
         if ($deviceId > 0) {
@@ -81,7 +88,12 @@ class OutageController extends Controller
             $query->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
         }
 
-        return OutageResource::collection($query->limit(self::LIMIT)->get());
+        // Shown newest first whatever the cap kept.
+        $rows = $query->limit(self::LIMIT)->get()
+            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
+            ->values();
+
+        return OutageResource::collection($rows);
     }
 
     /**
@@ -104,18 +116,17 @@ class OutageController extends Controller
         $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
         $groupBy = $v['group_by'] ?? 'map';
 
-        // One row per (bar, device). Bars are numbered from the window start in wall-clock
-        // seconds, so they follow the viewer's day boundaries (see OutageWindow).
-        $rows = $this->filtered($v)
-            ->where('started_at', '>=', $window->from)
-            ->where('started_at', '<', $window->to)
-            ->selectRaw(
-                "floor((extract(epoch from ((started_at at time zone 'UTC') at time zone ?)) - ?) / ?)::int as bucket, device_id",
-                [$window->timezone, $window->fromWall, $window->bucketSeconds],
-            )
-            ->distinct()
-            ->toBase()
-            ->get();
+        try {
+            $rows = $this->bucketRows($v, $window);
+        } catch (QueryException $e) {
+            // A zone PHP knows but this Postgres doesn't (their tz databases can differ): draw
+            // the chart on UTC rather than fail. Anything else, or a failure on UTC, is real.
+            if ($window->timezone === 'UTC') {
+                throw $e;
+            }
+            $window = OutageWindow::for($v['range'], 'UTC');
+            $rows = $this->bucketRows($v, $window);
+        }
 
         $deviceIds = $rows->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $groupOf = $groupBy === 'type'
@@ -165,6 +176,27 @@ class OutageController extends Controller
                 'counts' => (object) $counts[$i],
             ], range(0, $window->buckets - 1)),
         ]]);
+    }
+
+    /**
+     * One row per (bar, device) for the histogram. Bars are numbered from the window start in
+     * wall-clock seconds, so they follow the viewer's day boundaries (see OutageWindow).
+     *
+     * @param  array<string, mixed>  $v
+     * @return BaseCollection<int, \stdClass>
+     */
+    private function bucketRows(array $v, OutageWindow $window): BaseCollection
+    {
+        return $this->filtered($v)
+            ->where('started_at', '>=', $window->from)
+            ->where('started_at', '<', $window->to)
+            ->selectRaw(
+                "floor((extract(epoch from ((started_at at time zone 'UTC') at time zone ?)) - ?) / ?)::int as bucket, device_id",
+                [$window->timezone, $window->fromWall, $window->bucketSeconds],
+            )
+            ->distinct()
+            ->toBase()
+            ->get();
     }
 
     /** @return array<string, list<mixed>> */

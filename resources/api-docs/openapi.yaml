@@ -24,7 +24,9 @@ info:
 
     - an **admin** key can read and write everything;
     - a **read-only operator** key can read but every write returns `403`;
-    - a **map-restricted operator** key only sees the maps and devices it was granted.
+    - a **map-restricted operator** key only sees the maps and devices it was granted, and of the
+      other features only those an admin has given the operator or one of its restricted groups
+      (the operator's `permissions`; so far just `outages`). Anything else returns `403`.
 
     The browser SPA authenticates with a session cookie instead; both hit the same endpoints.
 
@@ -1991,7 +1993,16 @@ paths:
     get:
       tags: [Outages]
       summary: Outage timeline
-      description: Up to 500 outages, newest first.
+      description: |
+        Up to 500 outages. Ongoing ones are kept first, so a busy range can't push a device that's
+        still down off the list; the rows come back newest first. Every filter applies before the cap.
+
+        With `range`, outages that started in that range (read on the viewer's clock `tz`) plus any
+        still ongoing. With `from` + `to` instead, only outages that started in that window (one
+        histogram bar). With neither, there's no time limit.
+
+        A restricted operator gets `403` unless they, or a restricted group they're in, have been
+        given the `outages` permission; with it they see only outages for devices on their maps.
       parameters:
         - name: device_id
           in: query
@@ -1999,6 +2010,20 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/OutageMapId"
+        - $ref: "#/components/parameters/OutageSubmaps"
+        - $ref: "#/components/parameters/OutageDeviceTypes"
+        - $ref: "#/components/parameters/OutageMinDuration"
+        - $ref: "#/components/parameters/OutageRange"
+        - $ref: "#/components/parameters/OutageTz"
+        - name: from
+          in: query
+          description: Start of a window (with `to`); outages that started at or after it. Takes the place of `range`.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: End of the window (with `from`, after it); outages that started before it.
+          schema: { type: string, format: date-time }
       responses:
         "200":
           description: Outages.
@@ -2008,6 +2033,48 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Outage" } }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "422": { description: An unknown range, device type or other invalid filter. }
+  /outages/histogram:
+    get:
+      tags: [Outages]
+      summary: Devices that went down, per bar of a time range
+      description: |
+        The range split into roughly 24-30 bars, lined up on the viewer's clock (`tz`): hourly bars
+        start on the hour, daily ones at local midnight, weekly ones on a Monday. Each bar counts the
+        distinct devices that went down in it, so a flapping device counts once per bar, split into
+        groups: by map branch (`group_by=map`: the top-level map, or with `map_id` the sub-map of it
+        the device is under) or by device type. Up to 7 groups are named; past that the biggest 6
+        are named and the rest summed as `other`. Takes the same filters as `GET /outages`.
+
+        A `tz` this server's database doesn't know is read as UTC. Same access rule as `GET /outages`.
+      parameters:
+        - name: range
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/OutageRange" }
+        - name: group_by
+          in: query
+          schema: { type: string, enum: [map, type], default: map }
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/OutageMapId"
+        - $ref: "#/components/parameters/OutageSubmaps"
+        - $ref: "#/components/parameters/OutageDeviceTypes"
+        - $ref: "#/components/parameters/OutageMinDuration"
+        - $ref: "#/components/parameters/OutageTz"
+      responses:
+        "200":
+          description: The bars and their groups.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/OutageHistogram" }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "422": { description: A missing or unknown range, or an unknown grouping. }
 
   # ------------------------------------------------------------------ Agents
   /agents:
@@ -2245,6 +2312,32 @@ paths:
         "204": { description: Revoked. }
 
   # ------------------------------------------------------------------ Account
+  /user:
+    get:
+      tags: [Account]
+      summary: Who I am
+      description: The operator the session or API key belongs to, and what they may open.
+      responses:
+        "200":
+          description: The current operator. Not wrapped in `data`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  email: { type: string }
+                  is_admin: { type: boolean }
+                  restricted: { type: boolean, description: Confined to granted maps, directly or by a group. }
+                  permissions:
+                    type: array
+                    description: |
+                      Features beyond the maps this operator may use. Every one for an admin or an
+                      unrestricted operator; for a restricted one, those granted to them or to any
+                      restricted group they're in. Admins grant them under Settings > Operators and Groups.
+                    items: { type: string, enum: [outages] }
+                  can_view_outages: { type: boolean, description: "Whether `permissions` includes `outages`." }
   /account/password:
     put:
       tags: [Account]
@@ -2539,6 +2632,38 @@ components:
       in: query
       description: End of the window (ISO 8601). Defaults to now.
       schema: { type: string, format: date-time }
+    OutageMapId:
+      name: map_id
+      in: query
+      description: Only devices placed on this map (and its sub-maps unless `submaps=0`). A map this operator can't see matches nothing.
+      schema: { type: integer }
+    OutageSubmaps:
+      name: submaps
+      in: query
+      description: With `map_id`, include its sub-maps. Default true.
+      schema: { type: boolean, default: true }
+    OutageDeviceTypes:
+      name: device_types[]
+      in: query
+      description: Only devices of any of these types.
+      style: form
+      explode: true
+      schema: { type: array, items: { $ref: "#/components/schemas/OutageDeviceType" } }
+    OutageMinDuration:
+      name: min_duration
+      in: query
+      description: Hide resolved outages shorter than this many seconds (ongoing ones always show).
+      schema: { type: integer, minimum: 0, maximum: 86400 }
+    OutageRange:
+      name: range
+      in: query
+      description: Outages that started in this range, plus any still ongoing.
+      schema: { $ref: "#/components/schemas/OutageRange" }
+    OutageTz:
+      name: tz
+      in: query
+      description: The viewer's IANA time zone (eg `Australia/Brisbane`), so bars line up with their hours and midnights. Unknown zones are read as UTC.
+      schema: { type: string, maxLength: 64, default: UTC }
 
   responses:
     Forbidden:
@@ -3198,11 +3323,67 @@ components:
         id: { type: integer }
         device_id: { type: integer }
         device_name: { type: string, nullable: true }
+        device_alias: { type: string, nullable: true }
+        device_ip: { type: string, nullable: true, description: "The device's management IP now (not at the time of the outage)." }
+        device_type: { $ref: "#/components/schemas/OutageDeviceType" }
+        device_vendor: { type: string, nullable: true }
+        device_model: { type: string, nullable: true }
+        device_icon: { type: string, nullable: true, description: Custom icon, if one is set. }
+        device_icon_color: { type: string, nullable: true }
+        device_maps:
+          type: array
+          description: Maps the device is on that this operator can open, by name. Empty when none.
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time, nullable: true }
         duration_s: { type: integer, nullable: true }
         ongoing: { type: boolean }
         cause: { type: string, nullable: true }
+
+    OutageRange:
+      type: string
+      enum: [1h, 2h, 4h, 6h, 12h, 24h, 1w, 2w, 1mo, 2mo, 3mo, 6mo]
+      description: A time range ending with the current bar. Months are 30 days.
+
+    OutageDeviceType:
+      type: string
+      enum: [router, switch, ap, server, internet, unknown]
+
+    OutageHistogram:
+      type: object
+      properties:
+        range: { $ref: "#/components/schemas/OutageRange" }
+        group_by: { type: string, enum: [map, type] }
+        from: { type: string, format: date-time, description: Start of the first bar (UTC). }
+        to: { type: string, format: date-time, description: End of the last bar (UTC). }
+        bucket_s: { type: integer, description: Length of a bar on the viewer's clock, in seconds. }
+        groups:
+          type: array
+          description: Biggest first, `other` last.
+          items:
+            type: object
+            properties:
+              key: { type: string, description: "`map:<id>`, `type:<type>`, `none` (not on a map) or `other`." }
+              label: { type: string }
+              map_id: { type: integer, nullable: true }
+              type: { type: string, nullable: true }
+              devices: { type: integer, description: Distinct devices in this group over the whole range. }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              start: { type: string, format: date-time }
+              end: { type: string, format: date-time }
+              total: { type: integer }
+              counts:
+                type: object
+                description: Devices per group key; groups with none are left out.
+                additionalProperties: { type: integer }
 
     Agent:
       type: object

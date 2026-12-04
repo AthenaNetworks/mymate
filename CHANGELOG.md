@@ -33,10 +33,17 @@ of commit subjects.
   Recovered), and the Device column with the device's icon, its type label (RTR, SW...) as on the
   Devices page, or neither. On a computer you can also drag a column's header to move it.
   Settings are kept in this browser; a first visit starts from your Clear defaults.
-  Run migrations after upgrading: it adds an index for reading outages by time.
-- Settings > Security can let restricted operators open the Outages page, showing only outages
-  for the devices on their maps. It's off by default, as before, and the Outages menu item and
-  count are now hidden from them while it's off (the page used to be listed but fail to load).
+  The list shows up to 500 outages, anything still down first, so a busy range can't push a
+  device that's still down off it. Rows and histogram bars can be reached with Tab and opened
+  with Enter or Space. Run migrations after upgrading: it adds two indexes to outages (by start
+  time, and the ones still open, which the menu's count reads every 15 seconds), built without
+  locking the table.
+- Restricted operators can be given extra features one at a time, per operator or per group:
+  editing an operator, or a restricted group, under Settings now has a list of what else they may
+  use beyond their maps. The first is Outages, showing only outages for the devices on their
+  maps. Nobody has it until an admin grants it, as before, and the Outages menu item and count are
+  now hidden from those without it (the page used to be listed but fail to load). Run migrations
+  after upgrading: it adds the permissions to operators and groups.
 - A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
   credential that changed, say) now says so: the device panel and its Ports tab show why the
   last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after

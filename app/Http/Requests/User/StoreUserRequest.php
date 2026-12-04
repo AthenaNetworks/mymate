@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\User;
 
+use App\Support\RestrictedPermissions;
 use App\Support\SsoSettings;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -44,6 +45,9 @@ class StoreUserRequest extends FormRequest
             // Restricted access (GitHub #28): confine the operator to specific maps.
             'restricted' => ['sometimes', 'boolean'],
             'passkey_exempt' => ['sometimes', 'boolean'],
+            // Features a restricted operator is let into beyond the maps (RestrictedPermissions).
+            'permissions' => ['sometimes', 'array'],
+            'permissions.*' => ['string', 'distinct', Rule::in(RestrictedPermissions::keys())],
             'map_ids' => ['sometimes', 'array'],
             'map_ids.*' => ['integer', 'exists:maps,id'],
             // Named groups (GitHub #28) - their access applies on top, see User::isRestricted().

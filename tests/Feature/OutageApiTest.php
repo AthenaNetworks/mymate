@@ -9,8 +9,9 @@ use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Models\User;
-use App\Support\AuthSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class OutageApiTest extends TestCase
@@ -184,8 +185,7 @@ class OutageApiTest extends TestCase
         Outage::factory()->for($visible)->create();
         Outage::factory()->for($hidden)->create();
 
-        app(AuthSettings::class)->setRestrictedOutages(true); // Settings > Security lets them in
-        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
+        $user = User::factory()->create(['is_admin' => false, 'restricted' => true, 'permissions' => ['outages']]);
         $user->maps()->attach($mine->id);
         $this->actingAs($user);
 
@@ -208,50 +208,41 @@ class OutageApiTest extends TestCase
         $this->getJson('/api/outages')->assertOk()->assertJsonCount(3, 'data');
     }
 
-    public function test_restricted_operators_are_kept_out_of_outages_until_an_admin_lets_them_in(): void
+    public function test_ongoing_outages_are_kept_when_the_range_holds_more_than_the_cap(): void
     {
-        $map = Map::factory()->create();
-        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
-        $user->maps()->attach($map->id);
-        $this->actingAs($user);
+        $this->actingAsUser();
+        $this->travelTo(CarbonImmutable::parse('2026-11-17 12:30:00', 'UTC'));
 
-        $this->getJson('/api/outages')->assertForbidden();
-        $this->getJson('/api/user')->assertOk()->assertJsonPath('can_view_outages', false);
+        // Still down since before the 24-hour range...
+        $old = Outage::factory()->create(['started_at' => now()->subDays(3)]);
+        // ...behind 500 resolved outages inside it.
+        $device = Device::factory()->create();
+        $rows = [];
+        for ($i = 0; $i < 500; $i++) {
+            $start = now()->subMinutes(10 + $i);
+            $rows[] = ['device_id' => $device->id, 'started_at' => $start, 'ended_at' => $start->copy()->addMinute(), 'duration_s' => 60, 'cause' => 'unreachable'];
+        }
+        Outage::insert($rows);
 
-        app(AuthSettings::class)->setRestrictedOutages(true);
+        $data = $this->getJson('/api/outages?range=24h&tz=UTC')->assertOk()->assertJsonCount(500, 'data')->json('data');
 
-        $this->getJson('/api/outages')->assertOk();
-        $this->getJson('/api/user')->assertOk()->assertJsonPath('can_view_outages', true);
+        $this->assertContains($old->id, array_column($data, 'id'));
+        // Still listed newest first: the ongoing one, the oldest, comes last.
+        $this->assertSame($old->id, end($data)['id']);
+        $starts = array_column($data, 'started_at');
+        $sorted = $starts;
+        rsort($sorted);
+        $this->assertSame($sorted, $starts);
+        $this->travelBack();
     }
 
-    public function test_unrestricted_operators_can_always_view_outages(): void
+    public function test_outages_has_indexes_for_time_and_for_the_open_ones(): void
     {
-        $this->actingAs(User::factory()->create(['is_admin' => false]))
-            ->getJson('/api/user')
-            ->assertOk()
-            ->assertJsonPath('can_view_outages', true);
-    }
+        $indexes = collect(DB::select("select indexname, indexdef from pg_indexes where tablename = 'outages'"))
+            ->pluck('indexdef', 'indexname');
 
-    public function test_only_an_admin_can_change_the_outages_setting_and_it_keeps_the_passkey_flag(): void
-    {
-        $this->actingAs(User::factory()->create(['is_admin' => false]))
-            ->putJson('/api/settings/security', ['restricted_outages' => true])
-            ->assertForbidden();
-
-        $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)->putJson('/api/settings/security', ['passkey_required' => false])->assertOk();
-        $this->actingAs($admin)
-            ->putJson('/api/settings/security', ['restricted_outages' => true])
-            ->assertOk()
-            ->assertJsonPath('data.restricted_outages', true)
-            ->assertJsonPath('data.passkey_required', false);
-
-        // Flipping the passkey flag afterwards leaves the outages one alone (one stored row, merged).
-        $this->actingAs($admin)->putJson('/api/settings/security', ['passkey_required' => false])->assertOk();
-        $this->assertTrue(app(AuthSettings::class)->restrictedOutages());
-
-        $this->actingAs($admin)->putJson('/api/settings/security', [])->assertUnprocessable();
-        $this->actingAs($admin)->getJson('/api/settings/security')->assertOk()->assertJsonPath('data.restricted_outages', true);
+        $this->assertArrayHasKey('outages_started_at_index', $indexes);
+        $this->assertStringContainsString('WHERE (ended_at IS NULL)', $indexes['outages_open_started_at_index'] ?? '');
     }
 
     public function test_requires_authentication(): void

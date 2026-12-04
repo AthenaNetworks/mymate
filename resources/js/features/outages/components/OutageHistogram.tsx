@@ -238,22 +238,44 @@ export function OutageHistogram(p: OutageHistogramProps) {
                                     ) : null,
                                 )}
                                 {/* Hit targets: the full height of each slot, wider than the bar. */}
-                                {buckets.map((b, i) => (
-                                    <rect
-                                        key={`hit-${b.start}`}
-                                        x={M.left + i * slot}
-                                        y={M.top}
-                                        width={slot}
-                                        height={plotH}
-                                        fill="transparent"
-                                        className={b.total > 0 || p.selectedStart === b.start ? 'cursor-pointer' : ''}
-                                        onMouseEnter={() => setHover(i)}
-                                        onClick={() => {
-                                            if (p.selectedStart === b.start) p.onSelectBar(null);
-                                            else if (b.total > 0) p.onSelectBar({ start: b.start, end: b.end });
-                                        }}
-                                    />
-                                ))}
+                                {/* Bars with outages (and the picked one) take keyboard focus too: Tab to one */}
+                                {/* for its breakdown, Enter or Space to list just those. */}
+                                {buckets.map((b, i) => {
+                                    const selected = p.selectedStart === b.start;
+                                    const active = b.total > 0 || selected;
+                                    const pick = () => {
+                                        if (selected) p.onSelectBar(null);
+                                        else if (b.total > 0) p.onSelectBar({ start: b.start, end: b.end });
+                                    };
+                                    return (
+                                        <rect
+                                            key={`hit-${b.start}`}
+                                            x={M.left + i * slot}
+                                            y={M.top}
+                                            width={slot}
+                                            height={plotH}
+                                            fill="transparent"
+                                            className={active ? 'cursor-pointer outline-none focus-visible:stroke-emerald-400/60' : ''}
+                                            tabIndex={active ? 0 : undefined}
+                                            role={active ? 'button' : undefined}
+                                            aria-pressed={active ? selected : undefined}
+                                            aria-label={
+                                                active
+                                                    ? `${fmtStamp(new Date(b.start).getTime())} to ${fmtEnd(b.start, b.end)}: ${b.total} device${b.total === 1 ? '' : 's'} went down`
+                                                    : undefined
+                                            }
+                                            onMouseEnter={() => setHover(i)}
+                                            onFocus={() => setHover(i)}
+                                            onBlur={() => setHover((h) => (h === i ? null : h))}
+                                            onClick={pick}
+                                            onKeyDown={(e) => {
+                                                if (e.key !== 'Enter' && e.key !== ' ') return;
+                                                e.preventDefault();
+                                                pick();
+                                            }}
+                                        />
+                                    );
+                                })}
                                 {data && maxTotal === 0 && (
                                     <text x={M.left + plotW / 2} y={M.top + plotH / 2} textAnchor="middle" fontSize={12} fill="rgb(var(--graph-axis))" fillOpacity={0.45}>
                                         No devices went down in this range

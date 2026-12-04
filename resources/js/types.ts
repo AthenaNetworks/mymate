@@ -3,6 +3,12 @@
 /** What the SPA must do about passkeys right after a password login. */
 export type PasskeyStage = 'verified' | 'challenge' | 'enrol' | 'none';
 
+/**
+ * A feature a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions),
+ * granted to them or to a restricted group they're in.
+ */
+export type RestrictedPermission = 'outages';
+
 /** The signed-in operator. */
 export interface AuthUser {
     id: number;
@@ -10,7 +16,8 @@ export interface AuthUser {
     email: string;
     is_admin: boolean;
     restricted?: boolean; // GitHub #28: confined to granted maps
-    can_view_outages?: boolean; // false for a restricted operator unless Settings > Security lets them in
+    permissions?: RestrictedPermission[]; // features they may use: all unless restricted, then only those granted
+    can_view_outages?: boolean; // false for a restricted operator without the outages grant
     passkey_required?: boolean; // passkeys mandatory fleet-wide
     has_passkey?: boolean;
     passkey_exempt?: boolean;
@@ -31,6 +38,7 @@ export interface Operator {
     restricted?: boolean;
     map_ids?: number[];
     group_ids?: number[]; // named groups (GitHub #28), admin view only
+    permissions?: RestrictedPermission[]; // features granted while restricted, admin view only
     passkey_exempt?: boolean; // excluded from a mandatory-passkey rule (wallboard/kiosk)
     email?: string;
     created_at?: string;
@@ -51,6 +59,7 @@ export interface OperatorGroup {
     name: string;
     description: string | null;
     restricted: boolean;
+    permissions: RestrictedPermission[]; // features its members get while the group is restricted
     map_ids: number[];
     user_ids: number[];
 }
