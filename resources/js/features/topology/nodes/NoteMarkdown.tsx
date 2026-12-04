@@ -4,15 +4,25 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { isWall } from '../../../lib/wall';
 
-/** Ordinary links: opened in a new tab. */
-const WEB_SCHEMES = new Set(['http', 'https', 'mailto']);
+/** Ordinary links, allowed everywhere. http(s) open in a new tab; mailto/tel hand off in place. */
+const WEB_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 /**
- * Links that hand off to a local tool (Winbox, an SSH/telnet client, Remote Desktop), so a note
- * can jump straight to the gear it describes. Opened in the same tab: a new one would only sit
+ * Links that hand off to a local tool, so a note can jump straight to the gear it describes:
+ * Winbox, SSH/telnet, Remote Desktop, VNC, file transfer (WinSCP/FileZilla), remote support
+ * (AnyDesk, TeamViewer) and chat (Teams, Slack). Opened in the same tab: a new one would only sit
  * blank while the OS launches the app. Kept to tools that open a session - nothing that runs a
  * file. Adding one here is all it takes to allow it.
  */
-const APP_SCHEMES = new Set(['winbox', 'ssh', 'telnet', 'rdp']);
+const APP_SCHEMES = new Set([
+    'winbox', 'ssh', 'telnet', 'rdp', 'vnc', 'sftp', 'scp',
+    'anydesk', 'teamviewer10', 'tvcontrol1', 'msteams', 'slack',
+]);
+/**
+ * Local apps whose link wraps a web address - `microsoft-edge:https://...` opens the page in
+ * Edge, `onenote:https://...` opens a OneNote page in the desktop app. Treated as app links, and
+ * only allowed when what they wrap is an http(s) URL, so nothing else can ride along inside.
+ */
+const WRAPPER_SCHEMES = new Set(['microsoft-edge', 'onenote']);
 
 /**
  * The href a note link may use, or null to show it as plain text. Only absolute URLs on the
@@ -23,7 +33,10 @@ export function noteLinkHref(url: string, allowAppLinks: boolean): string | null
     const href = url.trim();
     const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase();
     if (scheme === undefined) return null;
-    if (WEB_SCHEMES.has(scheme) || (allowAppLinks && APP_SCHEMES.has(scheme))) return href;
+    if (WEB_SCHEMES.has(scheme)) return href;
+    if (!allowAppLinks) return null;
+    if (APP_SCHEMES.has(scheme)) return href;
+    if (WRAPPER_SCHEMES.has(scheme) && /^https?:\/\/\S/i.test(href.slice(scheme.length + 1))) return href;
     return null;
 }
 
