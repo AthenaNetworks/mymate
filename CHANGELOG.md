@@ -33,6 +33,12 @@ of commit subjects.
   Hidden portals keep their saved positions.
 
 ### Fixed
+- Docker: after `docker compose restart app` every page was a 500 error until the container was
+  recreated (#107). The compose file passes an empty `APP_KEY`, which outranks the key the first
+  start wrote to `.env`; the entrypoint now passes that key on when the variable is empty.
+- Docker: PHP's session upload progress is turned off (unused, and flagged by scanners as
+  CVE-2026-115560), and the image installs Debian's pending security updates when it's built
+  (#114).
 - In the Docker image nothing updated live - status dots, toasts, link colours - until the page was
   reloaded: the browser connected with a Reverb key fixed when the image was built, which didn't
   match the one the server ran with, and Reverb refused it. The page now tells the browser the
