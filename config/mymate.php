@@ -238,6 +238,17 @@ return [
         // are icons and logos.
         'image_max_kb' => (int) env('MYMATE_MAP_IMAGE_MAX_KB', 2048),
         'image_max_px' => (int) env('MYMATE_MAP_IMAGE_MAX_PX', 4096),
+        // Inter-map portals (the cards for links that lead to a device on another map). Every map
+        // page opens with this: "hidden" or "false" hides them, anything else shows them. A stopgap
+        // until there's a Settings page entry for it.
+        // (env() hands back a real false for "false", hence the === false checks.)
+        'portals_default' => (($v = env('MYMATE_MAP_PORTALS_DEFAULT', 'shown')) === false
+            || in_array(strtolower(trim((string) $v)), ['hidden', 'false'], true)) ? 'hidden' : 'shown',
+        // Whether the map toolbar offers the show/hide portals toggle. Off ("false", "0", "no",
+        // "off") pins every user to the default above. The choice isn't remembered: a reload
+        // returns to the default.
+        'portals_toggle' => ! (($v = env('MYMATE_MAP_PORTALS_TOGGLE', true)) === false
+            || in_array(strtolower(trim((string) $v)), ['false', '0', 'no', 'off'], true)),
     ],
 
     // Public wallboard embedding (GitHub #15). Default origins allowed to frame /wall/{token} in an

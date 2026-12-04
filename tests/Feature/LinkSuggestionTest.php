@@ -179,6 +179,23 @@ class LinkSuggestionTest extends TestCase
         $this->assertNotNull($s->b_interface_id);
     }
 
+    public function test_central_discovery_stores_the_own_chassis_id_from_a_dotted_get_answer(): void
+    {
+        // ext-snmp keys a get's answer by ".1.0.8802...", and a binary MAC comes back as a hex
+        // dump; the chassis id was never stored from either (#106).
+        $cred = Credential::factory()->create(['type' => 'snmp', 'snmp_community' => 'public']);
+        $sw = Device::factory()->create(['poll_method' => PollMethod::Snmp, 'credential_id' => $cred->id]);
+
+        $snmp = new FakeSnmpClient;
+        $snmp->getsByCommunity['public'] = ['.'.T::LLDP_LOC_CHASSIS_ID => '5C 8A 38 BC 7A 43 '];
+        $this->app->instance(SnmpClient::class, $snmp);
+
+        (new DiscoverInterfacesJob($sw->id))->handle(app(\App\Actions\Polling\DiscoverInterfaces::class), app(\App\Actions\Devices\CaptureDeviceFacts::class));
+
+        $this->assertNotNull($sw->fresh()->lldp_chassis_id);
+        $this->assertSame(\App\Services\Neighbors\Octets::id("\x5C\x8A\x38\xBC\x7A\x43"), $sw->fresh()->lldp_chassis_id);
+    }
+
     public function test_central_discovery_reads_routeros_neighbors_over_the_api(): void
     {
         $cred = Credential::factory()->create(['type' => 'routeros', 'username' => 'api', 'password' => 'x']);

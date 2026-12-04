@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\SiteLink;
 use App\Support\DeviceGeo;
 use App\Support\SiteLinkLiveness;
+use App\Support\Visibility;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,12 +49,21 @@ class GeoController extends Controller
      * open outages grouped per device, so a racing poller that briefly leaves two open outages
      * can't emit the device twice. MIN() picks the earliest start, which is the honest answer for
      * how long the thing has actually been dark.
+     *
+     * A restricted operator (GitHub #28) gets only the devices they can see, but positions are
+     * resolved over the whole fleet: a customer device on their map often takes its position from
+     * an uplink on a map they can't see, and dropping that uplink would silently drop the device
+     * off their Geo map. The hidden uplink lends its coordinates and is never emitted.
      */
     public function devices(): JsonResponse
     {
         // Plain rows, not models: this reads the whole fleet, and 25k hydrated devices cost about
-        // 270 MB (GitHub #22). toBase() still applies the restricted-operator visibility scope.
-        $rows = Device::query()
+        // 270 MB (GitHub #22). Unscoped on purpose so uplink inheritance sees every device; what a
+        // restricted operator may see is filtered on the way out.
+        $restricted = Visibility::restrictedUser();
+        $visible = $restricted !== null ? array_flip($restricted->visibleDeviceIds()) : null;
+
+        $rows = Device::withoutGlobalScope('visibility')
             ->leftJoinSub(
                 DB::table('outages')->whereNull('ended_at')
                     ->selectRaw('device_id, MIN(started_at) AS down_since')->groupBy('device_id'),
@@ -78,7 +88,8 @@ class GeoController extends Controller
         $out = [];
         foreach ($rows as $r) {
             [$lat, $lng] = $geo[(int) $r->id];
-            if ($lat === null || ! Device::countsAsLive((bool) $r->monitored)) {
+            if ($lat === null || ! Device::countsAsLive((bool) $r->monitored)
+                || ($visible !== null && ! isset($visible[(int) $r->id]))) {
                 continue;
             }
             $out[] = [
@@ -98,29 +109,40 @@ class GeoController extends Controller
 
     /**
      * Site-to-site backhaul links as coordinate pairs, for the geo map, with their binding and
-     * live state when they have one (GitHub #85). Both ends must be placed; the map colours an
-     * edge from `state`/`util` exactly as it does for device links.
+     * live state (GitHub #94). Only links whose sites are both placed are returned; the map colours
+     * an edge from `state`/`util` as it does for device links.
      *
-     * Hydrated through the model rather than a hand-built join: the backbone is small (tens to
-     * low hundreds of links), and SiteLinkLiveness is then the single place the rules live.
+     * A restricted operator (GitHub #28) gets only the links whose two sites each hold at least
+     * one device they can see, so the rest of the backbone isn't revealed. Of those, the bound
+     * interfaces and live numbers are only filled in when they can see the device at every bound
+     * end; otherwise those fields are null. The bound devices are loaded without the visibility
+     * scope so a hidden end still counts towards the state, but nothing from it is returned.
      */
     public function backhauls(): JsonResponse
     {
+        $restricted = Visibility::restrictedUser();
+        // The Device visibility scope narrows this to the operator's own devices.
+        $sites = $restricted !== null
+            ? Device::query()->whereNotNull('site_id')->distinct()->pluck('site_id')->all()
+            : null;
+
         $rows = SiteLink::query()
             ->with(['siteA', 'siteB', 'aInterface', 'bInterface'])
+            ->when($sites !== null, fn ($q) => $q->whereIn('site_a_id', $sites)->whereIn('site_b_id', $sites))
             ->get()
             ->filter(fn (SiteLink $l): bool => $l->siteA?->isPlaced() && $l->siteB?->isPlaced())
-            ->map(fn (SiteLink $l): array => [
-                'id' => $l->id,
-                'media_type' => $l->media_type,
-                'role' => $l->role,
-                'a' => [$l->siteA->longitude, $l->siteA->latitude],
-                'b' => [$l->siteB->longitude, $l->siteB->latitude],
-                'a_interface_id' => $l->a_interface_id,
-                'b_interface_id' => $l->b_interface_id,
-                'binding_source' => $l->binding_source,
-                'binding_confidence' => $l->binding_confidence,
-            ] + SiteLinkLiveness::evaluate($l))
+            ->map(function (SiteLink $l): array {
+                return [
+                    'id' => $l->id,
+                    'media_type' => $l->media_type,
+                    'role' => $l->role,
+                    'a' => [$l->siteA->longitude, $l->siteA->latitude],
+                    'b' => [$l->siteB->longitude, $l->siteB->latitude],
+                    'binding_source' => $l->binding_source,
+                    'a_interface_id' => $l->a_interface_id,
+                    'b_interface_id' => $l->b_interface_id,
+                ] + SiteLinkLiveness::evaluate($l);
+            })
             ->values();
 
         return response()->json(['data' => $rows]);
