@@ -281,6 +281,38 @@ export function useRemoveChildMap() {
     });
 }
 
+/**
+ * Forget an inter-map portal's saved spot on this map, so it's drawn next to its device again and
+ * follows it. The cache is patched straight away (portal_x/y null re-places it on the canvas).
+ */
+export function useResetPortalPosition() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ mapId, linkId }: { mapId: number; linkId: number }): Promise<void> => {
+            await apiClient.delete(`/maps/${mapId}/links/${linkId}/position`);
+        },
+        onMutate: async ({ mapId, linkId }) => {
+            const key = mapKeys.detail(mapId);
+            await qc.cancelQueries({ queryKey: key });
+            const previous = qc.getQueryData<MapDetail>(key);
+            if (previous) {
+                qc.setQueryData<MapDetail>(key, {
+                    ...previous,
+                    inter_map_links: previous.inter_map_links.map((il) => (il.id === linkId ? { ...il, portal_x: null, portal_y: null } : il)),
+                });
+            }
+            return { previous };
+        },
+        onError: (_err, { mapId }, ctx) => {
+            if (ctx?.previous) qc.setQueryData<MapDetail>(mapKeys.detail(mapId), ctx.previous);
+            pushToast({ title: "Couldn't reset the portal's position", tone: 'down' });
+        },
+        onSettled: (_d, _e, { mapId }) => {
+            void qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) });
+        },
+    });
+}
+
 export interface CreateMapLinkInput {
     mapId: number;
     a_map_id: number;
@@ -372,6 +404,40 @@ export function useCreateMapNote() {
             return data.data;
         },
         onSuccess: (_d, { mapId }) => qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) }),
+    });
+}
+
+export type NewMapNote = { text: string; x: number; y: number; color: string | null; background: string | null; size: MapNoteSize | null };
+
+/** What a multi-note create made: the notes that saved, and how many didn't. */
+export type CreatedMapNotes = { created: MapNote[]; failed: number };
+
+/**
+ * Create several styled notes on one map - paste and duplicate. Posted one at a time so they
+ * keep their order, and the map is refetched once at the end rather than once per note. A note
+ * that fails doesn't stop the rest: the result says how many failed, and only if none saved at
+ * all does the mutation fail.
+ */
+export function useCreateMapNotes() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ mapId, notes }: { mapId: number; notes: NewMapNote[] }): Promise<CreatedMapNotes> => {
+            const created: MapNote[] = [];
+            let failed = 0;
+            let lastError: unknown = null;
+            for (const n of notes) {
+                try {
+                    const { data } = await apiClient.post<{ data: MapNote }>(`/maps/${mapId}/notes`, n);
+                    created.push(data.data);
+                } catch (e) {
+                    failed++;
+                    lastError = e;
+                }
+            }
+            if (created.length === 0 && lastError !== null) throw lastError;
+            return { created, failed };
+        },
+        onSettled: (_d, _e, { mapId }) => qc.invalidateQueries({ queryKey: mapKeys.detail(mapId) }),
     });
 }
 

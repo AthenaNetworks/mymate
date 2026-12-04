@@ -9,12 +9,13 @@ import {
     useNodesState,
     useEdgesState,
     useReactFlow,
+    ViewportPortal,
     type Node,
     type Edge,
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, Columns, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, Plus, PushPin, Rows, Sparkle, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -38,13 +39,17 @@ import { MapSearch } from './MapSearch';
 import { MapNodeMenu, type NodeMenuState } from './MapNodeMenu';
 import { BulkEditDevicesDialog } from '../../devices/components/BulkEditDevicesDialog';
 import { AddToMapDialog } from './AddToMapDialog';
+import { MapPortalMenu, type PortalMenuState } from './MapPortalMenu';
+import { CanvasMenu } from './CanvasMenu';
+import { shortcut, useNoteClipboard } from '../hooks/useNoteClipboard';
 import { SetParentDialog } from './SetParentDialog';
 import { DeleteDeviceDialog } from './DeleteDeviceDialog';
 import { MapControls } from './MapControls';
 import { MapBackground } from './MapBackground';
 import { OspfCostControl } from './OspfCostControl';
+import { GridArrangeDialog, type GridArrangeChoice } from './GridArrangeDialog';
 import { ConfirmDialog } from '../../../components/Dialog';
-import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useRemoveDevicesFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useDeleteMapNote } from '../../maps/api/maps';
+import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useRemoveDevicesFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
 import { useMapChannel } from '../hooks/useMapChannel';
 import { useMapCanvasPlayback } from '../hooks/useMapCanvasPlayback';
 import { PlaybackBadge, PlaybackBar } from '../../geo/components/PlaybackBar';
@@ -58,10 +63,11 @@ import { useUpdateLink } from '../api/updateLink';
 import { computeLayout, dependencyLayout, declump, type LayoutKind } from '../lib/layout';
 import { alignBoxes, ALIGN_LABEL, ALIGN_MIN, type AlignKind } from '../lib/align';
 import { flashPlacedDevice } from '../lib/mapToolsSession';
+import { gridPositions, nearestSnapPoint, sortCards, type GridCard } from '../lib/gridArrange';
 import { useCaptureLayoutSnapshot, useUndoLayout, useLayoutSnapshotCount } from '../api/layoutSnapshots';
 import { bundleParallel, computeData, linkUtil, metaOf, type EdgeMeta, type UtilMap } from '../lib/edgeData';
 import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib/portalVisibility';
-import { selectDevice, setEdgeStyle, setEdgeAttach, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeStyle, useEdgeAttach, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
+import { selectDevice, setActiveMap, setEdgeAttach, setEdgeStyle, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeAttach, useEdgeStyle, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
 import { ATTRIBUTE_LABEL, attributeChanges, clearDeviceAttributeClip, copyDeviceAttribute, useDeviceAttributeClip, type DeviceAttributeClip } from '../../../lib/deviceAttributeClipboard';
 import { bulkErrorMessages, useBulkUpdateDevices } from '../../devices/api/bulkUpdateDevices';
@@ -125,6 +131,10 @@ const ALIGNS: { kind: AlignKind; Icon: typeof AlignLeft }[] = [
 ];
 // Fallback card size before React Flow has measured a node (matches lib/layout).
 const CARD_W = 208;
+// Where an unmoved inter-map portal is drawn: this far right of its device, each further portal
+// of the same device this far below the last.
+const PORTAL_DX = 280;
+const PORTAL_DY = 64;
 const CARD_H = 84;
 
 // Segmented-pill button for the curved/straight edge-style toggle.
@@ -132,6 +142,18 @@ const edgeBtn = (active: boolean): string =>
     `grid h-7 w-7 place-items-center rounded-full transition-colors duration-200 ease-fluid ${
         active ? 'bg-white/10 text-emerald-300 ring-1 ring-white/15' : 'text-white/45 hover:text-white/80'
     }`;
+
+/** Right-clicks on these keep the browser's menu: text being edited, and links. */
+function keepsBrowserMenu(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false; // an Element, not HTMLElement: an icon inside a link is SVG
+    if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return true;
+    return target.closest('a') !== null;
+}
+
+/** A note's first line, minus any Markdown marker in front - how a menu or dialog names it. */
+function noteHeading(text: string | undefined): string {
+    return (text ?? '').split('\n')[0].replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').trim();
+}
 
 export function MapCanvas() {
     const isAdmin = useIsAdmin();
@@ -163,7 +185,6 @@ export function MapCanvas() {
     const deleteMapLink = useDeleteMapLink();
     const createMapNote = useCreateMapNote();
     const updateMapNote = useUpdateMapNote();
-    const deleteMapNote = useDeleteMapNote();
     const createMapImage = useCreateMapImage();
     const updateMapImage = useUpdateMapImage();
     const deleteMapImage = useDeleteMapImage();
@@ -254,11 +275,25 @@ export function MapCanvas() {
     }, [toolsMenu]);
     // Right-click device management (GitHub #45): the node menu, and the two dialogs it opens.
     const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null);
+    const [portalMenu, setPortalMenu] = useState<PortalMenuState | null>(null); // right-click an inter-map portal
+    const resetPortal = useResetPortalPosition();
     const [parentForId, setParentForId] = useState<number | null>(null); // parent picker
     const [deleteDeviceId, setDeleteDeviceId] = useState<number | null>(null); // delete confirmation
     const [bulkEditIds, setBulkEditIds] = useState<number[] | null>(null); // bulk edit of a multi-selection
     // Node menu > Add to another map: the devices (with where they sit here) + the header label.
     const [addToOtherMap, setAddToOtherMap] = useState<{ devices: { deviceId: number; x: number; y: number }[]; title: string } | null>(null);
+    // Arrange in grid (Tidy menu): the settings dialog, then "click where it goes" on the map.
+    // The cards are captured when Arrange is pressed, so the click only has to say where.
+    const [gridDialog, setGridDialog] = useState(false);
+    const [gridPlace, setGridPlace] = useState<{ cards: GridCard[]; choice: GridArrangeChoice } | null>(null);
+    const [gridHover, setGridHover] = useState<{ x: number; y: number } | null>(null); // snapped top-left under the pointer
+    // Right-click a note (copy / duplicate / delete) or the empty canvas (paste / add a note).
+    const [noteMenu, setNoteMenu] = useState<{ ids: number[]; x: number; y: number } | null>(null);
+    // Notes waiting on "Delete?" - from the note menu or the card's own delete button.
+    const [confirmDeleteNoteIds, setConfirmDeleteNoteIds] = useState<number[] | null>(null);
+    const [paneMenu, setPaneMenu] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
+    // The canvas wrapper: keyboard shortcuts only act while focus is inside it (or on nothing).
+    const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
 
     // Stable so threading it into edge data doesn\'t churn the edge-build effect.
     const requestDelete = useCallback((linkId: number) => setDeleteLinkId(linkId), []);
@@ -287,6 +322,8 @@ export function MapCanvas() {
     const mapLinks = useMemo(() => mapDetail?.map_links ?? [], [mapDetail]);
     // Free-text annotations (GitHub #11). A label placed on the geo map (GitHub #52) belongs there.
     const mapNotes = useMemo(() => (mapDetail?.map_notes ?? []).filter((n) => n.latitude == null), [mapDetail]);
+    // Copy / paste / duplicate notes, across maps (right-click menus + Ctrl/Cmd C, V, D).
+    const noteClip = useNoteClipboard({ mapId: activeMapId, enabled: canDrag && gridPlace === null, notes: mapNotes, nodes, canvasEl, setNodes });
     const mapImages = useMemo(() => mapDetail?.map_images ?? [], [mapDetail]); // placed pictures (GitHub #53)
     const childDeviceLinks = useMemo(() => mapDetail?.child_device_links ?? [], [mapDetail]); // real device links crossing child maps (GitHub #9)
 
@@ -524,7 +561,7 @@ export function MapCanvas() {
             const position =
                 il.portal_x != null && il.portal_y != null
                     ? { x: il.portal_x, y: il.portal_y }
-                    : { x: base.x + 280, y: base.y + (i - 1) * 64 };
+                    : { x: base.x + PORTAL_DX, y: base.y + (i - 1) * PORTAL_DY };
             return {
                 id: `portal:${il.id}`,
                 type: 'portal',
@@ -558,7 +595,7 @@ export function MapCanvas() {
                 noteId: n.id, text: n.text, color: n.color, background: n.background, size: n.size, editable: isAdmin,
                 onSave: isAdmin ? (text: string) => { const m = activeMapIdRef.current; if (m !== null) updateMapNote.mutate({ mapId: m, noteId: n.id, text }); } : undefined,
                 onSaveStyle: isAdmin ? (patch: MapNoteStylePatch) => { const m = activeMapIdRef.current; if (m !== null) updateMapNote.mutate({ mapId: m, noteId: n.id, ...patch }); } : undefined,
-                onRemove: isAdmin ? () => { const m = activeMapIdRef.current; if (m !== null) deleteMapNote.mutate({ mapId: m, noteId: n.id }); } : undefined,
+                onRemove: isAdmin ? () => setConfirmDeleteNoteIds([n.id]) : undefined,
             },
             draggable: canDrag,
             selectable: true,
@@ -583,10 +620,14 @@ export function MapCanvas() {
         // the cached positions (and so membershipKey) the moment a drag ends; a fresh node object
         // without `measured` makes React Flow re-measure it (edges jump until it does), and losing
         // the selection would make a group impossible to nudge twice in a row (GitHub #44).
+        // Notes just pasted or duplicated arrive here with the refetch: they become the selection.
         setNodes((prev) => {
             const prevById = new Map(prev.map((n) => [n.id, n]));
-            return [...imageNodes, ...deviceNodes, ...portalNodes, ...childNodes, ...noteNodes].map((n) => {
+            const built = [...imageNodes, ...deviceNodes, ...portalNodes, ...childNodes, ...noteNodes];
+            const pick = new Set(built.filter((n) => !prevById.has(n.id) && noteClip.isPendingSelect(n.id)).map((n) => n.id));
+            return built.map((n) => {
                 const p = prevById.get(n.id);
+                if (pick.size > 0) return { ...n, measured: p?.measured, selected: pick.has(n.id) };
                 return p ? { ...n, measured: p.measured, selected: p.selected } : n;
             });
         });
@@ -863,6 +904,99 @@ export function MapCanvas() {
         [activeMapId, selectedDevices, captureSnapshot, applyPositions],
     );
 
+    // Arrange in grid: the dialog asks for the shape, gaps, sort and fill; Arrange then puts the map
+    // in placement mode and the next click on it sets the grid's top-left corner (nearest snap
+    // point). Device cards only, like Align, so Undo tidy covers it.
+    const openGridArrange = useCallback(() => {
+        setLayoutMenu(false);
+        setToolsMenu(false);
+        if (selectedDevices.length >= 2) setGridDialog(true);
+    }, [selectedDevices.length]);
+
+    const startGridPlace = useCallback(
+        (choice: GridArrangeChoice) => {
+            setGridDialog(false);
+            const byId = new Map(mapDevices.map((d) => [d.id, d]));
+            const nodeById = new Map(nodes.map((n) => [n.id, n]));
+            const cards: GridCard[] = selectedDevices.map((n) => {
+                const d = byId.get(Number(n.id));
+                const card: GridCard = {
+                    id: Number(n.id),
+                    w: n.measured?.width ?? n.width ?? CARD_W,
+                    h: n.measured?.height ?? n.height ?? CARD_H,
+                    name: d ? displayName(d) : '',
+                    ip: d?.mgmt_ip ?? null,
+                };
+                // Unmoved portals on show follow the card to its new spot, beside it: size its cell
+                // to take them, so they don't land on the next card. Moved ones stay where they are.
+                const portals = portalsShown
+                    ? interMapLinks.filter((il) => il.local_device_id === card.id && (il.portal_x == null || il.portal_y == null)).map((il) => nodeById.get(`portal:${il.id}`))
+                    : [];
+                if (portals.length > 0) {
+                    card.reachW = PORTAL_DX + Math.max(...portals.map((p) => p?.measured?.width ?? 0));
+                    card.reachH = (portals.length - 1) * PORTAL_DY + Math.max(...portals.map((p) => p?.measured?.height ?? 0));
+                }
+                return card;
+            });
+            // Sorted once, here: the preview follows the pointer and only moves the grid.
+            if (cards.length >= 2) setGridPlace({ cards: sortCards(cards, choice.order), choice });
+        },
+        [mapDevices, selectedDevices, nodes, portalsShown, interMapLinks],
+    );
+
+    const cancelGridPlace = useCallback(() => {
+        setGridPlace(null);
+        setGridHover(null);
+    }, []);
+
+    const placeGridAt = useCallback(
+        async (clientX: number, clientY: number) => {
+            if (!gridPlace || activeMapId === null) return;
+            const { choice } = gridPlace;
+            // A card taken off the map (here or by someone else) since Arrange was pressed is left out.
+            const cards = gridPlace.cards.filter((c) => memberSet.has(c.id));
+            cancelGridPlace();
+            if (cards.length === 0) return;
+            const origin = nearestSnapPoint(screenToFlowPosition({ x: clientX, y: clientY }), gridSize);
+            const positions = gridPositions(cards, { ...choice, snap: gridSize }, origin);
+            try {
+                await captureSnapshot.mutateAsync({ mapId: activeMapId, note: 'Arrange in grid' });
+            } catch {
+                // Snapshot failed - still apply, just without an undo point (as runLayout does).
+            }
+            applyPositions(positions, { fit: false });
+            // The placing click cleared React Flow's selection; keep the arranged cards selected so
+            // they can be nudged or aligned straight away.
+            setNodes((nds) => nds.map((n) => (n.type === 'device' && positions[Number(n.id)] ? { ...n, selected: true } : n)));
+        },
+        [gridPlace, activeMapId, memberSet, cancelGridPlace, screenToFlowPosition, gridSize, captureSnapshot, applyPositions, setNodes],
+    );
+
+    // Placement mode ends on Escape, a map switch, or opening playback (nothing moves in the past).
+    useEffect(() => {
+        if (!gridPlace) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') cancelGridPlace();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [gridPlace, cancelGridPlace]);
+    useEffect(() => {
+        cancelGridPlace();
+        setPortalMenu(null); // a portal menu belongs to the map it was opened on
+    }, [activeMapId, cancelGridPlace]);
+    useEffect(() => {
+        if (!canDrag) cancelGridPlace();
+    }, [canDrag, cancelGridPlace]);
+
+    // Outline of where each card would land, following the pointer.
+    const gridPreview = useMemo(() => {
+        if (!gridPlace || !gridHover) return [];
+        const cards = gridPlace.cards.filter((c) => memberSet.has(c.id));
+        const pos = gridPositions(cards, { ...gridPlace.choice, snap: gridSize }, gridHover);
+        return cards.map((c) => ({ id: c.id, x: pos[c.id].x, y: pos[c.id].y, w: c.w, h: c.h }));
+    }, [gridPlace, gridHover, gridSize, memberSet]);
+
     // Find-a-device search (React Flow has no built-in search - `fitView({ nodes })` is the
     // pan/zoom primitive). Selects it the same way a canvas click would (inspector + the
     // node\'s own selection ring), then frames just that node - capped zoom so a single card
@@ -885,7 +1019,22 @@ export function MapCanvas() {
     return (
         <>
             {/* The canvas fills what is left under the toolbar strip. React Flow ignores a user `position`/`height` on its own root, hence the wrapper. */}
-            <div className="absolute inset-x-0 bottom-0" style={{ top: toolbarH }}>
+            <div
+                ref={setCanvasEl}
+                onPointerMove={noteClip.trackPointer}
+                className={`absolute inset-x-0 bottom-0 ${gridPlace ? 'mm-placing' : ''}`}
+                style={{ top: toolbarH }}
+                onMouseMove={
+                    gridPlace
+                        ? (e) => {
+                              // Only a new snap point re-renders: the pointer moves far more often than that.
+                              const p = nearestSnapPoint(screenToFlowPosition({ x: e.clientX, y: e.clientY }), gridSize);
+                              setGridHover((prev) => (prev !== null && prev.x === p.x && prev.y === p.y ? prev : p));
+                          }
+                        : undefined
+                }
+                onMouseLeave={gridPlace ? () => setGridHover(null) : undefined}
+            >
             <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -896,8 +1045,12 @@ export function MapCanvas() {
                 // Loose: any handle is both in & out - direction doesn\'t matter (floating
                 // edges compute geometry from the cards, so a link\'s a/b end is cosmetic).
                 connectionMode={ConnectionMode.Loose}
-                nodesDraggable={canDrag}
-                nodesConnectable={canDrag}
+                // While placing a grid, a click anywhere means "here": nothing drags, connects or selects.
+                nodesDraggable={canDrag && !gridPlace}
+                nodesConnectable={canDrag && !gridPlace}
+                elementsSelectable={!gridPlace}
+                // The cards being arranged are still selected: Backspace mustn't delete them mid-placement.
+                deleteKeyCode={gridPlace ? null : 'Backspace'}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onNodeDragStop={(_, node, dragged) => {
@@ -961,18 +1114,27 @@ export function MapCanvas() {
                     else if (e.type === 'mapLink' && activeMapId !== null) deleteMapLink.mutate({ mapId: activeMapId, mapLinkId: Number(String(e.id).replace('maplink:', '')) });
                 })}
                 // Hovering a device link's wire shows its hover card (the label reports its own hover).
-                onEdgeMouseEnter={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
-                onEdgeMouseMove={(e, edge) => edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                // Not while placing a grid: the card would sit over the spot being picked.
+                onEdgeMouseEnter={(e, edge) => !gridPlace && edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
+                onEdgeMouseMove={(e, edge) => !gridPlace && edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
                 onEdgeMouseLeave={() => setLinkHover(null)}
                 // Anything that moves the map or a card under the pointer drops it.
                 onMoveStart={() => setLinkHover(null)}
                 onNodeDragStart={() => setLinkHover(null)}
-                onEdgeClick={(_, edge) => {
+                onEdgeClick={(e, edge) => {
                     setLinkHover(null);
+                    if (gridPlace) {
+                        void placeGridAt(e.clientX, e.clientY);
+                        return;
+                    }
                     if (edge.type === 'util') setHistoryLinkId(Number(edge.id));
                     else if (edge.type === 'mapLink') setEditMapLinkId(Number(String(edge.id).replace('maplink:', '')));
                 }}
-                onNodeClick={(_, node) => {
+                onNodeClick={(e, node) => {
+                    if (gridPlace) {
+                        void placeGridAt(e.clientX, e.clientY);
+                        return;
+                    }
                     if (node.type === 'device') {
                         selectDevice(Number(node.id));
                         setInspectorOpen(true); // surface the inspector sheet on phones/tablets
@@ -980,9 +1142,36 @@ export function MapCanvas() {
                 }}
                 // Right-click a device card -> manage it in place (GitHub #45): parent, remove
                 // from this map, delete. Selecting it first makes the menu's target unambiguous
-                // (focus ring + the inspector follows along). Admin-only, like every write here;
-                // other node types keep the browser's own menu.
+                // (focus ring + the inspector follows along). Admin-only, like every write here.
+                // Notes get their own menu below; other node types keep the browser's own menu.
                 onNodeContextMenu={(e, node) => {
+                    if (gridPlace) {
+                        e.preventDefault(); // placing a grid: no menus until it's placed or cancelled
+                        return;
+                    }
+                    // An inter-map portal: go to its map, or reset a saved position so it follows
+                    // its device again. Admin-only (it's a position change), and not during playback.
+                    if (node.type === 'portal') {
+                        if (!canDrag) return;
+                        e.preventDefault();
+                        setPortalMenu({ linkId: Number(node.id.replace('portal:', '')), x: e.clientX, y: e.clientY });
+                        return;
+                    }
+                    // Text being edited in a note, or a link in one: the browser's own menu, for
+                    // spelling, paste, "copy link" and the like.
+                    if (keepsBrowserMenu(e.target)) return;
+                    // A note: copy / duplicate / delete. Right-clicking one of several selected
+                    // notes acts on all of them; otherwise it becomes the selection first, so the
+                    // target is plain to see.
+                    if (node.type === 'note') {
+                        if (!canDrag || activeMapId === null) return;
+                        e.preventDefault();
+                        const selected = nodes.filter((n) => n.type === 'note' && n.selected).map((n) => noteId(n.id));
+                        const ids = node.selected && selected.length > 1 ? selected : [noteId(node.id)];
+                        if (!node.selected) setNodes((nds) => nds.map((n) => (n.id === node.id ? { ...n, selected: true } : n.selected ? { ...n, selected: false } : n)));
+                        setNoteMenu({ ids, x: e.clientX, y: e.clientY });
+                        return;
+                    }
                     if (!isAdmin || node.type !== 'device') return;
                     e.preventDefault();
                     selectDevice(Number(node.id));
@@ -991,8 +1180,47 @@ export function MapCanvas() {
                     const selection = node.selected ? selectedDevices.map((n) => Number(n.id)) : [];
                     setNodeMenu({ deviceId: Number(node.id), x: e.clientX, y: e.clientY, selectionIds: selection.length >= 2 ? selection : undefined });
                 }}
+                // Right-click a box (shift-drag) selection: React Flow lays a rectangle over the
+                // selected cards, so the node menu above never fires. Any device in it gets the
+                // device menu (for the card under the pointer, editing them all); notes alone get
+                // the note menu, acting on every selected note.
+                onSelectionContextMenu={(e, selected) => {
+                    if (gridPlace) {
+                        e.preventDefault(); // placing a grid: no menus until it's placed or cancelled
+                        return;
+                    }
+                    const devs = selected.filter((n) => n.type === 'device');
+                    if (devs.length > 0) {
+                        if (!isAdmin) return;
+                        e.preventDefault();
+                        const under = document
+                            .elementsFromPoint(e.clientX, e.clientY)
+                            .map((el) => el.closest('.react-flow__node')?.getAttribute('data-id'))
+                            .find((id) => id != null && devs.some((d) => d.id === id));
+                        const deviceId = Number(under ?? devs[0].id);
+                        selectDevice(deviceId);
+                        const ids = devs.map((n) => Number(n.id));
+                        setNodeMenu({ deviceId, x: e.clientX, y: e.clientY, selectionIds: ids.length >= 2 ? ids : undefined });
+                        return;
+                    }
+                    const noteIds = selected.filter((n) => n.type === 'note').map((n) => noteId(n.id));
+                    if (noteIds.length === 0 || !canDrag || activeMapId === null) return;
+                    e.preventDefault();
+                    setNoteMenu({ ids: noteIds, x: e.clientX, y: e.clientY });
+                }}
                 // Click the empty canvas to deselect - the inspector then shows the map tools.
-                onPaneClick={() => selectDevice(null)}
+                onPaneClick={(e) => (gridPlace ? void placeGridAt(e.clientX, e.clientY) : selectDevice(null))}
+                // Right-click the empty canvas: paste what was copied (from any map) or add a note,
+                // right where the click was. Not while placing a grid.
+                onPaneContextMenu={(e) => {
+                    if (gridPlace) {
+                        e.preventDefault();
+                        return;
+                    }
+                    if (!canDrag || activeMapId === null) return;
+                    e.preventDefault();
+                    setPaneMenu({ x: e.clientX, y: e.clientY, at: screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
+                }}
                 // Drag a device from the palette (inspector) onto the map to place it there.
                 onDragOver={(e) => {
                     if (e.dataTransfer.types.includes('application/mymate-device')) {
@@ -1046,6 +1274,18 @@ export function MapCanvas() {
                         size={1.5}
                         color={theme === 'light' ? '#d6d6d6' : '#3d3d3d'}
                     />
+                )}
+                {gridPreview.length > 0 && (
+                    <ViewportPortal>
+                        {gridPreview.map((b) => (
+                            <div
+                                key={b.id}
+                                aria-hidden
+                                className="pointer-events-none absolute rounded-[1.25rem] border-2 border-dashed border-emerald-400/70 bg-emerald-400/[0.06]"
+                                style={{ transform: `translate(${b.x}px, ${b.y}px)`, width: b.w, height: b.h }}
+                            />
+                        ))}
+                    </ViewportPortal>
                 )}
                 {/* Custom background image (GitHub #37) - self-contained layer + its admin panel. */}
                 <MapBackground mapId={activeMapId} />
@@ -1149,6 +1389,9 @@ export function MapCanvas() {
                                                     <Icon weight="light" className="h-4 w-4" /> {ALIGN_LABEL[kind]}
                                                 </button>
                                             ))}
+                                            <button onClick={openGridArrange} disabled={!canAlign || captureSnapshot.isPending} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/75 transition-colors hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40">
+                                                <GridFour weight="light" className="h-4 w-4" /> Arrange in grid…
+                                            </button>
                                             {snapshotCount > 0 && (
                                                 <button onClick={undoLayout} disabled={undoLayoutMut.isPending} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/75 transition-colors hover:bg-white/10 disabled:opacity-40">
                                                     <ArrowCounterClockwise weight="bold" className="h-4 w-4 text-emerald-300" /> Undo tidy
@@ -1357,6 +1600,14 @@ export function MapCanvas() {
                                             <span className="flex-1">{ALIGN_LABEL[kind]}</span>
                                         </button>
                                     ))}
+                                    <button
+                                        onClick={openGridArrange}
+                                        disabled={!canAlign || captureSnapshot.isPending}
+                                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/75 transition-colors duration-200 ease-fluid hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40"
+                                    >
+                                        <GridFour weight="light" className="h-4 w-4" />
+                                        <span className="flex-1">Arrange in grid…</span>
+                                    </button>
                                 </div>
                             </>
                         )}
@@ -1365,6 +1616,23 @@ export function MapCanvas() {
                     </div>
                 </div>
             </div>
+
+            {/* Arrange in grid, placement step: the next click on the map sets the top-left corner. */}
+            {gridPlace && (
+                <div className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full bg-surface/95 py-1.5 pl-4 pr-1.5 text-xs text-white/80 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9)] ring-1 ring-emerald-400/30 backdrop-blur-xl" style={{ top: toolbarH + 12 }} role="status">
+                    <GridFour weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
+                    <span>
+                        Click where the grid's top-left corner should go
+                        <span className="hidden text-white/40 sm:inline"> · Esc to cancel</span>
+                    </span>
+                    <button onClick={cancelGridPlace} className="rounded-full px-3 py-1 font-medium text-white/60 ring-1 ring-white/10 transition-colors hover:bg-white/10 hover:text-white">
+                        Cancel
+                    </button>
+                </div>
+            )}
+            {gridDialog && (
+                <GridArrangeDialog count={selectedDevices.length} snap={gridSize} onArrange={startGridPlace} onClose={() => setGridDialog(false)} />
+            )}
 
             {play.pb.active && <PlaybackBar pb={play.pb} inset="left-16 right-4" deviceName={(id) => devices?.find((d) => d.id === id)?.name ?? `device ${id}`} />}
 
@@ -1393,6 +1661,25 @@ export function MapCanvas() {
 
             {/* Right-click device management (GitHub #45). The device is resolved live by id, so a
                 menu left open over a device that has just gone simply closes itself. */}
+            {portalMenu !== null &&
+                (() => {
+                    // Looked up live, like the device menu: a portal that has just gone closes it.
+                    const il = interMapLinks.find((x) => x.id === portalMenu.linkId);
+                    if (!il || activeMapId === null) return null;
+                    const mapId = activeMapId;
+                    return (
+                        <MapPortalMenu
+                            deviceName={il.remote_device_name ?? 'device'}
+                            mapName={il.remote_map_name ?? 'other map'}
+                            pinned={il.portal_x != null && il.portal_y != null}
+                            x={portalMenu.x}
+                            y={portalMenu.y}
+                            onOpenMap={il.remote_map_id != null ? () => setActiveMap(il.remote_map_id) : null}
+                            onReset={() => resetPortal.mutate({ mapId, linkId: il.id })}
+                            onClose={() => setPortalMenu(null)}
+                        />
+                    );
+                })()}
             {nodeMenu !== null &&
                 (() => {
                     const d = (devices ?? []).find((x) => x.id === nodeMenu.deviceId);
@@ -1458,6 +1745,100 @@ export function MapCanvas() {
 
             {/* Edit every selected device card at once - from the node menu on a multi-selection. */}
             {bulkEditIds !== null && <BulkEditDevicesDialog deviceIds={bulkEditIds} onClose={() => setBulkEditIds(null)} />}
+            {/* Right-click a note (or several selected): copy, duplicate, delete. */}
+            {noteMenu !== null &&
+                (() => {
+                    const n = noteMenu.ids.length;
+                    const first = n === 1 ? noteHeading(mapNotes.find((x) => x.id === noteMenu.ids[0])?.text) : '';
+                    return (
+                        <CanvasMenu
+                            x={noteMenu.x}
+                            y={noteMenu.y}
+                            heading={n === 1 ? first || 'Note' : `${n} notes`}
+                            onClose={() => setNoteMenu(null)}
+                            items={[
+                                { key: 'copy', label: 'Copy', icon: <Copy weight="light" className="h-4 w-4 text-sky-300" />, shortcut: shortcut('C'), onSelect: () => noteClip.copy(noteMenu.ids) },
+                                { key: 'duplicate', label: 'Duplicate', icon: <CopySimple weight="light" className="h-4 w-4 text-emerald-300" />, shortcut: shortcut('D'), onSelect: () => noteClip.duplicate(noteMenu.ids) },
+                                // Edit is one note at a time - and the way in for a note that is
+                                // all link, which leaves nowhere to double-click.
+                                ...(n === 1
+                                    ? [{
+                                          key: 'edit',
+                                          label: 'Edit',
+                                          icon: <PencilSimple weight="light" className="h-4 w-4 text-amber-300" />,
+                                          title: 'Edit the text (or double-click the note)',
+                                          onSelect: () => {
+                                              const id = noteNodeId(noteMenu.ids[0]);
+                                              setNodes((nds) => nds.map((x) => (x.id === id ? { ...x, data: { ...x.data, editRequest: Date.now() } } : x)));
+                                          },
+                                      }]
+                                    : []),
+                                'divider',
+                                { key: 'delete', label: n === 1 ? 'Delete note' : `Delete ${n} notes`, icon: <TrashSimple weight="light" className="h-4 w-4" />, danger: true, onSelect: () => setConfirmDeleteNoteIds(noteMenu.ids) },
+                            ]}
+                        />
+                    );
+                })()}
+
+            {/* Deleting notes asks first, as deleting a device does. */}
+            {confirmDeleteNoteIds !== null &&
+                (() => {
+                    const n = confirmDeleteNoteIds.length;
+                    const heading = n === 1 ? noteHeading(mapNotes.find((x) => x.id === confirmDeleteNoteIds[0])?.text) : '';
+                    const first = heading.length > 60 ? `${heading.slice(0, 60).trimEnd()}...` : heading;
+                    return (
+                        <ConfirmDialog
+                            title={n === 1 ? 'Delete note' : `Delete ${n} notes`}
+                            icon={<TrashSimple weight="light" className="h-5 w-5" />}
+                            message={
+                                n === 1 ? (
+                                    <>
+                                        Delete {first ? <span className="font-semibold text-white/85">"{first}"</span> : 'this note'} from this map? This can't be undone.
+                                    </>
+                                ) : (
+                                    <>Delete the {n} selected notes from this map? This can't be undone.</>
+                                )
+                            }
+                            confirmLabel={n === 1 ? 'Delete note' : `Delete ${n} notes`}
+                            tone="danger"
+                            onConfirm={() => {
+                                noteClip.remove(confirmDeleteNoteIds);
+                                setConfirmDeleteNoteIds(null);
+                            }}
+                            onClose={() => setConfirmDeleteNoteIds(null)}
+                        />
+                    );
+                })()}
+
+            {/* Right-click the empty canvas: paste here (from this map or another), or add a note. */}
+            {paneMenu !== null &&
+                (() => {
+                    const count = noteClip.clipboard?.items.length ?? 0;
+                    return (
+                        <CanvasMenu
+                            x={paneMenu.x}
+                            y={paneMenu.y}
+                            onClose={() => setPaneMenu(null)}
+                            items={[
+                                {
+                                    key: 'paste',
+                                    label: count > 1 ? `Paste ${count} notes` : 'Paste note',
+                                    icon: <ClipboardText weight="light" className="h-4 w-4 text-sky-300" />,
+                                    shortcut: shortcut('V'),
+                                    disabled: count === 0,
+                                    title: count === 0 ? 'Copy a note first - right-click it, or select it and press ' + shortcut('C') : undefined,
+                                    onSelect: () => noteClip.pasteAt(paneMenu.at),
+                                },
+                                {
+                                    key: 'add-note',
+                                    label: 'Add note here',
+                                    icon: <Note weight="light" className="h-4 w-4 text-amber-300" />,
+                                    onSelect: () => activeMapId !== null && createMapNote.mutate({ mapId: activeMapId, text: 'New note', x: paneMenu.at.x, y: paneMenu.at.y }),
+                                },
+                            ]}
+                        />
+                    );
+                })()}
 
             {/* Take a whole selection off this map, after a confirmation. */}
             {removeIds !== null && activeMapId !== null && (
@@ -1534,7 +1915,7 @@ export function MapCanvas() {
             )}
 
             {/* Hover a device link -> the two devices, the port on each end, and the load each way. */}
-            {linkHover && !historyLinkId && !nodeMenu && (() => {
+            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && !gridPlace && (() => {
                 const link = links?.find((l) => l.id === linkHover.linkId);
                 if (!link) return null;
                 const dev = (id: number) => devices?.find((d) => d.id === id);

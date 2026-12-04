@@ -1205,3 +1205,17 @@ label,
 .react-flow .react-flow__nodesselection {
     z-index: 1;
 }
+
+/* Arrange in grid, placement step: the whole map reads as "click to place" (cards included). */
+.mm-placing .react-flow__pane,
+.mm-placing .react-flow__node {
+    cursor: crosshair !important;
+}
+/* While placing, a click anywhere must reach the map (or the card itself): nothing inside a card
+   (a portal's button, a note's link) or on a link label may take it. !important beats the inline
+   pointer-events React Flow and the edge labels set. */
+.mm-placing .react-flow__node *,
+.mm-placing .react-flow__edgelabel-renderer,
+.mm-placing .react-flow__edgelabel-renderer * {
+    pointer-events: none !important;
+}

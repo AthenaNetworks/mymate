@@ -42,6 +42,27 @@ of commit subjects.
   `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
   browser remembers its own choice; until someone clicks the toggle they follow the default.
   Hidden portals keep their saved positions.
+- Map notes can be copied, pasted and duplicated, including from one map to another.
+  Right-click a note to Copy, Duplicate, Edit or Delete it. Edit is handy for a note that is all
+  link, which leaves nowhere to double-click. With several notes selected, the menu acts on all of
+  them (Edit is for one note at a time). Right-click an empty part of the map to paste where you clicked, or to add a
+  new note there. Ctrl+C, Ctrl+V and Ctrl+D (⌘ on a Mac) do the same when the map has focus.
+  Pasted notes keep their text, colours, size and arrangement, and arrive selected so they can be
+  moved straight away. A copy is kept in the browser, so it survives a reload and can be pasted
+  in another tab. Right-clicking in a note being edited, or on a link in a note, still gives the
+  browser's own menu. Admin only, and not during history playback.
+- Right-click an inter-map portal (the purple card a link to another map ends on) for Go to that
+  map and Reset position. A portal you've never moved sits next to its device and follows it, but
+  one that's been dragged, even as part of a group selection, stays where it was put. Reset
+  position puts it back next to its device so it follows again. Admin only.
+- Tidy layout > **Arrange in grid…** lays the selected device cards out in rows and columns. Choose
+  the columns and rows (they start near-square for the number selected), the horizontal and
+  vertical gaps in snap points, sort by name or by IP address (numerically, octet by octet, so
+  10.1.1.9 comes before 10.1.1.11), and whether to fill across or down. Then click the map where the
+  grid's top-left corner should go: it lands on the nearest snap point, an outline previews it, and
+  every card ends up on the snap grid. A card with an unmoved portal beside it gets a cell wide
+  enough for the portal too, so the portal doesn't land on the next card. Esc cancels, and Undo
+  tidy reverts it.
 - Remove from this map works on a multi-selection too: right-click one of the selected cards and
   choose Remove N devices from this map. It asks first, since their arrangement on the map is lost.
   They stay monitored and on any other maps.
@@ -58,6 +79,10 @@ of commit subjects.
   location becomes each device's own pin; a pasted poll method brings its credential with it;
   copying a device with no parent and pasting it clears the parent. "Clear copied ..." empties
   the clipboard when you're done, so nothing gets pasted by accident. Admin only.
+
+### Changed
+- Deleting a note on the map now asks first, the way deleting a device does - from the note's
+  right-click menu (one note or a selection) and from the delete button on the note itself.
 
 ### Fixed
 - On the Backups page a config with a long line widened the viewer past the window, hiding the
