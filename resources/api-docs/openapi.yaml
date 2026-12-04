@@ -2665,6 +2665,7 @@ components:
         backup_status: { type: string, nullable: true, enum: [pending, ok, unchanged, failed, null] }
         backup_at: { type: string, format: date-time, nullable: true }
         discovery_error: { type: string, nullable: true }
+        poll_error: { type: string, nullable: true, description: "Why the last SNMP / RouterOS API poll failed; null once one works again." }
         discovered_at: { type: string, format: date-time, nullable: true }
     DeviceEnvelope:
       type: object
@@ -2872,7 +2873,7 @@ components:
         id: { type: integer }
         a: { $ref: "#/components/schemas/LinkSuggestionEnd" }
         b: { $ref: "#/components/schemas/LinkSuggestionEnd" }
-        protocol: { type: string, enum: [lldp, cdp, mndp] }
+        protocol: { type: string, enum: [lldp, cdp, mndp, fdb], description: "fdb: placed from a switch forwarding table and ARP, for hosts without LLDP" }
         status: { type: string, enum: [new, ignored] }
         first_seen_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
@@ -3112,7 +3113,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed]
         params:
           type: object
           properties:

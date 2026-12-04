@@ -8,6 +8,7 @@ use App\Actions\Agent\IngestAgentScan;
 use App\Enums\AgentStatus;
 use App\Enums\DeviceStatus;
 use App\Enums\PollMethod;
+use App\Events\DeviceLatencyUpdated;
 use App\Events\DeviceStatusChanged;
 use App\Events\InterfaceUtilUpdated;
 use App\Models\Agent;
@@ -64,6 +65,31 @@ class AgentIngestionTest extends TestCase
         $this->assertNotNull($device->ping_at);
         // The trend sample lands in ping_samples, same as the central latency path.
         $this->assertDatabaseHas('ping_samples', ['device_id' => $device->id]);
+    }
+
+    public function test_ingest_splits_live_latency_under_the_message_size(): void
+    {
+        config(['mymate.poll.broadcast.max_bytes_per_event' => 1000]);
+        Event::fake([DeviceLatencyUpdated::class]);
+        $agent = Agent::factory()->create();
+        $pings = [];
+        foreach (Device::factory()->count(60)->create(['agent_id' => $agent->id, 'status' => DeviceStatus::Up]) as $d) {
+            $pings[] = ['device_id' => $d->id, 'up' => true, 'rtt_ms' => 12.5, 'loss_pct' => 0.0, 'jitter_ms' => 1.2];
+        }
+
+        app(IngestAgentResults::class)($agent, ['pings' => $pings]);
+
+        $seen = [];
+        $events = 0;
+        Event::assertDispatched(DeviceLatencyUpdated::class, function ($e) use (&$seen, &$events) {
+            $events++;
+            $this->assertLessThanOrEqual(1000, strlen((string) json_encode($e->broadcastWith())));
+            array_push($seen, ...array_column($e->devices, 'device_id'));
+
+            return true;
+        });
+        $this->assertGreaterThan(1, $events);
+        $this->assertCount(60, $seen);
     }
 
     public function test_ingest_ignores_devices_not_owned_by_the_agent(): void
@@ -287,6 +313,19 @@ class AgentIngestionTest extends TestCase
         $this->assertSame('Linux', $device->vendor);
         $this->assertEqualsWithDelta(-31.95, (float) $device->latitude, 0.001);
         $this->assertSame('snmp', $device->geo_source);
+    }
+
+    public function test_agent_discovery_removes_ports_the_device_no_longer_has(): void
+    {
+        $agent = Agent::factory()->create();
+        $device = Device::factory()->create(['agent_id' => $agent->id]);
+        $discover = fn (array $interfaces) => app(IngestAgentResults::class)($agent, ['discovery' => [['device_id' => $device->id, 'interfaces' => $interfaces]]]);
+
+        $discover([['if_index' => 1, 'name' => '1'], ['if_index' => 2, 'name' => '2']]);
+        $discover([['if_index' => 100000, 'name' => '1'], ['if_index' => 100001, 'name' => '2']]);
+        $discover([]); // nothing read this time: keep what's there
+
+        $this->assertSame([100000, 100001], \App\Models\NetworkInterface::where('device_id', $device->id)->orderBy('if_index')->pluck('if_index')->all());
     }
 
     public function test_ingest_discovery_reads_the_routeros_version_from_old_and_new_agents(): void

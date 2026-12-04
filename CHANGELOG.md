@@ -14,6 +14,34 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- A device that answers ping but whose SNMP or RouterOS API polling has stopped working (a
+  credential that changed, say) now says so: the device panel and its Ports tab show why the
+  last poll failed, and a new "Polling failing (SNMP / API) while up" alert condition fires after
+  10 minutes without a good poll. Agent devices are covered by the age of their last poll (#106).
+- Suggested links for hosts that don't speak LLDP (PCs, PLCs, printers, servers): discovery now
+  also reads each switch's MAC forwarding table and each router's ARP cache (SNMP BRIDGE-MIB and
+  Q-BRIDGE-MIB, or the RouterOS bridge hosts and ARP list), and a device whose address resolves
+  to a MAC learned on a switch access port is suggested on that port, marked "MAC table". Ports
+  that lead to another known device are never used, and when two ports are equally likely nothing
+  is suggested. Agents send the same tables once upgraded; older agents and servers are unaffected
+  (#106).
+- Each map has its own address, like /maps/12-core-network, so a map can be bookmarked or its link
+  shared. The address follows the map you're on, and Back and Forward step between the maps you've
+  opened. Only the number matters, so links keep working after a map is renamed. A link to a map
+  that's been deleted, or that you can't see, opens the default map and says so.
+- Search the map list: the map selector opens with a search box at the top that filters maps by
+  name as you type (every word has to match, in any order). Arrow keys move through the matches,
+  Enter opens one, and Esc clears the search, then closes the list.
+- Hovering a link between two devices on the map (the line or its label) shows the two devices
+  and the port the link uses on each end, with each port's state, speed, description, optical
+  levels and OSPF cost, plus the link's medium, capacity and live load each way.
+- Show or hide portals on the map page. A new door toggle on the map toolbar
+  (and in the tools menu on narrow screens) shows or hides the portal cards for links that lead
+  to devices on other maps, along with their dashed lines. Two environment variables control it:
+  `MYMATE_MAP_PORTALS_DEFAULT=hidden` (or `false`) opens every map without portals, and
+  `MYMATE_MAP_PORTALS_TOGGLE=false` removes the toggle so everyone gets the default. Each
+  browser remembers its own choice; until someone clicks the toggle they follow the default.
+  Hidden portals keep their saved positions.
 - Map notes can be copied, pasted and duplicated, including from one map to another.
   Right-click a note to Copy, Duplicate, Edit or Delete it. Edit is handy for a note that is all
   link, which leaves nowhere to double-click. With several notes selected, the menu acts on all of
@@ -26,6 +54,46 @@ of commit subjects.
 ### Changed
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's
   right-click menu (one note or a selection) and from the delete button on the note itself.
+
+### Fixed
+- On the Backups page a config with a long line widened the viewer past the window, hiding the
+  Changes, Compare and Full config buttons until the window was resized. The viewer now keeps to
+  the window and scrolls the long line instead (#100).
+- Ports a device no longer has are removed on its next discovery (#106). A switch that
+  renumbered its ports (an Aruba 1930 moving them to ifIndex 100000 and up) kept both sets, each
+  with the same names, and the link editor offered the dead ones. A link drawn on a removed port
+  moves to the live port with the same name; one with no such port keeps it.
+- Port names and descriptions with accented or other non-ASCII letters were stored as hex
+  ("41 50 20 49 6E ...") when read over SNMP; they now read as typed (#106).
+- A centrally polled SNMP device never stored its own LLDP chassis id, so neighbour suggestions
+  couldn't match other devices to it by chassis id, only by address or name (#106).
+- Docker: after `docker compose restart app` every page was a 500 error until the container was
+  recreated (#107). The compose file passes an empty `APP_KEY`, which outranks the key the first
+  start wrote to `.env`; the entrypoint now passes that key on when the variable is empty.
+- Docker: PHP's session upload progress is turned off (unused, and flagged by scanners as
+  CVE-2026-115560), and the image installs Debian's pending security updates when it's built
+  (#114).
+- In the Docker image nothing updated live - status dots, toasts, link colours - until the page was
+  reloaded: the browser connected with a Reverb key fixed when the image was built, which didn't
+  match the one the server ran with, and Reverb refused it. The page now tells the browser the
+  server's key, so they always match, whatever `REVERB_APP_KEY` is set to.
+- The latency readout and loss badge on internet cards didn't update live on a fleet of any size:
+  each ping sweep sent every device's latency in one message, which Reverb refused as too large.
+  It's now split into messages under the limit, from central pings and from agents alike.
+- On the device page's graphs and a port's graphs, the hover line and its tooltip sat about 66px
+  left of the mouse, the first and last bit of each graph couldn't be hovered, and dragging to zoom
+  picked a range a little earlier than the one dragged over. They now line up with the mouse.
+- The traffic and health charts that open from the map could show the line, and the values in the
+  tooltip, for a time beside the one under the mouse when the window was short and wide. They now
+  follow the mouse whatever the window's shape.
+- Non-admins can collapse the map's side panel when no device is selected ("Select a device on
+  the map."), as they already could with a device selected.
+- The Geo page is no longer empty for operators restricted to certain maps, directly or through a
+  group. They see their own devices, including ones placed through an uplink on a map they can't
+  see (the uplink itself stays hidden), and only the backhaul lines between sites holding their
+  devices. They can also look up addresses from the Geo page.
+- A public wallboard keeps its /wall/... address. The page used to change it to / as it loaded, so
+  a screen that reloaded showed the login page instead of the wallboard.
 
 ## [2.2.0] - 2026-11-22
 

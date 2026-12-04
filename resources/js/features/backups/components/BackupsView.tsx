@@ -153,9 +153,11 @@ export function VersionPanel({ device }: { device: Device }) {
     ));
 
     return (
-        <div className="flex min-h-0 flex-1 flex-col">
-            <div className="mb-3 flex items-center justify-between">
-                <div>
+        // min-w-0 down the chain: a long config line would otherwise widen the pane past the
+        // window and push the Changes / Compare / Full config buttons off the right (#100).
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                     <h2 className="text-base font-bold tracking-tight text-white">{device.name}</h2>
                     <p className="text-xs text-white/40">{device.mgmt_ip} - backup history</p>
                 </div>
@@ -182,7 +184,7 @@ export function VersionPanel({ device }: { device: Device }) {
                 </div>
             )}
 
-            <div className="flex min-h-0 flex-1 gap-3">
+            <div className="flex min-h-0 min-w-0 flex-1 gap-3">
                 {/* Version list. */}
                 <div className="w-56 shrink-0 space-y-1 overflow-auto">
                     {isLoading ? (
@@ -308,7 +310,7 @@ export function BackupsView() {
             </div>
 
             {/* Right: version history + diff. */}
-            <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
                 {selected ? (
                     <VersionPanel key={selected.id} device={selected} />
                 ) : (
