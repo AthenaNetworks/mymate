@@ -37,6 +37,9 @@ of commit subjects.
   Hidden portals keep their saved positions.
 
 ### Fixed
+- On the Backups page a config with a long line widened the viewer past the window, hiding the
+  Changes, Compare and Full config buttons until the window was resized. The viewer now keeps to
+  the window and scrolls the long line instead (#100).
 - Ports a device no longer has are removed on its next discovery (#106). A switch that
   renumbered its ports (an Aruba 1930 moving them to ifIndex 100000 and up) kept both sets, each
   with the same names, and the link editor offered the dead ones. A link drawn on a removed port
