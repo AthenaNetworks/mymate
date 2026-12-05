@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Actions\Import\DeleteImportFiles;
 use App\Actions\Import\ExtractDudeDatabase;
 use App\Actions\Import\ImportDudeDatabase;
 use App\Enums\ImportStatus;
@@ -40,7 +41,14 @@ class RunDudeImportJob implements ShouldQueue
     public function handle(ExtractDudeDatabase $extract, ImportDudeDatabase $import): void
     {
         $run = ImportRun::find($this->importRunId);
-        if ($run === null || $run->status->isTerminal()) {
+        if ($run === null) {
+            return;
+        }
+        // Already finished - typically cancelled while it was still queued. Nothing to run, but
+        // the upload must not be left behind.
+        if ($run->status->isTerminal()) {
+            $this->cleanup($run);
+
             return;
         }
 
@@ -90,32 +98,41 @@ class RunDudeImportJob implements ShouldQueue
             EngineLog::debug('import: cancelled', ['run' => $run->id]);
             $this->cleanup($run);
         } catch (\Throwable $e) {
-            $run->forceFill([
-                'status' => ImportStatus::Failed,
-                'stage' => 'Failed',
-                'error' => mb_substr($e->getMessage(), 0, 2000),
-                'finished_at' => now(),
-            ])->save();
+            // The row gets a short operator-facing message; the detail goes to the log only.
+            $run->markFailed($e);
             EngineLog::warning('import: failed', ['run' => $run->id, 'error' => $e->getMessage()]);
+            $this->cleanup($run);
 
             throw $e;
         }
     }
 
-    /** Remove the uploaded .db + extracted CSVs once the import has succeeded. */
+    /**
+     * The queue's verdict on a job that handle() could not see through: the worker hit the job
+     * timeout, or was killed and the job was found abandoned. (It is also called after handle()
+     * rethrows, when there is nothing left to do.) Without this the run stayed "importing" for
+     * good and its files were never removed.
+     */
+    public function failed(?\Throwable $e): void
+    {
+        $run = ImportRun::find($this->importRunId);
+        if ($run === null) {
+            return;
+        }
+
+        if (! $run->status->isTerminal()) {
+            $run->markFailed(ImportRun::DID_NOT_FINISH);
+            EngineLog::warning('import: did not finish', ['run' => $run->id, 'error' => $e?->getMessage()]);
+        }
+        $this->cleanup($run);
+    }
+
+    /**
+     * Remove the uploaded .db + extracted CSVs. Called on every way out - they hold the Dude
+     * device logins in clear text, so a failed or cancelled run must not leave them behind.
+     */
     private function cleanup(ImportRun $run): void
     {
-        $dbPath = Storage::disk('local')->path($run->stored_path);
-        $dir = dirname($dbPath);
-        if (is_dir($dir) && str_contains($dir, 'imports')) {
-            $files = glob($dir.'/{,export/}*', GLOB_BRACE) ?: [];
-            foreach ($files as $f) {
-                if (is_file($f)) {
-                    @unlink($f);
-                }
-            }
-            @rmdir($dir.'/export');
-            @rmdir($dir);
-        }
+        app(DeleteImportFiles::class)($run);
     }
 }

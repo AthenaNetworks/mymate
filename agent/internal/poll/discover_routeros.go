@@ -1,10 +1,8 @@
 package poll
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
 	"github.com/go-routeros/routeros/v3"
@@ -14,11 +12,7 @@ import (
 // RouterOS device is discovered from the agent, not the central server (#33). Facts come back raw;
 // the server does the MikroTik-specific derivation (CaptureDeviceFacts::factsFromRouterOsRaw).
 func (p *Poller) discoverRouterOS(t proto.RouterOSTarget) *proto.DeviceDiscovery {
-	port := t.APIPort
-	if port == 0 {
-		port = 8728
-	}
-	c, err := routeros.DialTimeout(fmt.Sprintf("%s:%d", t.IP, port), t.Username, t.Password, 3*time.Second)
+	c, err := dialRouterOS(t.IP, t.APIPort, t.Username, t.Password, routerOSLoginTimeout)
 	if err != nil {
 		return nil
 	}

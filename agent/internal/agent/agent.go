@@ -60,6 +60,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 func RunWith(ctx context.Context, cfg *config.Config, opts *Options) error {
 	b := &backoff{min: time.Second, max: 60 * time.Second}
 	poller := poll.New()
+	if opts.Upgrader != nil {
+		if why := cfg.UnverifiedTransport(); why != "" {
+			slog.Warn("remote upgrades are off for this agent: " + why)
+		}
+	}
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -119,11 +124,7 @@ func serve(ctx context.Context, cfg *config.Config, b *backoff, poller *poll.Pol
 	go keepalive(ctx, conn)
 
 	// Announce ourselves, with what we can do.
-	hello := proto.Hello{Type: "hello", Version: Version, Platform: Platform(), Name: cfg.Name, Capabilities: []string{proto.CapNeighbors}}
-	if opts.Upgrader != nil {
-		hello.Capabilities = append(hello.Capabilities, proto.CapUpgrade)
-	}
-	send <- mustJSON(hello)
+	send <- mustJSON(hello(cfg, opts))
 	sendUpgradeReport(opts, send) // e.g. "rolled back" from before a restart
 
 	// A connection that stays up proves this version works (see upgrade.HealthyAfter).
@@ -167,6 +168,33 @@ func serve(ctx context.Context, cfg *config.Config, b *backoff, poller *poll.Pol
 		}
 		handle(ctx, poller, send, msg)
 	}
+}
+
+// hello is what the agent says about itself when it connects, with what it can do.
+func hello(cfg *config.Config, opts *Options) proto.Hello {
+	h := proto.Hello{Type: "hello", Version: Version, Platform: Platform(), Name: cfg.Name, Capabilities: []string{proto.CapNeighbors}}
+	if upgradeBlocker(cfg, opts) == "" {
+		h.Capabilities = append(h.Capabilities, proto.CapUpgrade)
+	}
+	return h
+}
+
+// upgradeBlocker says why this agent won't upgrade itself remotely, or "" when it will. The same
+// answer decides whether the capability is advertised and whether an "upgrade" is acted on, so
+// the two can't drift apart.
+//
+// An upgrade downloads a binary and runs it, and all that vouches for the binary is the
+// connection it came over (the checksum arrives the same way). So it's only allowed when the
+// agent can be sure the other end is its own server; otherwise anyone on the network path could
+// send an "upgrade" and serve the binary, and run code on this host.
+func upgradeBlocker(cfg *config.Config, opts *Options) string {
+	if opts.Upgrader == nil {
+		return "this agent can't upgrade itself (no writable state directory, or self-upgrade is turned off)"
+	}
+	if why := cfg.UnverifiedTransport(); why != "" {
+		return "this agent won't upgrade itself because " + why + ", so it can't be sure a download really comes from the server. Upgrade it by hand, or connect it over https:// with a certificate it can check"
+	}
+	return ""
 }
 
 // handle dispatches an inbound message. Polling runs in its own goroutine so a slow SNMP
@@ -262,7 +290,7 @@ func mustJSON(v any) []byte {
 
 // startUpgrade stages the version the hub asked for, in the background, reporting progress. Once
 // it's staged and verified, restart() ends the session so the supervisor starts the new version.
-// One at a time; an agent that can't upgrade itself says so.
+// One at a time; an agent that can't or won't upgrade itself (upgradeBlocker) says so.
 func startUpgrade(ctx context.Context, cfg *config.Config, opts *Options, send chan<- []byte, payload json.RawMessage, restart func()) {
 	var job proto.Upgrade
 	if err := json.Unmarshal(payload, &job); err != nil {
@@ -275,8 +303,9 @@ func startUpgrade(ctx context.Context, cfg *config.Config, opts *Options, send c
 		case <-ctx.Done():
 		}
 	}
-	if opts.Upgrader == nil {
-		status(upgrade.StageFailed, "this agent can't upgrade itself (no writable state directory, or self-upgrade is turned off)")
+	if why := upgradeBlocker(cfg, opts); why != "" {
+		slog.Warn("refusing an upgrade request: " + why)
+		status(upgrade.StageFailed, why)
 		return
 	}
 	if job.Version == Version {

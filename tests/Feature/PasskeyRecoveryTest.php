@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\PasskeyRecovery;
+use App\Support\PasskeySession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -38,7 +39,7 @@ class PasskeyRecoveryTest extends TestCase
     {
         $user = $this->withPasskey(User::factory()->create());
 
-        $codes = $this->actingAs($user)->withSession(['passkey_verified' => true])
+        $codes = $this->actingAs($user)->withSession(PasskeySession::sessionFor($user->id))
             ->postJson('/api/passkeys/recovery-codes')->assertOk()->json('codes');
 
         $this->assertCount(PasskeyRecovery::CODE_COUNT, $codes);

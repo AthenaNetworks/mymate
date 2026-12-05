@@ -8,6 +8,7 @@ use App\Actions\Alerts\TransportRejected;
 use App\Models\AlertEvent;
 use App\Models\AlertTransport;
 use App\Support\EngineLog;
+use App\Support\OutboundError;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
@@ -137,7 +138,8 @@ class DeliverNocgenieAlertJob implements ShouldQueue
             'transport_id' => $this->transportId,
             'alert_event_id' => $this->eventId,
             'event' => $this->context['event'] ?? null,
-            'error' => $e->getMessage(), // our wording or an HTTP status - never the token
+            // Our wording, or the kind of connection failure without the URL it was sent to.
+            'error' => OutboundError::reason($e),
         ]);
     }
 }

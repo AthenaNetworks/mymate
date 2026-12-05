@@ -4,6 +4,8 @@
   My Mate remote agent - macOS LaunchDaemon (runs at boot, as root so ICMP works).
   The install script fills in __MYMATE_URL__ / __MYMATE_AGENT_TOKEN__ and copies this to
   /Library/LaunchDaemons/. KeepAlive restarts the agent if it ever exits (recovery).
+  The installed copy holds the agent token, so it must stay readable by root only
+  (root:wheel, mode 600 - launchd reads it as root).
 -->
 <plist version="1.0">
 <dict>

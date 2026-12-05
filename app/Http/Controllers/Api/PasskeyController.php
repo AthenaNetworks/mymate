@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnsurePasskeyVerified;
 use App\Support\EngineLog;
 use App\Support\PasskeyRecovery;
+use App\Support\PasskeySession;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -24,8 +25,8 @@ use Laravel\Passkeys\Support\WebAuthn;
 /**
  * Passkeys (WebAuthn) for the SPA. The operator is already signed in with their password when they
  * hit these - a passkey here is a *second factor* (or a self-service enrolment), not a passwordless
- * login. Registering or verifying one marks the session `passkey_verified`, which is what
- * {@see EnsurePasskeyVerified} looks for. The heavy WebAuthn crypto is done by
+ * login. Registering or verifying one marks the session as verified for that operator
+ * ({@see PasskeySession}), which is what {@see EnsurePasskeyVerified} looks for. The heavy WebAuthn crypto is done by
  * laravel/passkeys' Actions; we just orchestrate and stamp the session.
  */
 class PasskeyController extends Controller
@@ -46,8 +47,7 @@ class PasskeyController extends Controller
         // has a passkey must be verified this session before adding another, so a password-only
         // attacker can't self-enrol a factor to satisfy the gate. A first enrolment (no passkey
         // yet) is allowed - that's the mandatory-enrol path.
-        $verified = $request->hasSession() && $request->session()->get('passkey_verified', false);
-        if (! $verified && $request->user()->passkeys()->exists()) {
+        if (! PasskeySession::verified($request) && $request->user()->passkeys()->exists()) {
             abort(Response::HTTP_LOCKED, 'Verify an existing passkey before adding another.');
         }
 
@@ -57,7 +57,7 @@ class PasskeyController extends Controller
             $request->credential(),
             $request->registrationOptions(),
         );
-        $request->session()->put('passkey_verified', true);
+        PasskeySession::mark($request);
 
         return response()->json($this->shape($passkey), Response::HTTP_CREATED);
     }
@@ -83,7 +83,7 @@ class PasskeyController extends Controller
 
         abort_unless($passkey->user_id === $request->user()->getKey(), Response::HTTP_FORBIDDEN, 'That passkey is not yours.');
 
-        $request->session()->put('passkey_verified', true);
+        PasskeySession::mark($request);
 
         return response()->json(['verified' => true]);
     }
@@ -139,7 +139,7 @@ class PasskeyController extends Controller
             EngineLog::warning('passkeys: wrong recovery code', ['user' => $user->id, 'ip' => $request->ip()]);
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'That recovery code isn\'t right, or it has already been used.');
         }
-        $request->session()->put('passkey_verified', true);
+        PasskeySession::mark($request);
         EngineLog::warning('passkeys: signed in with a recovery code', ['user' => $user->id, 'left' => $recovery->remaining($user)]);
 
         return response()->json(['verified' => true, 'recovery_codes_left' => $recovery->remaining($user)]);

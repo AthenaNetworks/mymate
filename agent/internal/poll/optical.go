@@ -1,14 +1,11 @@
 package poll
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
-	"github.com/go-routeros/routeros/v3"
 	"github.com/gosnmp/gosnmp"
 )
 
@@ -101,11 +98,7 @@ func (p *Poller) pollRouterOSOptical(t proto.RouterOSTarget) *proto.DeviceOptica
 	if !t.Optical {
 		return nil
 	}
-	port := t.APIPort
-	if port == 0 {
-		port = 8728
-	}
-	c, err := routeros.DialTimeout(fmt.Sprintf("%s:%d", t.IP, port), t.Username, t.Password, 3*time.Second)
+	c, err := dialRouterOS(t.IP, t.APIPort, t.Username, t.Password, routerOSLoginTimeout)
 	if err != nil {
 		return nil
 	}

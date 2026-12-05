@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Http\Controllers\Api\PasskeyController;
 use App\Support\AuthSettings;
+use App\Support\PasskeySession;
 use Closure;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -12,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Gates session logins behind a passkey second factor. Runs after `auth:sanctum`, alongside
  * RestrictWritesToAdmins / RestrictedAccess. An operator must complete a passkey ceremony this
- * session (marked `passkey_verified` by {@see PasskeyController}) when
+ * session (marked for that operator by {@see PasskeyController}, see {@see PasskeySession}) when
  * either passkeys are required fleet-wide, or they've voluntarily registered one (opt-in 2FA).
  *
  * Deliberately does NOT touch:
@@ -63,7 +64,8 @@ class EnsurePasskeyVerified
         $required = app(AuthSettings::class)->passkeyRequired();
         $mustVerify = $required || $hasPasskey;
         // No session means the ceremony can't have happened this session - treat as unverified.
-        $verified = $request->hasSession() && $request->session()->get('passkey_verified', false);
+        // The mark is per operator: one left by a different account in the same session doesn't count.
+        $verified = PasskeySession::verified($request);
 
         if ($mustVerify && ! $verified) {
             return response()->json([

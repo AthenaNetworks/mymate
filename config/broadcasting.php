@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\ReverbSecret;
+
 return [
 
     /*
@@ -33,7 +35,10 @@ return [
         'reverb' => [
             'driver' => 'reverb',
             'key' => env('REVERB_APP_KEY'),
-            'secret' => env('REVERB_APP_SECRET'),
+            // Never the placeholder from .env.example: an empty or placeholder value becomes a
+            // secret derived from APP_KEY. config/reverb.php (the side that verifies) must make
+            // the identical call, or Reverb rejects everything signed here.
+            'secret' => ReverbSecret::effective(env('REVERB_APP_SECRET'), env('APP_KEY')),
             'app_id' => env('REVERB_APP_ID'),
             'options' => [
                 'host' => env('REVERB_HOST'),

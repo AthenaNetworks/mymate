@@ -69,7 +69,9 @@ class DudeImportCommand extends Command
 
             $run->forceFill(['status' => ImportStatus::Completed, 'summary' => $summary, 'finished_at' => now()])->save();
         } catch (\Throwable $e) {
-            $run->forceFill(['status' => ImportStatus::Failed, 'error' => $e->getMessage(), 'finished_at' => now()])->save();
+            // The full reason goes to this console; the row, which every operator can read on the
+            // import screen, only gets a short message (no server paths, stderr or SQL).
+            $run->markFailed($e);
             $this->error('Import failed: '.$e->getMessage());
 
             return self::FAILURE;

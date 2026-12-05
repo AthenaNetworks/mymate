@@ -158,6 +158,30 @@ A couple of things to keep in mind:
   Point your load balancer health check at `GET /api/health`, which returns 200 when Postgres
   and Redis both answer and 503 otherwise.
 
+### Before you expose it to a network
+
+`.env.example` is a development file, so a `.env` copied from it is only fit for your own
+machine. The package, the LXC template and the Docker image take care of the following for you;
+from source it's on you. Go through `.env` before anything but localhost can reach the box:
+
+- `APP_ENV=production` and `APP_DEBUG=false`. While `APP_ENV` is `local`, Horizon's dashboard
+  and API at `/horizon` (queue contents, failed-job traces, retry) are open to anyone, no login
+  needed. With debug on, any error answers with a full stack trace.
+- `REVERB_APP_SECRET`: generate your own (`openssl rand -hex 32`), or leave it empty and it is
+  derived from `APP_KEY`. It signs the live map's private channels, so anyone who knows it can
+  read the fleet's live status without logging in. The value older copies of `.env.example`
+  shipped is public, so the app ignores it and derives one instead.
+- `SESSION_SECURE_COOKIE`: leave it unset and the session cookie is Secure whenever the request
+  came in over HTTPS, or set it to `true` if the console is only ever served over HTTPS. Don't
+  leave it `false` on an HTTPS site. `php artisan mymate:configure-host <host> --https` sets it
+  for you along with `APP_URL`, `SANCTUM_STATEFUL_DOMAINS` and `CORS_ALLOWED_ORIGINS`.
+- Keep Reverb on loopback: `reverb:start --host=127.0.0.1` (as the shipped supervisor config
+  does) and `REVERB_HOST=127.0.0.1` in `.env`. Browsers reach it through nginx's `/app/`
+  location only.
+
+Restart Horizon, the loop, Reverb and the agent hub afterwards (and re-run `config:cache` if
+you use it), so every process picks up the same values.
+
 ## Tests
 
 The backend tests run against the `mymate_test` database (Postgres, not sqlite, because the

@@ -19,7 +19,8 @@ type Hello struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
-// CapUpgrade: the agent can be upgraded remotely (it has a writable state directory).
+// CapUpgrade: the agent can be upgraded remotely (it has a writable state directory, and its
+// connection to the server is verified TLS).
 const CapUpgrade = "upgrade"
 
 // CapNeighbors: a Discover pass also reads the LLDP / CDP / RouterOS neighbour tables and sends

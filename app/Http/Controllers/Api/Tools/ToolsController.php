@@ -85,6 +85,9 @@ class ToolsController extends Controller
     {
         $snapshot = ToolRun::get($runId);
         abort_if($snapshot === null, 404);
+        // SSH command runs share this cache but aren't a Tools-page run: their output can hold
+        // device secrets, and command-runs.show is the only way in (admin, or the run's starter).
+        abort_if(($snapshot['kind'] ?? null) === 'command', 404);
 
         return response()->json($snapshot);
     }

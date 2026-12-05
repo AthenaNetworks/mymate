@@ -55,4 +55,36 @@ class ConfigureHostTest extends TestCase
             @rmdir($dir);
         }
     }
+
+    public function test_it_records_the_reverse_proxy_it_is_told_about(): void
+    {
+        $dir = sys_get_temp_dir().'/mymate-cfg-'.uniqid();
+        mkdir($dir);
+        file_put_contents($dir.'/.env', "APP_URL=http://localhost\n");
+
+        $original = base_path();
+        $this->app->setBasePath($dir);
+
+        try {
+            $this->artisan('mymate:configure-host', ['host' => 'mon.example.com', '--https' => true, '--trusted-proxies' => '10.0.0.5, 172.18.0.0/16'])
+                ->assertOk();
+            $this->assertStringContainsString(
+                'MYMATE_TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.5,172.18.0.0/16',
+                (string) file_get_contents($dir.'/.env'),
+            );
+
+            // Without the option an existing value is left alone...
+            $this->artisan('mymate:configure-host', ['host' => 'mon.example.com', '--https' => true])->assertOk();
+            $this->assertStringContainsString('MYMATE_TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.5,172.18.0.0/16', (string) file_get_contents($dir.'/.env'));
+
+            // ...and something that isn't an address is refused, not written.
+            $this->artisan('mymate:configure-host', ['host' => 'mon.example.com', '--trusted-proxies' => 'proxy.internal'])->assertFailed();
+            $this->artisan('mymate:configure-host', ['host' => 'mon.example.com', '--trusted-proxies' => '10.0.0.0/40'])->assertFailed();
+            $this->assertStringNotContainsString('proxy.internal', (string) file_get_contents($dir.'/.env'));
+        } finally {
+            $this->app->setBasePath($original);
+            @unlink($dir.'/.env');
+            @rmdir($dir);
+        }
+    }
 }

@@ -43,6 +43,11 @@ Schedule::command('mymate:links:suggest-hosts')->everyTenMinutes()->name('host-l
 // Sweep cached RouterOS upgrade packages past the retention window (default 90 days).
 Schedule::command('mymate:routeros:prune-packages')->daily()->name('routeros-package-prune')->withoutOverlapping();
 
+// Dude imports: remove uploaded databases and the CSVs extracted from them (device logins and SNMP
+// communities in clear text) that outlived their run - a killed worker, a lost job, leftovers from
+// older versions. The job cleans up after itself; this is the net under it, so it runs often.
+Schedule::command('mymate:imports:prune')->hourly()->name('import-file-prune')->withoutOverlapping();
+
 // Reconcile targets abandoned by a worker timeout. The target claim is durable, so this keeps a
 // killed worker from leaving a run permanently stuck in `running`.
 Schedule::command('mymate:command-runs:reconcile')->everyMinute()->name('command-run-reconcile')->withoutOverlapping();

@@ -2838,7 +2838,7 @@ paths:
     post:
       tags: [System]
       summary: Contact sales
-      description: No auth required. Logs a lead and best-effort emails the sales address. Rate limited (5/min).
+      description: No auth required. Logs a lead and best-effort emails the sales address. Rate limited (5/min). Only on the demo instance - a real monitoring instance returns 404.
       security: []
       requestBody:
         required: true

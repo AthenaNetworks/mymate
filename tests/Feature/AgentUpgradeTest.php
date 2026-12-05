@@ -78,6 +78,12 @@ class AgentUpgradeTest extends TestCase
         $this->postJson("/api/agents/{$old->id}/upgrade")->assertUnprocessable()
             ->assertJsonPath('errors.agent.0', fn (string $m) => str_contains($m, "can't upgrade itself"));
 
+        // A newer agent leaves the capability out when it reaches us over http:// or without
+        // checking the certificate; the reason names that too, so the operator knows what to fix.
+        $plain = $this->agent(['capabilities' => ['neighbors']]);
+        $this->postJson("/api/agents/{$plain->id}/upgrade")->assertUnprocessable()
+            ->assertJsonPath('errors.agent.0', fn (string $m) => str_contains($m, 'https://'));
+
         $offline = $this->agent(['status' => AgentStatus::Offline]);
         $this->postJson("/api/agents/{$offline->id}/upgrade")->assertUnprocessable();
 

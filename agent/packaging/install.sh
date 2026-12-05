@@ -50,9 +50,15 @@ EOF
 Darwin)
     PLIST=/Library/LaunchDaemons/com.athenanetworks.mymate-agent.plist
     echo "==> Installing launchd daemon -> $PLIST"
+    # The plist carries the agent token, so only root may read it (launchd reads it as root).
+    # With umask 077 a new file is never readable by anyone else, not even for a moment. A plist
+    # left by an older install is 644, and writing over a file keeps its mode, so that one is
+    # tightened before the token goes in as well as after.
+    umask 077
+    if [ -e "$PLIST" ]; then chmod 600 "$PLIST"; fi
     sed -e "s|__MYMATE_URL__|$URL|" -e "s|__MYMATE_AGENT_TOKEN__|$TOKEN|" \
         "$HERE/com.athenanetworks.mymate-agent.plist" > "$PLIST"
-    chown root:wheel "$PLIST"; chmod 644 "$PLIST"
+    chown root:wheel "$PLIST"; chmod 600 "$PLIST"
     launchctl unload "$PLIST" 2>/dev/null || true
     launchctl load "$PLIST"
     echo "==> Done. Logs: tail -f /var/log/mymate-agent.log"

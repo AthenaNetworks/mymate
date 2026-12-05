@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +99,50 @@ func TestLoadOptionalEnvForContainers(t *testing.T) {
 	}
 	if cfg.Name != "Site A router" || cfg.LogLevel != slog.LevelDebug || !cfg.InsecureTLS {
 		t.Errorf("optional env not applied, got %+v", cfg)
+	}
+}
+
+// Only TLS with the certificate checked tells the agent it's really talking to its server. The
+// agent uses this to decide whether a remote upgrade can be trusted.
+func TestUnverifiedTransport(t *testing.T) {
+	cases := []struct {
+		url      string
+		insecure bool
+		why      string // "" = verified
+	}{
+		{"wss://app.example.com/agent", false, ""},
+		{"ws://app.example.com/agent", false, "isn't encrypted"},
+		{"ws://10.0.0.5:8080/agent", false, "isn't encrypted"},
+		{"wss://app.example.com/agent", true, "MYMATE_AGENT_INSECURE"},
+		{"ws://app.example.com/agent", true, "isn't encrypted"},
+		// A server on this machine's loopback: nothing on the network can get in between.
+		{"ws://127.0.0.1:9091/agent", false, ""},
+		{"ws://[::1]:9091/agent", false, ""},
+		{"wss://127.0.0.1/agent", true, ""},
+		// But only a literal loopback address. A name can resolve to anything.
+		{"ws://localhost:9091/agent", false, "isn't encrypted"},
+		{"ws://127.0.0.1.example.com/agent", false, "isn't encrypted"},
+		{"://nonsense", false, "can't be read"},
+	}
+	for _, c := range cases {
+		got := (&Config{ServerURL: c.url, InsecureTLS: c.insecure}).UnverifiedTransport()
+		if (c.why == "") != (got == "") || !strings.Contains(got, c.why) {
+			t.Errorf("%s (insecure=%v) = %q, want %q", c.url, c.insecure, got, c.why)
+		}
+	}
+
+	// And through Load, as an agent is actually configured.
+	t.Setenv("MYMATE_AGENT_CONFIG", t.TempDir()+"/does-not-exist.env")
+	t.Setenv("MYMATE_AGENT_TOKEN", "mma_abc")
+	t.Setenv("MYMATE_AGENT_INSECURE", "")
+	for raw, verified := range map[string]bool{"https://app.example.com": true, "http://app.example.com": false} {
+		t.Setenv("MYMATE_URL", raw)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(%s): %v", raw, err)
+		}
+		if got := cfg.UnverifiedTransport(); (got == "") != verified {
+			t.Errorf("%s: UnverifiedTransport = %q, want verified=%v", raw, got, verified)
+		}
 	}
 }

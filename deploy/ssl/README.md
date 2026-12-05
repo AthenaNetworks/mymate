@@ -24,7 +24,7 @@ sudo mymate-ssl setup
 
 ```
 sudo mymate-ssl cloudflared    <domain> [tunnel-token]   # 1. Cloudflare Tunnel (preferred)
-sudo mymate-ssl reverse-proxy  <domain>                  # 2. behind your own TLS proxy
+sudo mymate-ssl reverse-proxy  <domain> [proxy-address]  # 2. behind your own TLS proxy
 sudo mymate-ssl letsencrypt    <domain> <email>          # 3. public, Let's Encrypt
 sudo mymate-ssl certificate    <domain> <fullchain> <key># 4. public, your own certificate
 sudo mymate-ssl self-signed    [host]                    # 0. regenerate the built-in cert
@@ -55,8 +55,34 @@ browser a `wss://` URL.
   > **Security:** trusting the forwarded proto means your edge (Cloudflare / your proxy)
   > **must overwrite** any client-supplied `X-Forwarded-*` header. Cloudflare does this
   > automatically; a self-hosted proxy must be configured to (the `reverse-proxy` output
-  > shows the exact `proxy_set_header` lines). The only direct client of nginx is the
-  > local proxy, so this is safe for an appliance.
+  > shows the exact `proxy_set_header` lines).
+
+## Whose address a request comes from (`MYMATE_TRUSTED_PROXIES`)
+
+The client address is what the sign-in rate limit counts against and what the audit log
+records. Behind a proxy it arrives in `X-Forwarded-For`, a header any client can also send
+itself, so the app only believes it when the connection comes from a proxy it was told about:
+
+```
+MYMATE_TRUSTED_PROXIES=127.0.0.1,::1        # the default: a tunnel or proxy on this box
+MYMATE_TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.5        # plus a proxy on another host
+MYMATE_TRUSTED_PROXIES=127.0.0.1,::1,172.18.0.0/16   # plus a proxy in another container
+```
+
+- **Methods 0, 3 & 4, and a Cloudflare Tunnel on the box (method 1)** need nothing: the
+  default already fits.
+- **Method 2 with the proxy on another host, or any proxy / `cloudflared` in a separate
+  container:** list the address the proxy connects from - `mymate-ssl reverse-proxy <domain>
+  <proxy-address>` writes it for you, or set the variable in `.env` and run
+  `php artisan config:clear` (Docker: set it in the container's environment). Until you do,
+  the header is ignored and every operator appears to come from the proxy's own address,
+  sharing one sign-in rate limit; the engine log says so once an hour
+  (`proxy: ignored a forwarded client address ...`).
+- `MYMATE_TRUSTED_PROXIES=*` believes the header from anyone, which is how releases before
+  this setting behaved. Only use it when nothing but your proxy can reach the instance.
+
+`X-Forwarded-Proto` / `-Host` / `-Port` are still honoured from any peer, so HTTPS detection
+keeps working whether or not the proxy is listed.
 
 ## Method 1 - Cloudflare Tunnel (preferred)
 
@@ -83,12 +109,15 @@ Agents anywhere then connect to `wss://mon.example.com/agent` with their token.
 Keep the box on plain HTTP :80 and let your existing TLS proxy front it:
 
 ```
-sudo mymate-ssl reverse-proxy mon.example.com
+sudo mymate-ssl reverse-proxy mon.example.com 10.0.0.5
 ```
 
-The command prints the exact upstream requirements (forward `Host`, set
-`X-Forwarded-Proto: https`, strip client `X-Forwarded-*`, pass WebSocket upgrades for
-`/app` and `/agent`). Point your proxy at `http://<box-ip>:80`.
+The second argument is the address (or CIDR range) your proxy connects from, so the app
+takes the real client address from it - leave it off only when the proxy runs on this box
+(see `MYMATE_TRUSTED_PROXIES` above). The command prints the exact upstream requirements
+(forward `Host`, set `X-Forwarded-Proto: https` and `X-Forwarded-For`, strip client
+`X-Forwarded-*`, pass WebSocket upgrades for `/app` and `/agent`). Point your proxy at
+`http://<box-ip>:80`.
 
 ## Method 3 - public, Let's Encrypt
 

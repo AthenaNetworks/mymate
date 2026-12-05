@@ -6,7 +6,7 @@ All notable changes to My Mate are recorded here. The format is based on
 
 **Maintaining this file** (see [BUILD.md](BUILD.md#cutting-a-release)): keep an
 `Unreleased` section at the top and add entries there as you go, grouped under
-Added / Changed / Fixed / Removed. When you cut a release, rename `Unreleased` to
+Added / Changed / Fixed / Removed / Security. When you cut a release, rename `Unreleased` to
 the new `vX.Y.Z` with the date, bump the root `VERSION` file to match, then tag.
 Write it for a human deciding whether to upgrade - one line per change, not a dump
 of commit subjects.
@@ -269,6 +269,85 @@ of commit subjects.
 - Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
   read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
   full read; a newer agent reports the same for its devices (#121).
+- Let's Encrypt (`mymate-ssl letsencrypt`) could not pass its challenge on an install already on the
+  HTTPS site, which is every fresh install: certbot wrote the challenge file to one directory and
+  nginx looked for it in another. Renewals were affected the same way. To pick the fix up on an
+  existing install, run `mymate-ssl letsencrypt <domain> <email>` again.
+
+### Security
+- A passkey tapped by one account no longer counts for a different account that signs in afterwards
+  in the same browser session. Until now the second sign-in was treated as already verified, so
+  someone with an account of their own and another operator's password could get in without that
+  operator's passkey. Anyone signed in during the upgrade is asked for their passkey once more.
+- The passkey library's built-in sign-in and passkey-management addresses (`/passkeys/login`,
+  `/passkeys/confirm`, `/user/passkeys`) are switched off. My Mate never used them, but they were
+  live, and the sign-in one accepted a passkey on its own, with no password and without going
+  through SSO, so an operator removed at the identity provider could still get in with a passkey
+  enrolled earlier.
+- The live map feed now needs the passkey step like everything else. A session that had only got as
+  far as the password could still subscribe to live device status, alerts and traffic.
+- A restricted operator can no longer read the traffic history of interfaces, or the up/down history
+  of probes, on devices outside the maps they were given. Both now answer 404 like the rest of a
+  hidden device.
+- The output of a command run on devices can only be read through the command-run endpoint, which
+  checks you're an admin or the operator who started it. The general tool-run endpoint used to
+  return it to any signed-in operator who had the run's id.
+- The sign-in rate limit could be side-stepped, and the address in the audit log forged, by sending
+  a made-up `X-Forwarded-For` header. The app now only takes the client address from a proxy it has
+  been told about: `MYMATE_TRUSTED_PROXIES`, which defaults to this box itself (a Cloudflare Tunnel
+  or proxy running on it). **If your reverse proxy runs on another host, or the proxy or
+  `cloudflared` is in a separate container, add its address** with `mymate-ssl reverse-proxy
+  <domain> <proxy-address>` or in `.env`. Until you do, everything keeps working but every operator
+  appears to come from the proxy's address and shares one sign-in limit; the engine log points it
+  out. See deploy/ssl/README.md.
+- Updated the libraries behind passkey sign-in (`web-auth/webauthn-lib`, `web-auth/cose-lib`,
+  `spomky-labs/cbor-php`, `spomky-labs/pki-framework`) to versions that fix 40 published advisories,
+  mostly crashes or runaway CPU and memory from a crafted passkey response.
+- The LibreNMS import no longer puts the SNMP community in the name of the credentials it creates,
+  where every operator could read it. They are now named "LibreNMS SNMP 1", "LibreNMS SNMP 2" and so
+  on, and existing credentials still carrying their community as a name are renamed on upgrade. If
+  operators you don't fully trust could see the credentials list, consider changing those
+  communities.
+- An uploaded Dude database and the files extracted from it, which include every device login and
+  SNMP community in plain text, are now removed however the import ends. A failed or timed-out
+  import, or one cancelled while queued, used to leave them on disk for good. A new hourly
+  `mymate:imports:prune` clears anything left behind, including leftovers from older versions. A
+  failed import now shows a short reason on the import screen; the full error is in the server log.
+- The "contact sales" form endpoint (`POST /api/contact`) now only exists on a demo instance. On a
+  real install anyone who could reach it could make it send mail through your mail server.
+- Docker: a container started without `APP_ENV` / `APP_DEBUG` (plain `docker run`, or your own
+  compose or Kubernetes definition) now runs in production mode with debug off. It used to inherit
+  the development defaults, which left the Horizon queue dashboard open without a login and returned
+  full error traces. The session cookie is also marked Secure whenever the site is served over HTTPS.
+- Agent: a RouterOS device that accepted the API connection and then stopped answering could hang
+  the agent's whole poll, so nothing was reported for any device behind that agent until it was
+  restarted. Every RouterOS call now has a time limit. Agent-only fix; older and newer servers work
+  with it unchanged.
+- Agent: remote upgrades are only offered and accepted over HTTPS with the server's certificate
+  checked. **An agent that connects over `http://`, or with `MYMATE_AGENT_INSECURE=1`, can no longer
+  be upgraded from the UI once it runs this version**: upgrade it by hand, or move it to `https://`
+  with a certificate it can verify. On an unverified connection anyone on the network path could
+  have sent the agent an upgrade of their own. The console's "can't upgrade itself" reason now mentions
+  this case too.
+- Agent: the macOS installer keeps the LaunchDaemon file that holds the agent token readable by root
+  only (it was readable by every local user). Re-run `install.sh` on existing Macs, or `sudo chmod
+  600` the plist.
+- Webhook URLs and the Telegram bot token are no longer written to the engine log when an alert
+  can't be delivered. A connection error used to log the full request address, which for a webhook
+  is the secret itself. If your log has delivery failures in it and isn't tightly held, consider
+  replacing those webhook URLs or the bot token.
+- The enable (privileged-mode) password of the default backup login is now encrypted in the database
+  like the SSH password beside it, never sent back to the browser, and no longer wiped when the
+  backup settings are saved without it. An existing one is encrypted on upgrade.
+- One agent sending a malformed message can no longer crash the agent hub and disconnect every other
+  agent. The hub now drops only that agent's connection and logs which one it was.
+- An install made from source by copying `.env.example` kept its placeholder Reverb secret, which is
+  public, so someone who could reach the instance could read the live map feed without signing in. A
+  placeholder or empty `REVERB_APP_SECRET` is now replaced by one derived from `APP_KEY`. If yours
+  was a placeholder, restart Reverb, Horizon, the loop and PHP-FPM together after upgrading (and
+  re-run `config:cache` if you use it). The shipped supervisor config also keeps Reverb on loopback,
+  and the nginx configs proxy only the WebSocket path (`/app/`), no longer Reverb's own API. See the
+  new checklist in BUILD.md.
 
 ## [2.2.0] - 2026-11-22
 

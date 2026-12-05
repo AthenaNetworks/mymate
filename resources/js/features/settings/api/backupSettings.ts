@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 
-/** API-safe view - never carries the token/SSH password (only whether one is stored). */
+/** API-safe view - never carries the token/SSH password/enable password (only whether one is stored). */
 export interface BackupSettingsView {
     api_url: string;
     timeout: number;
     ssh_username: string;
     api_token_set: boolean;
     ssh_password_set: boolean;
+    ssh_enable_set: boolean;
     configured: boolean;
 }
 
@@ -17,7 +18,7 @@ export interface BackupSettingsInput {
     api_token?: string; // blank = keep the stored one
     ssh_username?: string;
     ssh_password?: string; // blank = keep the stored one
-    ssh_enable?: string;
+    ssh_enable?: string; // blank = keep the stored one
 }
 
 const backupSettingsKey = ['backup-settings'] as const;

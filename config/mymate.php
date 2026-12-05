@@ -307,6 +307,18 @@ return [
         'passkey_required' => (bool) env('MYMATE_PASSKEY_REQUIRED', false),
     ],
 
+    // Reverse proxies allowed to say who the client is (X-Forwarded-For): addresses or CIDR
+    // ranges, comma-separated. The client address drives the sign-in rate limit and the audit
+    // log, so the header is ignored from any other peer (App\Http\Middleware\
+    // IgnoreUntrustedForwardedFor). Loopback covers a Cloudflare Tunnel or a proxy on this box;
+    // a proxy on another host or in another container has to be listed, or every operator
+    // behind it shares its address. `*` trusts every peer (only safe when nothing but your
+    // proxy can reach this instance).
+    'trusted_proxies' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('MYMATE_TRUSTED_PROXIES', '127.0.0.1,::1')),
+    ))),
+
     // Default look of the custom graphs (App\Support\GraphSettings overrides this in-app; each
     // graph can override again in its own config.style). The palette is assigned to series in
     // order and wraps when a graph has more series than colours; a series can still pin its own

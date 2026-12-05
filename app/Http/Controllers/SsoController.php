@@ -6,6 +6,7 @@ use App\Actions\Auth\ResolveSsoUser;
 use App\Services\Sso\OidcClient;
 use App\Services\Sso\SsoException;
 use App\Support\EngineLog;
+use App\Support\PasskeySession;
 use App\Support\SsoSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -78,6 +79,9 @@ class SsoController extends Controller
             return $this->fail($request, $e);
         }
 
+        // As with a password login: a second factor an earlier account completed in this session
+        // must not carry over to the operator signing in now.
+        PasskeySession::forget($request);
         Auth::guard('web')->login($user);
         $request->session()->regenerate(); // prevent session fixation, as the password login does
 
@@ -85,7 +89,7 @@ class SsoController extends Controller
         // required passkey isn't asked for on top. Without it, the passkey rule applies as usual.
         $amr = $claims['amr'] ?? [];
         if (is_array($amr) && in_array('mfa', $amr, true)) {
-            $request->session()->put('passkey_verified', true);
+            PasskeySession::mark($request);
         }
 
         return redirect('/');

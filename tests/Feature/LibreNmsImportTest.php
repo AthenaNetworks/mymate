@@ -6,9 +6,11 @@ use App\Actions\Import\ImportFromLibreNms;
 use App\Enums\PollMethod;
 use App\Models\Credential;
 use App\Models\Device;
+use App\Models\User;
 use App\Services\Import\LibreNms\LibreNmsApiSource;
 use App\Services\Import\LibreNms\LibreNmsSource;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -59,6 +61,95 @@ class LibreNmsImportTest extends TestCase
         $this->assertSame('r1', $d->name);
         $this->assertSame('MikroTik', $d->vendor);
         $this->assertSame(PollMethod::Snmp, $d->poll_method);
+    }
+
+    public function test_an_imported_community_never_ends_up_in_the_credential_name(): void
+    {
+        // The API import with "import credentials" on: LibreNMS hands back each device's community.
+        Http::fake(['*/api/v0/devices' => Http::response(['devices' => [
+            ['hostname' => 'sw1', 'ip' => '10.0.0.5', 'community' => 'S3cretComm'],
+            ['hostname' => 'sw2', 'ip' => '10.0.0.6', 'community' => 'OtherComm9'],
+        ]])]);
+        $this->actingAsUser();
+        $this->postJson('/api/imports/librenms', ['driver' => 'api', 'base_url' => 'http://librenms.example', 'token' => 'T', 'import_credentials' => true])
+            ->assertOk()->assertJsonPath('data.credentials', 2);
+
+        // A read-only operator can list credentials, and the name is neither encrypted nor hidden
+        // (it is also what the discovery queue shows for a matched credential) - so it must not
+        // carry the secret.
+        $this->actingAs(User::factory()->create());
+        $list = $this->getJson('/api/credentials')->assertOk()->assertJsonCount(2, 'data');
+        $this->assertStringNotContainsString('S3cretComm', $list->getContent());
+        $this->assertStringNotContainsString('OtherComm9', $list->getContent());
+
+        // Nor may it sit unencrypted in the database: neutral, numbered names instead.
+        $this->assertSame(['LibreNMS SNMP 1', 'LibreNMS SNMP 2'], Credential::orderBy('id')->pluck('name')->all());
+        $this->assertSame('S3cretComm', Credential::orderBy('id')->firstOrFail()->snmp_community);
+    }
+
+    public function test_reimport_reuses_the_credential_holding_the_same_community(): void
+    {
+        $source = $this->source([
+            $this->device('10.0.0.1', ['snmp_community' => 'alpha']),
+            $this->device('10.0.0.2', ['snmp_community' => 'bravo']),
+        ]);
+        app(ImportFromLibreNms::class)($source, ['import_credentials' => true]);
+
+        // The operator renames one and deletes nothing; a second run adds one new community.
+        $alpha = Credential::where('name', 'LibreNMS SNMP 1')->firstOrFail();
+        $alpha->update(['name' => 'Core switches']);
+
+        $again = $this->source([
+            $this->device('10.0.0.1', ['snmp_community' => 'alpha']),
+            $this->device('10.0.0.2', ['snmp_community' => 'bravo']),
+            $this->device('10.0.0.3', ['snmp_community' => 'charlie']),
+        ]);
+        $summary = app(ImportFromLibreNms::class)($again, ['import_credentials' => true]);
+
+        // Matched by the (decrypted) community, not by name: only "charlie" is new, and it takes
+        // the next free number rather than clashing with "LibreNMS SNMP 2".
+        $this->assertSame(1, $summary['credentials']);
+        $this->assertSame(3, Credential::count());
+        $this->assertSame($alpha->id, Device::where('mgmt_ip', '10.0.0.1')->value('credential_id'));
+        $this->assertSame(
+            ['Core switches', 'LibreNMS SNMP 2', 'LibreNMS SNMP 3'],
+            Credential::orderBy('id')->pluck('name')->all(),
+        );
+        $this->assertSame('charlie', Credential::where('name', 'LibreNMS SNMP 3')->firstOrFail()->snmp_community);
+    }
+
+    public function test_migration_renames_credentials_still_named_after_their_community(): void
+    {
+        $snmp = fn (string $name, string $community): Credential => Credential::create(['name' => $name, 'type' => 'snmp', 'snmp_community' => $community]);
+
+        $leaky = $snmp('LibreNMS: S3cretComm', 'S3cretComm');
+        $second = $snmp('LibreNMS: OtherComm9', 'OtherComm9');
+        $renamed = $snmp('Core switches', 'public');            // the operator already renamed it
+        $unrelated = $snmp('LibreNMS: head office', 'h0-comm'); // same prefix, not its community
+        $neutral = $snmp('LibreNMS SNMP 4', 'already-neutral'); // made by a newer import
+        // A row this APP_KEY can't decrypt: skipped, and it must not fail the migration.
+        $undecryptable = $snmp('LibreNMS: lost', 'lost');
+        DB::table('credentials')->where('id', $undecryptable->id)->update(['snmp_community' => 'not-an-encrypted-payload']);
+
+        $migration = require database_path('migrations/2026_12_06_000051_rename_librenms_credentials.php');
+        $migration->up();
+
+        $names = fn (): array => DB::table('credentials')->orderBy('id')->pluck('name', 'id')->all();
+        $expected = [
+            $leaky->id => 'LibreNMS SNMP 5',
+            $second->id => 'LibreNMS SNMP 6',
+            $renamed->id => 'Core switches',
+            $unrelated->id => 'LibreNMS: head office',
+            $neutral->id => 'LibreNMS SNMP 4',
+            $undecryptable->id => 'LibreNMS: lost',
+        ];
+        $this->assertSame($expected, $names());
+        $this->assertSame('S3cretComm', $leaky->fresh()->snmp_community); // only the name changed
+
+        // Safe to run again, and there is nothing to roll back.
+        $migration->up();
+        $migration->down();
+        $this->assertSame($expected, $names());
     }
 
     public function test_applies_one_credential_to_all_devices(): void
