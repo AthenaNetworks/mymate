@@ -291,7 +291,7 @@ return [
         'refresh_interval' => (int) env('MYMATE_GEOMAP_REFRESH_INTERVAL', 180),
         // How long a pin or cluster pulses when a device goes down or recovers live, in ms. Kept
         // to 300-6000 (anything outside is pulled to the nearest end); 0 turns pulses off for
-        // everyone. Each browser's Pulse button can still turn them off for that browser.
+        // everyone. Each browser can still turn them off for itself (Pulse, in the Geo page's map settings).
         'alert_pulse_ms' => (int) env('MYMATE_GEOMAP_ALERT_PULSE_MS', 2100),
         // The closest the map zooms by itself: picking a device from search, clicking a cluster,
         // going to coordinates. Devices still grouped at this zoom are fanned out instead of

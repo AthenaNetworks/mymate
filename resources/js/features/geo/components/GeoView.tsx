@@ -888,10 +888,12 @@ export function GeoView() {
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
-                {/* Hidden when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
-                {pulseMs > 0 && <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />}
-                {/* The tiles look for this browser (Light / Dark / Theme). */}
-                <MapTilesControl tiles={tilesLook} />
+                {/* Map settings for this browser: the tiles look (Light / Dark / Theme) and Pulse,
+                    which is left out when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
+                <MapTilesControl
+                    tiles={tilesLook}
+                    pulse={pulseMs > 0 ? { on: layers.pulse, onToggle: () => toggleLayer('pulse'), disabled: !layers.sites } : undefined}
+                />
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

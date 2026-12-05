@@ -23,7 +23,7 @@ of commit subjects.
   `light` or `dark`; default `auto`) sets the default, and an admin can change it for everyone in
   Settings › Geo map. Each browser can pick its own from a new Map settings (gear) button on the
   Geo page and in geographic mode, with Reset to go back. Public wallboards always use
-  the default.
+  the default. On the Geo page the Pulse switch moves into the same panel, out of the toolbar.
 
 ## [2.3.0] - 2026-12-10
 

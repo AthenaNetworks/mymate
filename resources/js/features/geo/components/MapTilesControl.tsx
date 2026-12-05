@@ -12,16 +12,20 @@ const OPTIONS: { id: MapTilesMode; label: string }[] = [
 
 /**
  * The map's settings button: Light, Dark or Theme (follow this browser's theme) tiles, kept in
- * this browser. The server's default is selected until the browser picks something else; then
+ * this browser, and on the Geo page the Pulse switch (also per browser; the caller leaves `pulse`
+ * out where there are no pulses, or the server has them off). The server's default is selected until the browser picks something else; then
  * Reset appears, on the label's line so the buttons never move. Admins get a link to change the default for everyone. Opens upwards,
  * lined up with whichever side of the map it sits on.
  */
 export function MapTilesControl({
     tiles,
     align = 'left',
+    pulse,
 }: {
     tiles: { effective: MapTilesMode; overridden: boolean; pick: (m: MapTilesMode) => void; reset: () => void };
     align?: 'left' | 'right';
+    /** `disabled` while there are no pins to pulse (Devices hidden). */
+    pulse?: { on: boolean; onToggle: () => void; disabled?: boolean };
 }) {
     const isAdmin = useIsAdmin();
     const [open, setOpen] = useState(false);
@@ -91,6 +95,27 @@ export function MapTilesControl({
                             );
                         })}
                     </div>
+                    {pulse && (
+                        <>
+                            <div className="my-3 h-px bg-white/[0.08]" />
+                            <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-white/55">Pulse</div>
+                            <div className="flex items-center justify-between gap-3">
+                                <span className={`text-[13px] ${pulse.disabled ? 'text-white/40' : 'text-white/85'}`}>Pulse pins on down / up</span>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={pulse.on}
+                                    aria-label="Pulse pins on down / up"
+                                    title={pulse.disabled ? 'Turn Devices on to see pulses' : 'Pulse a pin or cluster when a device goes down (red) or recovers (green)'}
+                                    disabled={pulse.disabled}
+                                    onClick={pulse.onToggle}
+                                    className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${pulse.on ? 'bg-emerald-500' : 'bg-white/20'}`}
+                                >
+                                    <span className={`absolute top-[3px] h-4 w-4 rounded-full bg-white transition-[left] ${pulse.on ? 'left-[19px]' : 'left-[3px]'}`} />
+                                </button>
+                            </div>
+                        </>
+                    )}
                     {isAdmin && (
                         <>
                             <div className="my-3 h-px bg-white/[0.08]" />
