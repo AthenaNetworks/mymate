@@ -25,6 +25,8 @@ class DiscoveryCandidateResource extends JsonResource
             'status' => $this->status->value,
             'sysname' => $this->sysname,
             'detected_method' => $this->detected_method?->value,
+            // Answered ping but matched no credential; adding it monitors it by ping alone.
+            'ping_only' => (bool) $this->ping_only,
             'matched_credential_id' => $this->matched_credential_id,
             // Every credential that authenticated (SNMP + RouterOS + SSH), for tags in the queue.
             'matched_credentials' => $this->matchedCredentials(),

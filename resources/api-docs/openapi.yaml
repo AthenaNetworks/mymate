@@ -3268,6 +3268,8 @@ components:
         status: { type: string, enum: [new, approved, ignored] }
         sysname: { type: string, nullable: true }
         detected_method: { type: string, nullable: true, enum: [snmp, routeros, none, null] }
+        ping_only: { type: boolean, description: "Answered ping but matched no credential; queued because its scan range has queue_ping_only. Adding it makes a device monitored by ping alone (poll method none)." }
+        mac: { type: string, nullable: true, description: "CMR candidates: the MAC the controller reports. Ping-only candidates: the MAC a router's ARP cache maps its IP to, when known." }
         matched_credential_id: { type: integer, nullable: true }
         matched_credentials:
           type: array
@@ -3305,6 +3307,7 @@ components:
         map_id: { type: integer, nullable: true, description: "The map devices added from this range go on; null = the default map." }
         placement: { type: string, enum: [right, left, bottom, top], description: "The edge of the cards they're lined up along." }
         placement_fill: { type: string, enum: [gaps, new], description: "gaps: fill the outermost column/row; new: start a new one beyond everything on the map." }
+        queue_ping_only: { type: boolean, description: "Also queue hosts that answer ping but match no credential, as ping-only candidates." }
         last_scanned_at: { type: string, format: date-time, nullable: true }
         scanning: { type: boolean }
         scan_total: { type: integer, nullable: true }
@@ -3321,6 +3324,7 @@ components:
         map_id: { type: integer, nullable: true }
         placement: { type: string, enum: [right, left, bottom, top], default: right }
         placement_fill: { type: string, enum: [gaps, new], default: gaps }
+        queue_ping_only: { type: boolean, default: false, description: "Also queue hosts that answer ping but match no credential, as ping-only candidates." }
 
     ImportRun:
       type: object

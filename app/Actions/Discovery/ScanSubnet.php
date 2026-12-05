@@ -7,6 +7,7 @@ use App\Models\Credential;
 use App\Models\Device;
 use App\Models\DiscoveryCandidate;
 use App\Models\Subnet;
+use App\Services\Discovery\ArpLookup;
 use App\Services\Discovery\HostProber;
 use App\Services\Discovery\Scanner;
 use App\Services\Ping\Pinger;
@@ -20,6 +21,12 @@ use App\Support\EngineLog;
  * Safety (NFR-10): host count is capped by Scanner; only **genuinely new** IPs are
  * credential-probed (a re-scan just bumps `last_seen`), which keeps credential
  * trials minimal and never resurrects an ignored candidate. Returns new-candidate count.
+ *
+ * A responder that matches no credential is dropped, unless the subnet asks to queue ping-only
+ * hosts (`queue_ping_only`, #106): then it's queued as a ping-only candidate, named by its IP and
+ * carrying its MAC when a router's ARP cache knows it. A ping-only candidate still waiting in the
+ * queue is probed again on each sweep, so a credential added later identifies it just as it would
+ * a host that was never queued.
  */
 class ScanSubnet
 {
@@ -27,6 +34,7 @@ class ScanSubnet
         private Scanner $scanner,
         private Pinger $pinger,
         private HostProber $prober,
+        private ArpLookup $arp,
     ) {}
 
     public function __invoke(Subnet $subnet): int
@@ -72,6 +80,8 @@ class ScanSubnet
         $new = 0;
         $skipped = 0;   // responders that answered ping but matched no credential at all
         $deferred = 0;  // new responders left un-probed this run because the time budget ran out
+        $identified = 0; // ping-only candidates a credential now matches
+        $pingOnly = [];  // responders to queue as ping-only (the subnet asks for them)
 
         if ($reachable !== []) {
             // Read-only try-pool - secrets decrypted only inside the prober, never logged.
@@ -90,18 +100,23 @@ class ScanSubnet
             $budget = (int) config('mymate.discovery.scan_probe_budget_s', 45);
             $deadline = $budget > 0 ? microtime(true) + $budget : null;
 
-            foreach ($reachable as $ip) {
+            // New hosts first, so re-probing queued ping-only ones never uses up their budget.
+            $ordered = collect($reachable)->sortBy(fn (string $ip) => $existing->has($ip))->values()->all();
+
+            foreach ($ordered as $ip) {
                 if ($deviceIps->has($ip)) {
                     continue;
                 }
 
                 $candidate = $existing->get($ip);
                 if ($candidate !== null) {
-                    // Seen again: bump last_seen. Never re-trial creds, never change status
-                    // (so an ignored candidate stays ignored). Cheap - not subject to the budget.
+                    // Seen again: bump last_seen. Never change status (so an ignored candidate
+                    // stays ignored), and only re-trial creds on a ping-only one still in the queue.
                     $candidate->update(['last_seen' => $now]);
 
-                    continue;
+                    if (! $candidate->ping_only || $candidate->status !== DiscoveryStatus::New) {
+                        continue;
+                    }
                 }
 
                 if ($deadline !== null && microtime(true) >= $deadline) {
@@ -113,21 +128,51 @@ class ScanSubnet
 
                 // Queue any host we linked at least one credential to - a poll credential
                 // (SNMP/RouterOS) and/or an SSH credential for backups. A host that answers
-                // ping but matches nothing isn't actionable, so it stays out of the queue.
+                // ping but matches nothing is only queued (ping-only) when the subnet asks.
                 if (! $probe->matchedAny()) {
-                    $skipped++;
+                    if ($candidate !== null) {
+                        continue; // still ping-only
+                    }
+                    if ($subnet->queue_ping_only) {
+                        $pingOnly[] = $ip;
+                    } else {
+                        $skipped++;
+                    }
 
                     continue;
                 }
 
-                DiscoveryCandidate::create([
-                    'ip' => $ip,
-                    'status' => DiscoveryStatus::New,
+                $match = [
                     'sysname' => $probe->sysname,
                     'detected_method' => $probe->method, // null when only SSH matched (ping-only device)
                     'matched_credential_id' => $probe->credentialId,
                     'matched_ssh_credential_id' => $probe->sshCredentialId,
                     'matched_credential_ids' => $probe->matchedCredentialIds, // all that worked (tags)
+                ];
+
+                if ($candidate !== null) {
+                    $candidate->update($match + ['ping_only' => false]); // a credential matches now
+                    $identified++;
+
+                    continue;
+                }
+
+                DiscoveryCandidate::create($match + [
+                    'ip' => $ip,
+                    'status' => DiscoveryStatus::New,
+                    'first_seen' => $now,
+                    'last_seen' => $now,
+                ]);
+                $new++;
+            }
+
+            $macs = $this->arp->macs($pingOnly, null);
+            foreach ($pingOnly as $ip) {
+                DiscoveryCandidate::create([
+                    'ip' => $ip,
+                    'status' => DiscoveryStatus::New,
+                    'ping_only' => true,
+                    'mac' => $macs[$ip] ?? null,
                     'first_seen' => $now,
                     'last_seen' => $now,
                 ]);
@@ -143,6 +188,8 @@ class ScanSubnet
             'reachable' => count($reachable),
             'new_candidates' => $new,
             'unidentified_skipped' => $skipped,  // pinged but no credential matched
+            'ping_only_queued' => count($pingOnly), // ...queued anyway: the subnet asks for ping-only hosts
+            'ping_only_identified' => $identified, // ping-only candidates a credential now matches
             'deferred_to_next_run' => $deferred, // new responders un-probed (time budget) - not silent
         ]);
 

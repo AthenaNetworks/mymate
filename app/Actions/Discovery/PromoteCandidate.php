@@ -53,10 +53,11 @@ class PromoteCandidate
             $device = Device::withoutGlobalScope('visibility')->inPollScope($agentId)->where('mgmt_ip', $candidate->ip)->first();
 
             if ($device === null) {
-                // Discovery only queues hosts it matched at least one credential to. A candidate
-                // with no poll method AND no SSH credential was never identified and has nothing
-                // to link, so it must not become a device.
-                if ($candidate->detected_method === null && $candidate->matched_ssh_credential_id === null) {
+                // Discovery queues hosts it matched at least one credential to, and ping-only hosts
+                // when their subnet asks for them. Anything else with no poll method AND no SSH
+                // credential was never identified and has nothing to link, so it must not become a
+                // device.
+                if (! $candidate->isPromotable()) {
                     throw new \RuntimeException(
                         "Cannot promote discovery candidate {$candidate->ip}: it was never identified via SNMP, RouterOS or SSH."
                     );
@@ -67,7 +68,8 @@ class PromoteCandidate
                     'mgmt_ip' => $candidate->ip,
                     // Polled by the agent that found it - the central server usually has no route there.
                     'agent_id' => $agentId,
-                    // SSH-only match -> a ping-only device we can still back up over SSH.
+                    // SSH-only match or a ping-only host -> monitored by ping alone (an SSH-only
+                    // one can still be backed up over SSH).
                     'poll_method' => $candidate->detected_method ?? PollMethod::None,
                     'credential_id' => $candidate->matched_credential_id,
                     'ssh_credential_id' => $candidate->matched_ssh_credential_id,

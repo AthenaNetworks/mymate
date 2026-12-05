@@ -8,6 +8,7 @@ use App\Models\Agent;
 use App\Models\Device;
 use App\Models\DiscoveryCandidate;
 use App\Models\Subnet;
+use App\Services\Discovery\ArpLookup;
 use App\Support\EngineLog;
 
 /**
@@ -19,7 +20,9 @@ use App\Support\EngineLog;
  * so all we do here is apply the same queueing rules as {@see \App\Actions\Discovery\ScanSubnet}:
  * skip IPs that are already devices, bump last_seen for ones we've already got (don't re-trial,
  * don't bring back an ignored candidate), and only queue hosts we actually identified over
- * snmp/routeros. A host that just answers ping has nothing to poll so it's no use to us.
+ * snmp/routeros. A host that just answers ping has nothing to poll, so it's dropped unless the
+ * subnet asks to queue ping-only hosts (`queue_ping_only`, #106). Every agent, old or new, already
+ * reports those responders (with no method), so this needs nothing new from the agent.
  *
  * Security: an agent can only report on subnets that are assigned to it. Anything else we drop.
  *
@@ -27,6 +30,8 @@ use App\Support\EngineLog;
  */
 class IngestAgentScan
 {
+    public function __construct(private ArpLookup $arp) {}
+
     /** @param array<string,mixed> $payload */
     public function __invoke(Agent $agent, array $payload): void
     {
@@ -64,35 +69,62 @@ class IngestAgentScan
 
         $new = 0;
         $skipped = 0;
+        $pingOnly = [];
         foreach ($candidates as $c) {
             $ip = (string) ($c['ip'] ?? '');
             if ($ip === '' || $deviceIps->has($ip)) {
                 continue;
             }
 
+            // The agent tried the credential pool; no method means it only answered ping.
+            $method = PollMethod::tryFrom((string) ($c['method'] ?? ''));
+            $match = $method === null ? [] : [
+                'sysname' => $c['sysname'] ?? null,
+                'detected_method' => $method,
+                'matched_credential_id' => isset($c['credential_id']) ? (int) $c['credential_id'] : null,
+            ];
+
             $candidate = $existing->get($ip);
             if ($candidate !== null) {
-                $candidate->update(['last_seen' => $now]); // seen again - never re-trial / re-status
+                // Seen again - never re-status (an ignored one stays ignored). The agent probes every
+                // responder each sweep, so a ping-only candidate still in the queue picks up a
+                // credential added since.
+                $upgrade = $match !== [] && $candidate->ping_only && $candidate->status === DiscoveryStatus::New;
+                $candidate->update(['last_seen' => $now] + ($upgrade ? $match + ['ping_only' => false] : []));
+
                 continue;
             }
 
-            // Only queue positively-identified hosts (the agent tried the credential pool);
-            // a ping-only responder with no SNMP/RouterOS match isn't actionable.
-            $method = PollMethod::tryFrom((string) ($c['method'] ?? ''));
-            if ($method === null) {
-                $skipped++;
+            if ($match === []) {
+                if ($subnet->queue_ping_only) {
+                    $pingOnly[] = $ip;
+                } else {
+                    $skipped++;
+                }
+
                 continue;
             }
 
-            DiscoveryCandidate::create([
+            DiscoveryCandidate::create($match + [
                 'ip' => $ip,
                 // Remember who found it, so promoting it makes an agent-polled device - previously it
                 // became a central device the server had no route to.
                 'agent_id' => $agentId,
                 'status' => DiscoveryStatus::New,
-                'sysname' => $c['sysname'] ?? null,
-                'detected_method' => $method,
-                'matched_credential_id' => isset($c['credential_id']) ? (int) $c['credential_id'] : null,
+                'first_seen' => $now,
+                'last_seen' => $now,
+            ]);
+            $new++;
+        }
+
+        $macs = $this->arp->macs($pingOnly, $agentId);
+        foreach ($pingOnly as $ip) {
+            DiscoveryCandidate::create([
+                'ip' => $ip,
+                'agent_id' => $agentId,
+                'status' => DiscoveryStatus::New,
+                'ping_only' => true,
+                'mac' => $macs[$ip] ?? null,
                 'first_seen' => $now,
                 'last_seen' => $now,
             ]);
@@ -114,6 +146,7 @@ class IngestAgentScan
             'responders' => count($candidates),
             'new_candidates' => $new,
             'unidentified_skipped' => $skipped,
+            'ping_only_queued' => count($pingOnly),
         ]);
     }
 }
