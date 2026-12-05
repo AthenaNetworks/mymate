@@ -193,6 +193,101 @@ class PingOnlyCandidatesTest extends TestCase
         $this->assertSame(['10.80.111.5', '10.80.111.2'], $probed);
     }
 
+    public function test_queued_ping_only_hosts_are_retried_least_recently_probed_first(): void
+    {
+        $subnet = Subnet::factory()->create(['cidr' => '10.80.111.0/29', 'queue_ping_only' => true]);
+        foreach (['10.80.111.2' => 5, '10.80.111.3' => null, '10.80.111.4' => 30] as $ip => $minutesAgo) {
+            DiscoveryCandidate::factory()->create([
+                'ip' => $ip, 'detected_method' => null, 'sysname' => null, 'ping_only' => true,
+                'last_probed_at' => $minutesAgo === null ? null : now()->subMinutes($minutesAgo),
+            ]);
+        }
+        $this->bindFakes(['10.80.111.2', '10.80.111.3', '10.80.111.4', '10.80.111.6']);
+        $probed = [];
+        $this->mock(HostProber::class, function ($m) use (&$probed) {
+            $m->shouldReceive('probe')->andReturnUsing(function (string $ip) use (&$probed) {
+                $probed[] = $ip;
+
+                return ProbeResult::none();
+            });
+        });
+
+        $this->scan($subnet);
+
+        // New host first, then never probed, then oldest probe.
+        $this->assertSame(['10.80.111.6', '10.80.111.3', '10.80.111.4', '10.80.111.2'], $probed);
+        foreach (['10.80.111.2', '10.80.111.3', '10.80.111.4', '10.80.111.6'] as $ip) {
+            $this->assertTrue(DiscoveryCandidate::where('ip', $ip)->sole()->last_probed_at->greaterThan(now()->subMinute()));
+        }
+    }
+
+    public function test_a_queued_host_left_unprobed_by_the_budget_goes_first_next_sweep(): void
+    {
+        config(['mymate.discovery.scan_probe_budget_s' => 1]);
+        $subnet = Subnet::factory()->create(['cidr' => '10.80.111.0/29', 'queue_ping_only' => true]);
+        $earlier = now()->subHour();
+        foreach (['10.80.111.2', '10.80.111.3'] as $ip) {
+            DiscoveryCandidate::factory()->create(['ip' => $ip, 'detected_method' => null, 'sysname' => null, 'ping_only' => true, 'last_probed_at' => $earlier]);
+        }
+        $this->bindFakes(['10.80.111.2', '10.80.111.3']);
+        $probed = [];
+        // .2 blackholes the probe and eats the whole budget, so .3 isn't reached this sweep.
+        $this->mock(HostProber::class, function ($m) use (&$probed) {
+            $m->shouldReceive('probe')->andReturnUsing(function (string $ip) use (&$probed) {
+                $probed[] = $ip;
+                if ($ip === '10.80.111.2') {
+                    usleep(1_050_000);
+                }
+
+                return ProbeResult::none();
+            });
+        });
+
+        $this->scan($subnet);
+        $this->assertSame(['10.80.111.2'], $probed);
+        $this->assertTrue(DiscoveryCandidate::where('ip', '10.80.111.2')->sole()->last_probed_at->greaterThan($earlier));
+        // Skipped, so its probe time stays put even though last_seen moved on.
+        $three = DiscoveryCandidate::where('ip', '10.80.111.3')->sole();
+        $this->assertSame($earlier->getTimestamp(), $three->last_probed_at->getTimestamp());
+        $this->assertTrue($three->last_seen->greaterThan($earlier));
+
+        $probed = [];
+        $this->scan($subnet);
+        $this->assertSame('10.80.111.3', $probed[0]); // the one starved last time
+    }
+
+    public function test_an_opted_in_rescan_makes_a_legacy_unidentified_candidate_ping_only(): void
+    {
+        $subnet = Subnet::factory()->create(['cidr' => '10.80.111.0/29', 'queue_ping_only' => true]);
+        $legacy = ['detected_method' => null, 'sysname' => null, 'ping_only' => false];
+        DiscoveryCandidate::factory()->create(['ip' => '10.80.111.2'] + $legacy);
+        DiscoveryCandidate::factory()->create(['ip' => '10.80.111.3', 'status' => DiscoveryStatus::Ignored] + $legacy);
+        DiscoveryCandidate::factory()->create(['ip' => '10.80.111.4', 'status' => DiscoveryStatus::Approved] + $legacy);
+        $identified = DiscoveryCandidate::factory()->create(['ip' => '10.80.111.5', 'detected_method' => PollMethod::Snmp]);
+        $this->bindFakes(['10.80.111.2', '10.80.111.3', '10.80.111.4', '10.80.111.5']);
+
+        $this->assertSame(0, $this->scan($subnet));
+
+        $two = DiscoveryCandidate::where('ip', '10.80.111.2')->sole();
+        $this->assertTrue($two->ping_only);
+        $this->assertTrue($two->isPromotable());
+        $this->assertNotNull($two->last_probed_at); // it was retried like any queued ping-only host
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.80.111.3')->sole()->ping_only);
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.80.111.4')->sole()->ping_only);
+        $this->assertFalse($identified->fresh()->ping_only);
+    }
+
+    public function test_a_range_without_the_option_leaves_legacy_unidentified_candidates_alone(): void
+    {
+        $subnet = Subnet::factory()->create(['cidr' => '10.80.111.0/29']);
+        DiscoveryCandidate::factory()->create(['ip' => '10.80.111.2', 'detected_method' => null, 'sysname' => null]);
+        $this->bindFakes(['10.80.111.2']);
+
+        $this->scan($subnet);
+
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.80.111.2')->sole()->ping_only);
+    }
+
     public function test_arp_entries_from_another_poll_scope_are_not_used(): void
     {
         $agent = Agent::factory()->create();
@@ -273,6 +368,48 @@ class PingOnlyCandidatesTest extends TestCase
         $this->assertTrue($seven->ping_only);
         $this->assertSame(DiscoveryStatus::Ignored, $seven->status);
         $this->assertDatabaseCount('discovery_candidates', 2);
+    }
+
+    public function test_an_opted_in_agent_rescan_makes_legacy_unidentified_candidates_ping_only_or_identifies_them(): void
+    {
+        $agent = Agent::factory()->create();
+        $subnet = Subnet::factory()->create(['agent_id' => $agent->id, 'cidr' => '10.9.0.0/24', 'queue_ping_only' => true]);
+        $cred = Credential::factory()->create(['type' => 'snmp', 'snmp_community' => 'pub']);
+        $legacy = ['agent_id' => $agent->id, 'detected_method' => null, 'sysname' => null, 'ping_only' => false];
+        DiscoveryCandidate::factory()->create(['ip' => '10.9.0.6'] + $legacy);
+        DiscoveryCandidate::factory()->create(['ip' => '10.9.0.7'] + $legacy);
+        DiscoveryCandidate::factory()->create(['ip' => '10.9.0.8', 'status' => DiscoveryStatus::Ignored] + $legacy);
+        DiscoveryCandidate::factory()->create(['ip' => '10.9.0.9', 'status' => DiscoveryStatus::Approved] + $legacy);
+
+        app(IngestAgentScan::class)($agent, ['subnets' => [[
+            'subnet_id' => $subnet->id,
+            'candidates' => [
+                ['ip' => '10.9.0.6'],
+                ['ip' => '10.9.0.7', 'sysname' => 'sw7', 'method' => 'snmp', 'credential_id' => $cred->id],
+                ['ip' => '10.9.0.8'],
+                ['ip' => '10.9.0.9'],
+            ],
+        ]]]);
+
+        $this->assertTrue(DiscoveryCandidate::where('ip', '10.9.0.6')->sole()->ping_only);
+        $seven = DiscoveryCandidate::where('ip', '10.9.0.7')->sole();
+        $this->assertFalse($seven->ping_only);
+        $this->assertSame(PollMethod::Snmp, $seven->detected_method);
+        $this->assertSame('sw7', $seven->sysname);
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.9.0.8')->sole()->ping_only);
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.9.0.9')->sole()->ping_only);
+        $this->assertDatabaseCount('discovery_candidates', 4);
+    }
+
+    public function test_an_agent_range_without_the_option_leaves_legacy_unidentified_candidates_alone(): void
+    {
+        $agent = Agent::factory()->create();
+        $subnet = Subnet::factory()->create(['agent_id' => $agent->id, 'cidr' => '10.9.0.0/24']);
+        DiscoveryCandidate::factory()->create(['ip' => '10.9.0.6', 'agent_id' => $agent->id, 'detected_method' => null, 'sysname' => null]);
+
+        app(IngestAgentScan::class)($agent, ['subnets' => [['subnet_id' => $subnet->id, 'candidates' => [['ip' => '10.9.0.6']]]]]);
+
+        $this->assertFalse(DiscoveryCandidate::where('ip', '10.9.0.6')->sole()->ping_only);
     }
 
     // --- Review queue + Add ---------------------------------------------------------------------

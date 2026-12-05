@@ -22,7 +22,7 @@ class DiscoveryCandidate extends Model
     use HasFactory;
 
     protected $fillable = [
-        'ip', 'agent_id', 'status', 'sysname', 'detected_method', 'matched_credential_id', 'matched_ssh_credential_id', 'matched_credential_ids', 'first_seen', 'last_seen',
+        'ip', 'agent_id', 'status', 'sysname', 'detected_method', 'matched_credential_id', 'matched_ssh_credential_id', 'matched_credential_ids', 'first_seen', 'last_seen', 'last_probed_at',
         'source', 'cmr_device_id', 'mac', 'board', 'os', 'ping_only',
     ];
 
@@ -33,6 +33,7 @@ class DiscoveryCandidate extends Model
         'ping_only' => 'boolean',
         'first_seen' => 'datetime',
         'last_seen' => 'datetime',
+        'last_probed_at' => 'datetime',
     ];
 
     protected $attributes = [

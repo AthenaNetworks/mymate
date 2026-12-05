@@ -48,8 +48,10 @@ of commit subjects.
   device is named by its IP and monitored by ping alone (no polling); once added, the MAC-table
   link suggestions can place it on its switch port. Re-scans don't duplicate them or bring back
   ignored ones, a ping-only host still in the queue is identified properly once a credential
-  matches it, and hosts already monitored aren't queued. Works for ranges scanned by an agent too,
-  with no agent upgrade needed.
+  matches it (queued hosts are retried least recently tried first, so a few slow ones can't hold up
+  the rest), and hosts already monitored aren't queued. An unidentified host already waiting in the
+  queue from before becomes ping-only on the range's next scan. Works for ranges scanned by an
+  agent too, with no agent upgrade needed.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can

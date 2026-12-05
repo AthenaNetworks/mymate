@@ -89,8 +89,17 @@ class IngestAgentScan
                 // Seen again - never re-status (an ignored one stays ignored). The agent probes every
                 // responder each sweep, so a ping-only candidate still in the queue picks up a
                 // credential added since.
-                $upgrade = $match !== [] && $candidate->ping_only && $candidate->status === DiscoveryStatus::New;
-                $candidate->update(['last_seen' => $now] + ($upgrade ? $match + ['ping_only' => false] : []));
+                $queued = $candidate->status === DiscoveryStatus::New;
+                $upgrade = $match !== [] && $candidate->ping_only && $queued;
+                // A candidate queued before ping-only hosts existed, with nothing matched: in a range
+                // that asks for ping-only hosts it's identified if it matches now, else it becomes one.
+                $legacy = $subnet->queue_ping_only && $queued && ! $candidate->isPromotable();
+                $changes = match (true) {
+                    $upgrade, $legacy && $match !== [] => $match + ['ping_only' => false],
+                    $legacy => ['ping_only' => true],
+                    default => [],
+                };
+                $candidate->update(['last_seen' => $now] + $changes);
 
                 continue;
             }

@@ -100,41 +100,58 @@ class ScanSubnet
             $budget = (int) config('mymate.discovery.scan_probe_budget_s', 45);
             $deadline = $budget > 0 ? microtime(true) + $budget : null;
 
-            // New hosts first, so re-probing queued ping-only ones never uses up their budget.
-            $ordered = collect($reachable)->sortBy(fn (string $ip) => $existing->has($ip))->values()->all();
-
-            foreach ($ordered as $ip) {
+            // Sort responders: skip devices, bump last_seen on existing candidates, and pick out the
+            // queued ping-only ones to re-probe. Never change status (so an ignored candidate stays
+            // ignored), and only re-trial creds on a ping-only one still in the queue.
+            $fresh = [];
+            $retry = [];
+            foreach ($reachable as $ip) {
                 if ($deviceIps->has($ip)) {
                     continue;
                 }
-
                 $candidate = $existing->get($ip);
-                if ($candidate !== null) {
-                    // Seen again: bump last_seen. Never change status (so an ignored candidate
-                    // stays ignored), and only re-trial creds on a ping-only one still in the queue.
-                    $candidate->update(['last_seen' => $now]);
+                if ($candidate === null) {
+                    $fresh[] = $ip;
 
-                    if (! $candidate->ping_only || $candidate->status !== DiscoveryStatus::New) {
-                        continue;
-                    }
+                    continue;
                 }
 
+                // A candidate queued before ping-only hosts existed, with nothing matched: now that
+                // its range asks for ping-only hosts it becomes one, so it can be added (and retried).
+                $legacy = $subnet->queue_ping_only && $candidate->status === DiscoveryStatus::New && ! $candidate->isPromotable();
+                $candidate->update(['last_seen' => $now] + ($legacy ? ['ping_only' => true] : []));
+
+                if ($candidate->ping_only && $candidate->status === DiscoveryStatus::New) {
+                    $retry[] = $candidate;
+                }
+            }
+
+            // New hosts first, so re-probing queued ping-only ones never uses up their budget; then
+            // the queued ones least recently probed first, so a few slow hosts at the start of the
+            // range can't use up the budget on every sweep and starve the rest.
+            $retry = collect($retry)->sortBy(fn (DiscoveryCandidate $c) => $c->last_probed_at?->getTimestamp() ?? 0)->values()->all();
+            $ordered = array_merge(array_map(fn (string $ip) => [$ip, null], $fresh), array_map(fn (DiscoveryCandidate $c) => [$c->ip, $c], $retry));
+
+            foreach ($ordered as [$ip, $candidate]) {
                 if ($deadline !== null && microtime(true) >= $deadline) {
-                    $deferred++; // out of time - leave this new host for the next sweep
+                    $deferred++; // out of time - leave this host for the next sweep
                     continue;
                 }
 
                 $probe = $this->prober->probe($ip, $credentials);
+                $probedAt = now();
 
                 // Queue any host we linked at least one credential to - a poll credential
                 // (SNMP/RouterOS) and/or an SSH credential for backups. A host that answers
                 // ping but matches nothing is only queued (ping-only) when the subnet asks.
                 if (! $probe->matchedAny()) {
                     if ($candidate !== null) {
-                        continue; // still ping-only
+                        $candidate->update(['last_probed_at' => $probedAt]); // still ping-only
+
+                        continue;
                     }
                     if ($subnet->queue_ping_only) {
-                        $pingOnly[] = $ip;
+                        $pingOnly[$ip] = $probedAt;
                     } else {
                         $skipped++;
                     }
@@ -151,7 +168,7 @@ class ScanSubnet
                 ];
 
                 if ($candidate !== null) {
-                    $candidate->update($match + ['ping_only' => false]); // a credential matches now
+                    $candidate->update($match + ['ping_only' => false, 'last_probed_at' => $probedAt]); // a credential matches now
                     $identified++;
 
                     continue;
@@ -162,12 +179,13 @@ class ScanSubnet
                     'status' => DiscoveryStatus::New,
                     'first_seen' => $now,
                     'last_seen' => $now,
+                    'last_probed_at' => $probedAt,
                 ]);
                 $new++;
             }
 
-            $macs = $this->arp->macs($pingOnly, null);
-            foreach ($pingOnly as $ip) {
+            $macs = $this->arp->macs(array_keys($pingOnly), null);
+            foreach ($pingOnly as $ip => $probedAt) {
                 DiscoveryCandidate::create([
                     'ip' => $ip,
                     'status' => DiscoveryStatus::New,
@@ -175,6 +193,7 @@ class ScanSubnet
                     'mac' => $macs[$ip] ?? null,
                     'first_seen' => $now,
                     'last_seen' => $now,
+                    'last_probed_at' => $probedAt,
                 ]);
                 $new++;
             }
@@ -190,7 +209,7 @@ class ScanSubnet
             'unidentified_skipped' => $skipped,  // pinged but no credential matched
             'ping_only_queued' => count($pingOnly), // ...queued anyway: the subnet asks for ping-only hosts
             'ping_only_identified' => $identified, // ping-only candidates a credential now matches
-            'deferred_to_next_run' => $deferred, // new responders un-probed (time budget) - not silent
+            'deferred_to_next_run' => $deferred, // responders un-probed (time budget) - not silent
         ]);
 
         return $new;
