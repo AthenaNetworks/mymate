@@ -37,9 +37,9 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
  * The Geo page's Filter button and its panel: show or hide devices by status and by type. Every
  * option starts on; switching one off hides those devices (clusters re-count, as they only hold
  * what's shown). Down only and Routers only are shortcuts for their own section, and undo it when
- * tapped again. A round button like Search beside it, green while a filter is on, with a badge
- * counting the sections filtered (Status, Type). A popover above the button from `sm` up, a sheet along the bottom on a
- * phone.
+ * tapped again. A round button like Search beside it, green with a dot while a filter is on (the
+ * "N of M shown" bar gives the numbers). A popover above the button from `sm` up, a sheet along
+ * the bottom on a phone.
  */
 export function GeoFilterButton({ devices, filter, onChange, shown }: {
     devices: GeoDevice[];
@@ -49,11 +49,8 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
 }) {
     const [open, setOpen] = useState(false);
     const active = filterActive(filter);
-    // The badge counts filtered sections (Status, Type), not options: "Routers only" alone would
-    // otherwise read 5.
     const statusOn = filter.hiddenStatus.length > 0;
     const typeOn = filter.hiddenTypes.length > 0;
-    const sections = Number(statusOn) + Number(typeOn);
     const downOnly = sameSet(filter.hiddenStatus, DOWN_ONLY);
     const routersOnly = sameSet(filter.hiddenTypes, ROUTERS_ONLY);
 
@@ -106,11 +103,7 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
                 }`}
             >
                 <Funnel weight="bold" className="h-[18px] w-[18px]" />
-                {active && (
-                    <span aria-hidden="true" className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-emerald-400 px-1 text-[10px] font-bold text-emerald-950 ring-2 ring-surface">
-                        {sections}
-                    </span>
-                )}
+                {active && <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-surface" />}
             </button>
 
             {open && (
