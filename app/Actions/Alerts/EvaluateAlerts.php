@@ -201,8 +201,11 @@ class EvaluateAlerts
             if ($this->coveredByMaintenance($key, $guard)) {
                 continue;
             }
-            // Still down, just suppressed behind its parent or agent: not a recovery.
-            if (isset($this->stillDown[$key])) {
+            // Still down, just suppressed behind its parent or agent: not a recovery. Only an
+            // alert that already fired is kept; a pending one is dropped below like any other, so
+            // it can't run its timer out against a stale reading (say, while the agent is offline)
+            // and page the moment the agent reconnects. It starts over once it's visible again.
+            if (isset($this->stillDown[$key]) && $event->status !== 'pending') {
                 if ($event->status === 'resolving') {
                     $event->update(['status' => 'firing', 'recovery_started_at' => null]);
                 }

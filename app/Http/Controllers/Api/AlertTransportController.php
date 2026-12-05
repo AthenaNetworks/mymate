@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Actions\Alerts\SendAlert;
 use App\Actions\Alerts\TransportRejected;
+use App\Enums\TransportType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Alert\StoreAlertTransportRequest;
 use App\Http\Requests\Alert\UpdateAlertTransportRequest;
@@ -50,23 +51,20 @@ class AlertTransportController extends Controller
         if (array_key_exists('enabled', $data)) {
             $attrs['enabled'] = $data['enabled'];
         }
-        // Rebuild config only if a secret/address was supplied (blank = keep existing).
-        if (! empty($data['email'])) {
-            $attrs['config'] = ['email' => $data['email']];
-        } elseif (! empty($data['webhook_url'])) {
-            $attrs['config'] = ['webhook_url' => $data['webhook_url']];
-        } elseif (! empty($data['telegram_token']) || ! empty($data['telegram_chat_id'])) {
-            $attrs['config'] = ['telegram_token' => $data['telegram_token'] ?? null, 'telegram_chat_id' => $data['telegram_chat_id'] ?? null];
-        } elseif (! empty($data['pagerduty_key'])) {
-            $attrs['config'] = ['pagerduty_key' => $data['pagerduty_key']];
-        } elseif (! empty($data['nocgenie_token']) || ! empty($data['nocgenie_url'])) {
-            // Two fields, so a new URL alone keeps the stored token and the other way round
-            // (setting https://app.nocgenie.com goes back to the hosted service).
-            $old = $alertTransport->config ?? [];
-            $attrs['config'] = [
-                'nocgenie_token' => ($data['nocgenie_token'] ?? null) ?: ($old['nocgenie_token'] ?? null),
-                'nocgenie_url' => ($data['nocgenie_url'] ?? null) ?: ($old['nocgenie_url'] ?? null),
-            ];
+        // Rebuild config for the (possibly new) type only if a field was supplied. While the type
+        // stays the same a blank field keeps its stored value (so a new NOCgenie URL alone keeps
+        // the token, and setting https://app.nocgenie.com goes back to the hosted service); a
+        // type change starts from scratch, and the request has made sure the required ones came.
+        $type = TransportType::from($attrs['type'] ?? $alertTransport->type->value);
+        $changed = $type !== $alertTransport->type;
+        $old = $changed ? [] : ($alertTransport->config ?? []);
+        $fields = array_keys($this->configFrom(['type' => $type->value]));
+        if ($changed || collect($fields)->contains(fn (string $f): bool => ! empty($data[$f]))) {
+            $merged = [];
+            foreach ($fields as $f) {
+                $merged[$f] = ($data[$f] ?? null) ?: ($old[$f] ?? null);
+            }
+            $attrs['config'] = $this->configFrom(['type' => $type->value] + $merged);
         }
         $alertTransport->update($attrs);
 

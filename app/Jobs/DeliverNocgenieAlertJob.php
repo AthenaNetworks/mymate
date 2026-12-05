@@ -22,6 +22,11 @@ use Throwable;
  * Order matters the other way, though: a recovery that lands before its firing would leave
  * the alert open in NOCgenie for good. So a firing marks itself pending, and its recovery waits
  * until the firing has landed or given up.
+ *
+ * Order across outages matters too. Each outage is a new local event, but NOCgenie sees the same
+ * policy + dedupe key, so a recovery (or firing) for an old outage that is still retrying when a
+ * newer one fires would close (or reopen) the newer one's alert. Once a newer event for the same
+ * policy + key has fired, an older one's deliveries are stale and dropped.
  */
 class DeliverNocgenieAlertJob implements ShouldQueue
 {
@@ -65,6 +70,16 @@ class DeliverNocgenieAlertJob implements ShouldQueue
             $this->settle();
 
             return; // deleted or switched off since it was queued
+        }
+        if ($this->superseded()) {
+            EngineLog::info('alert: NOCgenie delivery dropped, a newer alert for the same condition has fired', [
+                'transport_id' => $this->transportId,
+                'alert_event_id' => $this->eventId,
+                'event' => $this->context['event'] ?? null,
+            ]);
+            $this->settle();
+
+            return;
         }
         if ($this->isRecovery() && Cache::has($this->pendingKey())) {
             $this->release(self::ORDER_WAIT_S); // its firing is still retrying
@@ -116,6 +131,26 @@ class DeliverNocgenieAlertJob implements ShouldQueue
     private function isRecovery(): bool
     {
         return ($this->context['event'] ?? null) === 'alert.resolved';
+    }
+
+    /**
+     * True once a later event for the same policy + dedupe key has fired (it is firing, resolving
+     * or resolved; a pending one was never sent). Sending this one now would land after it and
+     * close or reopen the alert NOCgenie holds for it. If this event is gone (its policy was
+     * deleted) there's nothing to compare, so it goes as before.
+     */
+    private function superseded(): bool
+    {
+        $event = AlertEvent::find($this->eventId, ['id', 'alert_policy_id', 'dedupe_key']);
+        if ($event === null) {
+            return false;
+        }
+
+        return AlertEvent::where('alert_policy_id', $event->alert_policy_id)
+            ->where('dedupe_key', $event->dedupe_key)
+            ->where('id', '>', $event->id)
+            ->where('status', '!=', 'pending')
+            ->exists();
     }
 
     private function pendingKey(): string
