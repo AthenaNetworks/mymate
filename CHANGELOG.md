@@ -22,7 +22,7 @@ of commit subjects.
 - Map tiles can be set to Light, Dark or Theme (follow the theme). `MYMATE_MAP_TILES` (`auto`,
   `light` or `dark`; default `auto`) sets the default, and an admin can change it for everyone in
   Settings › Geo map. Each browser can pick its own from a new Map settings (gear) button on the
-  Geo page and in geographic mode, with Reset to default to go back. Public wallboards always use
+  Geo page and in geographic mode, with Reset to go back. Public wallboards always use
   the default.
 
 ## [2.3.0] - 2026-12-10

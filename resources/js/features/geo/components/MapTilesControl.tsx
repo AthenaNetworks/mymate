@@ -13,7 +13,7 @@ const OPTIONS: { id: MapTilesMode; label: string }[] = [
 /**
  * The map's settings button: Light, Dark or Theme (follow this browser's theme) tiles, kept in
  * this browser. The server's default is selected until the browser picks something else; then
- * Reset to default appears. Admins get a link to change the default for everyone. Opens upwards,
+ * Reset appears, on the label's line so the buttons never move. Admins get a link to change the default for everyone. Opens upwards,
  * lined up with whichever side of the map it sits on.
  */
 export function MapTilesControl({
@@ -64,7 +64,15 @@ export function MapTilesControl({
                     aria-label="Map settings"
                     className={`absolute bottom-[calc(100%+0.6rem)] ${align === 'right' ? 'right-0' : 'left-0'} w-[17rem] max-w-[calc(100vw-1.5rem)] rounded-2xl bg-surface/95 p-3 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl`}
                 >
-                    <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-white/55">Map tiles</div>
+                    {/* Reset sits on the label's line, so it never moves the buttons under the pointer. */}
+                    <div className="mb-2 flex h-4 items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-white/55">Map tiles</span>
+                        {tiles.overridden && (
+                            <button type="button" onClick={tiles.reset} title="Back to the default" className="text-xs font-semibold text-emerald-300 underline hover:text-emerald-200">
+                                Reset
+                            </button>
+                        )}
+                    </div>
                     <div role="group" aria-label="Map tiles" className="flex gap-1 rounded-xl bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08]">
                         {OPTIONS.map((o) => {
                             const on = tiles.effective === o.id;
@@ -83,11 +91,6 @@ export function MapTilesControl({
                             );
                         })}
                     </div>
-                    {tiles.overridden && (
-                        <button type="button" onClick={tiles.reset} className="mx-0.5 mt-2.5 text-xs font-semibold text-emerald-300 underline hover:text-emerald-200">
-                            Reset to default
-                        </button>
-                    )}
                     {isAdmin && (
                         <>
                             <div className="my-3 h-px bg-white/[0.08]" />
