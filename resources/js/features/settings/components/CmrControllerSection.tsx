@@ -3,6 +3,7 @@ import { Copy, PaperPlaneTilt, PlugsConnected } from '@phosphor-icons/react';
 import { Toggle } from '../../../components/Toggle';
 import { useCmrSettings, useTestCmrController, useUpdateCmrSettings, type CmrSettingsInput } from '../api/cmrSettings';
 import { pushToast } from '../../../lib/toast';
+import { validationMessage } from '../../../lib/apiClient';
 
 const card = 'min-w-0 rounded-2xl bg-white/[0.02] p-5 ring-1 ring-white/[0.06]';
 const field =
@@ -55,7 +56,7 @@ export function CmrControllerSection() {
                     setToken('');
                     pushToast({ title: 'CMR controller saved', tone: 'info' });
                 },
-                onError: () => pushToast({ title: 'Couldn\'t save the CMR controller', tone: 'down' }),
+                onError: (e: unknown) => pushToast({ title: 'Couldn\'t save the CMR controller', detail: validationMessage(e), tone: 'down' }),
             },
         );
     }

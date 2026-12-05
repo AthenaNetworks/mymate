@@ -18,6 +18,7 @@ import { relativeTime } from '../../../lib/relativeTime';
 import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope';
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
+import { validationMessage } from '../../../lib/apiClient';
 import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
@@ -458,7 +459,7 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                 pushToast({ title: initial ? 'Transport updated' : 'Transport added', tone: 'info' });
                 onDone();
             },
-            onError: () => pushToast({ title: 'Couldn\'t save transport', tone: 'down' }),
+            onError: (e: unknown) => pushToast({ title: 'Couldn\'t save transport', detail: validationMessage(e), tone: 'down' }),
         });
     }
 

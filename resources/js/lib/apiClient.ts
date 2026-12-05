@@ -62,6 +62,16 @@ apiClient.interceptors.response.use(
 );
 
 /**
+ * What the server said was wrong with a form: the first message of a Laravel validation (422)
+ * response, or undefined when the error is anything else. For a toast's `detail`, so a refused
+ * save says why (e.g. "enter the token again") instead of only that it failed.
+ */
+export function validationMessage(error: unknown): string | undefined {
+    const errors = (error as { response?: { data?: { errors?: Record<string, string[]> } } })?.response?.data?.errors;
+    return errors ? Object.values(errors)[0]?.[0] : undefined;
+}
+
+/**
  * Fetch the CSRF cookie before a state-changing auth call (login/logout). It lives
  * at the app root, not under /api.
  */

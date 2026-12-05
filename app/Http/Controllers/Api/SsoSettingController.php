@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\Sso\OidcClient;
 use App\Services\Sso\SsoException;
 use App\Support\EngineLog;
+use App\Support\KeptSecret;
 use App\Support\SsoSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,8 +16,9 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Single sign-on settings (admin, Settings > Security). The client secret is write-only: `show`
- * only says whether one is set. `callback_url` is the redirect URI to register at the provider.
- * `test` fetches the provider's discovery document so a typo shows up before anyone signs in.
+ * only says whether one is set, and a blank one is kept only while the provider stays the same.
+ * `callback_url` is the redirect URI to register at the provider. `test` fetches the provider's
+ * discovery document so a typo shows up before anyone signs in.
  */
 class SsoSettingController extends Controller
 {
@@ -45,6 +47,13 @@ class SsoSettingController extends Controller
         ], [
             'tenant.not_in' => 'Use your own tenant id or domain - the shared common / organizations / consumers endpoints would let any Microsoft account sign in.',
         ]);
+
+        // A blank secret keeps the stored one - but only for the provider it was entered for. It is
+        // posted to that provider's token endpoint, so it must not follow a change of issuer or tenant.
+        $issuer = SsoSettings::issuerFor($data['provider'], (string) ($data['tenant'] ?? ''), (string) ($data['issuer'] ?? ''));
+        if (KeptSecret::wouldMove($settings->clientSecret() !== null, $data['client_secret'] ?? null, $settings->issuer(), $issuer)) {
+            throw ValidationException::withMessages(['client_secret' => KeptSecret::message('client secret', 'the provider (tenant or issuer) stays the same')]);
+        }
 
         // An Entra web app can't sign anyone in without its secret: a blank field keeps the stored
         // one, '' clears it - so check what the secret will be after this save.

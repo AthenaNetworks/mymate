@@ -65,13 +65,20 @@ class SsoSettings
     public function issuer(): string
     {
         $c = $this->raw();
-        if ($this->provider() === 'entra') {
-            $tenant = trim((string) $c['tenant']);
+
+        return self::issuerFor($this->provider(), (string) $c['tenant'], (string) $c['issuer']);
+    }
+
+    /** The issuer a provider + tenant / issuer URL means - also for settings not saved yet. */
+    public static function issuerFor(string $provider, string $tenant, string $issuer): string
+    {
+        if ($provider === 'entra') {
+            $tenant = trim($tenant);
 
             return $tenant === '' ? '' : 'https://login.microsoftonline.com/'.rawurlencode($tenant).'/v2.0';
         }
 
-        return rtrim(trim((string) $c['issuer']), '/');
+        return rtrim(trim($issuer), '/');
     }
 
     public function clientId(): string

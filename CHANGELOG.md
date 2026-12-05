@@ -353,6 +353,11 @@ of commit subjects.
   use memory until the server ran out. Normal results are far smaller; if one agent covers a very
   large site and the engine log shows it being disconnected with code 1009, raise the limit
   (#153).
+- A stored token or password is no longer kept when a settings change would send it somewhere else.
+  Changing the address of the backup engine, the CMR controller or NOCgenie, the SMTP server, port,
+  encryption or username, or the SSO tenant or issuer, now asks for the secret to be entered again
+  in the same save. Before, someone with an admin session could point an integration at their own
+  server and receive a secret they were never shown (#154).
 
 ## [2.2.0] - 2026-11-22
 

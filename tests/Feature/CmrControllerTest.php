@@ -238,6 +238,51 @@ class CmrControllerTest extends TestCase
             ->assertOk()->assertJsonPath('data.api_token_set', true)->assertJsonPath('data.enabled', false);
     }
 
+    /** As with the backup engine: a kept token must not follow the URL to a different host. */
+    public function test_pointing_the_controller_somewhere_else_without_the_token_is_refused(): void
+    {
+        $this->configure();
+        Http::fake();
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => 'http://cmr.attacker.example:8411'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('api_token');
+
+        $this->assertSame(self::API, app(CmrSettings::class)->apiUrl()); // nothing was saved
+        Http::assertNothingSent(); // not even the identity read the settings view makes
+    }
+
+    public function test_pointing_the_controller_somewhere_else_works_when_the_token_is_entered_again(): void
+    {
+        $this->configure();
+        Http::fake(['http://10.0.0.9:8411/identity' => Http::response(['fingerprint' => 'ff', 'listen_addr' => '', 'version' => 'v1'])]);
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => 'http://10.0.0.9:8411', 'api_token' => 'new-token'])
+            ->assertOk()
+            ->assertJsonPath('data.api_url', 'http://10.0.0.9:8411');
+
+        $this->assertSame('new-token', app(CmrSettings::class)->apiToken());
+        Http::assertSent(fn ($req) => $req->url() === 'http://10.0.0.9:8411/identity' && $req->hasHeader('Authorization', 'Bearer new-token'));
+    }
+
+    public function test_a_controller_token_from_the_environment_does_not_follow_a_new_address(): void
+    {
+        config(['mymate.cmr.url' => self::API, 'mymate.cmr.token' => 'env-token']);
+        Http::fake();
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => 'http://cmr.attacker.example:8411'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('api_token');
+        Http::assertNothingSent();
+
+        // Left where it is, the environment's token keeps working.
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => self::API.'/'])->assertOk();
+        $this->assertSame('env-token', app(CmrSettings::class)->apiToken());
+    }
+
     public function test_settings_are_admin_only(): void
     {
         $this->actingAs(User::factory()->create(['is_admin' => false]));

@@ -195,24 +195,60 @@ class AlertApiTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('pagerduty_key');
     }
 
-    public function test_nocgenie_transport_needs_a_token_and_keeps_it_when_only_the_url_changes(): void
+    public function test_nocgenie_transport_needs_a_token_and_keeps_it_while_the_url_stays_on_the_same_host(): void
     {
         $this->actingAsUser();
 
         $this->postJson('/api/alert-transports', ['name' => 'NG', 'type' => 'nocgenie'])
             ->assertStatus(422)->assertJsonValidationErrors('nocgenie_token');
 
-        $id = $this->postJson('/api/alert-transports', ['name' => 'NG', 'type' => 'nocgenie', 'nocgenie_token' => 'NGTOKEN'])
+        $id = $this->postJson('/api/alert-transports', ['name' => 'NG', 'type' => 'nocgenie', 'nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => 'https://noc.example.test'])
             ->assertCreated()->assertJsonPath('data.type', 'nocgenie')
             ->assertJsonMissingPath('data.config')->json('data.id');
-        $this->assertSame(['nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => null], AlertTransport::findOrFail($id)->config);
-
-        // The edit form leaves the token blank to keep it.
-        $this->putJson("/api/alert-transports/{$id}", ['nocgenie_url' => 'https://noc.example.test'])->assertOk();
         $this->assertSame(['nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => 'https://noc.example.test'], AlertTransport::findOrFail($id)->config);
 
+        // The edit form leaves the token blank to keep it: fine while it still goes to the same host.
+        $this->putJson("/api/alert-transports/{$id}", ['name' => 'Renamed'])->assertOk();
+        $this->putJson("/api/alert-transports/{$id}", ['nocgenie_url' => 'https://NOC.example.test/base'])->assertOk();
+        $this->assertSame(['nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => 'https://NOC.example.test/base'], AlertTransport::findOrFail($id)->config);
+
         $this->putJson("/api/alert-transports/{$id}", ['nocgenie_token' => 'NEW'])->assertOk();
-        $this->assertSame(['nocgenie_token' => 'NEW', 'nocgenie_url' => 'https://noc.example.test'], AlertTransport::findOrFail($id)->config);
+        $this->assertSame(['nocgenie_token' => 'NEW', 'nocgenie_url' => 'https://NOC.example.test/base'], AlertTransport::findOrFail($id)->config);
+    }
+
+    /**
+     * The token travels in a header to whatever the URL names, so a kept token must not follow
+     * the URL to another host: an admin session could otherwise collect it with one edit and
+     * the Test button.
+     */
+    public function test_pointing_nocgenie_somewhere_else_without_its_token_is_refused(): void
+    {
+        Http::fake();
+        $this->actingAsUser();
+        $selfHosted = AlertTransport::factory()->create(['type' => 'nocgenie', 'config' => ['nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => 'https://noc.example.test']]);
+        $hosted = AlertTransport::factory()->create(['type' => 'nocgenie', 'config' => ['nocgenie_token' => 'NGTOKEN', 'nocgenie_url' => null]]);
+
+        // Another host, the hosted service -> a self-hosted URL, and back the other way.
+        $this->putJson("/api/alert-transports/{$selfHosted->id}", ['nocgenie_url' => 'https://noc.attacker.example'])
+            ->assertStatus(422)->assertJsonValidationErrors('nocgenie_token');
+        $this->putJson("/api/alert-transports/{$hosted->id}", ['nocgenie_url' => 'https://noc.attacker.example'])
+            ->assertStatus(422)->assertJsonValidationErrors('nocgenie_token');
+        $this->putJson("/api/alert-transports/{$selfHosted->id}", ['nocgenie_url' => 'https://app.nocgenie.com'])
+            ->assertStatus(422)->assertJsonValidationErrors('nocgenie_token');
+
+        $this->assertSame('https://noc.example.test', $selfHosted->fresh()->config['nocgenie_url']); // nothing was saved
+        $this->assertNull($hosted->fresh()->config['nocgenie_url']);
+        Http::assertNothingSent();
+    }
+
+    public function test_pointing_nocgenie_somewhere_else_works_when_the_token_is_entered_again(): void
+    {
+        $this->actingAsUser();
+        $transport = AlertTransport::factory()->create(['type' => 'nocgenie', 'config' => ['nocgenie_token' => 'OLD', 'nocgenie_url' => null]]);
+
+        $this->putJson("/api/alert-transports/{$transport->id}", ['nocgenie_url' => 'https://noc.example.test', 'nocgenie_token' => 'NEW'])->assertOk();
+
+        $this->assertSame(['nocgenie_token' => 'NEW', 'nocgenie_url' => 'https://noc.example.test'], $transport->fresh()->config);
     }
 
     public function test_a_nocgenie_test_send_says_why_it_was_refused(): void
