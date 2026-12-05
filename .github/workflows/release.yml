@@ -9,8 +9,12 @@ on:
   push:
     tags: ['v*']
 
+# Least privilege: the token each job gets can only read the repository. The build jobs run npm,
+# composer, Go and container builds - a lot of other people's code - and none of them needs to
+# push a commit or a tag or touch a release. The one job that does (`release`, at the bottom)
+# asks for write access itself.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-deb:
@@ -18,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }   # nothing here pushes: don't leave the token in .git/config
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -50,6 +55,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }   # nothing here pushes: don't leave the token in .git/config
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -80,6 +86,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }   # nothing here pushes: don't leave the token in .git/config
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
@@ -102,6 +109,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }   # nothing here pushes: don't leave the token in .git/config
       - uses: docker/setup-buildx-action@v3
       # One plain `docker save` style tarball per arch. RouterOS can't pull a multi-arch index
       # from a file, it wants a single-arch image tar for /container/add file=... so that's what
@@ -132,6 +140,10 @@ jobs:
     # only requires deb + agent, so a failed/skipped LXC still publishes the release.
     needs: [build-deb, agent, build-lxc, agent-image]
     if: always() && needs.build-deb.result == 'success' && needs.agent.result == 'success'
+    # The only job that writes to the repository: it creates the release and uploads the assets.
+    # It checks nothing out and builds nothing, it only downloads what the jobs above produced.
+    permissions:
+      contents: write
     steps:
       - name: Download .deb
         uses: actions/download-artifact@v4

@@ -382,6 +382,9 @@ of commit subjects.
 - Installer: the backup-engine and CMR tokens, the database password and the application key are no
   longer passed on command lines during install and upgrade, where any local user could read them
   from the process list. `.env` is also private from the moment the package creates it (#160).
+- Release builds: the build jobs in the release workflow now get a read-only token, and only the
+  final publish step can write to the repository. A compromised dependency or build step could
+  previously have altered a release's files (#162).
 
 ## [2.2.0] - 2026-11-22
 
