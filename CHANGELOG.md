@@ -326,6 +326,11 @@ of commit subjects.
   the agent's whole poll, so nothing was reported for any device behind that agent until it was
   restarted. Every RouterOS call now has a time limit. Agent-only fix; older and newer servers work
   with it unchanged (#ISSUE-c1).
+- Agent: remote upgrades are only offered and accepted over HTTPS with the server's certificate
+  checked. **An agent that connects over `http://`, or with `MYMATE_AGENT_INSECURE=1`, can no longer
+  be upgraded from the UI once it runs this version**: upgrade it by hand, or move it to `https://`
+  with a certificate it can verify. On an unverified connection anyone on the network path could
+  have sent the agent an upgrade of their own (#ISSUE-c7).
 
 ## [2.2.0] - 2026-11-22
 

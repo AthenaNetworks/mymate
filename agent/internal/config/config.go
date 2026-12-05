@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -144,6 +145,32 @@ func toWebSocketURL(raw string) (string, error) {
 		u.Path = "/agent"
 	}
 	return u.String(), nil
+}
+
+// UnverifiedTransport says why the agent can't be sure it's really talking to its own server, or
+// "" when it can: the connection is TLS (wss://) and the server's certificate is checked. Over a
+// plain ws:// connection, or with MYMATE_AGENT_INSECURE, anyone on the network path can read and
+// answer as the server, so nothing that arrives that way may be trusted to run code here (see
+// the upgrade handling in internal/agent).
+//
+// The one exception is a server on this machine's own loopback address: that traffic never
+// leaves the host, so there's no network path to be on. Only a literal loopback IP counts - a
+// name like "localhost" depends on how it resolves.
+func (c *Config) UnverifiedTransport() string {
+	u, err := url.Parse(c.ServerURL)
+	if err != nil {
+		return "its server URL can't be read"
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+		return ""
+	}
+	switch {
+	case u.Scheme != "wss":
+		return "its connection to the server isn't encrypted (MYMATE_URL is http://, not https://)"
+	case c.InsecureTLS:
+		return "it doesn't check the server's certificate (MYMATE_AGENT_INSECURE is set)"
+	}
+	return ""
 }
 
 // RedactedURL returns the server URL with no credentials, safe to log.

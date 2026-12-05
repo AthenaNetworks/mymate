@@ -75,7 +75,7 @@ Environment variables (see `packaging/agent.env.example`):
 | `MYMATE_AGENT_TOKEN` | yes | from `mymate:agent:create` |
 | `MYMATE_AGENT_NAME` | no | label reported to the server (default: hostname) |
 | `MYMATE_AGENT_LOG` | no | `info` (default) or `debug` |
-| `MYMATE_AGENT_INSECURE` | no | `1` skips TLS verification (self-signed dev only) |
+| `MYMATE_AGENT_INSECURE` | no | `1` skips TLS verification (self-signed dev only); also turns [remote upgrades](#remote-upgrades) off |
 
 ## Recovery
 
@@ -90,6 +90,12 @@ matches the server. It's built so a bad upgrade can't strand an agent:
 
 - The new binary comes from your own server, over the same connection details and token. The agent
   checks its size and SHA-256 and runs `version` on it before trusting it.
+- Only over a connection the agent can trust. The download and its checksum arrive the same way, so
+  the agent has to be sure it's really talking to your server: `MYMATE_URL` must be `https://` and
+  the certificate must check out. With an `http://` URL, or with `MYMATE_AGENT_INSECURE=1`, the agent
+  doesn't offer remote upgrades and refuses one if it's asked anyway (it logs why at start, and the
+  console shows "upgrade it by hand"). Everything else works as before. The one exception is a
+  server on the agent's own loopback address (`http://127.0.0.1:...`), which never crosses a network.
 - It's kept in the agent's state folder (`/var/lib/mymate-agent`, `%ProgramData%\mymate-agent\state`,
   or `MYMATE_AGENT_STATE_DIR`). The installed binary is never touched, so your package manager still
   owns it and it's always there to fall back to.
@@ -100,7 +106,9 @@ matches the server. It's built so a bad upgrade can't strand an agent:
 
 Agents in a container don't offer it (`MYMATE_AGENT_NO_SELF_UPGRADE=1` is set in the image): pull a
 new image instead. Agents from before this feature, or a systemd unit without `StateDirectory=`,
-show "upgrade it by hand" once, and can be upgraded remotely after that.
+show "upgrade it by hand" once, and can be upgraded remotely after that. An agent on `http://` or
+with `MYMATE_AGENT_INSECURE=1` shows it until it's moved to `https://` with a certificate it can
+check.
 
 The server fetches the agent build for its own version from the GitHub release and checks it
 against the release's SHA256SUMS. Without internet access, put the binaries in
