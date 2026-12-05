@@ -414,8 +414,10 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         Route::delete('image-assets/{imageAsset}', [ImageAssetController::class, 'destroy'])->name('maps.image-assets.destroy');
     });
 
-    // Outage timeline - ?device_id= , ?state=open|closed.
+    // Outage timeline - ?device_id= , ?state=open|closed, ?q=, paged by ?cursor=.
     Route::get('outages', [OutageController::class, 'index'])->name('outages.index');
+    // How many are still down (the nav badge), without the list.
+    Route::get('outages/count', [OutageController::class, 'count'])->name('outages.count');
     Route::get('outages/histogram', [OutageController::class, 'histogram'])->name('outages.histogram');
 
     // MikroTik "The Dude" import (FR-Dude): upload a dude.db, then poll the run for

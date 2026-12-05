@@ -18,6 +18,7 @@ export interface OutagePrefs {
     range: OutageRange;
     colourBy: OutageColourBy; // what the histogram's stacked segments are
     histogramCollapsed: boolean;
+    query: string; // the search box, as typed
 }
 
 export const OUTAGE_RANGES: { value: OutageRange; label: string }[] = [
@@ -57,6 +58,7 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
     range: '24h',
     colourBy: 'map',
     histogramCollapsed: false,
+    query: '',
 };
 
 /** The filter part of the prefs: what Clear resets and the settings panel can set defaults for. */
@@ -111,6 +113,7 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
             ...readFilters(raw, defaults),
             colourBy: raw.colourBy === 'type' ? 'type' : 'map',
             histogramCollapsed: raw.histogramCollapsed === true,
+            query: typeof raw.query === 'string' ? raw.query.slice(0, 200) : '',
         };
     } catch {
         return { ...OUTAGE_DEFAULTS, ...defaults };
