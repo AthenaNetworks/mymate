@@ -6,6 +6,7 @@ use App\Enums\AgentStatus;
 use App\Models\Agent;
 use App\Models\Device;
 use App\Services\Snmp\SnmpCredential;
+use App\Support\AgentInput;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
@@ -60,17 +61,22 @@ class TestAgentSnmp
 
     /**
      * The hub's side: store an agent's snmp_test_result for the waiting request, if that agent
-     * is the one the request went to.
+     * is the one the request went to. The message is the agent's own JSON, so a field of the
+     * wrong type counts as missing ({@see AgentInput}) instead of being cast.
      *
      * @param  array<string, mixed>  $msg
      */
     public static function recordReply(int $agentId, array $msg): void
     {
-        $rid = (string) ($msg['request_id'] ?? '');
-        if ($rid === '' || (int) Cache::get(self::REPLY_KEY.$rid.':agent') !== $agentId) {
+        // Ours are 32 characters (see __invoke); anything much longer isn't an id we handed out.
+        $rid = $msg['request_id'] ?? null;
+        if (! is_string($rid) || $rid === '' || strlen($rid) > 64) {
             return;
         }
-        $error = trim((string) ($msg['error'] ?? ''));
+        if ((int) Cache::get(self::REPLY_KEY.$rid.':agent') !== $agentId) {
+            return;
+        }
+        $error = trim(AgentInput::text($msg['error'] ?? null, 500) ?? '');
         $reply = $error !== ''
             ? ['error' => $error]
             : ['values' => array_values(array_map('strval', array_filter((array) ($msg['values'] ?? []), 'is_scalar')))];

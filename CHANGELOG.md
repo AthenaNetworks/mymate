@@ -341,6 +341,8 @@ of commit subjects.
 - The enable (privileged-mode) password of the default backup login is now encrypted in the database
   like the SSH password beside it, never sent back to the browser, and no longer wiped when the
   backup settings are saved without it. An existing one is encrypted on upgrade (#ISSUE-e6).
+- One agent sending a malformed message can no longer crash the agent hub and disconnect every other
+  agent. The hub now drops only that agent's connection and logs which one it was (#ISSUE-c1hub).
 
 ## [2.2.0] - 2026-11-22
 

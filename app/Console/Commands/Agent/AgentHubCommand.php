@@ -9,6 +9,7 @@ use App\Jobs\IngestAgentPayloadJob;
 use App\Models\Agent;
 use App\Models\Subnet;
 use App\Services\Agent\AgentReleases;
+use App\Support\AgentInput;
 use App\Support\EngineLog;
 use Clue\React\Redis\Factory as RedisFactory;
 use GuzzleHttp\Psr7\HttpFactory;
@@ -49,6 +50,10 @@ class AgentHubCommand extends Command
     // a dead peer is spotted within one interval.
     private const KEEPALIVE_SECONDS = 30;
 
+    // How many capabilities are kept from a hello. There are two today; this only stops an
+    // endless list being stored on the agent's row.
+    private const MAX_CAPABILITIES = 32;
+
     /** @var array<int, ConnectionInterface> agentId => live connection */
     private array $conns = [];
 
@@ -84,11 +89,41 @@ class AgentHubCommand extends Command
     private function onConnection(ConnectionInterface $conn): void
     {
         // Per-connection state: pre-handshake we buffer raw HTTP; after, a MessageBuffer deframes.
-        $state = (object) ['handshaked' => false, 'raw' => '', 'agentId' => null, 'mb' => null, 'conn' => null];
+        // `dropped` is set once the hub has given up on the connection ({@see guard()}).
+        $state = (object) ['handshaked' => false, 'raw' => '', 'agentId' => null, 'mb' => null, 'conn' => null, 'dropped' => false];
 
-        $conn->on('data', fn ($data) => $this->onData($conn, $state, $data));
+        $conn->on('data', fn ($data) => $this->guard($conn, $state, $state->handshaked ? 'frame' : 'handshake',
+            fn () => $this->onData($conn, $state, $data)));
         $conn->on('close', fn () => $this->onClose($state));
         $conn->on('error', fn () => $conn->close());
+    }
+
+    /**
+     * Run one step of a connection's handling. Whatever it throws stops here: this one process
+     * serves every agent, so an exception that reached the event loop would end the hub and
+     * disconnect them all - and whoever sent the message could do it again as soon as the
+     * supervisor had restarted us. Only this connection is closed (its agent reconnects with a
+     * clean slate), and the log says whose it was and what it was doing, never the message itself.
+     */
+    private function guard(ConnectionInterface $conn, object $state, string $what, \Closure $step): void
+    {
+        // Already given up on: these are frames that arrived in the same read as the one that did it.
+        if ($state->dropped) {
+            return;
+        }
+
+        try {
+            $step();
+        } catch (\Throwable $e) {
+            $state->dropped = true;
+            EngineLog::warning('agent hub: dropped a connection it could not handle', [
+                'id' => $state->agentId,
+                'type' => mb_substr($what, 0, 40),
+                'exception' => $e::class,
+                'error' => mb_substr($e->getMessage(), 0, 200),
+            ]);
+            $conn->close();
+        }
     }
 
     private function onData(ConnectionInterface $conn, object $state, string $data): void
@@ -146,8 +181,8 @@ class AgentHubCommand extends Command
         $state->agentId = $agent->id;
         $state->mb = new MessageBuffer(
             new CloseFrameChecker,
-            fn (Message $m) => $this->onMessage($agent->id, $m->getPayload()),
-            fn (Frame $f) => $this->onControl($conn, $agent->id, $f),
+            fn (Message $m) => $this->onMessage($conn, $state, $m->getPayload()),
+            fn (Frame $f) => $this->guard($conn, $state, 'control frame', fn () => $this->onControl($conn, $agent->id, $f)),
             true, // client -> server frames are masked
         );
 
@@ -173,23 +208,36 @@ class AgentHubCommand extends Command
         }
     }
 
-    private function onMessage(int $agentId, string $json): void
+    private function onMessage(ConnectionInterface $conn, object $state, string $json): void
     {
         $msg = json_decode($json, true);
-        if (! is_array($msg)) {
+        $type = is_array($msg) ? ($msg['type'] ?? null) : null;
+        if (! is_string($type)) {
             return;
         }
 
-        switch ($msg['type'] ?? '') {
+        $this->guard($conn, $state, $type, fn () => $this->handleMessage($state->agentId, $type, $msg));
+    }
+
+    /**
+     * Act on one message from an agent. Every field is read through {@see AgentInput} (or a strict
+     * comparison): the JSON is untrusted, and a value of the wrong type or size is treated as
+     * missing rather than passed to the database.
+     *
+     * @param  array<mixed>  $msg
+     */
+    private function handleMessage(int $agentId, string $type, array $msg): void
+    {
+        switch ($type) {
             case 'hello':
                 Agent::where('id', $agentId)->update([
-                    'version' => $msg['version'] ?? null,
-                    'platform' => $msg['platform'] ?? null,
+                    'version' => AgentInput::text($msg['version'] ?? null, 255),
+                    'platform' => AgentInput::text($msg['platform'] ?? null, 255),
                     // Optional extras it supports; older agents send none (agent/COMPATIBILITY.md).
-                    'capabilities' => json_encode(array_values(array_filter(
+                    'capabilities' => json_encode(array_slice(array_values(array_filter(
                         (array) ($msg['capabilities'] ?? []),
-                        fn ($c) => is_string($c) && strlen($c) <= 40,
-                    ))),
+                        fn ($c) => is_string($c) && strlen($c) <= 40 && ! str_contains($c, "\0"),
+                    )), 0, self::MAX_CAPABILITIES)),
                     'last_seen_at' => now(),
                 ]);
                 break;
@@ -197,16 +245,18 @@ class AgentHubCommand extends Command
             // How a remote upgrade is going, from the agent itself (downloading, restarting,
             // done, failed, rolled_back).
             case 'upgrade_status':
-                $stage = (string) ($msg['stage'] ?? '');
+                $stage = $msg['stage'] ?? null;
                 if (in_array($stage, ['downloading', 'restarting', 'done', 'failed', 'rolled_back'], true)) {
+                    $version = AgentInput::text($msg['version'] ?? null, 40) ?: null;
+                    $message = AgentInput::text($msg['message'] ?? null, 500) ?: null;
                     Agent::where('id', $agentId)->update([
                         'upgrade_status' => $stage,
-                        'upgrade_version' => mb_substr((string) ($msg['version'] ?? ''), 0, 40) ?: null,
-                        'upgrade_message' => mb_substr((string) ($msg['message'] ?? ''), 0, 500) ?: null,
+                        'upgrade_version' => $version,
+                        'upgrade_message' => $message,
                         'upgrade_at' => now(),
                     ]);
                     $log = in_array($stage, ['failed', 'rolled_back'], true) ? 'warning' : 'info';
-                    EngineLog::$log('agent upgrade: '.$stage, ['id' => $agentId, 'version' => $msg['version'] ?? null, 'message' => $msg['message'] ?? null]);
+                    EngineLog::$log('agent upgrade: '.$stage, ['id' => $agentId, 'version' => $version, 'message' => $message]);
                 }
                 $this->heartbeat($agentId);
                 break;
@@ -216,7 +266,7 @@ class AgentHubCommand extends Command
             case 'result':
             case 'discovery':
                 if ($this->heartbeat($agentId)) {
-                    $kind = $msg['type'] === 'discovery' ? IngestAgentPayloadJob::SCAN : IngestAgentPayloadJob::RESULTS;
+                    $kind = $type === 'discovery' ? IngestAgentPayloadJob::SCAN : IngestAgentPayloadJob::RESULTS;
                     try {
                         IngestAgentPayloadJob::dispatch($agentId, $kind, (array) ($msg['payload'] ?? []));
                     } catch (\Throwable $e) {
@@ -229,13 +279,13 @@ class AgentHubCommand extends Command
             // subnets so one agent can't touch another's. The `discovery` ingest clears these.
             case 'scan_start':
             case 'scan_progress':
-                $sid = (int) ($msg['subnet_id'] ?? 0);
-                if ($sid > 0) {
+                $sid = AgentInput::int($msg['subnet_id'] ?? null, 1);
+                if ($sid !== null) {
                     Subnet::where('id', $sid)->where('agent_id', $agentId)->update([
                         'scanning_since' => now(),
-                        'scan_total' => $msg['total'] ?? null,
-                        'scan_swept' => (int) ($msg['swept'] ?? 0),
-                        'scan_found' => (int) ($msg['found'] ?? 0),
+                        'scan_total' => AgentInput::int($msg['total'] ?? null),
+                        'scan_swept' => AgentInput::int($msg['swept'] ?? null) ?? 0,
+                        'scan_found' => AgentInput::int($msg['found'] ?? null) ?? 0,
                     ]);
                 }
                 $this->heartbeat($agentId);
@@ -288,7 +338,15 @@ class AgentHubCommand extends Command
             return;
         }
         unset($this->conns[$state->agentId]);
-        Agent::where('id', $state->agentId)->update(['status' => AgentStatus::Offline]);
+        // Must not throw: this runs inside the socket's own close, which guard() relies on to
+        // finish. Left 'online' the agent still reads as down once its heartbeat goes stale.
+        try {
+            Agent::where('id', $state->agentId)->update(['status' => AgentStatus::Offline]);
+        } catch (\Throwable $e) {
+            EngineLog::warning('agent hub: could not mark a disconnected agent offline', [
+                'id' => $state->agentId, 'exception' => $e::class, 'error' => mb_substr($e->getMessage(), 0, 200),
+            ]);
+        }
         EngineLog::info('agent disconnected', ['id' => $state->agentId]);
     }
 
