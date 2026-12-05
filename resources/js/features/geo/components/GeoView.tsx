@@ -22,6 +22,8 @@ import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
 import { GoToLocation } from './GoToLocation';
+import { MapTilesControl } from './MapTilesControl';
+import { useMapTiles } from '../../../lib/mapTiles';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
@@ -175,6 +177,7 @@ function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
 export function GeoView() {
     const isAdmin = useIsAdmin();
     const { data: config } = useMapConfig();
+    const tilesLook = useMapTiles(config?.tiles);
     // Status changes arrive live; the feed is re-read only as a backup (Settings > Geo map).
     useMapChannel();
     const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
@@ -363,7 +366,7 @@ export function GeoView() {
         if (!config?.enabled || !el || mapRef.current) return;
         // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill).
         const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
-        // mm-map-tiles: darkened in the dark theme (app.css); Leaflet puts it on the layer's container.
+        // mm-map-tiles: inverted when the container has mm-tiles-dark (app.css); Leaflet puts it on the layer's container.
         L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19, className: 'mm-map-tiles' }).addTo(map);
         mapRef.current = map;
         // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
@@ -855,7 +858,7 @@ export function GeoView() {
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}
-            <div ref={containerRef} className="mm-map-backdrop h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
+            <div ref={containerRef} className={`mm-map-backdrop ${tilesLook.dark ? 'mm-tiles-dark' : ''} h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]`} style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
@@ -881,6 +884,8 @@ export function GeoView() {
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
                 {/* Hidden when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
                 {pulseMs > 0 && <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />}
+                {/* The tiles look for this browser (Light / Dark / Theme). */}
+                <MapTilesControl tiles={tilesLook} />
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

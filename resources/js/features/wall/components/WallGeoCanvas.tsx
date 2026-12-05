@@ -25,6 +25,7 @@ export function WallGeoCanvas() {
             memberIds={memberIds}
             tileUrl={config?.enabled ? config.tile_url : null}
             attribution={config?.attribution}
+            tiles={config?.tiles}
             fitKey={mapDetail?.id ?? null}
             emptyHint="Devices show up here once they have a location."
             notes={mapDetail?.map_notes}

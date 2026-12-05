@@ -18,7 +18,12 @@ of commit subjects.
   basemap is inverted with its colours turned back, so land is dark while water, parks and roads
   keep roughly their colours; pins, links and labels keep their real status colours. High contrast
   gets darker, crisper tiles, and zooming out on the Geo page no longer flashes light grey while
-  tiles load. The light theme is unchanged.
+  tiles load.
+- Map tiles can be set to Light, Dark or Theme (follow the theme). `MYMATE_MAP_TILES` (`auto`,
+  `light` or `dark`; default `auto`) sets the default, and an admin can change it for everyone in
+  Settings › Geo map. Each browser can pick its own from a new Map settings (gear) button on the
+  Geo page and in geographic mode, with Reset to default to go back. Public wallboards always use
+  the default.
 
 ## [2.3.0] - 2026-12-10
 

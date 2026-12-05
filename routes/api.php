@@ -37,6 +37,7 @@ use App\Http\Controllers\Api\MapBackgroundController;
 use App\Http\Controllers\Api\MapController;
 use App\Http\Controllers\Api\MapPlaybackController;
 use App\Http\Controllers\Api\MapShareController;
+use App\Http\Controllers\Api\MapTilesSettingController;
 use App\Http\Controllers\Api\OutageController;
 use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\ProbeController;
@@ -123,6 +124,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         // Origins allowed to embed the public wallboard in an iframe (GitHub #15).
         Route::get('settings/wall-embed', [WallEmbedSettingController::class, 'show'])->name('settings.wall-embed.show');
         Route::put('settings/wall-embed', [WallEmbedSettingController::class, 'update'])->name('settings.wall-embed.update');
+        // The default look of the Geo map tiles (auto / light / dark) over MYMATE_MAP_TILES.
+        Route::get('settings/map-tiles', [MapTilesSettingController::class, 'show'])->name('settings.map-tiles.show');
+        Route::put('settings/map-tiles', [MapTilesSettingController::class, 'update'])->name('settings.map-tiles.update');
         // Single sign-on (OpenID Connect / Entra ID). The client secret is write-only.
         Route::get('settings/sso', [SsoSettingController::class, 'show'])->name('settings.sso.show');
         Route::put('settings/sso', [SsoSettingController::class, 'update'])->name('settings.sso.update');

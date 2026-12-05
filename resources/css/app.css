@@ -1179,33 +1179,36 @@ label,
     animation: scanbar 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* Map tiles in the dark theme: the basemap (OpenStreetMap by default) is drawn light, so it's
-   inverted and hue-rotated back - land goes dark while water, parks and roads keep roughly their
-   colours. Only the tile layer is filtered (.mm-map-tiles: the Geo page's Leaflet tile layer and
-   GeoTileLayer behind geographic mode and wallboards); pins, links, labels and controls keep their
-   real status colours. The light theme leaves the tiles alone. Tune the look with the variables,
-   eg live in the browser's dev tools on :root.
+/* Dark map tiles: the basemap (OpenStreetMap by default) is drawn light, so it's inverted and
+   hue-rotated back - land goes dark while water, parks and roads keep roughly their colours. Only
+   the tile layer is filtered (.mm-map-tiles: the Geo page's Leaflet tile layer and GeoTileLayer
+   behind geographic mode and wallboards); pins, links, labels and controls keep their real status
+   colours. Whether a map's tiles are dark is decided in lib/mapTiles.ts (the server's default,
+   MYMATE_MAP_TILES or Settings > Geo map, then this browser's own choice), which puts
+   .mm-tiles-dark on the map or the tile layer. Tune the look with the variables, eg live in the
+   browser's dev tools on :root.
 
    --map-tiles-backdrop is what shows behind the Geo page's tiles while they load (eg zooming out).
    It's OpenStreetMap's land colour after the filter, so a gap reads as land rather than a flash.
    Leaflet's own stylesheet sets #ddd there, which flashed light grey. */
-:root[data-theme='dark'] {
+:root {
     --map-tiles-brightness: 0.95;
     --map-tiles-contrast: 0.9;
     --map-tiles-saturate: 0.8;
     --map-tiles-backdrop: #1c1a16;
 }
-:root[data-theme='dark'][data-contrast='high'] {
+:root[data-contrast='high'] {
     --map-tiles-brightness: 0.85;
     --map-tiles-contrast: 1.25;
     --map-tiles-saturate: 0.5;
     --map-tiles-backdrop: #000000;
 }
-:root[data-theme='dark'] .mm-map-tiles {
+.mm-tiles-dark .mm-map-tiles,
+.mm-map-tiles.mm-tiles-dark {
     filter: invert(1) hue-rotate(180deg) brightness(var(--map-tiles-brightness)) contrast(var(--map-tiles-contrast))
         saturate(var(--map-tiles-saturate));
 }
-:root[data-theme='dark'] .leaflet-container.mm-map-backdrop {
+.leaflet-container.mm-map-backdrop.mm-tiles-dark {
     background: var(--map-tiles-backdrop);
 }
 

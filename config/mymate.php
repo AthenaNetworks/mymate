@@ -251,6 +251,10 @@ return [
         'tile_url' => env('MYMATE_MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
         // Attribution the provider requires (shown on the map).
         'tile_attribution' => env('MYMATE_MAP_TILE_ATTRIBUTION', '(c) OpenStreetMap contributors'),
+        // How the tiles look by default: `auto` darkens them in the dark theme, `light` and `dark`
+        // fix them. Only the default: an admin can change it in Settings > Geo map, and each
+        // browser can pick its own from the map's settings button (MapTilesSettings).
+        'tiles' => env('MYMATE_MAP_TILES', 'auto'),
         // Space-separated hosts allowed in the CSP img-src so the browser can fetch tiles.
         'tile_csp_hosts' => env('MYMATE_MAP_TILE_CSP_HOSTS', 'https://*.tile.openstreetmap.org https://tile.openstreetmap.org'),
         // Address -> lat/lng geocoder, proxied server-side (fixed trusted host, like the

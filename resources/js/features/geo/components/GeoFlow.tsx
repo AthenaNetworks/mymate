@@ -10,6 +10,8 @@ import { OspfCostControl } from '../../topology/components/OspfCostControl';
 import { bundleParallel, computeData, linkUtil, metaOf } from '../../topology/lib/edgeData';
 import { GeoStackNode } from './GeoStackNode';
 import { GeoTileLayer } from './GeoTileLayer';
+import { MapTilesControl } from './MapTilesControl';
+import { useMapTiles } from '../../../lib/mapTiles';
 import { LayerToggle, loadLayerPrefs, persistLayerPrefs, type LayerPrefs } from './geoLayers';
 import { project, unproject, computeBaseZoom } from '../lib/mercator';
 import type { Device, DeviceStatus, Link, MapNote } from '../../../types';
@@ -47,6 +49,11 @@ type Props = {
     memberIds: Set<number>; // the map's devices - only these (and links between them) are drawn
     tileUrl: string | null;
     attribution?: string;
+    /** The server's default tiles look (map config `tiles`). */
+    tiles?: string;
+    /** Offer the map settings button (bottom right), so this browser can pick its own tiles look.
+     *  Off on the public wallboard, which always shows the server's default. */
+    tilesControl?: boolean;
     fitKey: number | string | null; // frames the map once per key (the map id)
     selectedDeviceId?: number | null;
     onDeviceClick?: (id: number) => void;
@@ -71,7 +78,7 @@ type Props = {
  * cleaner planning view (GitHub #22).
  */
 export function GeoFlow({
-    devices, links, memberIds, tileUrl, attribution, fitKey, selectedDeviceId = null,
+    devices, links, memberIds, tileUrl, attribution, tiles, tilesControl = false, fitKey, selectedDeviceId = null,
     onDeviceClick, onDevicesMoved, emptyHint, topLeft, notes, noteHandlers, onConnectDevices, unplaced, onPlaceDevice,
 }: Props) {
     const { fitView, screenToFlowPosition } = useReactFlow();
@@ -84,6 +91,7 @@ export function GeoFlow({
     // wallboard passes neither, so there it's a pure display.
     const readOnly = !onDevicesMoved;
     const clickable = !!onDeviceClick;
+    const tilesLook = useMapTiles(tiles, tilesControl);
 
     // Link layers, remembered with the other geo layer prefs.
     const [layers, setLayers] = useState<LayerPrefs>(loadLayerPrefs);
@@ -231,7 +239,7 @@ export function GeoFlow({
 
     return (
         <div ref={wrapRef} className="relative h-full">
-            {tileUrl && <GeoTileLayer baseZoom={baseZoom} tileUrl={tileUrl} />}
+            {tileUrl && <GeoTileLayer baseZoom={baseZoom} tileUrl={tileUrl} dark={tilesLook.dark} />}
             <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -338,6 +346,11 @@ export function GeoFlow({
                         <p className="mt-2 text-sm text-white/70">No devices on this map have coordinates yet</p>
                         <p className="mt-1 text-xs text-white/40">{emptyHint}</p>
                     </div>
+                </div>
+            )}
+            {tilesControl && tileUrl && (
+                <div className="absolute bottom-6 right-4 z-10">
+                    <MapTilesControl tiles={tilesLook} align="right" />
                 </div>
             )}
             {attribution && <div className="pointer-events-none absolute bottom-1 right-2 z-10 rounded bg-black/40 px-1 text-[9px] text-white/50">{attribution}</div>}

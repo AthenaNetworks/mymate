@@ -66,6 +66,9 @@ function GeoFlowInner() {
                 memberIds={memberIds}
                 tileUrl={config?.enabled ? config.tile_url : null}
                 attribution={config?.attribution}
+                tiles={config?.tiles}
+                // The map settings button sits bottom right, where the playback bar goes.
+                tilesControl={!pb.active}
                 fitKey={activeMapId}
                 selectedDeviceId={selectedDeviceId}
                 onDeviceClick={selectDevice}
