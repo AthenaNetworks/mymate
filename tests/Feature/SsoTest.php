@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Map;
+use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserGroup;
@@ -169,6 +170,24 @@ class SsoTest extends TestCase
         auth()->guard('web')->logout();
         $this->ssoCallback($this->claims(['roles' => ['MyMate.Operator']]))->assertRedirect('/');
         $this->assertFalse($user->fresh()->is_admin);
+    }
+
+    public function test_becoming_an_administrator_by_sso_drops_custom_roles(): void
+    {
+        $this->enable();
+        User::factory()->create(['is_admin' => true]);
+        $this->ssoCallback($this->claims(['roles' => ['MyMate.Operator']]))->assertRedirect('/');
+        $user = User::where('email', 'pat@yourco.com')->firstOrFail();
+        $role = new Role(['name' => 'Notes']);
+        $role->permissions = ['devices.note'];
+        $role->save();
+        $user->roles()->attach($role->id);
+        auth()->guard('web')->logout();
+
+        $this->ssoCallback($this->claims(['roles' => ['MyMate.Admin']]))->assertRedirect('/');
+
+        $this->assertTrue($user->fresh()->is_admin);
+        $this->assertSame(0, $user->roles()->count());
     }
 
     public function test_no_role_refuses_and_creates_nothing(): void
