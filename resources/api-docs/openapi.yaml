@@ -925,6 +925,79 @@ paths:
         "422": { $ref: "#/components/responses/ValidationError" }
 
   # ------------------------------------------------------------------ Discovery
+  /subnets:
+    get:
+      tags: [Discovery]
+      summary: List scan ranges
+      responses:
+        "200":
+          description: Every scan range.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Subnet" } }
+    post:
+      tags: [Discovery]
+      summary: Create a scan range
+      description: Admin only. An IPv4 CIDR no broader than a /8, not overlapping loopback, link-local or reserved ranges.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SubnetWrite"
+                - required: [cidr]
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/Subnet" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /subnets/{subnet}:
+    parameters: [ { name: subnet, in: path, required: true, schema: { type: integer } } ]
+    patch:
+      tags: [Discovery]
+      summary: Update a scan range
+      description: Admin only. Only the fields sent change.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubnetWrite" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/Subnet" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Discovery]
+      summary: Delete a scan range
+      description: Admin only.
+      responses:
+        "204": { description: Deleted. }
+  /subnets/{subnet}/scan:
+    parameters: [ { name: subnet, in: path, required: true, schema: { type: integer } } ]
+    post:
+      tags: [Discovery]
+      summary: Scan a range now
+      description: Admin only. Rate limited (10/min). An agent's range is marked due and its agent scans it on its next tick.
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/Subnet" } }
   /discovery-candidates:
     get:
       tags: [Discovery]
@@ -949,13 +1022,36 @@ paths:
     post:
       tags: [Discovery]
       summary: Approve a candidate into a device
-      description: Admin only.
+      description: >-
+        Admin only. A new device goes on its scan range's map (else the default map). It keeps
+        its stored position when it has one and that spot is free; otherwise it takes the next
+        free slot along the chosen edge, clear of the cards, child maps, notes, images and moved
+        portals already there. Slots are 240 x 144 and on the 16px default snap grid. The body
+        is optional: each field overrides the range's setting for this Add. A device that already
+        exists at the address is reused and left where it is. Ignored for CMR candidates.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                map_id: { type: integer, nullable: true, description: "The map to add it to. Null or absent: the range's map, else the default map." }
+                placement: { type: string, nullable: true, enum: [right, left, bottom, top, null], description: "The edge of the cards to line it up along." }
+                placement_fill: { type: string, nullable: true, enum: [gaps, new, null], description: "gaps: the first free slot in the outermost column/row; new: start a new column/row beyond everything on the map." }
       responses:
         "201":
           description: The new device.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeviceEnvelope" }
+        "409":
+          description: The chosen map was deleted while the device was being added. Nothing was added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { message: { type: string } }
         "422": { $ref: "#/components/responses/ValidationError" }
   /discovery-candidates/{candidate}/ignore:
     parameters: [ { name: candidate, in: path, required: true, schema: { type: integer } } ]
@@ -3180,8 +3276,50 @@ components:
               id: { type: integer }
               name: { type: string }
               type: { type: string }
+        target_map:
+          type: object
+          nullable: true
+          description: The map Add puts it on (its scan range's map, else the default map). Null for CMR candidates and when there are no maps.
+          properties:
+            id: { type: integer }
+            name: { type: string }
+        target_placement:
+          type: object
+          nullable: true
+          description: Where on that map, from its scan range (else the defaults). The Add dialog starts from these. Null for CMR candidates.
+          properties:
+            placement: { type: string, enum: [right, left, bottom, top] }
+            placement_fill: { type: string, enum: [gaps, new] }
         first_seen: { type: string, format: date-time, nullable: true }
         last_seen: { type: string, format: date-time, nullable: true }
+    Subnet:
+      type: object
+      properties:
+        id: { type: integer }
+        cidr: { type: string, example: 10.101.7.0/24 }
+        label: { type: string, nullable: true }
+        enabled: { type: boolean }
+        scan_interval_s: { type: integer }
+        agent_id: { type: integer, nullable: true, description: "The agent that scans it; null = this server." }
+        map_id: { type: integer, nullable: true, description: "The map devices added from this range go on; null = the default map." }
+        placement: { type: string, enum: [right, left, bottom, top], description: "The edge of the cards they're lined up along." }
+        placement_fill: { type: string, enum: [gaps, new], description: "gaps: fill the outermost column/row; new: start a new one beyond everything on the map." }
+        last_scanned_at: { type: string, format: date-time, nullable: true }
+        scanning: { type: boolean }
+        scan_total: { type: integer, nullable: true }
+        scan_swept: { type: integer, nullable: true }
+        scan_found: { type: integer, nullable: true }
+    SubnetWrite:
+      type: object
+      properties:
+        cidr: { type: string }
+        label: { type: string, nullable: true }
+        enabled: { type: boolean }
+        scan_interval_s: { type: integer, minimum: 5, maximum: 86400 }
+        agent_id: { type: integer, nullable: true }
+        map_id: { type: integer, nullable: true }
+        placement: { type: string, enum: [right, left, bottom, top], default: right }
+        placement_fill: { type: string, enum: [gaps, new], default: gaps }
 
     ImportRun:
       type: object

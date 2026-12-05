@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { Subnet, SubnetPlacement } from '../../../types';
+import type { Subnet, SubnetFill, SubnetPlacement } from '../../../types';
 import { subnetKeys } from './getSubnets';
 import { candidateKeys } from './getCandidates';
 
@@ -12,6 +12,7 @@ export interface UpdateSubnetInput {
     cidr?: string;
     map_id?: number | null;
     placement?: SubnetPlacement;
+    placement_fill?: SubnetFill;
 }
 
 export function useUpdateSubnet() {

@@ -6,6 +6,7 @@ use App\Models\Credential;
 use App\Models\DiscoveryCandidate;
 use App\Models\Map;
 use App\Models\Subnet;
+use App\Support\MapPlacement;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Collection;
@@ -32,8 +33,15 @@ class DiscoveryCandidateResource extends JsonResource
             'mac' => $this->mac,
             'board' => $this->board,
             'os' => $this->os,
-            // Where Add will put it: its subnet's map, else the default map (null when there are no maps).
+            // Where Add will put it: its subnet's map, else the default map (null when there are no maps,
+            // and for CMR pairing, which keeps its own placement).
             'target_map' => $this->targetMap($request),
+            // ...and where on that map, from the same subnet (the defaults when none): the Add
+            // dialog starts from these. Null for CMR pairing.
+            'target_placement' => $this->isCmr() ? null : [
+                'placement' => $this->subnet($request)?->placement ?? MapPlacement::DEFAULT,
+                'placement_fill' => $this->subnet($request)?->placement_fill ?? MapPlacement::DEFAULT_FILL,
+            ],
             'first_seen' => $this->first_seen,
             'last_seen' => $this->last_seen,
         ];
@@ -68,16 +76,23 @@ class DiscoveryCandidateResource extends JsonResource
         if ($this->isCmr()) {
             return null; // CMR pairing keeps its own placement
         }
-        // Subnets and the default map, loaded once per request (kept on the request, not a static,
-        // so a long-lived worker never serves a stale copy).
-        $subnets = $request->attributes->get('mm.subnets') ?? tap(Subnet::with('map:id,name')->get(), fn ($s) => $request->attributes->set('mm.subnets', $s));
         if (! $request->attributes->has('mm.default_map')) {
             $request->attributes->set('mm.default_map', Map::default());
         }
 
-        $map = Subnet::bestFor($this->ip, $this->agent_id, $subnets)?->map ?? $request->attributes->get('mm.default_map');
+        $map = $this->subnet($request)?->map ?? $request->attributes->get('mm.default_map');
 
         return $map ? ['id' => $map->id, 'name' => $map->name] : null;
+    }
+
+    /** The subnet whose settings apply to this candidate (see Subnet::bestFor), or null. */
+    private function subnet(Request $request): ?Subnet
+    {
+        // Subnets loaded once per request (kept on the request, not a static, so a long-lived
+        // worker never serves a stale copy).
+        $subnets = $request->attributes->get('mm.subnets') ?? tap(Subnet::with('map:id,name')->get(), fn ($s) => $request->attributes->set('mm.subnets', $s));
+
+        return Subnet::bestFor($this->ip, $this->agent_id, $subnets);
     }
 
     /** Credentials keyed by id, loaded once per request (the pool is small). */

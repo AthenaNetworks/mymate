@@ -4,6 +4,7 @@ import { useCandidates } from '../api/getCandidates';
 import { useApproveCandidate } from '../api/approveCandidate';
 import { useIgnoreCandidate } from '../api/ignoreCandidate';
 import { useRestoreCandidate } from '../api/restoreCandidate';
+import { AddCandidatesDialog } from './AddCandidatesDialog';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
@@ -66,6 +67,35 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
     const approve = useApproveCandidate();
     const ignore = useIgnoreCandidate();
     const restore = useRestoreCandidate();
+    // The Add dialog (one host, or the ticked ones), and the ticked hosts. CMR pairing has no map
+    // placement to choose, so it is added straight away and can't be ticked.
+    const [adding, setAdding] = useState<DiscoveryCandidate[] | null>(null);
+    const [picked, setPicked] = useState<Set<number>>(new Set());
+    const addable = (candidates ?? []).filter((c) => c.status === 'new' && c.source !== 'cmr');
+    const pickedRows = addable.filter((c) => picked.has(c.id));
+    const togglePick = (id: number) =>
+        setPicked((cur) => {
+            const next = new Set(cur);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+
+    function addOne(c: DiscoveryCandidate) {
+        if (c.source !== 'cmr') {
+            setAdding([c]);
+            return;
+        }
+        approve.mutate(
+            { id: c.id },
+            {
+                onError: (e: unknown) => {
+                    const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                    pushToast({ title: `Couldn't add ${c.sysname ?? c.ip}`, detail: msg, tone: 'down' });
+                },
+            },
+        );
+    }
 
     return (
         <section className="space-y-3">
@@ -73,6 +103,25 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                 <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/30">
                     Review queue{candidates && candidates.length > 0 ? ` - ${candidates.length}` : ''}
                 </p>
+                {isAdmin && addable.length > 1 && (
+                    <span className="ml-auto mr-2 flex items-center gap-2 text-[11px]">
+                        <button
+                            onClick={() => setPicked(pickedRows.length === addable.length ? new Set() : new Set(addable.map((c) => c.id)))}
+                            className="text-white/40 transition-colors duration-300 ease-fluid hover:text-white/80"
+                        >
+                            {pickedRows.length === addable.length ? 'Clear' : 'Select all'}
+                        </button>
+                        {pickedRows.length > 0 && (
+                            <button
+                                onClick={() => setAdding(pickedRows)}
+                                className="flex items-center gap-1 rounded-lg bg-emerald-500/90 px-2 py-0.5 font-semibold text-emerald-950 transition-all duration-300 ease-fluid hover:bg-emerald-400 active:scale-95"
+                            >
+                                <Check weight="bold" className="h-3 w-3" />
+                                Add {pickedRows.length}
+                            </button>
+                        )}
+                    </span>
+                )}
                 <div className="flex items-center gap-1 rounded-full bg-white/5 p-0.5 text-[11px] ring-1 ring-white/10">
                     {([['New', true], ['All', false]] as const).map(([label, val]) => (
                         <button
@@ -120,7 +169,17 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                         key={c.id}
                         className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.02] px-2.5 py-2 ring-1 ring-white/[0.06]"
                     >
-                        <span className="min-w-0">
+                        {isAdmin && addable.length > 1 && (
+                            <input
+                                type="checkbox"
+                                checked={picked.has(c.id)}
+                                disabled={c.status !== 'new' || c.source === 'cmr'}
+                                onChange={() => togglePick(c.id)}
+                                aria-label={`Select ${c.sysname ?? c.ip}`}
+                                className={`shrink-0 accent-emerald-500 ${c.status !== 'new' || c.source === 'cmr' ? 'invisible' : ''}`}
+                            />
+                        )}
+                        <span className="mr-auto min-w-0">
                             <span className="flex flex-wrap items-center gap-1.5">
                                 <span className="truncate font-mono text-sm text-white/85">{c.ip}</span>
                                 <CredentialTags candidate={c} />
@@ -131,7 +190,7 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                                 {c.agent ? ` - via agent ${c.agent.name ?? `#${c.agent.id}`}` : ''} - seen {relativeTime(c.last_seen)}
                             </span>
                             {c.status === 'new' && c.target_map && (
-                                <span className="block truncate text-[11px] text-indigo-300/70" title="Add places it on this map (set per scan range)">
+                                <span className="block truncate text-[11px] text-indigo-300/70" title="Add places it on this map by default (set per scan range; Add lets you change it)">
                                     → {c.target_map.name}
                                 </span>
                             )}
@@ -140,16 +199,9 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                         {c.status === 'new' && isAdmin ? (
                             <span className="flex shrink-0 items-center gap-1">
                                 <button
-                                    onClick={() =>
-                                        approve.mutate(c.id, {
-                                            onError: (e: unknown) => {
-                                                const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
-                                                pushToast({ title: `Couldn't add ${c.sysname ?? c.ip}`, detail: msg, tone: 'down' });
-                                            },
-                                        })
-                                    }
+                                    onClick={() => addOne(c)}
                                     disabled={approve.isPending}
-                                    title="Approve -> add as a device"
+                                    title="Add as a device (asks where on the map)"
                                     className="flex items-center gap-1 rounded-lg bg-emerald-500/90 px-2 py-1 text-xs font-semibold text-emerald-950 transition-all duration-300 ease-fluid hover:bg-emerald-400 active:scale-95 disabled:opacity-40"
                                 >
                                     <Check weight="bold" className="h-3.5 w-3.5" />
@@ -192,6 +244,16 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                     </li>
                 ))}
             </ul>
+
+            {adding && (
+                <AddCandidatesDialog
+                    candidates={adding}
+                    onClose={() => {
+                        setAdding(null);
+                        setPicked(new Set());
+                    }}
+                />
+            )}
         </section>
     );
 }

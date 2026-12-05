@@ -11,59 +11,37 @@ import { useAgents } from '../../settings/api/agents';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { useMaps } from '../../maps/api/maps';
-import type { NetworkMap, Subnet, SubnetPlacement } from '../../../types';
+import { defaultMapOf, FILLS, mapsInTreeOrder, PLACEMENTS } from '../lib/placement';
+import type { NetworkMap, Subnet, SubnetFill, SubnetPlacement } from '../../../types';
 
 const field =
     'w-full rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none ' +
     'transition duration-300 ease-fluid placeholder:text-white/30 focus:bg-white/[0.05] focus:ring-2 focus:ring-emerald-400/60';
 
-/** Where on its map a device added from a range goes - see App\Support\MapPlacement. */
-const PLACEMENTS: { value: SubnetPlacement; label: string }[] = [
-    { value: 'right', label: 'Down the right-hand column' },
-    { value: 'left', label: 'Down the left-hand column' },
-    { value: 'bottom', label: 'Along the bottom row' },
-    { value: 'top', label: 'Along the top row' },
-];
-
-/** Maps parent-first, indented by depth, for the "add devices to" picker. */
-function mapsInTreeOrder(maps: NetworkMap[]): { map: NetworkMap; depth: number }[] {
-    const ids = new Set(maps.map((m) => m.id));
-    const children = new Map<number | null, NetworkMap[]>();
-    for (const m of maps) {
-        const parent = m.parent_map_id !== null && ids.has(m.parent_map_id) ? m.parent_map_id : null;
-        children.set(parent, [...(children.get(parent) ?? []), m]);
-    }
-    const out: { map: NetworkMap; depth: number }[] = [];
-    const seen = new Set<number>();
-    const walk = (parent: number | null, depth: number) => {
-        for (const m of [...(children.get(parent) ?? [])].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))) {
-            if (seen.has(m.id)) continue;
-            seen.add(m.id);
-            out.push({ map: m, depth });
-            walk(m.id, depth + 1);
-        }
-    };
-    walk(null, 0);
-    return out;
-}
-
-/** The two "where do added devices go" pickers, shared by the add form and a range's editor. */
+/**
+ * The "where do added devices go" pickers, shared by the add form and a range's editor. They are
+ * the defaults the Add dialog starts from; it can change them for each Add.
+ */
 function PlacementFields({
     mapId,
     placement,
+    fill,
     onMap,
     onPlacement,
+    onFill,
     maps,
     disabled,
 }: {
     mapId: number | null;
     placement: SubnetPlacement;
+    fill: SubnetFill;
     onMap: (id: number | null) => void;
     onPlacement: (p: SubnetPlacement) => void;
+    onFill: (f: SubnetFill) => void;
     maps: NetworkMap[];
     disabled?: boolean;
 }) {
-    const defaultMap = maps.find((m) => m.is_default);
+    const defaultMap = defaultMapOf(maps);
     return (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <select
@@ -92,6 +70,20 @@ function PlacementFields({
                 {PLACEMENTS.map((p) => (
                     <option key={p.value} value={p.value}>
                         {p.label}
+                    </option>
+                ))}
+            </select>
+            <select
+                value={fill}
+                disabled={disabled}
+                onChange={(e) => onFill(e.target.value as SubnetFill)}
+                title="Fill gaps in the outermost column/row of cards, or start a new one beyond everything on the map"
+                aria-label="Fill mode"
+                className={`${field} sm:col-span-2`}
+            >
+                {FILLS.map((f) => (
+                    <option key={f.value} value={f.value}>
+                        {f.label}
                     </option>
                 ))}
             </select>
@@ -126,6 +118,7 @@ export function SubnetManager({
     const [agentId, setAgentId] = useState<number | null>(null);
     const [mapId, setMapId] = useState<number | null>(null);
     const [placement, setPlacement] = useState<SubnetPlacement>('right');
+    const [fill, setFill] = useState<SubnetFill>('gaps');
     const [editing, setEditing] = useState<number | null>(null); // range whose map settings are open
     const { data: maps } = useMaps();
     const mapName = (id: number | null) => (id === null ? null : maps?.find((m) => m.id === id)?.name ?? null);
@@ -148,8 +141,8 @@ export function SubnetManager({
         e.preventDefault();
         if (!cidr.trim()) return;
         create.mutate(
-            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, placement },
-            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setPlacement('right'); } },
+            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, placement, placement_fill: fill },
+            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setPlacement('right'); setFill('gaps'); } },
         );
     }
 
@@ -199,7 +192,15 @@ export function SubnetManager({
                         ))}
                     </select>
                 )}
-                <PlacementFields mapId={mapId} placement={placement} onMap={setMapId} onPlacement={setPlacement} maps={maps ?? []} />
+                <PlacementFields
+                    mapId={mapId}
+                    placement={placement}
+                    fill={fill}
+                    onMap={setMapId}
+                    onPlacement={setPlacement}
+                    onFill={setFill}
+                    maps={maps ?? []}
+                />
                 {create.isError && <p className="px-1 text-xs text-rose-400/90">Couldn't add - enter a valid IPv4 CIDR (and not a duplicate).</p>}
             </form>
             )}
@@ -279,8 +280,10 @@ export function SubnetManager({
                                 <PlacementFields
                                     mapId={s.map_id}
                                     placement={s.placement}
+                                    fill={s.placement_fill}
                                     onMap={(id) => update.mutate({ id: s.id, map_id: id })}
                                     onPlacement={(p) => update.mutate({ id: s.id, placement: p })}
+                                    onFill={(f) => update.mutate({ id: s.id, placement_fill: f })}
                                     maps={maps ?? []}
                                     disabled={update.isPending}
                                 />

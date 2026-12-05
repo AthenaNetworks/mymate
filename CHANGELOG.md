@@ -15,10 +15,17 @@ of commit subjects.
 
 ### Added
 - Each discovery scan range can name the map its devices go on and where on it: down the right-
-  or left-hand column, or along the bottom or top row of the cards already there. Clicking Add
-  puts the device on that map only, in the next free spot, so a batch no longer piles up on one
-  spot. With overlapping ranges the most specific one decides; a range with no map uses the
-  default map, as before. The review queue shows where each host will go.
+  or left-hand column, or along the bottom or top row of the cards already there, either filling
+  gaps in that column/row or starting a new one beyond everything on the map. Add now opens a
+  small dialog starting from those settings (map, edge, fill), which can be changed for that Add;
+  the review queue can also tick several hosts and add them in one go, with one dialog for the
+  batch (a new column is started once and the rest fill down it). Each device goes on that map
+  only, in the next free spot on the 16px default snap grid, clear of the cards, child maps,
+  notes, images and moved portals already there, so a batch no longer piles up on one spot. A
+  device with a stored position keeps it when that spot is free. With overlapping ranges the most
+  specific one decides; a range with no map uses the default map, as before. The review queue
+  shows where each host will go. If the chosen map is deleted mid-Add, nothing is added and the
+  Add says so instead of failing with a server error.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can

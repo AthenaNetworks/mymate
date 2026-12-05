@@ -6,8 +6,10 @@ use App\Actions\Discovery\CmrAddressTaken;
 use App\Actions\Discovery\IgnoreCandidate;
 use App\Actions\Discovery\PromoteCandidate;
 use App\Actions\Discovery\RestoreCandidate;
+use App\Actions\Discovery\TargetMapGone;
 use App\Enums\DiscoveryStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Discovery\ApproveCandidateRequest;
 use App\Http\Resources\DeviceResource;
 use App\Http\Resources\DiscoveryCandidateResource;
 use App\Models\DiscoveryCandidate;
@@ -31,8 +33,11 @@ class DiscoveryCandidateController extends Controller
         return DiscoveryCandidateResource::collection($query->get());
     }
 
-    /** Approve -> create (or reuse) the device + kick discovery/poll. */
-    public function approve(DiscoveryCandidate $candidate, PromoteCandidate $promote): JsonResponse
+    /**
+     * Approve -> create (or reuse) the device + kick discovery/poll. The body may override where a
+     * new device goes on the map (map_id, placement, placement_fill); see ApproveCandidateRequest.
+     */
+    public function approve(ApproveCandidateRequest $request, DiscoveryCandidate $candidate, PromoteCandidate $promote): JsonResponse
     {
         // Only identified hosts (SNMP/RouterOS) are promotable - there's nothing to poll
         // otherwise. Post-#7 these don't get queued, but legacy rows might still exist.
@@ -44,9 +49,11 @@ class DiscoveryCandidateController extends Controller
         );
 
         try {
-            $device = $promote($candidate);
+            $device = $promote($candidate, $request->validated());
         } catch (CmrAddressTaken $e) {
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, $e->getMessage());
+        } catch (TargetMapGone $e) {
+            abort(Response::HTTP_CONFLICT, $e->getMessage());
         }
 
         return (new DeviceResource($device))->response()->setStatusCode(Response::HTTP_CREATED);
