@@ -57,6 +57,12 @@ starts at boot and restarts on failure - **systemd** on Linux, **launchd** on ma
 - Linux logs: `journalctl -u mymate-agent -f`
 - macOS logs: `tail -f /var/log/mymate-agent.log`
 
+The URL and token are kept where only root can read them: `/etc/mymate-agent/agent.env` on Linux,
+`/Library/LaunchDaemons/com.athenanetworks.mymate-agent.plist` on macOS (both mode 600). Older
+macOS installs left that plist readable by every local user. Re-run `install.sh` to tighten it, or
+`sudo chmod 600` the file, and if other people have accounts on that Mac, enrol the agent again so
+it gets a fresh token.
+
 ### MikroTik RouterOS container (or any Docker host)
 
 Each release also ships a small agent-only container image (~7 MB) as a `docker save`

@@ -331,6 +331,9 @@ of commit subjects.
   be upgraded from the UI once it runs this version**: upgrade it by hand, or move it to `https://`
   with a certificate it can verify. On an unverified connection anyone on the network path could
   have sent the agent an upgrade of their own (#ISSUE-c7).
+- Agent: the macOS installer keeps the LaunchDaemon file that holds the agent token readable by root
+  only (it was readable by every local user). Re-run `install.sh` on existing Macs, or `sudo chmod
+  600` the plist (#ISSUE-d6).
 
 ## [2.2.0] - 2026-11-22
 
