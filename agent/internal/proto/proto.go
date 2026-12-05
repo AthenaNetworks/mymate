@@ -372,6 +372,10 @@ type DeviceDiscovery struct {
 	// Neighbors: the raw neighbour tables for link suggestions (#85). Nil when the device has
 	// none; older agents never send it and older servers ignore it.
 	Neighbors *NeighborTables `json:"neighbors,omitempty"`
+	// NeighborErrors: why the neighbour tables couldn't be read, when nothing at all was read.
+	// Sent here rather than as an errors-only Neighbors, which a server from before #121 would
+	// take as empty tables and delete the MAC and ARP rows it holds. Older servers ignore it.
+	NeighborErrors map[string]string `json:"neighbor_errors,omitempty"`
 }
 
 // NeighborTables is a device's neighbour tables, raw: the server does all the parsing and

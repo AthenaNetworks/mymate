@@ -227,6 +227,11 @@ class IngestAgentResults
             // device with no neighbours is left alone rather than treated as an empty table.
             if (! empty($d['neighbors']) && is_array($d['neighbors'])) {
                 ($this->recordNeighbors)($device, NeighborTables::fromArray($d['neighbors']));
+            } elseif (! empty($d['neighbor_errors']) && is_array($d['neighbor_errors'])) {
+                // Nothing could be read: newer agents say why here rather than in an errors-only
+                // `neighbors`, which servers from before #121 would store as empty tables. Agents
+                // from #121 itself still send that, and it's still taken above.
+                ($this->recordNeighbors)($device, NeighborTables::fromArray(['errors' => $d['neighbor_errors']]));
             }
         }
     }

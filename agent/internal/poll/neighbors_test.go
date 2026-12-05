@@ -311,3 +311,75 @@ func TestRouterOsTablesReportsAFailedTable(t *testing.T) {
 		t.Errorf("got %+v", nt)
 	}
 }
+
+// The budget is checked before every column, not just every table: a table whose first column
+// spends it isn't finished, and what it read is left out rather than sent half-read.
+func TestReadNeighborsDropsATableCutShortByTheBudget(t *testing.T) {
+	start := time.Now()
+	now := start
+	clock = func() time.Time { return now }
+	defer func() { clock = time.Now }()
+	tables := map[string][]gosnmp.SnmpPDU{
+		"1.3.6.1.4.1.9.9.23.1.2.1.1.6": {strPDU(".1.3.6.1.4.1.9.9.23.1.2.1.1.6.3.1", []byte("sw2"))},
+		oidQBridgeFdbPort:              {intPDU(".1.3.6.1.2.1.17.7.1.2.2.1.2.1.0.17.34.51.68.85", 5)},
+	}
+	var asked []string
+	walk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		asked = append(asked, oid)
+		if oid == oidQBridgeFdbPort {
+			now = now.Add(neighborBudget) // the forwarding table's first column uses the rest
+		}
+		return tables[oid], nil
+	}
+	none := func([]string) (*gosnmp.SnmpPacket, error) { return nil, nil }
+
+	nt := readNeighbors(none, walk, walk)
+	if nt == nil {
+		t.Fatal("want tables")
+	}
+	if asked[len(asked)-1] != oidQBridgeFdbPort {
+		t.Errorf("no column should be walked after the budget ran out, asked %v", asked)
+	}
+	if nt.Walks[oidQBridgeFdbPort] != nil {
+		t.Errorf("a forwarding table cut short should be left out: %+v", nt.Walks)
+	}
+	if nt.Walks["1.3.6.1.4.1.9.9.23.1.2.1.1.6"] == nil {
+		t.Errorf("the CDP table read in time should be kept: %+v", nt.Walks)
+	}
+	if nt.Errors["fdb"] != "not read, out of time for this pass" || nt.Errors["arp"] != "not read, out of time for this pass" {
+		t.Errorf("errors = %+v", nt.Errors)
+	}
+}
+
+// agent/COMPATIBILITY.md: a server from before #121 doesn't know Errors, so tables that are only
+// errors go in NeighborErrors, which it ignores, rather than as a Neighbors it would store as empty.
+func TestWithNeighborsSendsErrorsOnlyOutsideNeighbors(t *testing.T) {
+	errsOnly := withNeighbors(&proto.DeviceDiscovery{DeviceID: 1}, &proto.NeighborTables{Errors: map[string]string{"fdb": "request timeout"}})
+	if errsOnly.Neighbors != nil || errsOnly.NeighborErrors["fdb"] != "request timeout" {
+		t.Errorf("errors only: %+v", errsOnly)
+	}
+	b, _ := json.Marshal(errsOnly)
+	if strings.Contains(string(b), `"neighbors"`) || !strings.Contains(string(b), `"neighbor_errors":{"fdb":"request timeout"}`) {
+		t.Errorf("wire: %s", b)
+	}
+
+	partial := &proto.NeighborTables{Scalars: map[string]string{"x": "y"}, Errors: map[string]string{"arp": "timeout"}}
+	if d := withNeighbors(&proto.DeviceDiscovery{}, partial); d.Neighbors != partial || d.NeighborErrors != nil {
+		t.Errorf("tables with something read stay in Neighbors: %+v", d)
+	}
+	ros := &proto.NeighborTables{RouterOSArp: []map[string]string{{"address": "10.0.0.9"}}, Errors: map[string]string{"fdb": "x"}}
+	if d := withNeighbors(&proto.DeviceDiscovery{}, ros); d.Neighbors != ros {
+		t.Errorf("RouterOS rows stay in Neighbors: %+v", d)
+	}
+	if d := withNeighbors(&proto.DeviceDiscovery{}, nil); d.Neighbors != nil || d.NeighborErrors != nil {
+		t.Errorf("nothing: %+v", d)
+	}
+	b, _ = json.Marshal(withNeighbors(&proto.DeviceDiscovery{}, nil))
+	if strings.Contains(string(b), "neighbor") {
+		t.Errorf("empty should be omitted: %s", b)
+	}
+	var d proto.DeviceDiscovery
+	if err := json.Unmarshal([]byte(`{"device_id":1,"interfaces":[]}`), &d); err != nil || d.NeighborErrors != nil {
+		t.Errorf("decode without neighbor_errors: %v %+v", err, d)
+	}
+}

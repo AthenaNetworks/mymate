@@ -85,16 +85,19 @@ class ReadNeighbors
 
                 continue;
             }
-            if (now()->greaterThanOrEqualTo($deadline)) {
-                $errors[$table] ??= 'not read, out of time for this pass';
-
-                continue;
-            }
             $read = [];
+            $outOfTime = false;
             try {
                 foreach ($columns as $i => $oid) {
                     if (isset($walks[$oid])) {
                         continue; // dot1dBasePortIfIndex is in both bridge groups
+                    }
+                    // Checked before every column, not just every table: a slow table can spend
+                    // the budget on its first column, and the job's timeout only allows for one
+                    // walk past it. A table cut short is dropped whole, like a failed one.
+                    if (now()->greaterThanOrEqualTo($deadline)) {
+                        $outOfTime = true;
+                        break;
                     }
                     $rows = $slow
                         ? $this->snmp->walk($ip, $cred, $oid, $macTimeoutUs, $macRetries)
@@ -106,7 +109,11 @@ class ReadNeighbors
                         $read[$oid] = array_map('strval', $rows);
                     }
                 }
-                $walks += $read;
+                if ($outOfTime) {
+                    $errors[$table] ??= 'not read, out of time for this pass';
+                } else {
+                    $walks += $read;
+                }
             } catch (Throwable $e) {
                 // A half-read table is dropped whole: an FDB without its status column would
                 // count the switch's own MACs as learned ones.

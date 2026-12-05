@@ -269,6 +269,29 @@ of commit subjects.
 - Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
   read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
   full read; a newer agent reports the same for its devices (#121).
+- Link suggestions mixed up sites that reuse the same private addresses behind different agents.
+  Placing a host on a switch port (#106) matched a router's ARP entry to every device with that
+  address, so two sites sharing an address placed neither host, or offered a host a port on
+  another site's switch. An ARP entry now only names a device polled from the same place as the
+  router that reported it, and a host is only placed on a switch polled from there too. A host
+  polled by an agent is no longer placed from a centrally polled router or switch. Likewise an
+  LLDP / CDP neighbour's management address only matches a device in the reporting device's poll
+  scope; a chassis id still matches anywhere.
+- A numeric LLDP port id was tried as an ifIndex before the port's description, so a Comware port
+  "29" described as "Ten-GigabitEthernet1/0/29" could be matched to another port. Names,
+  descriptions and short names are now tried first on both ends, the number last.
+- A host that moved to another switch port kept its pending suggestion for the old port next to
+  the new one, so Accept all drew both cables. The old one is now dropped; LLDP / CDP and ignored
+  suggestions are left alone.
+- A port with an LLDP / CDP suggestion (new or ignored) for a device unplugged long ago could never
+  have a host placed on it. Only suggestions still being reported count as occupying a port now.
+- The neighbour read's time budget was only checked before each table, so a slow table could run
+  well past it, and the job's timeout lost the tables already read. It's now checked before every
+  walk, on the server and in the agent, and a table cut short is left out whole, keeping its last
+  good read.
+- An agent whose neighbour read got nothing at all sent only the reasons, which servers from
+  before #121 took as empty tables, deleting the MAC and ARP entries they held. Newer agents send
+  those reasons in a separate `neighbor_errors` field older servers ignore; servers read both.
 
 ## [2.2.0] - 2026-11-22
 

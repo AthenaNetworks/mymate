@@ -114,21 +114,21 @@ func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll, slow
 			}
 			continue
 		}
-		if !clock().Before(deadline) {
-			if errs[table.name] == "" {
-				errs[table.name] = "not read, out of time for this pass"
-			}
-			continue
-		}
 		walk := walkAll
 		if table.slow {
 			walk = slowWalkAll
 		}
 		read := map[string]map[string]string{}
-		failed := false
+		failed, outOfTime := false, false
 		for i, oid := range table.columns {
 			if _, done := nt.Walks[oid]; done {
 				continue // dot1dBasePortIfIndex is in both bridge groups
+			}
+			// Checked before every column, not just every table: a slow table can spend the
+			// budget on its first column. A table cut short is left out whole, like a failed one.
+			if !clock().Before(deadline) {
+				outOfTime = true
+				break
 			}
 			pdus, err := walk(oid)
 			if err != nil {
@@ -160,6 +160,12 @@ func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll, slow
 			gone = err != nil
 			continue
 		}
+		if outOfTime {
+			if errs[table.name] == "" {
+				errs[table.name] = "not read, out of time for this pass"
+			}
+			continue
+		}
 		for oid, rows := range read {
 			nt.Walks[oid] = rows
 		}
@@ -180,6 +186,18 @@ func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll, slow
 		return nil
 	}
 	return nt
+}
+
+// withNeighbors puts the tables on a discovery. Tables that only say why nothing could be read
+// go in NeighborErrors instead of Neighbors: a server from before #121 doesn't know Errors and
+// would store an errors-only Neighbors as empty tables, deleting the MAC and ARP rows it holds.
+func withNeighbors(d *proto.DeviceDiscovery, nt *proto.NeighborTables) *proto.DeviceDiscovery {
+	if nt != nil && len(nt.Walks) == 0 && len(nt.Scalars) == 0 && nt.RouterOS == nil && nt.RouterOSFdb == nil && nt.RouterOSArp == nil {
+		d.NeighborErrors = nt.Errors
+		return d
+	}
+	d.Neighbors = nt
+	return d
 }
 
 // rawValue renders a PDU for the server: text as-is, binary octets as "hex:<hex>", numbers in

@@ -312,6 +312,126 @@ class HostLinkSuggestionTest extends TestCase
         $this->assertSame('ignored', LinkSuggestion::sole()->status);
     }
 
+    /** The suggestion's interface at $d's end. */
+    private static function endAt(LinkSuggestion $s, Device $d): ?int
+    {
+        return $s->a_device_id === $d->id ? $s->a_interface_id : $s->b_interface_id;
+    }
+
+    public function test_two_agent_sites_reusing_an_address_each_place_their_own_host(): void
+    {
+        $sites = [];
+        foreach (['00:aa:00:00:00:0a', '00:aa:00:00:00:0b'] as $mac) {
+            $agent = Agent::factory()->create();
+            $router = Device::factory()->create(['agent_id' => $agent->id, 'mgmt_ip' => '192.168.1.1']);
+            $sw = Device::factory()->create(['agent_id' => $agent->id, 'mgmt_ip' => '192.168.1.2']);
+            $host = Device::factory()->create(['agent_id' => $agent->id, 'mgmt_ip' => '192.168.1.10', 'poll_method' => PollMethod::None]);
+            $port = $this->iface($sw, 4, 'port4');
+            $this->record($router, self::arp(['192.168.1.10' => $mac]));
+            $this->record($sw, self::fdb([4 => [$mac]]));
+            $sites[] = [$sw, $host, $port];
+        }
+
+        $this->assertSame(2, app(SuggestHostLinks::class)());
+
+        foreach ($sites as [$sw, $host, $port]) {
+            $s = LinkSuggestion::where('a_device_id', min($sw->id, $host->id))->where('b_device_id', max($sw->id, $host->id))->sole();
+            $this->assertSame($port->id, self::endAt($s, $sw));
+        }
+        $this->assertSame(2, LinkSuggestion::count());
+    }
+
+    public function test_an_address_only_another_site_reports_places_nothing(): void
+    {
+        $siteA = Agent::factory()->create();
+        $siteB = Agent::factory()->create();
+        $router = Device::factory()->create(['agent_id' => $siteA->id, 'mgmt_ip' => '10.0.0.1']);
+        $swA = Device::factory()->create(['agent_id' => $siteA->id]);
+        $swB = Device::factory()->create(['agent_id' => $siteB->id]);
+        // Site B's only 10.0.0.50; site A's 10.0.0.50 isn't a My Mate device.
+        Device::factory()->create(['agent_id' => $siteB->id, 'mgmt_ip' => '10.0.0.50']);
+        $this->iface($swA, 1, 'port1');
+        $this->iface($swB, 1, 'port1');
+
+        $this->record($router, self::arp(['10.0.0.50' => '00:aa:00:00:00:50']));
+        $this->record($swA, self::fdb([1 => ['00:aa:00:00:00:50']]));
+        $this->record($swB, self::fdb([1 => ['00:aa:00:00:00:50']]));
+
+        $this->assertSame(0, app(SuggestHostLinks::class)());
+        $this->assertSame(0, LinkSuggestion::count());
+    }
+
+    public function test_a_host_is_not_placed_on_another_site_s_switch(): void
+    {
+        $siteA = Agent::factory()->create();
+        $host = Device::factory()->create(['agent_id' => $siteA->id, 'mgmt_ip' => '10.0.0.50', 'lldp_chassis_id' => '00:aa:00:00:00:50']);
+        $elsewhere = Device::factory()->create(['agent_id' => Agent::factory()->create()->id]);
+        $central = Device::factory()->create();
+        $this->iface($elsewhere, 1, 'port1');
+        $this->iface($central, 1, 'port1');
+
+        $this->record($elsewhere, self::fdb([1 => ['00:aa:00:00:00:50']]));
+        $this->record($central, self::fdb([1 => ['00:aa:00:00:00:50']]));
+
+        $this->assertSame(0, app(SuggestHostLinks::class)());
+        $this->assertSame(0, LinkSuggestion::where('b_device_id', $host->id)->orWhere('a_device_id', $host->id)->count());
+    }
+
+    public function test_a_host_that_moves_port_drops_its_pending_suggestion_for_the_old_one(): void
+    {
+        $router = Device::factory()->create(['mgmt_ip' => '10.0.0.1']);
+        $sw = Device::factory()->create();
+        $other = Device::factory()->create();
+        $printer = Device::factory()->create(['mgmt_ip' => '10.0.0.50']);
+        $old = $this->iface($sw, 5, 'port5');
+        $new = $this->iface($sw, 8, 'port8');
+        $otherPort = $this->iface($other, 2, 'port2');
+        $this->record($router, self::arp(['10.0.0.50' => '00:aa:00:00:00:50']));
+        $this->record($sw, self::fdb([5 => ['00:aa:00:00:00:50']]));
+        app(SuggestHostLinks::class)();
+        $this->assertSame($old->id, self::endAt(LinkSuggestion::sole(), $sw));
+
+        // Left alone: an LLDP suggestion, and an ignored forwarding-table one, for the printer.
+        $neighbors = app(RecordNeighbors::class);
+        $neighbors->suggest($router->id, null, $printer->id, null, 'lldp');
+        $neighbors->suggest($other->id, $otherPort->id, $printer->id, null, 'fdb');
+        $ignored = LinkSuggestion::where('protocol', 'fdb')->latest('id')->first();
+        $ignored->update(['status' => 'ignored']);
+
+        $this->record($sw, self::fdb([8 => ['00:aa:00:00:00:50']]));
+        app(SuggestHostLinks::class)();
+
+        $fdb = LinkSuggestion::where('protocol', 'fdb')->where('status', 'new')->sole();
+        $this->assertSame($new->id, self::endAt($fdb, $sw));
+        $this->assertSame(1, LinkSuggestion::where('protocol', 'lldp')->count());
+        $this->assertTrue($ignored->fresh()->exists);
+    }
+
+    public function test_a_port_whose_neighbour_suggestion_has_gone_quiet_can_place_a_host(): void
+    {
+        $router = Device::factory()->create(['mgmt_ip' => '10.0.0.1']);
+        $sw = Device::factory()->create();
+        $ap = Device::factory()->create(['name' => 'ap1']);
+        $printer = Device::factory()->create(['mgmt_ip' => '10.0.0.50']);
+        $port = $this->iface($sw, 5, 'port5');
+        // An ignored LLDP suggestion for an AP that used to be on port 5, last heard yesterday.
+        app(RecordNeighbors::class)->suggest($sw->id, $port->id, $ap->id, null, 'lldp');
+        LinkSuggestion::query()->update(['status' => 'ignored', 'last_seen_at' => now()->subDay()]);
+
+        $this->record($router, self::arp(['10.0.0.50' => '00:aa:00:00:00:50']));
+        $this->record($sw, self::fdb([5 => ['00:aa:00:00:00:50']]));
+
+        $this->assertSame(1, app(SuggestHostLinks::class)());
+        $this->assertSame($port->id, self::endAt(LinkSuggestion::where('protocol', 'fdb')->sole(), $sw));
+        $this->assertSame('ignored', LinkSuggestion::where('protocol', 'lldp')->sole()->status);
+
+        // Still being heard, even ignored, it holds the port.
+        LinkSuggestion::query()->delete();
+        app(RecordNeighbors::class)->suggest($sw->id, $port->id, $ap->id, null, 'lldp');
+        LinkSuggestion::query()->update(['status' => 'ignored']);
+        $this->assertSame(0, app(SuggestHostLinks::class)());
+    }
+
     public function test_agent_discovery_carries_the_mac_tables_and_older_agents_send_none(): void
     {
         $agent = Agent::factory()->create();
