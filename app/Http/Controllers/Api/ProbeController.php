@@ -59,6 +59,10 @@ class ProbeController extends Controller
     /** Recent status/latency history for a probe (for the trend sparkline). */
     public function samples(Probe $probe): JsonResponse
     {
+        // Probes carry no visibility scope of their own: resolve the device so an operator
+        // restricted to maps it isn't on gets a 404, as they do for the device itself.
+        Device::findOrFail($probe->device_id);
+
         $rows = DB::table('probe_samples')
             ->where('probe_id', $probe->id)
             ->where('ts', '>=', now()->subDay())

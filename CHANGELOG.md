@@ -283,6 +283,9 @@ of commit subjects.
   enrolled earlier (#ISSUE-a2).
 - The live map feed now needs the passkey step like everything else. A session that had only got as
   far as the password could still subscribe to live device status, alerts and traffic (#ISSUE-a5).
+- A restricted operator can no longer read the traffic history of interfaces, or the up/down history
+  of probes, on devices outside the maps they were given. Both now answer 404 like the rest of a
+  hidden device (#ISSUE-a34).
 
 ## [2.2.0] - 2026-11-22
 

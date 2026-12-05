@@ -7,6 +7,7 @@ use App\Models\DeviceMapPosition;
 use App\Models\Link;
 use App\Models\Map;
 use App\Models\NetworkInterface;
+use App\Models\Probe;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -65,6 +66,29 @@ class MapPermissionsTest extends TestCase
         NetworkInterface::factory()->create(['device_id' => $devB->id]);
         $this->getJson("/api/devices/{$devB->id}/interfaces")->assertNotFound();
         $this->getJson("/api/devices/{$devB->id}/probes")->assertNotFound();
+    }
+
+    public function test_interface_and_probe_history_404_for_an_out_of_scope_device(): void
+    {
+        // These two are addressed by their own id, not through /devices/{device}, and neither
+        // model has a visibility scope - so the handlers have to check the owning device.
+        [$mapA, $devA, $mapB, $devB] = $this->twoMaps();
+        $visibleInterface = NetworkInterface::factory()->create(['device_id' => $devA->id]);
+        $hiddenInterface = NetworkInterface::factory()->create(['device_id' => $devB->id]);
+        $visibleProbe = Probe::factory()->create(['device_id' => $devA->id]);
+        $hiddenProbe = Probe::factory()->create(['device_id' => $devB->id]);
+
+        $this->actingAs($this->restrictedUserFor($mapA));
+
+        $this->getJson("/api/interfaces/{$hiddenInterface->id}/samples")->assertNotFound();
+        $this->getJson("/api/interfaces/{$visibleInterface->id}/samples")->assertOk();
+        $this->getJson("/api/probes/{$hiddenProbe->id}/samples")->assertNotFound();
+        $this->getJson("/api/probes/{$visibleProbe->id}/samples")->assertOk();
+
+        // An ordinary (unrestricted) operator still reads both.
+        $this->actingAs(User::factory()->create(['is_admin' => false]));
+        $this->getJson("/api/interfaces/{$hiddenInterface->id}/samples")->assertOk();
+        $this->getJson("/api/probes/{$hiddenProbe->id}/samples")->assertOk();
     }
 
     public function test_links_hidden_unless_both_ends_are_visible(): void

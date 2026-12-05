@@ -26,6 +26,11 @@ class InterfaceSampleController extends Controller
      */
     public function index(Request $request, NetworkInterface $interface, GetInterfaceSamples $get): JsonResponse
     {
+        // Interfaces carry no visibility scope of their own, so resolve the device they belong to:
+        // that 404s for an operator restricted to maps the device isn't on (GitHub #28), exactly
+        // as the device's own endpoints do.
+        Device::findOrFail($interface->device_id);
+
         [$from, $to] = $this->window($request);
 
         return response()->json(['data' => $get($interface->id, $from, $to)]);
