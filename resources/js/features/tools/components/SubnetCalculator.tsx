@@ -1,152 +1,108 @@
-import { useMemo, useState } from 'react';
-import { ToolCard, inputCls } from './shared';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowsInLineHorizontal, ArrowCounterClockwise, DownloadSimple, LinkSimple, Copy } from '@phosphor-icons/react';
+import { ToolCard, inputCls, ctrlBtn, th, td } from './shared';
+import { copyText } from '../../../lib/copyText';
+import { pushToast } from '../../../lib/toast';
+import {
+    LEAF,
+    formatCidr,
+    formatCount,
+    joinAt,
+    parseCidr,
+    planCsv,
+    planFromParams,
+    planMarkdown,
+    planRows,
+    planToParams,
+    setNote,
+    splitAt,
+    splitBlock,
+    subnetInfo,
+    treeDepth,
+    type Net,
+    type PlanNode,
+} from '../lib/subnet';
 
-interface Row {
-    label: string;
-    value: string;
+// The plan is only valid for the network it was made from; typing a different one starts afresh.
+type Plan = { root: string; tree: PlanNode };
+
+function rootOf(input: string): Net | null {
+    const r = input.trim() ? parseCidr(input) : null;
+    return r?.ok && !r.hostBitsSet ? r.net : null;
 }
 
-// ---- IPv4 ----
-
-function v4ToInt(ip: string): number | null {
-    const parts = ip.split('.');
-    if (parts.length !== 4) return null;
-    let n = 0;
-    for (const p of parts) {
-        if (!/^\d{1,3}$/.test(p)) return null;
-        const o = Number(p);
-        if (o > 255) return null;
-        n = (n << 8) | o;
-    }
-    return n >>> 0;
+function download(text: string, filename: string, type: string): void {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
 }
 
-const v4ToStr = (n: number): string => [24, 16, 8, 0].map((s) => (n >>> s) & 0xff).join('.');
+const planUrl = (input: string, root: Net | null, tree: PlanNode): string => {
+    const q = planToParams(input, root, tree);
+    q.set('tab', 'calc');
+    return `/tools?${q.toString()}`;
+};
 
-function calcV4(ip: string, prefix: number): Row[] | null {
-    const int = v4ToInt(ip);
-    if (int === null || prefix < 0 || prefix > 32) return null;
+// Join cells get a slightly stronger tint the deeper they sit, so the nesting reads at a glance.
+const JOIN_TINTS = ['bg-emerald-500/[0.05]', 'bg-emerald-500/[0.08]', 'bg-emerald-500/[0.11]', 'bg-emerald-500/[0.14]'];
 
-    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-    const network = (int & mask) >>> 0;
-    const broadcast = (network | (~mask >>> 0)) >>> 0;
-    const total = 2 ** (32 - prefix);
-
-    const usable = prefix >= 31 ? total : total - 2;
-    const firstHost = prefix >= 31 ? network : (network + 1) >>> 0;
-    const lastHost = prefix >= 31 ? broadcast : (broadcast - 1) >>> 0;
-
-    return [
-        { label: 'Network', value: `${v4ToStr(network)}/${prefix}` },
-        { label: 'Netmask', value: v4ToStr(mask) },
-        { label: 'Wildcard', value: v4ToStr(~mask >>> 0) },
-        { label: 'Broadcast', value: prefix >= 31 ? '-' : v4ToStr(broadcast) },
-        { label: 'First host', value: v4ToStr(firstHost) },
-        { label: 'Last host', value: v4ToStr(lastHost) },
-        { label: 'Usable hosts', value: usable.toLocaleString() },
-        { label: 'Total addresses', value: total.toLocaleString() },
-    ];
-}
-
-// ---- IPv6 ----
-
-function v6ToBig(ip: string): bigint | null {
-    if (ip.includes('.')) return null; // embedded-v4 form not handled here, keep it simple
-    let head: string[];
-    let tail: string[];
-    if (ip.includes('::')) {
-        const [l, r] = ip.split('::');
-        if (ip.indexOf('::') !== ip.lastIndexOf('::')) return null; // only one '::' allowed
-        head = l === '' ? [] : l.split(':');
-        tail = r === '' ? [] : r.split(':');
-        const fill = 8 - head.length - tail.length;
-        if (fill < 0) return null;
-        head = [...head, ...Array(fill).fill('0'), ...tail];
-    } else {
-        head = ip.split(':');
-        if (head.length !== 8) return null;
-    }
-    let n = 0n;
-    for (const g of head) {
-        if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return null;
-        n = (n << 16n) | BigInt(parseInt(g, 16));
-    }
-    return n;
-}
-
-function bigToV6(n: bigint): string {
-    const groups: string[] = [];
-    for (let i = 7; i >= 0; i--) groups.push(((n >> BigInt(i * 16)) & 0xffffn).toString(16));
-
-    // Compress the longest run of zero groups to '::'.
-    let bestStart = -1;
-    let bestLen = 0;
-    let curStart = -1;
-    let curLen = 0;
-    groups.forEach((g, i) => {
-        if (g === '0') {
-            if (curStart === -1) curStart = i;
-            curLen++;
-            if (curLen > bestLen) {
-                bestLen = curLen;
-                bestStart = curStart;
-            }
-        } else {
-            curStart = -1;
-            curLen = 0;
-        }
+/**
+ * Visual subnet calculator: start from a network, split rows into halves and join them back,
+ * with a note per row. All client-side; the plan rides in the page's query string so a link or
+ * a bookmark reopens it (there's no saving - this is a calculator, not IPAM).
+ */
+export function SubnetCalculator() {
+    const [initial] = useState(() => planFromParams(new URLSearchParams(window.location.search)));
+    const [input, setInput] = useState(initial.input);
+    const [plan, setPlan] = useState<Plan>(() => {
+        const r = rootOf(initial.input);
+        return { root: r ? formatCidr(r) : '', tree: initial.tree };
     });
 
-    if (bestLen < 2) return groups.join(':');
-    const before = groups.slice(0, bestStart).join(':');
-    const after = groups.slice(bestStart + bestLen).join(':');
-    return `${before}::${after}`;
-}
+    const parsed = useMemo(() => (input.trim() ? parseCidr(input) : null), [input]);
+    const root = parsed?.ok && !parsed.hostBitsSet ? parsed.net : null;
+    const rootKey = root ? formatCidr(root) : '';
+    const tree = plan.root === rootKey ? plan.tree : LEAF;
+    const rows = useMemo(() => (root ? planRows(root, tree) : []), [root, tree]);
+    const depth = treeDepth(tree);
+    const v4 = root?.family === 4;
 
-function calcV6(ip: string, prefix: number): Row[] | null {
-    const int = v6ToBig(ip);
-    if (int === null || prefix < 0 || prefix > 128) return null;
+    const edit = (fn: (t: PlanNode) => PlanNode) => {
+        if (root) setPlan({ root: rootKey, tree: fn(tree) });
+    };
 
-    const full = (1n << 128n) - 1n;
-    const mask = prefix === 0 ? 0n : (full ^ ((1n << BigInt(128 - prefix)) - 1n)) & full;
-    const network = int & mask;
-    const last = network | (full ^ mask);
-    const total = 1n << BigInt(128 - prefix);
+    // Mirror the plan into the address (replace, not push: every keystroke isn't a Back step).
+    // Debounced, as browsers throttle rapid history writes.
+    useEffect(() => {
+        const id = window.setTimeout(() => {
+            try {
+                window.history.replaceState(window.history.state, '', planUrl(input, root, tree));
+            } catch {
+                /* throttled or no history API: the link just lags a little */
+            }
+        }, 300);
+        return () => window.clearTimeout(id);
+    }, [input, root, tree]);
 
-    return [
-        { label: 'Network', value: `${bigToV6(network)}/${prefix}` },
-        { label: 'First address', value: bigToV6(network) },
-        { label: 'Last address', value: bigToV6(last) },
-        { label: 'Prefix', value: `/${prefix}` },
-        { label: 'Total addresses', value: total > 10n ** 15n ? `2^${128 - prefix}` : total.toLocaleString() },
-    ];
-}
+    const copy = async (text: string, what: string) => {
+        pushToast((await copyText(text)) ? { title: `Copied ${what}`, tone: 'info' } : { title: `Couldn't copy the ${what}`, tone: 'down' });
+    };
 
-function compute(input: string): { rows: Row[]; family: 4 | 6 } | null {
-    const value = input.trim();
-    if (!value.includes('/')) return null;
-    const [addr, prefixStr] = value.split('/');
-    if (!/^\d{1,3}$/.test(prefixStr)) return null;
-    const prefix = Number(prefixStr);
-
-    if (addr.includes(':')) {
-        const rows = calcV6(addr, prefix);
-        return rows ? { rows, family: 6 } : null;
-    }
-    const rows = calcV4(addr, prefix);
-    return rows ? { rows, family: 4 } : null;
-}
-
-/** IPv4/IPv6 subnet calculator - all client-side, updates as you type. */
-export function SubnetCalculator() {
-    const [input, setInput] = useState('');
-    const result = useMemo(() => compute(input), [input]);
-    const touched = input.trim() !== '';
+    const summary = parsed?.ok ? subnetInfo(parsed.net) : null;
+    const fileBase = root ? `subnets-${formatCidr(root).replace(/[/:]/g, '_')}` : 'subnets';
 
     return (
-        <ToolCard title="Subnet calculator" description="IPv4 and IPv6 subnet maths, computed in the browser as you type.">
+        <ToolCard
+            title="Subnet calculator"
+            description="Split a network into subnets and join them back, in the browser. The plan is kept in the page address, so a link or bookmark reopens it."
+        >
             <div className="max-w-md">
-                <label className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-white/35">Address / prefix</label>
+                <label className="mb-1 block text-[10px] uppercase tracking-[0.16em] text-white/35">Network</label>
                 <input
                     className={inputCls}
                     placeholder="192.168.10.0/24  or  2001:db8::/48"
@@ -157,23 +113,151 @@ export function SubnetCalculator() {
                 />
             </div>
 
-            {result ? (
-                <>
-                    <div className="mt-3 inline-flex rounded-full bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white/50 ring-1 ring-white/10">
-                        IPv{result.family}
-                    </div>
-                    <dl className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {result.rows.map((row) => (
-                            <div key={row.label} className="rounded-xl bg-white/[0.02] px-3 py-2.5 ring-1 ring-white/[0.06]">
-                                <dt className="text-[10px] uppercase tracking-[0.16em] text-white/35">{row.label}</dt>
-                                <dd className="mt-0.5 break-all font-mono text-sm text-white/85">{row.value}</dd>
-                            </div>
-                        ))}
-                    </dl>
-                </>
-            ) : (
-                touched && <p className="mt-3 text-xs text-white/40">Enter an address with a prefix, e.g. 10.0.0.0/8 or fd00::/64.</p>
+            {parsed && !parsed.ok && <p className="mt-2 text-xs text-rose-300/90">{parsed.error}</p>}
+
+            {parsed?.ok && parsed.hostBitsSet && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100 ring-1 ring-amber-400/20">
+                    <span>
+                        {input.trim()} has host bits set; its network is <span className="font-mono">{formatCidr(parsed.net)}</span>.
+                    </span>
+                    <button className={ctrlBtn} onClick={() => setInput(formatCidr(parsed.net))}>
+                        Use {formatCidr(parsed.net)}
+                    </button>
+                </div>
             )}
+
+            {summary && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/50">
+                    <span className="inline-flex rounded-full bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white/50 ring-1 ring-white/10">
+                        IPv{parsed?.ok ? parsed.net.family : ''}
+                    </span>
+                    <span className="font-mono text-white/80">{summary.cidr}</span>
+                    {summary.mask && (
+                        <span>
+                            mask <span className="font-mono text-white/70">{summary.mask}</span>
+                        </span>
+                    )}
+                    {summary.wildcard && (
+                        <span>
+                            wildcard <span className="font-mono text-white/70">{summary.wildcard}</span>
+                        </span>
+                    )}
+                    <span>
+                        <span className="font-mono text-white/70">{formatCount(summary.addresses)}</span> addresses
+                    </span>
+                </div>
+            )}
+
+            {root && (
+                <>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                        <span className="mr-auto text-xs text-white/40">
+                            {rows.length} {rows.length === 1 ? 'subnet' : 'subnets'}
+                        </span>
+                        {depth > 0 && (
+                            <button className={ctrlBtn} onClick={() => edit((t) => joinAt(t, ''))} title={`Join everything back into ${rootKey}`}>
+                                <ArrowCounterClockwise weight="light" className="h-3.5 w-3.5" /> Reset
+                            </button>
+                        )}
+                        <button className={ctrlBtn} onClick={() => copy(window.location.origin + planUrl(input, root, tree), 'link')}>
+                            <LinkSimple weight="light" className="h-3.5 w-3.5" /> Copy link
+                        </button>
+                        <button className={ctrlBtn} onClick={() => copy(planMarkdown(root, tree), 'table')} title="Copy as a Markdown table">
+                            <Copy weight="light" className="h-3.5 w-3.5" /> Copy Markdown
+                        </button>
+                        <button className={ctrlBtn} onClick={() => download(planCsv(root, tree), `${fileBase}.csv`, 'text/csv;charset=utf-8')}>
+                            <DownloadSimple weight="light" className="h-3.5 w-3.5" /> CSV
+                        </button>
+                    </div>
+
+                    <div className="mt-2 overflow-x-auto rounded-xl ring-1 ring-white/[0.06]">
+                        <table className="w-full border-collapse">
+                            <thead className="bg-white/[0.02]">
+                                <tr>
+                                    <th className={th}>Subnet</th>
+                                    {v4 && <th className={th}>Netmask</th>}
+                                    <th className={th}>Network</th>
+                                    {v4 && <th className={th}>Broadcast</th>}
+                                    <th className={th}>{v4 ? 'First usable' : 'First'}</th>
+                                    <th className={th}>{v4 ? 'Last usable' : 'Last'}</th>
+                                    <th className={`${th} text-right`}>Addresses</th>
+                                    {v4 && <th className={`${th} text-right`}>Hosts</th>}
+                                    <th className={th}>Note</th>
+                                    <th className={th}>Split</th>
+                                    {depth > 0 && (
+                                        <th className={th} colSpan={depth}>
+                                            Join
+                                        </th>
+                                    )}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((r) => {
+                                    const info = subnetInfo(r.net);
+                                    const blocked = splitBlock(root, tree, r.path);
+                                    return (
+                                        <tr key={r.path} className="border-t border-white/[0.05] hover:bg-white/[0.02]">
+                                            <td className={`${td} text-white/90`} style={{ paddingLeft: `${0.75 + Math.min(r.depth, 16) * 0.5}rem` }}>
+                                                {info.cidr}
+                                            </td>
+                                            {v4 && <td className={`${td} text-white/60`}>{info.mask}</td>}
+                                            <td className={`${td} text-white/60`}>{info.network}</td>
+                                            {v4 && <td className={`${td} text-white/60`}>{info.broadcast ?? '-'}</td>}
+                                            <td className={`${td} text-white/70`}>{info.first}</td>
+                                            <td className={`${td} text-white/70`}>{info.last}</td>
+                                            <td className={`${td} text-right text-white/60`}>{formatCount(info.addresses)}</td>
+                                            {v4 && <td className={`${td} text-right text-white/60`}>{formatCount(info.hosts)}</td>}
+                                            <td className="px-2 py-1">
+                                                <input
+                                                    className="w-40 min-w-0 rounded-md bg-transparent px-2 py-1 text-xs text-white/80 placeholder-white/20 ring-1 ring-transparent transition-colors duration-200 hover:ring-white/10 focus:outline-none focus:ring-emerald-400/40"
+                                                    placeholder="Note"
+                                                    aria-label={`Note for ${info.cidr}`}
+                                                    value={r.note}
+                                                    maxLength={200}
+                                                    onChange={(e) => edit((t) => setNote(t, r.path, e.target.value))}
+                                                />
+                                            </td>
+                                            <td className="px-2 py-1">
+                                                <button
+                                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-xs text-emerald-300/80 ring-1 ring-white/10 transition-colors duration-200 hover:bg-emerald-500/10 hover:text-emerald-200 disabled:cursor-not-allowed disabled:text-white/25 disabled:hover:bg-transparent"
+                                                    disabled={!!blocked}
+                                                    title={blocked ?? `Split into two /${r.net.prefix + 1}s`}
+                                                    onClick={() => edit((t) => splitAt(root, t, r.path))}
+                                                >
+                                                    /{r.net.prefix + 1}
+                                                </button>
+                                            </td>
+                                            {/* Join columns, deepest first: each split shows as one cell spanning the
+                                                rows it became, so the nesting reads as brackets. A row that stops short
+                                                of the deepest level fills the gap. */}
+                                            {r.depth < depth && <td colSpan={depth - r.depth} />}
+                                            {[...r.joins].reverse().map((j) => (
+                                                <td
+                                                    key={j.path}
+                                                    rowSpan={j.rowspan}
+                                                    className={`border-l border-white/[0.06] p-0 align-middle ${JOIN_TINTS[Math.min(j.path.length, JOIN_TINTS.length - 1)]}`}
+                                                >
+                                                    <button
+                                                        className="flex h-full min-h-[2.25rem] w-full items-center justify-center px-1.5 font-mono text-[11px] text-white/55 transition-colors duration-200 hover:bg-emerald-500/20 hover:text-white"
+                                                        title={`Join back into ${formatCidr({ ...r.net, prefix: j.prefix })}`}
+                                                        onClick={() => edit((t) => joinAt(t, j.path))}
+                                                    >
+                                                        <ArrowsInLineHorizontal weight="light" className="mr-0.5 h-3 w-3 shrink-0 rotate-90" />/{j.prefix}
+                                                    </button>
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                    {!v4 && <p className="mt-2 text-[11px] text-white/30">IPv6 has no broadcast address; every address in a prefix is counted.</p>}
+                    {v4 && <p className="mt-2 text-[11px] text-white/30">A /31 counts both addresses as usable (point-to-point, RFC 3021); a /32 is a single host.</p>}
+                </>
+            )}
+
+            {!parsed && <p className="mt-3 text-xs text-white/40">Enter a network with a prefix, e.g. 10.0.0.0/16 or 2001:db8::/48.</p>}
         </ToolCard>
     );
 }

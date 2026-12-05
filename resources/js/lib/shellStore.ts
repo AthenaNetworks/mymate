@@ -621,12 +621,14 @@ if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
-    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
+    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view,
+    // and so does Tools (?tab=, and a subnet calculator plan).
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
     if (state.view !== 'device' && !isWall()) {
+        const keepQuery = state.view === 'graphs' || state.view === 'tools';
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : VIEW_TO_PATH[state.view] + (keepQuery ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }
