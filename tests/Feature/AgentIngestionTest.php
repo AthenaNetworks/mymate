@@ -350,6 +350,32 @@ class AgentIngestionTest extends TestCase
         $this->assertSame('7.23.2', $ingest(['sys_descr' => 'RouterOS RB5009UPr+S+ 7.23.2 (stable)', 'mtxr_version' => '7.1'])); // sysDescr wins
     }
 
+    public function test_an_agent_cannot_store_a_version_with_absurd_numbers(): void
+    {
+        // Stored, "99999999999.1" used to break the Devices tab's version list and sort for
+        // everyone (the sort key didn't fit an integer). Whichever field carries it, it's dropped.
+        $this->actingAsUser();
+        $agent = Agent::factory()->create();
+        $ingest = function (array $entry) use ($agent) {
+            $device = Device::factory()->create(['agent_id' => $agent->id, 'os_version' => null]);
+            app(IngestAgentResults::class)($agent, ['discovery' => [$entry + [
+                'device_id' => $device->id,
+                'interfaces' => [['if_index' => 1, 'name' => 'ether1', 'oper_up' => true]],
+            ]]]);
+
+            return $device->fresh();
+        };
+
+        $this->assertNull($ingest(['facts' => ['sys_descr' => 'RouterOS RB5009UPr+S+ 99999999999.1 (stable)']])->os_version);
+        $this->assertNull($ingest(['facts' => ['sys_descr' => 'RouterOS RB750Gr3', 'mtxr_version' => '99999999999.1']])->os_version);
+        $viaApi = $ingest(['routeros_facts' => ['version' => '7.99999999999.1 (stable)', 'model' => 'RB5009']]);
+        $this->assertNull($viaApi->os_version);
+        $this->assertSame('RB5009', $viaApi->model); // the rest of its facts still land
+
+        $this->getJson('/api/devices/versions')->assertOk()->assertExactJson(['data' => []]);
+        $this->getJson('/api/devices?sort=os_version')->assertOk();
+    }
+
     public function test_ingest_discovery_applies_routeros_facts(): void
     {
         $agent = Agent::factory()->create();
@@ -366,6 +392,31 @@ class AgentIngestionTest extends TestCase
         $this->assertSame('RB5009', $device->model);
         $this->assertSame('7.20.8', $device->os_version);
         $this->assertEqualsWithDelta(-32.1, (float) $device->latitude, 0.001);
+    }
+
+    public function test_an_agent_cannot_store_an_architecture_that_is_not_a_name(): void
+    {
+        // The architecture an agent passes on is used as part of a package file name when the
+        // device is upgraded, so it goes through the same check as one read by the server.
+        $agent = Agent::factory()->create();
+        $ingest = function (string $architecture) use ($agent): Device {
+            $device = Device::factory()->create(['agent_id' => $agent->id, 'poll_method' => PollMethod::RouterOs, 'arch' => null]);
+            app(IngestAgentResults::class)($agent, ['discovery' => [[
+                'device_id' => $device->id,
+                'interfaces' => [['if_index' => 1, 'name' => 'ether1', 'oper_up' => true]],
+                'routeros_facts' => ['version' => '7.20.8 (stable)', 'model' => 'RB5009', 'architecture' => $architecture],
+            ]]]);
+
+            return $device->refresh();
+        };
+
+        $this->assertSame('arm64', $ingest('arm64')->arch);
+
+        foreach (['../../x', 'a/../../backups/keep', 'arm 64', str_repeat('a', 33)] as $architecture) {
+            $device = $ingest($architecture);
+            $this->assertNull($device->arch, json_encode($architecture));
+            $this->assertSame('RB5009', $device->model, json_encode($architecture)); // the rest of its facts still land
+        }
     }
 
     public function test_ingest_discovery_ignores_a_device_not_owned_by_the_agent(): void

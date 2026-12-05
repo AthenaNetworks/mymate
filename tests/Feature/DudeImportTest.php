@@ -15,6 +15,7 @@ use App\Models\NetworkInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -179,6 +180,69 @@ class DudeImportTest extends TestCase
         $this->assertNull(Device::find($stale->id));
         $this->assertSame(3, Device::count());
         $this->assertFalse(Device::where('mgmt_ip', '192.0.2.99')->exists());
+    }
+
+    public function test_fresh_mode_removes_what_it_wiped_from_the_backup_engine(): void
+    {
+        // Backups live in the Rusted sidecar under "mymate-{device id}", with the SSH login as
+        // "mymate-cred-{credential id}". Wiping the devices and credentials has to take those along.
+        config()->set('mymate.backup.url', 'http://127.0.0.1:8410');
+        config()->set('mymate.backup.token', 'test-token');
+
+        $login = Credential::factory()->ssh()->create();
+        $stale = Device::create([
+            'name' => 'old-device', 'mgmt_ip' => '192.0.2.99', 'poll_method' => 'snmp', 'status' => 'up',
+            'ssh_credential_id' => $login->id, 'backup_enabled' => true, 'backup_driver' => 'mikrotik_routeros',
+        ]);
+
+        Http::fake([
+            '*/api/devices' => Http::response([['name' => "mymate-{$stale->id}"], ['name' => 'mymate-999999'], ['name' => 'core-switch']]),
+            '*/api/credentials' => Http::response([['name' => "mymate-cred-{$login->id}"], ['name' => 'mymate-default'], ['name' => 'librenms-ssh']]),
+            '*' => Http::response(['status' => 'deleted']),
+        ]);
+
+        $this->doImport(ImportMode::Fresh);
+
+        $deleted = collect(Http::recorded())->map(fn ($pair) => $pair[0])
+            ->filter(fn ($r) => $r->method() === 'DELETE')
+            ->map(fn ($r) => (string) parse_url($r->url(), PHP_URL_PATH))->values()->all();
+
+        // Exactly the wiped device and login - not the default SSH login (Settings are kept),
+        // not a name the wipe didn't cover, and nothing that isn't My Mate's.
+        $this->assertSame(["/api/devices/mymate-{$stale->id}", "/api/credentials/mymate-cred-{$login->id}"], $deleted);
+    }
+
+    public function test_a_fresh_import_that_rolls_back_leaves_the_backup_engine_alone(): void
+    {
+        config()->set('mymate.backup.url', 'http://127.0.0.1:8410');
+        config()->set('mymate.backup.token', 'test-token');
+        Http::fake();
+
+        $stale = Device::create([
+            'name' => 'old-device', 'mgmt_ip' => '192.0.2.99', 'poll_method' => 'snmp', 'status' => 'up',
+            'backup_enabled' => true, 'backup_driver' => 'mikrotik_routeros',
+        ]);
+
+        // No CSVs here, so the import fails right after the wipe, inside the transaction.
+        $empty = sys_get_temp_dir().'/mymate-empty-export-'.uniqid();
+        mkdir($empty);
+        $run = ImportRun::create([
+            'original_filename' => 'dude.db', 'stored_path' => 'imports/x/dude.db',
+            'mode' => ImportMode::Fresh->value, 'include_history' => false, 'status' => 'importing',
+        ]);
+
+        try {
+            app(ImportDudeDatabase::class)($run, $empty);
+            $this->fail('The import should have failed.');
+        } catch (\RuntimeException) {
+            // expected
+        } finally {
+            rmdir($empty);
+        }
+
+        // The wipe was rolled back, so the device is still here - and so are its backups.
+        $this->assertNotNull(Device::find($stale->id));
+        Http::assertNothingSent();
     }
 
     public function test_upsert_refreshes_interface_speed_from_the_import(): void

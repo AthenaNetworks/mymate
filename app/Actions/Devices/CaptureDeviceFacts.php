@@ -217,7 +217,7 @@ class CaptureDeviceFacts
         return [
             'vendor' => 'MikroTik',
             'model' => self::cleanModel($model),
-            'arch' => $arch !== '' ? $arch : null,
+            'arch' => self::cleanArch($arch),
             'serial' => $serial !== '' ? $serial : null,
             'cpu' => self::formatCpu($cpu, $cpuCount, $cpuFreq),
             'ram_bytes' => $totalMemory > 0 ? $totalMemory : null,
@@ -335,6 +335,21 @@ class CaptureDeviceFacts
         }
 
         return ['lat' => $lat, 'lng' => $lng];
+    }
+
+    /**
+     * The architecture as the router names it (arm64, mipsbe, x86_64...), or null when what came
+     * isn't a name at all. It is stored, shown, and later picks the package file for a targeted
+     * upgrade, so only a short plain lowercase name is kept - "../../x" was stored as it came.
+     * It doesn't have to be one we know: a new architecture still shows on the device, and an
+     * upgrade says by name that it has no package for it (RouterosReleases::ARCHES, checked
+     * where it is used).
+     */
+    private static function cleanArch(string $arch): ?string
+    {
+        $arch = trim($arch);
+
+        return preg_match('/\A[a-z0-9][a-z0-9_-]{0,31}\z/', $arch) === 1 ? $arch : null;
     }
 
     private static function cleanModel(mixed $model): ?string

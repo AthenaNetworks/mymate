@@ -348,6 +348,51 @@ of commit subjects.
   re-run `config:cache` if you use it). The shipped supervisor config also keeps Reverb on loopback,
   and the nginx configs proxy only the WebSocket path (`/app/`), no longer Reverb's own API. See the
   new checklist in BUILD.md.
+- The agent hub now limits how big a single message from an agent can be
+  (`MYMATE_AGENT_MAX_MESSAGE_MB`, 32 MiB by default). Without a limit one agent could make the hub
+  use memory until the server ran out. Normal results are far smaller; if one agent covers a very
+  large site and the engine log shows it being disconnected with code 1009, raise the limit
+  (#153).
+- A stored token or password is no longer kept when a settings change would send it somewhere else.
+  Changing the address of the backup engine, the CMR controller or NOCgenie, the SMTP server, port,
+  encryption or username, or the SSO tenant or issuer, now asks for the secret to be entered again
+  in the same save. Before, someone with an admin session could point an integration at their own
+  server and receive a secret they were never shown (#154).
+- nginx: request bodies are limited to 20 MB, and only the Dude database upload keeps the 4 GB
+  allowance. The shipped configs used to accept 4 GB on every address, so anyone, signed in or not,
+  could fill the server's disk. If you raised `MYMATE_MAP_BACKGROUND_MAX_KB` past about 19 MB, raise
+  `client_max_body_size` in your nginx site to match (#155).
+- Deleting a device or a credential now also removes it from the backup engine, which used to keep
+  the device's stored configs and the SSH login indefinitely. A factory reset clears the backup
+  engine too and no longer restarts numbering from 1, so a new device can't be shown an old device's
+  config history. A factory reset also now clears sites, saved graphs, the image library, saved
+  command templates, cached RouterOS packages and uploaded import files (#156).
+- A device reporting a nonsense RouterOS version (a number with far too many digits) could break the
+  Devices list's version filter and sort for everyone until the row was fixed by hand. Such a
+  version is no longer stored, and one already stored sorts last instead of failing
+  (#157).
+- The backup engine and CMR controller addresses in Settings must now be a plain address (host,
+  optional port and base path), and can't point at link-local or cloud metadata addresses. A crafted
+  address used to let an admin session make the server fetch other internal URLs with the stored
+  token and read the reply. An address saved with a query string or a user name in it stops working
+  until it is saved again as a plain one (#158).
+- A router's reported architecture and package names are checked before they're used to build
+  package file names for an upgrade. A crafted value could have made an upgrade write or delete a
+  file outside the package cache (still inside the app's private storage) (#159).
+- Installer: the backup-engine and CMR tokens, the database password and the application key are no
+  longer passed on command lines during install and upgrade, where any local user could read them
+  from the process list. `.env` is also private from the moment the package creates it (#160).
+- Release builds: the build jobs in the release workflow now get a read-only token, and only the
+  final publish step can write to the repository. A compromised dependency or build step could
+  previously have altered a release's files (#162).
+- The check that keeps webhook, NOCgenie, SSO, LibreNMS and mail destinations away from the server
+  itself and from cloud metadata addresses could be sidestepped, for example with `localhost` or a
+  name that changes its answer between the check and the request. It now resolves names the way the
+  request does, connects only to the addresses it checked, and no longer follows redirects on the
+  LibreNMS import. **A destination whose name doesn't resolve from the server is now refused with
+  its own message** instead of being attempted. If the server reaches the internet only through a
+  forward proxy and can't resolve external names itself, hold this change back or give it working
+  DNS (#170).
 
 ## [2.2.0] - 2026-11-22
 

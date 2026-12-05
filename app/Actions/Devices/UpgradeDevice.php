@@ -41,6 +41,9 @@ use Throwable;
  */
 class UpgradeDevice
 {
+    /** The most digits one part of a version may have (RouterOS uses one or two). */
+    private const MAX_VERSION_PART_DIGITS = 4;
+
     private RouterosReleases $releases;
 
     private FetchRouterosPackage $packages;
@@ -201,6 +204,16 @@ class UpgradeDevice
      */
     private function installTargeted(Device $device, string $version, string $source): ?string
     {
+        // The version, the architecture and each package name are joined into the .npk file
+        // names below - on MikroTik's server, on the router and, for 'mirror', in our own package
+        // cache. So each has to be exactly what it claims to be before it is used (the version
+        // here, the router's own two further down).
+        if (! RouterosReleases::isValidVersion($version)) {
+            $this->mark($device, UpgradeStatus::Failed, '"'.self::shown($version)."\" isn't a RouterOS version number - not upgrading.");
+
+            return null;
+        }
+
         $conn = $this->client->open(RouterOsTarget::fromDevice($device));
 
         try {
@@ -222,8 +235,27 @@ class UpgradeDevice
                 return null;
             }
 
+            // The architecture is the router's own word (just read, or stored from an earlier
+            // read) and so are the extra package names. A name with a path in it ("../x") used
+            // to go into the cache's file name as it came.
+            if (! RouterosReleases::isValidArch($arch)) {
+                $this->mark($device, UpgradeStatus::Failed, 'Unknown architecture "'.self::shown($arch)."\": there's no RouterOS package to pick for it - not upgrading.");
+
+                return null;
+            }
+
             // RouterOS 6 ships the standard packages as one bundle, so `routeros` is all there is.
             $names = (int) $version >= 7 ? ['routeros', ...$this->extraPackages($conn)] : ['routeros'];
+
+            // One bad name stops the upgrade rather than being left out: RouterOS 7 won't install
+            // unless every installed package is staged, so carrying on would reboot for nothing.
+            foreach ($names as $name) {
+                if (! RouterosReleases::isValidPackageName($name)) {
+                    $this->mark($device, UpgradeStatus::Failed, 'The router lists a package called "'.self::shown($name)."\", which isn't a RouterOS package name - not upgrading.");
+
+                    return null;
+                }
+            }
 
             $staged = [];
             foreach ($names as $name) {
@@ -286,6 +318,12 @@ class UpgradeDevice
         }
 
         return array_keys($names);
+    }
+
+    /** Something a router reported, made fit to quote in a status message: printable ASCII, cut short. */
+    private static function shown(string $value): string
+    {
+        return mb_strimwidth((string) preg_replace('/[^\x20-\x7E]/', '?', $value), 0, 40, '...');
     }
 
     /** Best-effort removal of .npk files we staged, so an abandoned upgrade isn't applied on a later reboot. */
@@ -389,14 +427,26 @@ class UpgradeDevice
         (new RecordUpgradeStatus)($device, $status, $message, $toVersion);
     }
 
-    /** "7.20.8 (stable)" / "7.20.8" -> "7.20.8"; null when nothing version-like is present. */
+    /**
+     * "7.20.8 (stable)" / "7.20.8" -> "7.20.8"; null when nothing version-like is present.
+     *
+     * The text is the device's own word (or an agent passing it on), and what comes back is
+     * stored and later sorted as numbers. So each part has to be a number a version could have,
+     * at most MAX_VERSION_PART_DIGITS digits: "99999999999.1" is no version at all, not a shorter
+     * one cut out of it. Every path that stores a reported version goes through here.
+     */
     public static function normalizeVersion(string $raw): ?string
     {
-        if (preg_match('/\d+\.\d+(\.\d+)?/', trim($raw), $m) === 1) {
-            return $m[0];
+        if (preg_match('/\d+\.\d+(\.\d+)?/', trim($raw), $m) !== 1) {
+            return null;
+        }
+        foreach (explode('.', $m[0]) as $part) {
+            if (strlen($part) > self::MAX_VERSION_PART_DIGITS) {
+                return null;
+            }
         }
 
-        return null;
+        return $m[0];
     }
 
     /**

@@ -89,8 +89,9 @@ class AgentHubCommand extends Command
     private function onConnection(ConnectionInterface $conn): void
     {
         // Per-connection state: pre-handshake we buffer raw HTTP; after, a MessageBuffer deframes.
-        // `dropped` is set once the hub has given up on the connection ({@see guard()}).
-        $state = (object) ['handshaked' => false, 'raw' => '', 'agentId' => null, 'mb' => null, 'conn' => null, 'dropped' => false];
+        // `done` is set once nothing more from the connection is to be handled: its request was
+        // refused or answered with a binary, its WebSocket was closed, or guard() dropped it.
+        $state = (object) ['handshaked' => false, 'raw' => '', 'agentId' => null, 'mb' => null, 'conn' => null, 'done' => false];
 
         $conn->on('data', fn ($data) => $this->guard($conn, $state, $state->handshaked ? 'frame' : 'handshake',
             fn () => $this->onData($conn, $state, $data)));
@@ -107,15 +108,16 @@ class AgentHubCommand extends Command
      */
     private function guard(ConnectionInterface $conn, object $state, string $what, \Closure $step): void
     {
-        // Already given up on: these are frames that arrived in the same read as the one that did it.
-        if ($state->dropped) {
+        // Finished with: whatever else arrives (the rest of the read that got it closed, or a
+        // client that keeps sending during a download) is not looked at.
+        if ($state->done) {
             return;
         }
 
         try {
             $step();
         } catch (\Throwable $e) {
-            $state->dropped = true;
+            $state->done = true;
             EngineLog::warning('agent hub: dropped a connection it could not handle', [
                 'id' => $state->agentId,
                 'type' => mb_substr($what, 0, 40),
@@ -139,23 +141,28 @@ class AgentHubCommand extends Command
         $end = strpos($state->raw, "\r\n\r\n");
         if ($end === false) {
             if (strlen($state->raw) > 16384) {
-                $this->reject($conn, 413, 'Payload Too Large');
+                $this->reject($conn, $state, 413, 'Payload Too Large');
             }
 
             return;
         }
 
+        // The request is complete and is answered once, below. Its bytes aren't kept: left in
+        // the buffer, each later chunk from the client would be parsed and answered all over again.
+        $raw = $state->raw;
+        $state->raw = '';
+
         try {
-            $request = Psr7Message::parseRequest($state->raw);
+            $request = Psr7Message::parseRequest($raw);
         } catch (\Throwable) {
-            $this->reject($conn, 400, 'Bad Request');
+            $this->reject($conn, $state, 400, 'Bad Request');
 
             return;
         }
 
         $agent = Agent::fromToken($this->bearer($request));
         if ($agent === null) {
-            $this->reject($conn, 401, 'Unauthorized');
+            $this->reject($conn, $state, 401, 'Unauthorized');
 
             return;
         }
@@ -163,7 +170,7 @@ class AgentHubCommand extends Command
         // A plain GET for an upgrade binary (remote upgrades), on the same /agent path and token
         // as the WebSocket, so it works through whatever proxy the agent already reaches us by.
         if ($request->getMethod() === 'GET' && preg_match('#/agent/binary/([^/]+)/([a-z0-9]+)_([a-z0-9]+)$#', $request->getUri()->getPath(), $m)) {
-            $this->serveBinary($conn, $m[1], $m[2].'/'.$m[3]);
+            $this->serveBinary($conn, $state, $m[1], $m[2].'/'.$m[3]);
 
             return;
         }
@@ -171,7 +178,7 @@ class AgentHubCommand extends Command
         try {
             $response = $this->negotiator->handshake($request);
         } catch (\Throwable) {
-            $this->reject($conn, 400, 'Bad Request');
+            $this->reject($conn, $state, 400, 'Bad Request');
 
             return;
         }
@@ -179,11 +186,19 @@ class AgentHubCommand extends Command
 
         $state->handshaked = true;
         $state->agentId = $agent->id;
+        $limit = self::maxMessageBytes();
         $state->mb = new MessageBuffer(
             new CloseFrameChecker,
             fn (Message $m) => $this->onMessage($conn, $state, $m->getPayload()),
-            fn (Frame $f) => $this->guard($conn, $state, 'control frame', fn () => $this->onControl($conn, $agent->id, $f)),
+            fn (Frame $f) => $this->guard($conn, $state, 'control frame', fn () => $this->onControl($conn, $state, $f)),
             true, // client -> server frames are masked
+            null,
+            // Always explicit. Left out, the library allows a quarter of PHP's memory_limit, and
+            // under the CLI's usual memory_limit of -1 that is no limit at all: one agent could
+            // have the hub buffer until the machine ran out of memory. Over the limit the
+            // deframer hands onControl a close frame (1009) before reading the payload.
+            $limit, // a whole message, however many frames it comes in
+            $limit, // one frame
         );
 
         // The same token connecting again (an agent restarted before its old socket timed out, or
@@ -202,7 +217,7 @@ class AgentHubCommand extends Command
         EngineLog::info('agent connected', ['agent' => $agent->name, 'id' => $agent->id]);
 
         // Bytes after the header terminator (if the client pipelined a frame) are WS data.
-        $leftover = substr($state->raw, $end + 4);
+        $leftover = substr($raw, $end + 4);
         if ($leftover !== '') {
             $state->mb->onData($leftover);
         }
@@ -298,9 +313,32 @@ class AgentHubCommand extends Command
         }
     }
 
-    private function onControl(ConnectionInterface $conn, int $agentId, Frame $frame): void
+    private function onControl(ConnectionInterface $conn, object $state, Frame $frame): void
     {
+        $agentId = $state->agentId;
         $opcode = $frame->getOpcode();
+
+        // A close ends the connection: the agent's own (it is going away), or one the deframer
+        // raised because what arrived was over the size limit or not valid WebSocket. The frame
+        // goes back to the agent, so its own log says why, and nothing after it is read.
+        if ($opcode === Frame::OP_CLOSE) {
+            $payload = $frame->getPayload();
+            $code = strlen($payload) >= 2 ? unpack('n', $payload)[1] : Frame::CLOSE_NORMAL;
+            if (! in_array($code, [Frame::CLOSE_NORMAL, Frame::CLOSE_GOING_AWAY], true)) {
+                // 1009 ("Maximum message/frame size exceeded") is the size limit: an agent whose
+                // site really is that big needs mymate.agents.max_message_mb raised.
+                EngineLog::warning('agent hub: closing a connection on a WebSocket error', [
+                    'id' => $agentId,
+                    'code' => $code,
+                    'reason' => mb_substr(substr($payload, 2), 0, 125),
+                    'max_message_mb' => intdiv(self::maxMessageBytes(), 1024 * 1024),
+                ]);
+            }
+            $state->done = true;
+            $conn->end((new Frame($payload, true, Frame::OP_CLOSE))->getContents());
+
+            return;
+        }
 
         // Reply to the agent's keepalive pings so its read deadline advances.
         if ($opcode === Frame::OP_PING) {
@@ -427,19 +465,32 @@ class AgentHubCommand extends Command
     }
 
     /**
+     * The most bytes the hub accepts from an agent in one message (and in one frame):
+     * mymate.agents.max_message_mb, never less than 1 MiB - and never 0, which the WebSocket
+     * library reads as "no limit".
+     */
+    private static function maxMessageBytes(): int
+    {
+        return max(1, (int) config('mymate.agents.max_message_mb', 32)) * 1024 * 1024;
+    }
+
+    /**
      * Stream a cached upgrade binary to an authenticated agent. Only what PrepareAgentUpgradeJob
      * already fetched and verified is ever served, read in chunks so a slow link doesn't block
      * the loop.
      */
-    private function serveBinary(ConnectionInterface $conn, string $version, string $platform): void
+    private function serveBinary(ConnectionInterface $conn, object $state, string $version, string $platform): void
     {
         $bin = app(AgentReleases::class)->cached($version, $platform);
         $fh = $bin ? @fopen($bin['path'], 'rb') : false;
         if ($fh === false) {
-            $this->reject($conn, 404, 'Not Found');
+            $this->reject($conn, $state, 404, 'Not Found');
 
             return;
         }
+        // One download per connection: it closes when the file has been sent, and anything the
+        // client sends meanwhile is ignored rather than read as another request.
+        $state->done = true;
         $conn->write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {$bin['size']}\r\n"
             ."X-Content-SHA256: {$bin['sha256']}\r\nConnection: close\r\n\r\n");
         (new ReadableResourceStream($fh))->pipe($conn);
@@ -469,8 +520,10 @@ class AgentHubCommand extends Command
         return str_starts_with($h, 'Bearer ') ? substr($h, 7) : null;
     }
 
-    private function reject(ConnectionInterface $conn, int $code, string $reason): void
+    private function reject(ConnectionInterface $conn, object $state, int $code, string $reason): void
     {
+        $state->done = true;
+        $state->raw = '';
         $conn->write("HTTP/1.1 $code $reason\r\nConnection: close\r\n\r\n");
         $conn->end();
     }

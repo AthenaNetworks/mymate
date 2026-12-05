@@ -2,6 +2,7 @@
 
 namespace App\Services\Backup;
 
+use App\Rules\SidecarUrl;
 use App\Support\BackupSettings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -20,10 +21,19 @@ use RuntimeException;
  *   POST /api/devices/{name}/backup (run now)
  *
  * The Rusted URL is trusted admin-only infra pointing at loopback, so - unlike operator-
- * supplied webhooks - calls here are NOT run through OutboundHostGuard (see BackupSettings).
+ * supplied webhooks - calls here are NOT run through OutboundHostGuard's loopback/private
+ * checks (see BackupSettings). It does have to be a plain address that isn't link-local or a
+ * cloud metadata service ({@see SidecarUrl}), and that is checked on every call.
  */
 class RustedClient
 {
+    /**
+     * Ceiling (s) on the housekeeping calls - listing and removing devices/credentials. They are
+     * quick local operations in Rusted, and they run inside a device delete or a factory reset,
+     * which must not hang for the full backup timeout if the engine is stuck.
+     */
+    private const CLEANUP_TIMEOUT = 15;
+
     public function __construct(private BackupSettings $settings) {}
 
     /** Configured base client: base URL + bearer token + JSON + timeout, no redirects. */
@@ -34,10 +44,32 @@ class RustedClient
         }
 
         return Http::baseUrl($this->settings->apiUrl())
+            ->withOptions($this->connection())
             ->withToken($this->settings->apiToken())
             ->acceptJson()
             ->withoutRedirecting()
             ->timeout($this->settings->timeout());
+    }
+
+    /** The same client with the short housekeeping timeout ({@see self::CLEANUP_TIMEOUT}). */
+    private function cleanupClient(): PendingRequest
+    {
+        return $this->client()->timeout(min(self::CLEANUP_TIMEOUT, $this->settings->timeout()));
+    }
+
+    /**
+     * The engine's URL is checked here rather than trusted because the settings form checks
+     * it: the value can also come from the environment, or from a row saved before the form
+     * did. A URL that isn't a plain address is never requested - with a "?" on the end every
+     * path below would become a query string and the reply would be shown as a device config.
+     * What comes back are the client options that send the request to the addresses the
+     * check saw. Throws with the reason only, never the URL: it may hold credentials.
+     *
+     * @return array<string, mixed>
+     */
+    private function connection(): array
+    {
+        return SidecarUrl::pinned($this->settings->apiUrl(), 'backup engine (Rusted)');
     }
 
     /** Reachability probe - true if Rusted answers `/healthz`. Never throws. */
@@ -45,6 +77,7 @@ class RustedClient
     {
         try {
             return Http::baseUrl($this->settings->apiUrl())
+                ->withOptions($this->connection())
                 ->timeout(min(10, $this->settings->timeout()))
                 ->get('/healthz')
                 ->successful();
@@ -90,13 +123,72 @@ class RustedClient
         $this->client()->post('/api/devices', $payload)->throw();
     }
 
-    /** Remove a Rusted device. A missing device (404) is treated as already gone. */
+    /**
+     * Remove a Rusted device: its registration, its run history and its stored config file.
+     * (Rusted keeps earlier versions in its git repository's history.) A missing device (404)
+     * is treated as already gone.
+     */
     public function deleteDevice(string $name): void
     {
-        $res = $this->client()->delete('/api/devices/'.rawurlencode($name));
+        $res = $this->cleanupClient()->delete('/api/devices/'.rawurlencode($name));
         if ($res->status() !== 404) {
             $res->throw();
         }
+    }
+
+    /**
+     * Remove a Rusted credential. A missing one (404) is already gone. Rusted refuses (400) while
+     * one of its devices still points at the credential - then this returns false and the caller
+     * decides what to do about the secret ({@see blankCredential()}).
+     */
+    public function deleteCredential(string $name): bool
+    {
+        $res = $this->cleanupClient()->delete('/api/credentials/'.rawurlencode($name));
+        if ($res->status() === 400) {
+            return false;
+        }
+        if ($res->status() !== 404) {
+            $res->throw();
+        }
+
+        return true;
+    }
+
+    /**
+     * Overwrite a Rusted credential with an empty login, for one Rusted won't delete yet: the
+     * name stays (its devices still reference it) but the password and key are gone. Rusted
+     * requires a username, so it gets a placeholder.
+     */
+    public function blankCredential(string $name): void
+    {
+        $this->cleanupClient()->post('/api/credentials', [
+            'name' => $name, 'username' => 'removed', 'password' => '', 'enable' => '', 'private_key' => '',
+        ])->throw();
+    }
+
+    /** The name of every device Rusted holds. @return list<string> */
+    public function deviceNames(): array
+    {
+        return $this->names($this->cleanupClient()->get('/api/devices')->throw()->json());
+    }
+
+    /** The name of every credential Rusted holds (it never returns the secrets). @return list<string> */
+    public function credentialNames(): array
+    {
+        return $this->names($this->cleanupClient()->get('/api/credentials')->throw()->json());
+    }
+
+    /** @return list<string> */
+    private function names(mixed $rows): array
+    {
+        $names = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (is_array($row) && is_string($row['name'] ?? null) && $row['name'] !== '') {
+                $names[] = $row['name'];
+            }
+        }
+
+        return $names;
     }
 
     /**

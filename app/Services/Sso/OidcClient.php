@@ -3,6 +3,7 @@
 namespace App\Services\Sso;
 
 use App\Support\OutboundHostGuard;
+use App\Support\OutboundTarget;
 use App\Support\SsoSettings;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Client\RequestException;
@@ -41,9 +42,9 @@ class OidcClient
 
         return Cache::remember($key, 3600, function () use ($issuer): array {
             $url = $issuer.'/.well-known/openid-configuration';
-            $this->guard($url);
+            $target = $this->guard($url);
             try {
-                $doc = Http::timeout(self::TIMEOUT)->acceptJson()->withoutRedirecting()->get($url)->throw()->json();
+                $doc = Http::timeout(self::TIMEOUT)->acceptJson()->withoutRedirecting()->withOptions($target->pinned())->get($url)->throw()->json();
             } catch (\Throwable $e) {
                 // Status only, never the body: the Test button shows this message to the admin.
                 $why = $e instanceof RequestException ? 'HTTP '.$e->response->status() : 'no connection';
@@ -91,7 +92,7 @@ class OidcClient
     public function exchange(string $code, string $redirectUri, string $codeVerifier, string $nonce): array
     {
         $doc = $this->discovery();
-        $this->guard($doc['token_endpoint']);
+        $target = $this->guard($doc['token_endpoint']);
 
         $form = [
             'grant_type' => 'authorization_code',
@@ -106,7 +107,7 @@ class OidcClient
         }
 
         try {
-            $response = Http::timeout(self::TIMEOUT)->acceptJson()->asForm()->withoutRedirecting()->post($doc['token_endpoint'], $form);
+            $response = Http::timeout(self::TIMEOUT)->acceptJson()->asForm()->withoutRedirecting()->withOptions($target->pinned())->post($doc['token_endpoint'], $form);
         } catch (\Throwable $e) {
             throw new SsoException('provider_unreachable', 'token request failed: '.$e->getMessage());
         }
@@ -177,13 +178,22 @@ class OidcClient
             && preg_match('#^https://login\.microsoftonline\.com/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/v2\.0/?$#i', $discovered) === 1;
     }
 
-    /** Same SSRF guard as mail / webhooks: no loopback, link-local or metadata addresses. */
-    private function guard(string $url): void
+    /**
+     * Same SSRF guard as mail / webhooks: no loopback, link-local or metadata addresses. The
+     * verdict comes back so the request can be sent to the addresses that were checked.
+     */
+    private function guard(string $url): OutboundTarget
     {
-        $scheme = parse_url($url, PHP_URL_SCHEME);
-        if ($scheme !== 'https' || ! OutboundHostGuard::isSafeUrl($url)) {
+        $target = parse_url($url, PHP_URL_SCHEME) === 'https' ? OutboundHostGuard::inspectUrl($url) : OutboundTarget::blocked();
+        if ($target->isUnresolved()) {
+            // DNS failing just now is the provider being unreachable, not a bad configuration.
+            throw new SsoException('provider_unreachable', "could not resolve the host name of {$url}");
+        }
+        if (! $target->isSafe()) {
             throw new SsoException('provider_invalid', "refusing to contact {$url} (must be https and not a loopback / link-local address)");
         }
+
+        return $target;
     }
 
     public static function challenge(string $verifier): string

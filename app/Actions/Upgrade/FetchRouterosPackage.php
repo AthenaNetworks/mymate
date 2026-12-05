@@ -17,21 +17,29 @@ use Illuminate\Support\Str;
  */
 class FetchRouterosPackage
 {
-    private const DIR = 'routeros-packages';
+    public const DIR = 'routeros-packages';
 
     public function __construct(private RouterosReleases $releases) {}
 
-    /** Find-or-create the package row for this package+version+arch (does not download). */
+    /**
+     * Find-or-create the package row for this package+version+arch (does not download).
+     *
+     * @throws \InvalidArgumentException when the three don't name a package ({@see assertPackage})
+     */
     public function ensureRow(string $version, string $arch, ?string $channel = null, string $name = 'routeros'): RouterosPackage
     {
+        self::assertPackage($version, $arch, $name);
+
         return RouterosPackage::firstOrCreate(
             ['name' => $name, 'version' => $version, 'arch' => $arch],
             ['channel' => $channel, 'status' => 'pending', 'token' => Str::random(40)],
         );
     }
 
+    /** @throws \InvalidArgumentException when the three don't name a package ({@see assertPackage}) */
     public function fetch(string $version, string $arch, ?string $channel = null, string $name = 'routeros'): RouterosPackage
     {
+        self::assertPackage($version, $arch, $name);
         $pkg = $this->ensureRow($version, $arch, $channel, $name);
 
         if ($pkg->isReady() && $pkg->path && Storage::disk('local')->exists($pkg->path)) {
@@ -65,6 +73,29 @@ class FetchRouterosPackage
         }
 
         return $pkg->refresh();
+    }
+
+    /**
+     * Name, version and architecture become a row, a URL and a file name under DIR, and the name
+     * and architecture can come from a router. Callers check them first and say what was wrong
+     * in their own words; this is the backstop, so that no caller - now or later - can have
+     * "../somewhere/else" reach the disk as a file name. The file was written (or, after a
+     * failed download, deleted) wherever that pointed.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private static function assertPackage(string $version, string $arch, string $name): void
+    {
+        $wrong = match (true) {
+            ! RouterosReleases::isValidPackageName($name) => 'name',
+            ! RouterosReleases::isValidVersion($version) => 'version',
+            ! RouterosReleases::isValidArch($arch) => 'architecture',
+            default => null,
+        };
+
+        if ($wrong !== null) {
+            throw new \InvalidArgumentException("Not a RouterOS package: its {$wrong} isn't one a package can have.");
+        }
     }
 
     /** Delete a cached package's file + row. */

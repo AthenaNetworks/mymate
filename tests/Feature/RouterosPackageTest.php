@@ -36,6 +36,42 @@ class RouterosPackageTest extends TestCase
         $this->assertTrue(RouterosReleases::isValidArch('x86_64'));
     }
 
+    public function test_package_names_versions_and_architectures_are_checked_strictly(): void
+    {
+        // Names of the shape RouterOS uses: the RouterOS 7 extras, some RouterOS 6 ones, and the
+        // longest that fits the cache's column.
+        $names = [
+            'routeros', 'wireless', 'wifi-qcom-ac', 'wifi-qcom', 'wifi-qcom-be', 'wifi-mediatek', 'wifiwave2', 'user-manager',
+            'zerotier', 'iot', 'iot-bt-extra', 'container', 'calea', 'gps', 'lora', 'tr069-client', 'ups', 'dude',
+            'rose-storage', 'extra-nic', 'switch-marvell', 'openflow', 'advanced-tools', 'ipv6', 'routeros-mipsbe',
+            str_repeat('a', 64),
+        ];
+        foreach ($names as $name) {
+            $this->assertTrue(RouterosReleases::isValidPackageName($name), $name);
+        }
+        $notNames = [
+            '', '.', '..', '../x', 'x/..', 'a/b', 'a\\b', '/etc/passwd', 'wifi qcom', ' wifi', 'wifi.qcom', 'wifi_qcom', 'Wifi',
+            '-wifi', 'wifi-', 'wi--fi', "wifi\n", "wifi\0", "wifi\0-qcom", 'wifi?x=1', 'wifi#x', 'wifi%2e', 'wífi', str_repeat('a', 65),
+        ];
+        foreach ($notNames as $name) {
+            $this->assertFalse(RouterosReleases::isValidPackageName($name), json_encode($name) ?: 'invalid UTF-8');
+        }
+
+        foreach (['7.15.3', '7.16', '6.49.10'] as $version) {
+            $this->assertTrue(RouterosReleases::isValidVersion($version), $version);
+        }
+        foreach (['', '7', '7.', '.16', '7.16.', '7.16rc1', '7.15.3.1', "7.15.3\n", ' 7.15.3', '7.15.3/..', '../7.15.3', '7.15.3/x'] as $version) {
+            $this->assertFalse(RouterosReleases::isValidVersion($version), json_encode($version));
+        }
+
+        foreach (RouterosReleases::ARCHES as $arch) {
+            $this->assertTrue(RouterosReleases::isValidArch($arch), $arch);
+        }
+        foreach (['', 'pentium', 'ARM', 'arm/', '../arm', "arm\n", ' arm'] as $arch) {
+            $this->assertFalse(RouterosReleases::isValidArch($arch), json_encode($arch));
+        }
+    }
+
     public function test_channels_parse_newest_files_and_skip_empty(): void
     {
         Cache::flush();
@@ -107,6 +143,48 @@ class RouterosPackageTest extends TestCase
         $this->actingAsUser();
         $this->postJson('/api/routeros/packages', ['version' => '7.15.3', 'arch' => 'pentium'])
             ->assertStatus(422)->assertJsonValidationErrors('arch');
+    }
+
+    public function test_the_cache_itself_refuses_anything_that_could_not_be_a_package_file(): void
+    {
+        // Callers check what they pass in; this is the cache's own backstop. A name, version or
+        // architecture with a path in it used to be joined into the file name as it was, and a
+        // failed download then deleted whatever file that pointed at.
+        Storage::fake('local');
+        Http::fake(['*' => Http::response('Not Found', 404)]);
+        $disk = Storage::disk('local');
+        $fetch = app(FetchRouterosPackage::class);
+
+        // [version, arch, name, the file on the same disk it used to reach]
+        $cases = [
+            ['7.24.6', 'arm64', '../backups/keep', 'backups/keep-7.24.6-arm64.npk'],
+            ['7.24.6', 'a/../../backups/keep', 'routeros', 'backups/keep.npk'],
+            ['7.24.6/../../backups/keep', 'arm64', 'routeros', 'backups/keep-arm64.npk'],
+            ['6.49.18', 'a/../../backups/keep', 'routeros', 'backups/keep-6.49.18.npk'],
+            ['7.24.6', 'riscv64', 'routeros', 'backups/unrelated.npk'], // a plain name, but not one we have packages for
+            ['7.24.6', 'arm64', 'Wifi Qcom', 'backups/unrelated.npk'],
+        ];
+        foreach ($cases as [$version, $arch, $name, $victim]) {
+            $disk->put($victim, 'KEEP');
+            $shown = json_encode([$version, $arch, $name]);
+
+            foreach (['fetch', 'ensureRow'] as $method) {
+                $refused = false;
+                try {
+                    $fetch->{$method}($version, $arch, null, $name);
+                } catch (\InvalidArgumentException) {
+                    $refused = true;
+                }
+
+                $this->assertSame('KEEP', $disk->get($victim), "{$method} {$shown}: a file outside the package cache was touched");
+                $this->assertTrue($refused, "{$method} {$shown}: not refused");
+                $this->assertDatabaseCount('routeros_packages', 0);
+            }
+            $disk->delete($victim);
+        }
+
+        $this->assertSame(['backups'], $disk->allDirectories());
+        Http::assertNothingSent();
     }
 
     public function test_delete_removes_a_cached_package(): void

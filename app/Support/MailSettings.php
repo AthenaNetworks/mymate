@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Setting;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
+use RuntimeException;
 
 /**
  * Operator-editable outgoing mail server. The SMTP host/port/auth/
@@ -93,6 +94,8 @@ class MailSettings
      * Layer the operator SMTP config onto the runtime mail config and return the mailer name
      * to send through ('smtp'), or null when nothing is configured (use the default mailer).
      * Decrypts the password here - the only place it's read back.
+     *
+     * @throws RuntimeException when the host's name doesn't resolve right now
      */
     public function apply(): ?string
     {
@@ -101,10 +104,18 @@ class MailSettings
             return null;
         }
 
-        //  SSRF hardening: re-check the target immediately before every send (the
-        // Form Request already checked at save-time - this closes the DNS-rebinding gap
-        // between the two). Falls back to the default mailer, same as "unconfigured".
-        if (! OutboundHostGuard::isSafeHost((string) $c['host'])) {
+        //  SSRF hardening: re-check the target immediately before every send (the Form
+        // Request already checked at save-time; the name may lead somewhere else by now).
+        // Falls back to the default mailer, same as "unconfigured". Unlike the HTTP callers
+        // this can't be pinned to the checked address - the mailer does its own lookup - so a
+        // name that answers differently on that second lookup is not caught here.
+        $target = OutboundHostGuard::inspect((string) $c['host']);
+        if ($target->isUnresolved()) {
+            // A failed lookup isn't an unsafe host, and the default mailer isn't where the
+            // operator wants this mail to go: fail this send and look again on the next one.
+            throw new RuntimeException('The mail server name could not be resolved.');
+        }
+        if (! $target->isSafe()) {
             EngineLog::error('mail: configured host is not a safe outbound destination');
 
             return null;

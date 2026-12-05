@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Credential;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class CredentialApiTest extends TestCase
@@ -112,6 +114,73 @@ class CredentialApiTest extends TestCase
 
         $this->deleteJson("/api/credentials/{$cred->id}")->assertNoContent();
         $this->assertDatabaseMissing('credentials', ['id' => $cred->id]);
+    }
+
+    /** Make the Rusted backup engine look configured (URL + token). */
+    private function configureBackupEngine(): void
+    {
+        config()->set('mymate.backup.url', 'http://127.0.0.1:8410');
+        config()->set('mymate.backup.token', 'test-token');
+    }
+
+    public function test_deleting_a_credential_removes_the_login_pushed_to_the_backup_engine(): void
+    {
+        // Backups push the SSH login to Rusted as "mymate-cred-{id}"; it must go with the credential.
+        $this->configureBackupEngine();
+        Http::fake(['*' => Http::response(['status' => 'deleted'], 200)]);
+        $this->actingAsUser();
+        $cred = Credential::factory()->ssh()->create();
+
+        $this->deleteJson("/api/credentials/{$cred->id}")->assertNoContent();
+
+        $this->assertDatabaseMissing('credentials', ['id' => $cred->id]);
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/api/credentials/mymate-cred-'.$cred->id));
+        Http::assertSentCount(1);
+    }
+
+    public function test_a_login_rusted_will_not_delete_yet_is_blanked_instead(): void
+    {
+        // Rusted refuses to delete a credential one of its devices still points at (until that
+        // device is next registered with another login). The secret must not stay there meanwhile.
+        $this->configureBackupEngine();
+        Http::fake([
+            '*/api/credentials/*' => Http::response(['error' => 'credential "mymate-cred-1" is still used by 2 device(s)'], 400),
+            '*/api/credentials' => Http::response(['status' => 'created'], 201),
+        ]);
+        $this->actingAsUser();
+        $cred = Credential::factory()->ssh()->create(['private_key' => 'PRIVATE-KEY']);
+
+        $this->deleteJson("/api/credentials/{$cred->id}")->assertNoContent();
+
+        $this->assertDatabaseMissing('credentials', ['id' => $cred->id]);
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/api/credentials')
+            && $r['name'] === 'mymate-cred-'.$cred->id
+            && $r['password'] === '' && $r['private_key'] === '' && $r['enable'] === ''
+            && $r['username'] !== $cred->username);
+    }
+
+    public function test_a_credential_is_still_deleted_when_the_backup_engine_is_down(): void
+    {
+        $this->configureBackupEngine();
+        Http::fake(['*' => fn () => throw new ConnectionException('Connection refused')]);
+        $this->actingAsUser();
+        $cred = Credential::factory()->ssh()->create();
+
+        $this->deleteJson("/api/credentials/{$cred->id}")->assertNoContent();
+
+        $this->assertDatabaseMissing('credentials', ['id' => $cred->id]);
+    }
+
+    public function test_deleting_a_credential_calls_nothing_when_backups_are_not_configured(): void
+    {
+        config()->set('mymate.backup.token', '');
+        Http::fake();
+        $this->actingAsUser();
+        $cred = Credential::factory()->create();
+
+        $this->deleteJson("/api/credentials/{$cred->id}")->assertNoContent();
+
+        Http::assertNothingSent();
     }
 
     public function test_requires_authentication(): void

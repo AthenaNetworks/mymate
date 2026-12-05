@@ -25,6 +25,7 @@ import { useMaps } from '../../maps/api/maps';
 import { useCurrentUser, useIsAdmin, useUpdatePassword } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
+import { validationMessage } from '../../../lib/apiClient';
 import type { AgentUpgrade, Credential, EngineSetting, GraphColorMode, Operator, OperatorGroup, RestrictedPermission } from '../../../types';
 import { relativeTime } from '../../../lib/relativeTime';
 import { NAVIGATE_EVENT, MAP_GRID_DEFAULT_COLOR, MAP_GRID_DEFAULT_SIZE, MAP_GRID_MAX, MAP_GRID_MIN, clampGridSize, setMapGrid, setMapGridColor, setMapGridSize, useMapGrid, useMapGridColor, useMapGridSize } from '../../../lib/shellStore';
@@ -153,7 +154,7 @@ function MailServerSection() {
                     setPassword('');
                     pushToast({ title: 'Mail server saved', detail: 'Used for email alert notifications.', tone: 'info' });
                 },
-                onError: () => pushToast({ title: 'Couldn\'t save mail server', tone: 'down' }),
+                onError: (e: unknown) => pushToast({ title: 'Couldn\'t save mail server', detail: validationMessage(e), tone: 'down' }),
             },
         );
     }
@@ -259,7 +260,7 @@ function BackupEngineSection() {
                     setSshPassword('');
                     pushToast({ title: 'Backup engine saved', detail: 'Used to capture device configs over SSH.', tone: 'info' });
                 },
-                onError: () => pushToast({ title: 'Couldn\'t save backup engine', tone: 'down' }),
+                onError: (e: unknown) => pushToast({ title: 'Couldn\'t save backup engine', detail: validationMessage(e), tone: 'down' }),
             },
         );
     }

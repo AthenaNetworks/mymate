@@ -67,6 +67,22 @@ class RouterOsDeviceMetricsDriverTest extends TestCase
         $this->assertSame('7.20.9', $device->fresh()->os_version);
     }
 
+    public function test_a_version_with_absurd_numbers_is_not_stored(): void
+    {
+        // The device says what its version is. Digits that no RouterOS version has are not kept:
+        // stored, they used to break the Devices tab's version list and sort for everyone.
+        $device = $this->device();
+        $device->update(['os_version' => '7.20.7']);
+        $client = new FakeRouterOsClient(replies: [
+            '/system/resource/print' => [['cpu-load' => '5', 'total-memory' => '100', 'free-memory' => '50', 'version' => '99999999999.1 (stable)']],
+        ]);
+
+        $m = (new RouterOsDeviceMetricsDriver($client))->sample($device);
+
+        $this->assertSame('7.20.7', $device->fresh()->os_version);
+        $this->assertSame(5.0, $m->cpuPct); // the rest of the poll is unaffected
+    }
+
     public function test_reads_wireless_rf_from_the_registration_table(): void
     {
         $client = new FakeRouterOsClient(replies: [

@@ -9,9 +9,11 @@ use App\Http\Requests\Alert\StoreAlertTransportRequest;
 use App\Http\Requests\Alert\UpdateAlertTransportRequest;
 use App\Http\Resources\AlertTransportResource;
 use App\Models\AlertTransport;
+use App\Support\KeptSecret;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Alert transport CRUD. The config (email / webhook URL) is encrypted
@@ -60,12 +62,23 @@ class AlertTransportController extends Controller
         } elseif (! empty($data['pagerduty_key'])) {
             $attrs['config'] = ['pagerduty_key' => $data['pagerduty_key']];
         } elseif (! empty($data['nocgenie_token']) || ! empty($data['nocgenie_url'])) {
-            // Two fields, so a new URL alone keeps the stored token and the other way round
-            // (setting https://app.nocgenie.com goes back to the hosted service).
+            // Two fields, so a new token alone keeps the stored URL, and a new URL keeps the
+            // stored token (setting https://app.nocgenie.com goes back to the hosted service) -
+            // but only on the same host: the token is sent to whatever the URL names, so it
+            // must not follow the URL somewhere else (see KeptSecret).
             $old = $alertTransport->config ?? [];
+            $url = ($data['nocgenie_url'] ?? null) ?: ($old['nocgenie_url'] ?? null);
+            if (KeptSecret::wouldMove(
+                ! empty($old['nocgenie_token']),
+                $data['nocgenie_token'] ?? null,
+                KeptSecret::origin(($old['nocgenie_url'] ?? null) ?: SendAlert::NOCGENIE_URL),
+                KeptSecret::origin($url ?: SendAlert::NOCGENIE_URL),
+            )) {
+                throw ValidationException::withMessages(['nocgenie_token' => KeptSecret::message('integration token', 'NOCgenie stays at the same address')]);
+            }
             $attrs['config'] = [
                 'nocgenie_token' => ($data['nocgenie_token'] ?? null) ?: ($old['nocgenie_token'] ?? null),
-                'nocgenie_url' => ($data['nocgenie_url'] ?? null) ?: ($old['nocgenie_url'] ?? null),
+                'nocgenie_url' => $url,
             ];
         }
         $alertTransport->update($attrs);

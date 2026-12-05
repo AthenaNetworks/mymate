@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Backup\ForgetBackupCredential;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Credential\StoreCredentialRequest;
 use App\Http\Requests\Credential\UpdateCredentialRequest;
@@ -47,9 +48,13 @@ class CredentialController extends Controller
         return new CredentialResource($credential->loadCount('devices'));
     }
 
-    public function destroy(Credential $credential): Response
+    public function destroy(Credential $credential, ForgetBackupCredential $forgetBackupCredential): Response
     {
         $credential->delete();
+
+        // Backups push a credential's SSH login to the Rusted engine; a deleted credential must
+        // not stay behind there. Best-effort - the engine being down never blocks the delete.
+        $forgetBackupCredential($credential->id);
 
         return response()->noContent();
     }

@@ -324,4 +324,31 @@ class DeviceListApiTest extends TestCase
             ['version' => '6.49.17', 'count' => 1],
         ]]);
     }
+
+    // A device reports its own version, so anything can end up stored. One that doesn't fit an
+    // integer ("99999999999.1") used to fail the sort key's cast and take the version list and the
+    // version sort down for everyone until the row was fixed by hand.
+    public function test_a_stored_version_that_is_not_a_sane_number_cannot_break_the_list_or_the_sort(): void
+    {
+        $this->actingAsUser();
+        Device::factory()->create(['name' => 'a', 'os_version' => '7.10']);
+        Device::factory()->create(['name' => 'b', 'os_version' => '7.9 (stable)']);
+        Device::factory()->create(['name' => 'huge', 'os_version' => '99999999999.1']);
+        Device::factory()->create(['name' => 'huge-minor', 'os_version' => '7.99999999999']);
+        Device::factory()->create(['name' => 'long', 'os_version' => str_repeat('9', 200).'.1']);
+        Device::factory()->create(['name' => 'dots', 'os_version' => '7..1']);
+        Device::factory()->create(['name' => 'text', 'os_version' => 'not a version']);
+        Device::factory()->create(['name' => 'none', 'os_version' => null]);
+
+        // Real versions in order; the ones that can't be read as a version go last, by name,
+        // exactly like a device with none.
+        $names = fn (string $qs) => collect($this->getJson('/api/devices?'.$qs)->assertOk()->json('data'))->pluck('name')->all();
+        $this->assertSame(['dots', 'b', 'a', 'huge', 'huge-minor', 'long', 'none', 'text'], $names('sort=os_version'));
+        $this->assertSame(['a', 'b', 'dots', 'huge', 'huge-minor', 'long', 'none', 'text'], $names('sort=-os_version'));
+        $this->assertSame(['huge'], $names('os_version=99999999999.1'));
+
+        $versions = collect($this->getJson('/api/devices/versions')->assertOk()->json('data'))->pluck('version')->all();
+        $this->assertSame(['7.10', '7.9 (stable)', '7..1'], array_slice($versions, 0, 3));
+        $this->assertEqualsCanonicalizing(['99999999999.1', '7.99999999999', str_repeat('9', 200).'.1', 'not a version'], array_slice($versions, 3));
+    }
 }

@@ -15,8 +15,14 @@ MARKER="$APP/storage/.provisioned"
 [ -f "$ENVF" ] || exit 0
 
 as_app() { su -s /bin/sh mymate -c "cd $APP && $1"; }
+# sed reads its expression on stdin (`-f -`) rather than as an argument: some of these values are
+# secrets, and a command line is readable by every local user while it runs.
 set_env() {
-    if grep -qE "^$1=" "$ENVF"; then sed -i "s|^$1=.*|$1=$2|" "$ENVF"; else printf '%s=%s\n' "$1" "$2" >> "$ENVF"; fi
+    if grep -qE "^$1=" "$ENVF"; then
+        printf 's|^%s=.*|%s=%s|\n' "$1" "$1" "$2" | sed -i -f - "$ENVF"
+    else
+        printf '%s=%s\n' "$1" "$2" >> "$ENVF"
+    fi
 }
 
 echo "my-mate: first-boot provisioning..."
@@ -25,7 +31,11 @@ echo "my-mate: first-boot provisioning..."
 as_app "php artisan key:generate --force --no-interaction" || true
 set_env REVERB_APP_SECRET "$(openssl rand -hex 24)"
 NEWPW="$(openssl rand -hex 24)"
-if su postgres -c "psql -c \"ALTER ROLE mymate LOGIN PASSWORD '$NEWPW'\"" >/dev/null 2>&1; then
+# The statement goes to psql on stdin, not in a -c argument (a command line is readable by every
+# local user while it runs). ON_ERROR_STOP makes psql fail when the ALTER does, as -c did, so
+# .env only ever gets a password that took; -X keeps a psqlrc from switching that back off.
+if printf '%s\n' "ALTER ROLE mymate LOGIN PASSWORD '$NEWPW';" \
+    | su postgres -c "psql -X -v ON_ERROR_STOP=1" >/dev/null 2>&1; then
     set_env DB_PASSWORD "$NEWPW"
 fi
 

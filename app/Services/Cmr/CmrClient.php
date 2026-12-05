@@ -2,6 +2,7 @@
 
 namespace App\Services\Cmr;
 
+use App\Rules\SidecarUrl;
 use App\Support\CmrSettings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -28,7 +29,13 @@ class CmrClient
             throw new RuntimeException('The CMR controller is not configured - set its URL and token in Settings.');
         }
 
-        return Http::baseUrl($this->settings->apiUrl())
+        // Checked on every call, not just when saved: the URL can come from the environment or
+        // from a row stored before the settings form checked it ({@see SidecarUrl}). The
+        // request then goes to the addresses that check saw.
+        $url = $this->settings->apiUrl();
+
+        return Http::baseUrl($url)
+            ->withOptions(SidecarUrl::pinned($url, 'CMR controller'))
             ->withToken($this->settings->apiToken())
             ->acceptJson()
             ->withoutRedirecting()

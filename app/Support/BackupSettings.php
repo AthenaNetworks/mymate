@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\Crypt;
  *
  * Note on SSRF: the Rusted URL is admin-only trusted infrastructure and points at loopback
  * by design, so - unlike operator-supplied alert webhooks / SMTP hosts - it is deliberately
- * NOT run through {@see OutboundHostGuard} (which would reject the loopback default).
+ * NOT run through {@see OutboundHostGuard}'s loopback check (which would reject the default).
+ * The SidecarUrl rule keeps it to a plain address that isn't link-local or a cloud metadata
+ * service, on save and again where RustedClient builds its requests.
  */
 class BackupSettings
 {
@@ -151,6 +153,22 @@ class BackupSettings
                 'ssh_enable' => $this->nextSecret($input, 'ssh_enable', $existing),
             ],
         ]);
+    }
+
+    /**
+     * Drop the default SSH login (username, password, enable password) and keep the engine's
+     * URL, token and timeout. For a factory reset: it promises every credential is gone, and
+     * this one lives in Settings rather than the credentials table.
+     */
+    public function forgetDefaultSshCredential(): void
+    {
+        $row = Setting::where('key', self::KEY)->first();
+        if ($row === null) {
+            return;
+        }
+
+        $row->value = ['ssh_username' => '', 'ssh_password' => null, 'ssh_enable' => ''] + (array) $row->value;
+        $row->save();
     }
 
     /**

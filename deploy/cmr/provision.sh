@@ -96,9 +96,13 @@ else
 fi
 
 # --- 5. health check ---------------------------------------------------------
+# The token is never an argument, here or in step 6: a command line is readable by every local
+# user (ps, /proc/<pid>/cmdline) for as long as the command runs. curl takes the header on stdin
+# (`-H @-` reads header lines from it).
 TOKEN="$($SUDO cat "$TOKEN_FILE")"
 for i in $(seq 1 10); do
-    if curl -fsS -H "Authorization: Bearer $TOKEN" "http://${ADMIN_ADDR}/healthz" >/dev/null 2>&1; then
+    if printf 'Authorization: Bearer %s\n' "$TOKEN" \
+        | curl -fsS -H @- "http://${ADMIN_ADDR}/healthz" >/dev/null 2>&1; then
         say "cmr-ctrl is healthy on http://${ADMIN_ADDR}"
         break
     fi
@@ -112,7 +116,16 @@ if [ -f "$APP_DIR/artisan" ]; then
         if id mymate >/dev/null 2>&1; then APP_USER=mymate; else APP_USER="$(stat -c '%U' "$APP_DIR")"; fi
     fi
     say "Configuring My Mate to use it (as ${APP_USER})"
-    run_as_app php "$APP_DIR/artisan" mymate:cmr:configure --url "http://${ADMIN_ADDR}" --token "$TOKEN"
+    # artisan gets a copy of the token in a file it can read (it can't read $ETC). mktemp creates
+    # it 0600; it is written while still root's, then handed to the app user, and removed however
+    # this script ends. /tmp by name rather than $TMPDIR, which can be a directory private to
+    # root that the app user couldn't reach into.
+    TOKEN_TMP="$($SUDO mktemp /tmp/mymate-cmr-token.XXXXXX)"
+    trap '$SUDO rm -f "$TOKEN_TMP" || true' EXIT
+    printf '%s\n' "$TOKEN" | $SUDO tee "$TOKEN_TMP" >/dev/null
+    $SUDO chown "$APP_USER" "$TOKEN_TMP"
+    run_as_app php "$APP_DIR/artisan" mymate:cmr:configure \
+        --url "http://${ADMIN_ADDR}" --token-file "$TOKEN_TMP"
 fi
 
 say "Done. Point CMR devices at this host on tcp/54321 - Settings -> CMR controller has the fingerprint."

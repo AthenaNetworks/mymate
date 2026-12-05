@@ -7,6 +7,7 @@ use App\Support\MailSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class MailSettingsApiTest extends TestCase
@@ -71,6 +72,70 @@ class MailSettingsApiTest extends TestCase
 
         $row = Setting::where('key', 'mail.smtp')->firstOrFail();
         $this->assertSame('super-secret', Crypt::decryptString($row->value['password']));
+    }
+
+    /**
+     * The stored password is only kept for the server and account it was entered for: otherwise
+     * an admin session could aim it at another server (or turn encryption off) and collect it.
+     *
+     * @param  array<string,mixed>  $change
+     */
+    #[DataProvider('changesThatMoveThePassword')]
+    public function test_sending_the_stored_password_somewhere_else_is_refused(array $change): void
+    {
+        $this->actingAsUser();
+        $this->putJson('/api/settings/mail', $this->payload())->assertOk();
+
+        $this->putJson('/api/settings/mail', $this->payload(['password' => null, ...$change]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('password');
+
+        // Nothing was saved, so nothing is sent anywhere new.
+        $row = Setting::where('key', 'mail.smtp')->firstOrFail()->value;
+        $this->assertSame(['smtp.example.com', 587, 'tls', 'noc@example.com'], [$row['host'], $row['port'], $row['encryption'], $row['username']]);
+    }
+
+    /** @return array<string, array{array<string,mixed>}> */
+    public static function changesThatMoveThePassword(): array
+    {
+        return [
+            'another host' => [['host' => 'smtp.attacker.example']],
+            'another port' => [['port' => 2525]],
+            'encryption turned off' => [['encryption' => 'none']],
+            'another account' => [['username' => 'someone-else@example.com']],
+        ];
+    }
+
+    public function test_the_server_can_be_changed_when_the_password_is_entered_again(): void
+    {
+        $this->actingAsUser();
+        $this->putJson('/api/settings/mail', $this->payload())->assertOk();
+
+        $this->putJson('/api/settings/mail', $this->payload(['host' => 'smtp2.example.com', 'password' => 'new-secret']))
+            ->assertOk()
+            ->assertJsonPath('data.host', 'smtp2.example.com');
+
+        $this->assertSame('new-secret', Crypt::decryptString(Setting::where('key', 'mail.smtp')->firstOrFail()->value['password']));
+    }
+
+    public function test_the_same_server_written_differently_keeps_the_password(): void
+    {
+        $this->actingAsUser();
+        $this->putJson('/api/settings/mail', $this->payload())->assertOk();
+
+        $this->putJson('/api/settings/mail', $this->payload(['host' => 'SMTP.Example.com', 'port' => '587', 'password' => null]))->assertOk();
+
+        $this->assertSame('super-secret', Crypt::decryptString(Setting::where('key', 'mail.smtp')->firstOrFail()->value['password']));
+    }
+
+    public function test_a_server_without_a_stored_password_can_be_changed_freely(): void
+    {
+        $this->actingAsUser();
+        $this->putJson('/api/settings/mail', $this->payload(['username' => null, 'password' => null]))->assertOk();
+
+        $this->putJson('/api/settings/mail', $this->payload(['host' => 'relay.example.com', 'username' => null, 'password' => null]))
+            ->assertOk()
+            ->assertJsonPath('data.host', 'relay.example.com');
     }
 
     public function test_apply_layers_the_smtp_config_onto_the_runtime_mailer(): void

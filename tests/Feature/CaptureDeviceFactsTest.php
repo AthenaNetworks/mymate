@@ -287,5 +287,55 @@ class CaptureDeviceFactsTest extends TestCase
 
         $this->assertNull(CaptureDeviceFacts::versionFromSysDescr('RouterOS RB5009UPr+S+'));
         $this->assertSame('7.21', CaptureDeviceFacts::versionFromSysDescr('RouterOS CCR2004-1G-12S+2XS 7.21beta3 (testing)'));
+
+        // Numbers no RouterOS version has (they'd overflow the version sort) aren't a version.
+        $this->assertNull($capture([$oids['sys_descr'] => 'RouterOS RB5009UPr+S+ 99999999999.1 (stable)']));
+        $this->assertNull($capture([$oids['sys_descr'] => 'RouterOS RB750Gr3', $oids['mtxr_lic_version'] => '7.99999999999']));
+    }
+
+    public function test_the_api_reported_version_is_bounded_too(): void
+    {
+        $cred = Credential::factory()->create(['type' => 'routeros', 'username' => 'admin', 'password' => 'pw']);
+        $device = Device::factory()->create(['poll_method' => PollMethod::RouterOs, 'credential_id' => $cred->id, 'os_version' => '7.20.7']);
+        $this->app->instance(RouterOsClient::class, new FakeRouterOsClient(replies: [
+            '/system/resource/print' => [['version' => '99999999999.1 (stable)', 'uptime' => '5m', 'board-name' => 'RB5009']],
+            '/system/routerboard/print' => [['model' => 'RB5009UG+S+']],
+        ]));
+
+        app(CaptureDeviceFacts::class)($device);
+
+        $device->refresh();
+        $this->assertSame('7.20.7', $device->os_version); // left alone
+        $this->assertSame('RB5009UG+S+', $device->model);  // the other facts still land
+    }
+
+    public function test_only_a_plain_architecture_name_is_stored(): void
+    {
+        // The architecture is the router's own word, and it later picks the package file for a
+        // targeted upgrade. Something that isn't a name ("../../x") must not be stored as one.
+        $cred = Credential::factory()->create(['type' => 'routeros', 'username' => 'admin', 'password' => 'pw']);
+        $capture = function (string $reported, ?string $stored = null) use ($cred): Device {
+            $device = Device::factory()->create(['poll_method' => PollMethod::RouterOs, 'credential_id' => $cred->id, 'arch' => $stored]);
+            $this->app->instance(RouterOsClient::class, new FakeRouterOsClient(replies: [
+                '/system/resource/print' => [['architecture-name' => $reported, 'uptime' => '5m', 'board-name' => 'RB5009']],
+                '/system/routerboard/print' => [['model' => 'RB5009UG+S+']],
+            ]));
+
+            app(CaptureDeviceFacts::class)($device);
+
+            return $device->refresh();
+        };
+
+        $this->assertSame('arm64', $capture('arm64')->arch);
+        $this->assertSame('x86_64', $capture(' x86_64 ', 'arm')->arch);
+        // One this server has no packages for yet is still a name, and still shown on the device.
+        $this->assertSame('riscv64', $capture('riscv64')->arch);
+
+        foreach (['../../x', 'arm64/..', '/etc', 'arm 64', "arm\n64", '.', '-arm', str_repeat('a', 33)] as $reported) {
+            $device = $capture($reported, 'arm64');
+            $this->assertSame('arm64', $device->arch, json_encode($reported));          // left alone
+            $this->assertSame('RB5009UG+S+', $device->model, json_encode($reported));   // the other facts still land
+        }
+        $this->assertNull($capture('../../x')->arch);
     }
 }

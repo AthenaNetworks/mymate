@@ -144,6 +144,34 @@ Secrets are only ever forwarded to the loopback Rusted API - never logged. The A
 token + default SSH password are `Crypt`-encrypted in the `settings` table and never
 returned by the API (only `*_set` flags).
 
+## What gets removed, and when
+
+My Mate cleans up after itself in Rusted, best-effort (if the engine is down the My Mate-side
+change still goes through, and a warning is logged):
+
+- **Deleting a device** (or turning its backups off) deletes `mymate-{id}` from Rusted - its
+  registration, run history and stored config file.
+- **Deleting a credential** deletes `mymate-cred-{id}`. Rusted refuses while one of its devices
+  still points at the credential; My Mate then blanks it (no password or key) instead.
+- **A factory reset** deletes every `mymate-{id}` device and `mymate-cred-{id}` / `mymate-default`
+  login, and clears the default SSH login in Settings. A **"fresh" Dude import** does the same
+  for the devices and credentials it wiped. Entries that aren't My Mate's are never touched.
+
+Rusted versions configs in git, and deleting a device removes its file in a new commit - earlier
+versions stay in that repository's history on disk (the `backups` path in Rusted's config,
+`/var/lib/rusted/backups` by default), and Rusted would list them again for a device registered
+under the same name. That is why device and credential ids are never reused, not even after a
+factory reset: a new device always gets a name Rusted has never seen.
+
+Two cases where that history still matters:
+
+- To destroy it as well - before handing the box to someone else, say - re-create that
+  repository by hand after the reset, with `rusted-api` stopped (step 1 shows how it is
+  initialised).
+- An install that was factory-reset on a version before this cleanup existed did restart its
+  ids, and nothing was removed from Rusted at the time. A device added there can still be given
+  an id that Rusted has old configs for. Re-create the repository on such an install too.
+
 ## Using it
 
 - **Enable per device** - device inspector -> *Config backups* -> *Enable backups*. The

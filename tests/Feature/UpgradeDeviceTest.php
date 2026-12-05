@@ -50,6 +50,27 @@ class UpgradeDeviceTest extends TestCase
         ]);
     }
 
+    public function test_normalize_version_reads_real_versions_and_refuses_absurd_numbers(): void
+    {
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion('7.20.8 (stable)'));
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion(' 7.20.8'));
+        $this->assertSame('6.49', UpgradeDevice::normalizeVersion('6.49'));
+        $this->assertSame('7.21', UpgradeDevice::normalizeVersion('7.21beta3'));
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion('7.20.8.1'));
+        $this->assertNull(UpgradeDevice::normalizeVersion(''));
+        $this->assertNull(UpgradeDevice::normalizeVersion('stable'));
+
+        // What the device says is stored and sorted as numbers, so each part has to be one a
+        // version could have. Not a shorter number cut out of the long one either.
+        $this->assertNull(UpgradeDevice::normalizeVersion('99999999999.1'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('7.99999999999'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('7.20.99999999999 (stable)'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('99999999999.1.2'));
+        $this->assertNull(UpgradeDevice::normalizeVersion(str_repeat('9', 300).'.1'));
+        $this->assertSame('9999.9999.9999', UpgradeDevice::normalizeVersion('9999.9999.9999'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('10000.1'));
+    }
+
     public function test_upgrades_when_a_newer_version_is_available(): void
     {
         $device = $this->routerOsDevice();
@@ -228,6 +249,149 @@ class UpgradeDeviceTest extends TestCase
         $this->assertSame($cached->map(fn (RouterosPackage $p): string => url('/rospkg/'.$p->token))->all(), $this->fetchedUrls($client));
         Http::assertSent(fn ($r): bool => str_ends_with($r->url(), '/7.24.6/wifi-qcom-7.24.6-arm64.npk'));
         $this->assertSame(UpgradeStatus::Done, $device->refresh()->upgrade_status);
+    }
+
+    /** Folders and files on the (fake) local disk that aren't the package cache or inside it. */
+    private function outsideThePackageCache(): array
+    {
+        $disk = Storage::disk('local');
+
+        return array_values(array_filter(
+            [...$disk->allDirectories(), ...$disk->allFiles()],
+            fn (string $path): bool => $path !== 'routeros-packages' && ! str_starts_with($path, 'routeros-packages/'),
+        ));
+    }
+
+    /** The first few bytes of a file on the (fake) local disk: enough to tell whose contents it has. */
+    private function startOf(string $path): string
+    {
+        return substr((string) Storage::disk('local')->get($path), 0, 8);
+    }
+
+    public function test_an_upgrade_refuses_a_reported_package_name_that_cannot_be_one(): void
+    {
+        // The extra package names are the router's own word, and they become file names in our
+        // cache. Taken as they came, "../backups/keep" had the cache write over (or, when the
+        // download failed, delete) a file outside its own folder.
+        Storage::fake('local');
+        Http::fake(['*download.mikrotik.com/*' => fn () => Http::response(str_repeat('N', 4096))]);
+        Storage::disk('local')->put('backups/keep-7.24.6-arm64.npk', 'KEEP'); // someone else's file on that disk
+
+        $names = [
+            '../backups/keep', '../planted', 'x/../../made/up/planted', '/tmp/planted', 'wifi-qcom/',
+            'wifi qcom', 'wifi.qcom', 'Wifi-Qcom', '-wifi', 'wifi-', "wifi\0qcom", str_repeat('a', 65),
+        ];
+        foreach ($names as $name) {
+            foreach (['mirror', 'mikrotik'] as $source) {
+                $device = $this->routerOsDevice();
+                $device->update(['arch' => 'arm64', 'os_version' => '7.23.8']);
+                $client = new FakeRouterOsClient(replies: [
+                    '/system/resource/print' => [['version' => '7.23.8', 'architecture-name' => 'arm64']],
+                    '/system/package/print' => [['name' => 'routeros'], ['name' => $name]],
+                    // Whatever it is told to fetch, this router says it now has.
+                    '/file/print' => [
+                        ['name' => 'routeros-7.24.6-arm64.npk', 'size' => '13000000'],
+                        ['name' => "{$name}-7.24.6-arm64.npk", 'size' => '3000000'],
+                    ],
+                ]);
+                $shown = json_encode($name).' from '.$source;
+
+                (new UpgradeDevice($client, new FakeRebootWaiter(result: true)))($device, '7.24.6', $source);
+
+                $this->assertSame('KEEP', $this->startOf('backups/keep-7.24.6-arm64.npk'), "{$shown}: a file outside the package cache was written over");
+                $this->assertSame(['backups', 'backups/keep-7.24.6-arm64.npk'], $this->outsideThePackageCache(), "{$shown}: something was left outside the package cache");
+                $this->assertSame(0, RouterosPackage::count(), "{$shown}: a package was cached");
+                $this->assertNotContains('/tool/fetch', $client->opened[0]->commands(), $shown);
+                $this->assertNotContains('/system/reboot', $client->opened[0]->commands(), $shown);
+                $device->refresh();
+                $this->assertSame(UpgradeStatus::Failed, $device->upgrade_status, $shown);
+                $this->assertStringContainsString("isn't a RouterOS package name", (string) $device->upgrade_message, $shown);
+                $this->assertStringContainsString('not upgrading', (string) $device->upgrade_message, $shown);
+            }
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_an_upgrade_refuses_an_architecture_it_has_no_packages_for(): void
+    {
+        // The architecture is the router's own word too - read live when none is stored yet, or
+        // stored from an earlier read - and it is part of the cached file's name as well.
+        Storage::fake('local');
+        Http::fake(['*download.mikrotik.com/*' => fn () => Http::response(str_repeat('N', 4096))]);
+        Storage::disk('local')->put('victim.npk', 'KEEP');
+
+        // [stored on the device row, reported live, target version]
+        $cases = [
+            [null, 'a/../../victim', '7.24.6'],       // RouterOS 7 file name: routeros-<version>-<arch>.npk
+            ['a/../../victim', 'arm64', '7.24.6'],    // a row stored before architectures were checked
+            [null, 'a/../../victim', '6.49.18'],      // RouterOS 6 file name: routeros-<arch>-<version>.npk
+            [null, "arm64\n/x", '7.24.6'],
+            [null, 'riscv64', '7.24.6'],              // a plain name, but not one we have packages for
+        ];
+        foreach ($cases as [$stored, $reported, $version]) {
+            foreach (['mirror', 'mikrotik'] as $source) {
+                $device = $this->routerOsDevice();
+                $device->update(['arch' => $stored, 'os_version' => '6.49.10']);
+                $client = new FakeRouterOsClient(replies: [
+                    '/system/resource/print' => [['version' => '6.49.10', 'architecture-name' => $reported]],
+                    '/system/package/print' => [['name' => 'routeros']],
+                    '/file/print' => [
+                        ['name' => 'routeros-'.$version.'-'.($stored ?? $reported).'.npk', 'size' => '13000000'],
+                        ['name' => 'routeros-'.($stored ?? $reported).'-'.$version.'.npk', 'size' => '13000000'],
+                    ],
+                ]);
+                $shown = json_encode($stored ?? $reported).' from '.$source;
+
+                (new UpgradeDevice($client, new FakeRebootWaiter(result: true)))($device, $version, $source);
+
+                $this->assertSame('KEEP', $this->startOf('victim.npk'), "{$shown}: a file outside the package cache was written over");
+                $this->assertSame(['victim.npk'], $this->outsideThePackageCache(), "{$shown}: something was left outside the package cache");
+                $this->assertSame(0, RouterosPackage::count(), "{$shown}: a package was cached");
+                $this->assertNotContains('/tool/fetch', $client->opened[0]->commands(), $shown);
+                $this->assertNotContains('/system/reboot', $client->opened[0]->commands(), $shown);
+                $device->refresh();
+                $this->assertSame(UpgradeStatus::Failed, $device->upgrade_status, $shown);
+                $this->assertStringContainsString('architecture', (string) $device->upgrade_message, $shown);
+                $this->assertStringContainsString('not upgrading', (string) $device->upgrade_message, $shown);
+            }
+        }
+        Http::assertNothingSent();
+
+        // The message names the architecture, so it is clear which one is missing.
+        $this->assertStringContainsString('"riscv64"', (string) Device::latest('id')->value('upgrade_message'));
+
+        // Nothing to install means nothing to pick a package for: that stays "up to date".
+        $device = $this->routerOsDevice();
+        $device->update(['arch' => 'riscv64', 'os_version' => '7.24.6']);
+        $client = new FakeRouterOsClient(replies: ['/system/resource/print' => [['version' => '7.24.6', 'architecture-name' => 'riscv64']]]);
+
+        (new UpgradeDevice($client, new FakeRebootWaiter(result: true)))($device, '7.24.6', 'mirror');
+
+        $this->assertSame(UpgradeStatus::UpToDate, $device->refresh()->upgrade_status);
+    }
+
+    public function test_a_target_version_that_is_not_a_version_number_is_refused_before_connecting(): void
+    {
+        // The API only lets a plain version number through; this is the last line behind it.
+        Storage::fake('local');
+        Http::fake(['*download.mikrotik.com/*' => fn () => Http::response(str_repeat('N', 4096))]);
+        foreach (['7.24.6/../../x', '../7.24.6', "7.24.6\n", '7'] as $version) {
+            $device = $this->routerOsDevice();
+            $device->update(['arch' => 'arm64', 'os_version' => '7.23.8']);
+            $client = new FakeRouterOsClient(replies: ['/system/resource/print' => [['version' => '7.23.8', 'architecture-name' => 'arm64']]]);
+
+            (new UpgradeDevice($client, new FakeRebootWaiter(result: true)))($device, $version, 'mirror');
+
+            $shown = json_encode($version);
+            $this->assertSame([], $this->outsideThePackageCache(), "{$shown}: something was left outside the package cache");
+            $this->assertCount(0, $client->opened, "{$shown}: the router was contacted");
+            $this->assertSame(0, RouterosPackage::count(), $shown);
+            $device->refresh();
+            $this->assertSame(UpgradeStatus::Failed, $device->upgrade_status, $shown);
+            $this->assertStringContainsString("isn't a RouterOS version number", (string) $device->upgrade_message, $shown);
+            $this->assertNotSame($version, $device->latest_version, $shown);
+        }
+        Http::assertNothingSent();
     }
 
     public function test_a_long_failure_reason_is_cut_to_fit_rather_than_failing_the_write(): void

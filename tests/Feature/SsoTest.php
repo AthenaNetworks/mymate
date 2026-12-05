@@ -474,6 +474,61 @@ class SsoTest extends TestCase
         $this->actingAs($viewer)->putJson('/api/settings/sso', [])->assertForbidden();
     }
 
+    /**
+     * The client secret is posted to the provider's token endpoint, so a kept secret must not
+     * follow the settings to another provider: an admin session could otherwise name an issuer
+     * of its own and be handed the secret at the next sign-in.
+     */
+    public function test_changing_the_provider_without_the_client_secret_is_refused(): void
+    {
+        $this->actingAsUser();
+        $this->enable();
+        $base = ['enabled' => true, 'provider' => 'oidc', 'issuer' => self::ISSUER, 'client_id' => self::CLIENT_ID, 'admin_role' => 'A', 'operator_role' => 'O'];
+
+        // Another issuer, a tenant instead of the issuer, and the same host under another path.
+        foreach ([
+            ['issuer' => 'https://idp.attacker.example'],
+            ['provider' => 'entra', 'tenant' => 'attacker.onmicrosoft.com'],
+            ['issuer' => self::ISSUER.'/other-realm'],
+        ] as $change) {
+            $this->putJson('/api/settings/sso', [...$base, ...$change])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('client_secret');
+        }
+
+        $settings = app(SsoSettings::class);
+        $this->assertSame(self::ISSUER, $settings->issuer()); // nothing was saved
+        $this->assertSame('top-secret', $settings->clientSecret());
+        Http::assertNothingSent();
+    }
+
+    public function test_changing_the_provider_works_when_the_client_secret_is_entered_again(): void
+    {
+        $this->actingAsUser();
+        $this->enable();
+
+        $this->putJson('/api/settings/sso', [
+            'enabled' => true, 'provider' => 'oidc', 'issuer' => 'https://idp2.example.test', 'client_id' => self::CLIENT_ID,
+            'client_secret' => 'second-secret', 'admin_role' => 'A', 'operator_role' => 'O',
+        ])->assertOk()->assertJsonPath('data.issuer', 'https://idp2.example.test');
+
+        $this->assertSame('second-secret', app(SsoSettings::class)->clientSecret());
+    }
+
+    public function test_the_same_provider_keeps_the_client_secret_whatever_else_changes(): void
+    {
+        $this->actingAsUser();
+        $this->enable();
+
+        // A trailing slash is the same issuer, and the unused tenant box doesn't count for OIDC.
+        $this->putJson('/api/settings/sso', [
+            'enabled' => false, 'provider' => 'oidc', 'issuer' => self::ISSUER.'/', 'tenant' => 'unused.example', 'client_id' => 'another-id',
+            'client_secret' => null, 'admin_role' => 'A', 'operator_role' => 'O',
+        ])->assertOk()->assertJsonPath('data.client_secret_set', true);
+
+        $this->assertSame('top-secret', app(SsoSettings::class)->clientSecret());
+    }
+
     public function test_settings_validation(): void
     {
         $this->actingAsUser();

@@ -19,11 +19,13 @@ class ManageableIp implements ValidationRule
 {
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        if (! is_string($value) || $value === '') {
+        if (! is_string($value) || filter_var($value, FILTER_VALIDATE_IP) === false) {
             return; // let required/ip rules handle emptiness/format
         }
 
-        if (! OutboundHostGuard::isSafeHost($value)) {
+        // An IPv4-mapped address (::ffff:10.0.0.5) is refused whatever it maps to: it is a
+        // second spelling of an IPv4 address, and a device is recorded under one.
+        if (OutboundHostGuard::isIpv4Mapped($value) || ! OutboundHostGuard::isSafeHost($value)) {
             $fail('The :attribute must be a routable address, not a loopback, link-local, multicast, or reserved one.');
         }
     }

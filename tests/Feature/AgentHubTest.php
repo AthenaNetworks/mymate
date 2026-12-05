@@ -4,17 +4,22 @@ namespace Tests\Feature;
 
 use App\Console\Commands\Agent\AgentHubCommand;
 use App\Enums\AgentStatus;
+use App\Jobs\IngestAgentPayloadJob;
 use App\Models\Agent;
 use App\Models\Subnet;
+use App\Services\Agent\AgentReleases;
 use GuzzleHttp\Psr7\HttpFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger as Monolog;
 use Ratchet\RFC6455\Handshake\RequestVerifier;
 use Ratchet\RFC6455\Handshake\ServerNegotiator;
 use Ratchet\RFC6455\Messaging\Frame;
+use React\EventLoop\Loop;
 use ReflectionMethod;
 use ReflectionProperty;
 use Tests\Support\FakeAgentSocket;
@@ -61,6 +66,25 @@ class AgentHubTest extends TestCase
         $socket->written = '';
 
         return [$agent, $socket];
+    }
+
+    /**
+     * The start of a masked text frame that says $length bytes of payload follow, with only the
+     * first few of them: what the hub sees when a huge frame starts to arrive.
+     */
+    private function startOfFrame(int $length, bool $final = true, int $opcode = Frame::OP_TEXT): string
+    {
+        return chr(($final ? 0x80 : 0) | $opcode).chr(0x80 | 127).pack('J', $length).'mask'.str_repeat('x', 200);
+    }
+
+    /** The close code and reason of the WebSocket close frame the hub wrote, or null. */
+    private function closeSent(FakeAgentSocket $socket): ?array
+    {
+        if (strlen($socket->written) < 4 || ord($socket->written[0]) !== (0x80 | Frame::OP_CLOSE)) {
+            return null;
+        }
+
+        return [unpack('n', substr($socket->written, 2, 2))[1], substr($socket->written, 4)];
     }
 
     /** Route the engine log channel to an in-memory Monolog handler for assertions. */
@@ -334,5 +358,166 @@ class AgentHubTest extends TestCase
         $this->assertFalse($second->closed);
         $this->assertSame(AgentStatus::Online, $agent->fresh()->status);
         $this->assertSame('v1.10.0', $agent->fresh()->version);
+    }
+
+    // --- Message size: explicit limits, never the library's "a quarter of memory_limit" ------
+
+    public function test_a_frame_announced_over_the_limit_closes_that_connection_before_it_is_buffered(): void
+    {
+        config(['mymate.agents.max_message_mb' => 1]);
+        [$big, $bigSocket] = $this->connect('Big');
+        [$good, $goodSocket] = $this->connect('Good');
+        $log = $this->captureEngineLog();
+
+        // One byte over 1 MiB, of which only the first 200 bytes have arrived.
+        $bigSocket->receive($this->startOfFrame(1024 * 1024 + 1));
+
+        // Told why (1009 = message too big) and disconnected; nothing waits for the rest.
+        $this->assertSame(Frame::CLOSE_TOO_BIG, $this->closeSent($bigSocket)[0] ?? null);
+        $this->assertTrue($bigSocket->closed);
+        $this->assertSame(AgentStatus::Offline, $big->fresh()->status);
+        $this->assertTrue(collect($log->getRecords())->map->toArray()->contains(
+            fn (array $r) => ($r['context']['id'] ?? null) === $big->id && ($r['context']['code'] ?? null) === Frame::CLOSE_TOO_BIG
+        ), 'expected the refusal to be logged against the agent');
+
+        // Everyone else carries on.
+        $this->assertFalse($goodSocket->closed);
+        $goodSocket->send(['type' => 'hello', 'version' => 'v1.10.0', 'platform' => 'linux/amd64']);
+        $this->assertSame('v1.10.0', $good->fresh()->version);
+    }
+
+    public function test_the_limit_applies_to_a_message_split_over_several_frames(): void
+    {
+        config(['mymate.agents.max_message_mb' => 1]);
+        [, $socket] = $this->connect();
+
+        // 600 KiB is fine on its own...
+        $socket->receive(FakeAgentSocket::frame(str_repeat('a', 600 * 1024), Frame::OP_TEXT, final: false));
+        $this->assertFalse($socket->closed);
+
+        // ...but a second 600 KiB of the same message takes it past 1 MiB.
+        $socket->receive($this->startOfFrame(600 * 1024, final: true, opcode: Frame::OP_CONTINUE));
+        $this->assertSame(Frame::CLOSE_TOO_BIG, $this->closeSent($socket)[0] ?? null);
+        $this->assertTrue($socket->closed);
+    }
+
+    public function test_the_default_limit_is_32_mib(): void
+    {
+        $this->assertSame(32, config('mymate.agents.max_message_mb'));
+
+        [, $atLimit] = $this->connect('At the limit');
+        $atLimit->receive($this->startOfFrame(32 * 1024 * 1024));
+        $this->assertFalse($atLimit->closed);
+
+        [, $over] = $this->connect('Over it');
+        $over->receive($this->startOfFrame(32 * 1024 * 1024 + 1));
+        $this->assertTrue($over->closed);
+    }
+
+    // agent/COMPATIBILITY.md: an agent sends a whole result as ONE message, however big the site.
+    // A few MiB of neighbour tables, in the ~4 KiB frames the agent's WebSocket library writes,
+    // must arrive whole.
+    public function test_a_large_result_under_the_limit_is_queued_whole(): void
+    {
+        Queue::fake();
+        [$agent, $socket] = $this->connect();
+
+        $hosts = [];
+        for ($i = 0; $i < 20000; $i++) {
+            $hosts[] = ['.id' => '*'.dechex($i), 'mac-address' => sprintf('D4:CA:6D:%06X', $i), 'on-interface' => 'sfp-sfpplus1', 'bridge' => 'bridge', 'dynamic' => 'true'];
+        }
+        $payload = ['pings' => [['device_id' => 1, 'up' => true]], 'discovery' => [['device_id' => 1, 'neighbors' => ['routeros_fdb' => $hosts]]]];
+        $json = (string) json_encode(['type' => 'result', 'payload' => $payload]);
+        $this->assertGreaterThan(2 * 1024 * 1024, strlen($json));
+
+        $parts = str_split($json, 4096);
+        $wire = '';
+        foreach ($parts as $i => $part) {
+            $wire .= FakeAgentSocket::frame($part, $i === 0 ? Frame::OP_TEXT : Frame::OP_CONTINUE, final: $i === count($parts) - 1);
+        }
+        foreach (str_split($wire, 65536) as $chunk) {
+            $socket->receive($chunk);
+        }
+
+        $this->assertFalse($socket->closed);
+        Queue::assertPushed(IngestAgentPayloadJob::class, fn (IngestAgentPayloadJob $job) => $job->agentId === $agent->id
+            && $job->kind === IngestAgentPayloadJob::RESULTS && $job->payload === $payload);
+    }
+
+    // --- WebSocket closes: the agent's own, and ones the deframer raises ---------------------
+
+    public function test_an_agents_close_frame_is_answered_and_ends_the_connection(): void
+    {
+        [$agent, $socket] = $this->connect();
+
+        $socket->receive(FakeAgentSocket::frame(pack('n', Frame::CLOSE_NORMAL), Frame::OP_CLOSE));
+
+        $this->assertSame(Frame::CLOSE_NORMAL, $this->closeSent($socket)[0] ?? null);
+        $this->assertTrue($socket->closed);
+        $this->assertSame(AgentStatus::Offline, $agent->fresh()->status);
+    }
+
+    public function test_a_frame_that_breaks_the_protocol_ends_the_connection(): void
+    {
+        [, $socket] = $this->connect();
+
+        // Not masked, which a client's frames must be. The hello behind it is never handled.
+        $socket->receive((new Frame('{"type":"hello","version":"v-unmasked"}', true, Frame::OP_TEXT))->getContents()
+            .FakeAgentSocket::frame((string) json_encode(['type' => 'hello', 'version' => 'v-after'])));
+
+        $this->assertSame(Frame::CLOSE_PROTOCOL, $this->closeSent($socket)[0] ?? null);
+        $this->assertTrue($socket->closed);
+        $this->assertDatabaseMissing('agents', ['version' => 'v-unmasked']);
+        $this->assertDatabaseMissing('agents', ['version' => 'v-after']);
+    }
+
+    // --- The upgrade binary download on the same port ----------------------------------------
+
+    public function test_a_binary_download_is_served_once_however_much_more_the_client_sends(): void
+    {
+        $storage = sys_get_temp_dir().'/agent-hub-test-'.uniqid();
+        $this->app->useStoragePath($storage);
+        try {
+            $releases = app(AgentReleases::class);
+            $binary = random_bytes(200_000);
+            File::ensureDirectoryExists($releases->dir('v1.10.0', 'linux/amd64'));
+            file_put_contents($releases->binaryPath('v1.10.0', 'linux/amd64'), $binary);
+
+            [, $token] = Agent::enrol('Site A');
+            $socket = new FakeAgentSocket;
+            (new ReflectionMethod($this->hub, 'onConnection'))->invoke($this->hub, $socket);
+            $lookups = 0;
+            \DB::listen(function ($query) use (&$lookups) {
+                $lookups += (int) str_contains($query->sql, '"token_hash"');
+            });
+
+            $socket->receive("GET /agent/binary/v1.10.0/linux_amd64 HTTP/1.1\r\nHost: hub.test\r\nAuthorization: Bearer {$token}\r\n\r\n");
+            // The client keeps talking while the file is on its way.
+            $socket->receive('more');
+            $socket->receive("\r\n\r\n");
+            $socket->receive(str_repeat('x', 70000));
+            Loop::run(); // let the file stream out
+
+            // One token check, one response, one copy of the file.
+            $this->assertSame(1, $lookups);
+            $this->assertSame(1, substr_count($socket->written, 'HTTP/1.1 200 OK'));
+            [$head, $body] = explode("\r\n\r\n", $socket->written, 2);
+            $this->assertStringContainsString('X-Content-SHA256: '.hash('sha256', $binary), $head);
+            $this->assertTrue($body === $binary, 'expected exactly one copy of the binary');
+            $this->assertTrue($socket->closed);
+        } finally {
+            File::deleteDirectory($storage);
+        }
+    }
+
+    public function test_a_refused_request_is_answered_once(): void
+    {
+        $socket = new FakeAgentSocket;
+        (new ReflectionMethod($this->hub, 'onConnection'))->invoke($this->hub, $socket);
+
+        $socket->receive("GET /agent HTTP/1.1\r\nHost: hub.test\r\nAuthorization: Bearer mma_not-a-token\r\n\r\n");
+
+        $this->assertStringStartsWith('HTTP/1.1 401', $socket->written);
+        $this->assertTrue($socket->closed);
     }
 }

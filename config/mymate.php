@@ -246,6 +246,8 @@ return [
         'geocoder_url' => env('MYMATE_MAP_GEOCODER_URL', 'https://nominatim.openstreetmap.org/search'),
         // Custom background image per logical map (GitHub #37): max upload size (KB) and the
         // largest side (px) we'll accept, so a 30k-pixel scan can't stall every browser that opens it.
+        // This is the largest ordinary upload, and the shipped nginx configs size their default
+        // client_max_body_size (20m) for it: raise that too if you raise this past ~19 MB.
         'background_max_kb' => (int) env('MYMATE_MAP_BACKGROUND_MAX_KB', 10240),
         'background_max_px' => (int) env('MYMATE_MAP_BACKGROUND_MAX_PX', 16384),
         // The image library (device icons, pictures on maps, GitHub #53): smaller limits, these
@@ -492,6 +494,18 @@ return [
     // Kept above the keepalive so a single dropped ping doesn't flap the alert. Floor 60s.
     'agents' => [
         'offline_after' => (int) env('MYMATE_AGENT_OFFLINE_AFTER', 90),
+        // The most the hub accepts from an agent in ONE message, in MiB. An agent that sends more
+        // is disconnected (WebSocket close 1009, logged against the agent) and reconnects.
+        // Without a limit a single agent could have the hub buffer until the machine ran out of
+        // memory. An agent sends a whole poll result as one message - on a discovery pass that
+        // is every one of its devices' interface, neighbour, MAC and ARP tables - so this has to
+        // stay well above a real site's: a switch that sees 2000 hosts adds under 1 MiB, and the
+        // most a single device can add is about 15 MiB (a RouterOS bridge at the agent's own cap
+        // of 32768 hosts plus 32768 ARP entries). Handling a message briefly takes about eleven
+        // times its size in memory, so the default costs the hub up to ~370 MiB, which still fits
+        // the Docker image's 512M PHP limit; raise it for a very large site behind one agent only
+        // with the memory to match.
+        'max_message_mb' => (int) env('MYMATE_AGENT_MAX_MESSAGE_MB', 32),
         // Remote agent upgrades fetch the agent build matching this server from here ({version}
         // = e.g. v1.10.0). Point it at a mirror, or drop the binaries into
         // storage/app/agent-releases/<version>/<os>_<arch>/ by hand on an offline install.

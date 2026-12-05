@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Support\BackupSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class BackupConfigureCommandTest extends TestCase
@@ -37,5 +38,18 @@ class BackupConfigureCommandTest extends TestCase
     {
         $this->artisan('mymate:backup:configure', ['--url' => 'http://127.0.0.1:8410'])
             ->assertFailed();
+    }
+
+    /** The command saves the URL too, so it applies the settings form's rule for it. */
+    public function test_refuses_a_url_that_is_not_a_plain_address(): void
+    {
+        $this->artisan('mymate:backup:configure', ['--url' => 'http://127.0.0.1:8410/x?', '--token' => 't'])
+            ->expectsOutputToContain('no query string')
+            ->assertFailed();
+        $this->artisan('mymate:backup:configure', ['--url' => 'http://[fd00:ec2::254]', '--token' => 't'])
+            ->expectsOutputToContain('link-local or cloud metadata')
+            ->assertFailed();
+
+        $this->assertNull(DB::table('settings')->where('key', 'backup.rusted')->first());
     }
 }
