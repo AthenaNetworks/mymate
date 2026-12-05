@@ -6,7 +6,7 @@ All notable changes to My Mate are recorded here. The format is based on
 
 **Maintaining this file** (see [BUILD.md](BUILD.md#cutting-a-release)): keep an
 `Unreleased` section at the top and add entries there as you go, grouped under
-Added / Changed / Fixed / Removed. When you cut a release, rename `Unreleased` to
+Added / Changed / Fixed / Removed / Security. When you cut a release, rename `Unreleased` to
 the new `vX.Y.Z` with the date, bump the root `VERSION` file to match, then tag.
 Write it for a human deciding whether to upgrade - one line per change, not a dump
 of commit subjects.
@@ -269,6 +269,13 @@ of commit subjects.
 - Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
   read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
   full read; a newer agent reports the same for its devices (#121).
+
+### Security
+- A passkey tapped by one account no longer counts for a different account that signs in afterwards
+  in the same browser session. Until now the second sign-in was treated as already verified, so
+  someone with an account of their own and another operator's password could get in without that
+  operator's passkey. Anyone signed in during the upgrade is asked for their passkey once more
+  (#ISSUE-a1).
 
 ## [2.2.0] - 2026-11-22
 

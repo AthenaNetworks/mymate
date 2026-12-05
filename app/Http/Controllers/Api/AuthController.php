@@ -8,6 +8,7 @@ use App\Http\Requests\Auth\UpdatePasswordRequest;
 use App\Models\User;
 use App\Support\AuthSettings;
 use App\Support\PasskeyRecovery;
+use App\Support\PasskeySession;
 use App\Support\EngineLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -52,6 +53,9 @@ class AuthController extends Controller
             throw ValidationException::withMessages(['email' => __('auth.failed')]);
         }
 
+        // Signing in over an existing session keeps what's in it, so clear any second factor an
+        // earlier account completed here - this operator has to pass their own.
+        PasskeySession::forget($request);
         $request->session()->regenerate(); // prevent session fixation
 
         return response()->json($this->me($request));
@@ -126,7 +130,7 @@ class AuthController extends Controller
         // that already completed the ceremony - all count as done.
         if ($user->currentAccessToken() instanceof PersonalAccessToken
             || $user->passkey_exempt
-            || ($request->hasSession() && $request->session()->get('passkey_verified', false))) {
+            || PasskeySession::verified($request)) {
             return 'verified';
         }
         if ($user->passkeys()->exists()) {

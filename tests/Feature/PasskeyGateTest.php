@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\AuthSettings;
+use App\Support\PasskeySession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -45,6 +46,12 @@ class PasskeyGateTest extends TestCase
         $this->actingAs($user)->getJson('/api/devices')->assertStatus(423);
     }
 
+    /** Look like the SPA, so Sanctum gives API requests a session (the verified mark lives there). */
+    private function asTheSpa(): void
+    {
+        $this->withHeaders(['Referer' => 'http://localhost/']);
+    }
+
     private function withPasskey(User $user): void
     {
         $user->passkeys()->create([
@@ -77,6 +84,55 @@ class PasskeyGateTest extends TestCase
         $passkey = $user->passkeys()->first();
 
         $this->actingAs($user)->deleteJson("/api/passkeys/{$passkey->id}")->assertStatus(423);
+    }
+
+    // --- The second factor belongs to the account that passed it, not to the browser session ------
+
+    public function test_a_second_factor_passed_by_one_account_does_not_carry_over_to_the_next_login(): void
+    {
+        // Someone who knows a victim's password, and has any account of their own, signs in as
+        // themselves, passes their own second factor, then signs in as the victim in the same
+        // session. Signing in keeps the session's contents, so the victim's passkey must still be
+        // asked for.
+        $this->asTheSpa();
+        $attacker = User::factory()->create(['email' => 'attacker@example.com', 'password' => 'attacker-password-1']);
+        $victim = User::factory()->admin()->create(['email' => 'victim@example.com', 'password' => 'victim-password-1']);
+        $this->withPasskey($victim);
+
+        $this->postJson('/login', ['email' => 'attacker@example.com', 'password' => 'attacker-password-1'])->assertOk();
+        $this->withSession(PasskeySession::sessionFor($attacker->id)); // the attacker's own ceremony
+        $this->getJson('/api/user')->assertOk()->assertJsonPath('passkey_stage', 'verified');
+        // Each real request starts with a clean auth manager; the test harness reuses one
+        // application, so put it back to how a fresh request finds it.
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+
+        $this->postJson('/login', ['email' => 'victim@example.com', 'password' => 'victim-password-1'])
+            ->assertOk()
+            ->assertJsonPath('id', $victim->id)
+            ->assertJsonPath('passkey_stage', 'challenge');
+
+        $this->getJson('/api/devices')->assertStatus(423)->assertJsonPath('code', 'passkey_required');
+        // Nor can the session mint itself a factor, or remove the victim's.
+        $this->postJson('/api/passkeys/register/options')->assertStatus(423);
+        $this->deleteJson('/api/passkeys/'.$victim->passkeys()->first()->id)->assertStatus(423);
+    }
+
+    public function test_a_verified_mark_only_counts_for_the_operator_who_earned_it(): void
+    {
+        $this->asTheSpa();
+        $other = User::factory()->create();
+        $user = User::factory()->admin()->create();
+        $this->withPasskey($user);
+
+        $this->actingAs($user)->withSession(PasskeySession::sessionFor($other->id))
+            ->getJson('/api/devices')->assertStatus(423);
+        // The flag older sessions carried (a bare yes/no, not tied to anyone) no longer counts.
+        $this->actingAs($user)->withSession(['passkey_verified' => true])
+            ->getJson('/api/devices')->assertStatus(423);
+
+        $this->actingAs($user)->withSession(PasskeySession::sessionFor($user->id))
+            ->getJson('/api/devices')->assertOk();
     }
 
     public function test_the_verify_ceremony_stays_reachable_for_a_passkey_holder(): void
