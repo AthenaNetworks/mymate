@@ -24,6 +24,13 @@ of commit subjects.
   Settings › Geo map. Each browser can pick its own from a new Map settings (gear) button on the
   Geo page and in geographic mode, with Reset to go back. Public wallboards always use
   the default. On the Geo page the Pulse switch moves into the same panel, out of the toolbar.
+- The Geo page gets a set of everyday tools: search for a device, an address or coordinates
+  (bottom-left, or press /); a device menu on right-click or long press (open its page, show it on a
+  map, copy its management address, view it on external maps, and for admins move its pin, the way
+  to move one on a touch screen, where pins no longer drag); a cluster menu listing the devices in a
+  cluster; a Filter by device status and type, with Down only and Routers only shortcuts that
+  combine; the Map page's zoom pill with Fit to view; and a Place devices panel that collapses and
+  can be searched.
 
 ## [2.3.0] - 2026-12-10
 
