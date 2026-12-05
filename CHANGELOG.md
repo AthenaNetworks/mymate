@@ -334,6 +334,10 @@ of commit subjects.
 - Agent: the macOS installer keeps the LaunchDaemon file that holds the agent token readable by root
   only (it was readable by every local user). Re-run `install.sh` on existing Macs, or `sudo chmod
   600` the plist (#ISSUE-d6).
+- Webhook URLs and the Telegram bot token are no longer written to the engine log when an alert
+  can't be delivered. A connection error used to log the full request address, which for a webhook
+  is the secret itself. If your log has delivery failures in it and isn't tightly held, consider
+  replacing those webhook URLs or the bot token (#ISSUE-e2).
 
 ## [2.2.0] - 2026-11-22
 

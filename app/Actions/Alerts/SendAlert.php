@@ -10,6 +10,7 @@ use App\Models\AlertTransport;
 use App\Models\Device;
 use App\Support\EngineLog;
 use App\Support\MailSettings;
+use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -50,7 +51,9 @@ class SendAlert
                 EngineLog::error('alert: transport failed', [
                     'transport_id' => $transport->id,
                     'type' => $transport->type->value,
-                    'error' => $e->getMessage(), // message only - never the config/secret
+                    // Never the raw message: a connection failure's ends with the request URL,
+                    // which is the secret for a webhook and holds Telegram's bot token.
+                    'error' => OutboundError::reason($e),
                 ]);
             }
         }
@@ -83,7 +86,7 @@ class SendAlert
                 EngineLog::error('alert: recovery transport failed', [
                     'transport_id' => $transport->id,
                     'type' => $transport->type->value,
-                    'error' => $e->getMessage(),
+                    'error' => OutboundError::reason($e), // as in send(): never the raw message
                 ]);
             }
         }

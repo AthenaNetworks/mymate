@@ -3,6 +3,7 @@
 namespace App\Services\Probes;
 
 use App\Models\Probe;
+use App\Support\OutboundError;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
 
@@ -125,20 +126,6 @@ class HttpProbe
     /** A short, safe reason from a transport exception (no stack, no secrets). */
     private function reason(\Throwable $e): string
     {
-        $msg = $e->getMessage();
-        if (stripos($msg, 'timed out') !== false || stripos($msg, 'timeout') !== false) {
-            return 'timed out';
-        }
-        if (stripos($msg, 'could not resolve') !== false || stripos($msg, 'name resolution') !== false) {
-            return 'dns lookup failed';
-        }
-        if (stripos($msg, 'refused') !== false) {
-            return 'connection refused';
-        }
-        if (stripos($msg, 'certificate') !== false || stripos($msg, 'ssl') !== false) {
-            return 'tls error';
-        }
-
-        return 'request failed';
+        return OutboundError::transportFailure($e->getMessage());
     }
 }
