@@ -1,6 +1,11 @@
 package poll
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/AthenaNetworks/mymate/agent/internal/proto"
+)
 
 func TestExpandCIDR(t *testing.T) {
 	cases := []struct {
@@ -65,5 +70,21 @@ func TestWantsMtxrVersionOnlyForRouterOS(t *testing.T) {
 		if got := wantsMtxrVersion(descr); got != want {
 			t.Errorf("wantsMtxrVersion(%q) = %v, want %v", descr, got, want)
 		}
+	}
+}
+
+// A responder no credential matches is still reported, with no method: the server relies on that
+// to queue ping-only hosts (#106), and it's what every agent version has sent.
+func TestProbeHostReportsAPingOnlyResponder(t *testing.T) {
+	c := probeHost("192.0.2.10", proto.ScanCredentials{})
+	if c.IP != "192.0.2.10" || c.Method != "" || c.CredentialID != 0 || c.Sysname != "" {
+		t.Fatalf("got %+v, want just the IP", c)
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"ip":"192.0.2.10"}` {
+		t.Fatalf("wire form %s, want only the ip", b)
 	}
 }

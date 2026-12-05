@@ -955,6 +955,7 @@ export interface Subnet {
     map_id: number | null; // devices added from this range go on this map; null = the default map
     placement: SubnetPlacement; // which edge of that map they're lined up along
     placement_fill: SubnetFill; // fill gaps in that edge's column/row, or start a new one
+    queue_ping_only: boolean; // also queue hosts that answer ping but match no credential
 }
 
 /** Where on its map a device added from discovery goes (App\Support\MapPlacement). */
@@ -971,10 +972,13 @@ export interface DiscoveryCandidate {
     status: DiscoveryStatus;
     sysname: string | null;
     detected_method: PollMethod | null;
+    // Answered ping but matched no credential; Add makes a device monitored by ping alone.
+    ping_only: boolean;
     matched_credential_id: number | null;
     // Every credential that authenticated against the host (poll + SSH), for tags in the queue.
     matched_credentials: { id: number; name: string; type: 'snmp' | 'routeros' | 'ssh' }[];
     // 'cmr' = paired with the CMR controller (no credential needed); mac/board/os come from it.
+    // A ping-only host's mac comes from a router's ARP cache, when one knows it.
     source: 'scan' | 'cmr';
     mac: string | null;
     board: string | null;

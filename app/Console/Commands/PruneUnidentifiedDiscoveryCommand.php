@@ -25,8 +25,10 @@ class PruneUnidentifiedDiscoveryCommand extends Command
     public function handle(): int
     {
         // CMR candidates never have a detected method: they pair rather than answer a probe.
+        // Ping-only candidates were queued on purpose (their subnet asks for them).
         $candidates = DiscoveryCandidate::whereNull('detected_method')
             ->whereNull('cmr_device_id')
+            ->where('ping_only', false)
             ->where('status', '!=', DiscoveryStatus::Approved->value)
             ->get();
 

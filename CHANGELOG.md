@@ -41,6 +41,17 @@ of commit subjects.
   specific one decides; a range with no map uses the default map, as before. The review queue
   shows where each host will go. If the chosen map is deleted mid-Add, nothing is added and the
   Add says so instead of failing with a server error.
+- Discovery can queue hosts that answer ping but match no credential (PCs, printers, PLCs), for
+  each scan range that asks for it: "Also queue hosts that only answer ping" in the range's
+  settings, off by default (#106). They show in the review queue with a "Ping only" badge and the
+  MAC a router's ARP cache has for them, when one does, and are added like any other host. The new
+  device is named by its IP and monitored by ping alone (no polling); once added, the MAC-table
+  link suggestions can place it on its switch port. Re-scans don't duplicate them or bring back
+  ignored ones, a ping-only host still in the queue is identified properly once a credential
+  matches it (queued hosts are retried least recently tried first, so a few slow ones can't hold up
+  the rest), and hosts already monitored aren't queued. An unidentified host already waiting in the
+  queue from before becomes ping-only on the range's next scan. Works for ranges scanned by an
+  agent too, with no agent upgrade needed.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can
@@ -208,6 +219,9 @@ of commit subjects.
   get a backhaul's live fields when they can see the devices at both bound ends (#94).
 
 ### Fixed
+- A discovered host that matched only an SSH credential can be added from the review queue again.
+  The Add button refused it as unidentified, although it's meant to become a ping-monitored device
+  that can still be backed up over SSH.
 - Clicking an outage, or a device's Show on map arrow on the Devices page, now opens a map the
   device is actually on and pans to its card. The map already open is kept when the device is on it,
   a device on several maps asks which, and one on no map opens its device page. The device page's

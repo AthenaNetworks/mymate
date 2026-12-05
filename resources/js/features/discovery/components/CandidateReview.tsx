@@ -28,6 +28,16 @@ function CredentialTags({ candidate }: { candidate: DiscoveryCandidate }) {
             </span>
         );
     }
+    if (candidate.ping_only) {
+        return (
+            <span
+                title="Answers ping but matched no credential - added ping-only (monitored by ping, not polled); give it a credential afterwards to poll it"
+                className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/70 ring-1 ring-white/15"
+            >
+                ping only
+            </span>
+        );
+    }
     const creds = candidate.matched_credentials ?? [];
     if (creds.length === 0) {
         return (
@@ -185,7 +195,7 @@ export function CandidateReview({ open, scanning }: { open: boolean; scanning?: 
                                 <CredentialTags candidate={c} />
                             </span>
                             <span className="block truncate text-xs text-white/40">
-                                {c.sysname ?? 'unidentified'}
+                                {c.ping_only ? (c.sysname ?? (c.mac ? `MAC ${c.mac}` : 'no credential matched')) : (c.sysname ?? 'unidentified')}
                                 {c.source === 'cmr' && [c.board, c.mac].filter(Boolean).length > 0 ? ` - ${[c.board, c.mac].filter(Boolean).join(' ')}` : ''}
                                 {c.agent ? ` - via agent ${c.agent.name ?? `#${c.agent.id}`}` : ''} - seen {relativeTime(c.last_seen)}
                             </span>

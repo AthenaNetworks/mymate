@@ -129,6 +129,13 @@ export function AddCandidatesDialog({ candidates, onClose }: { candidates: Disco
                         ? `Adding ${Math.min((done ?? 0) + 1, candidates.length)} of ${candidates.length}...`
                         : 'Each device takes the next free spot, clear of what is already on the map. The scan range sets the defaults.'}
                 </p>
+                {!busy && candidates.some((c) => c.ping_only) && (
+                    <p className="-mt-2 text-xs text-white/50">
+                        {one
+                            ? 'It answers ping but matched no credential, so it is monitored by ping alone. Give it a credential in the inspector to poll it.'
+                            : 'Ping-only hosts matched no credential, so they are monitored by ping alone. Give one a credential in the inspector to poll it.'}
+                    </p>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-1">
                     <button
