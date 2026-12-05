@@ -59,6 +59,11 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                     Polling is failing, so these figures are stale: {device.poll_error}
                 </p>
             )}
+            {device.neighbor_error && (
+                <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-white/50 ring-1 ring-white/[0.06]">
+                    Some neighbour or MAC tables couldn't be read at the last discovery, so link suggestions for this device may be missing: {device.neighbor_error}
+                </p>
+            )}
             <div className="relative max-w-sm">
                 <MagnifyingGlass weight="light" className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                 <input

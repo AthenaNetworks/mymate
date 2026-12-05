@@ -387,6 +387,10 @@ type NeighborTables struct {
 	RouterOS    []map[string]string          `json:"routeros,omitempty"`
 	RouterOSFdb []map[string]string          `json:"routeros_fdb,omitempty"`
 	RouterOSArp []map[string]string          `json:"routeros_arp,omitempty"`
+	// Errors: the tables that couldn't be read this pass and why (#121), keyed lldp, cdp, fdb or
+	// arp. The server keeps what it stored for a failed table instead of emptying it, and shows
+	// the reason on the device. Older servers ignore it.
+	Errors map[string]string `json:"errors,omitempty"`
 }
 
 // RouterOSFacts is the raw RouterOS-API facts the server needs to derive model/serial/version/geo.

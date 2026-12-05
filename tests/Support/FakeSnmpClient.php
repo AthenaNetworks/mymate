@@ -28,6 +28,12 @@ class FakeSnmpClient implements SnmpClient
     /** When true, a table walk throws (simulates an SNMP timeout / filtered port). */
     public bool $throwOnWalk = false;
 
+    /** @var array<string, true> walks of these OIDs throw, the rest answer */
+    public array $throwOnWalkOf = [];
+
+    /** @var list<array{oid: string, timeout_us: ?int, retries: ?int}> every walk asked for, in order */
+    public array $walkCalls = [];
+
     /**
      * When set, GETs answer from this [oid => value] table and only for the OIDs asked for (an
      * absent one is just missing, like PhpSnmpClient), and every request lands in $getCalls.
@@ -61,9 +67,10 @@ class FakeSnmpClient implements SnmpClient
         return [];
     }
 
-    public function walk(string $host, SnmpCredential $cred, string $baseOid): array
+    public function walk(string $host, SnmpCredential $cred, string $baseOid, ?int $timeoutUs = null, ?int $retries = null): array
     {
-        if ($this->throwOnWalk) {
+        $this->walkCalls[] = ['oid' => $baseOid, 'timeout_us' => $timeoutUs, 'retries' => $retries];
+        if ($this->throwOnWalk || isset($this->throwOnWalkOf[$baseOid])) {
             throw new SnmpClientException("SNMP walk failed for {$host}: no response");
         }
 

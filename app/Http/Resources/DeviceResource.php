@@ -76,6 +76,8 @@ class DeviceResource extends JsonResource
             'discovered_at' => $this->discovered_at,
             // Why the last SNMP / API poll failed, null once one works again (#106).
             'poll_error' => $this->poll_error,
+            // Which neighbour / MAC tables the last discovery couldn't read and why (#121).
+            'neighbor_error' => $this->neighbor_error,
             // Resource metrics (latest poll) - the map tile can show any of these.
             'cpu_pct' => $this->cpu_pct,
             'mem_used_pct' => $this->mem_used_pct,

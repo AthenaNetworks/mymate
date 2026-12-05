@@ -126,6 +126,7 @@ export interface Device {
     // Interface-discovery visibility.
     discovery_error: string | null;
     poll_error?: string | null; // why the last SNMP / API poll failed (#106)
+    neighbor_error?: string | null; // which neighbour / MAC tables the last discovery couldn't read (#121)
     discovered_at: string | null;
     // Resource metrics (latest poll) - the map tile can show any of these. Null = not
     // read (unsupported OID / never polled), never treated as zero.

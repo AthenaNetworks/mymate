@@ -165,8 +165,12 @@ func routerOsNeighbors(c *routeros.Client) *proto.NeighborTables {
 }
 
 func routerOsTables(run func(sentence ...string) (*routeros.Reply, error)) *proto.NeighborTables {
-	read := func(cmd string) []map[string]string {
+	errs := map[string]string{}
+	read := func(cmd, table string) []map[string]string {
 		r, err := run(cmd)
+		if err != nil && table != "" {
+			errs[table] = err.Error() // why the bridge hosts or ARP table couldn't be read (#121)
+		}
 		if err != nil || r == nil || len(r.Re) == 0 || len(r.Re) > maxTableRows {
 			return nil
 		}
@@ -177,11 +181,14 @@ func routerOsTables(run func(sentence ...string) (*routeros.Reply, error)) *prot
 		return rows
 	}
 	nt := &proto.NeighborTables{
-		RouterOS:    read("/ip/neighbor/print"),
-		RouterOSFdb: read("/interface/bridge/host/print"),
-		RouterOSArp: read("/ip/arp/print"),
+		RouterOS:    read("/ip/neighbor/print", ""),
+		RouterOSFdb: read("/interface/bridge/host/print", "fdb"),
+		RouterOSArp: read("/ip/arp/print", "arp"),
 	}
-	if nt.RouterOS == nil && nt.RouterOSFdb == nil && nt.RouterOSArp == nil {
+	if len(errs) > 0 {
+		nt.Errors = errs
+	}
+	if nt.RouterOS == nil && nt.RouterOSFdb == nil && nt.RouterOSArp == nil && nt.Errors == nil {
 		return nil
 	}
 	return nt

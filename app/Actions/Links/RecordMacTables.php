@@ -11,6 +11,10 @@ use Illuminate\Support\Facades\DB;
  * Store one device's bridge forwarding table and ARP cache (#106), replacing what it reported
  * last time. A forwarding entry on a port My Mate doesn't know is dropped: it can't be suggested.
  * SuggestHostLinks reads these across the whole fleet.
+ *
+ * A table that couldn't be read this pass (#121) keeps last pass's rows instead of being emptied:
+ * a timeout says nothing about what's plugged in. SuggestHostLinks only trusts recent rows, so
+ * they stop counting once they're old.
  */
 class RecordMacTables
 {
@@ -37,14 +41,17 @@ class RecordMacTables
             $arp[] = ['device_id' => $device->id, 'ip' => $ip, 'mac' => $mac, 'seen_at' => $now];
         }
 
-        DB::transaction(function () use ($device, $fdb, $arp) {
-            DB::table('fdb_entries')->where('device_id', $device->id)->delete();
-            DB::table('arp_entries')->where('device_id', $device->id)->delete();
-            foreach (array_chunk(array_values($fdb), self::CHUNK) as $chunk) {
-                DB::table('fdb_entries')->insert($chunk);
-            }
-            foreach (array_chunk($arp, self::CHUNK) as $chunk) {
-                DB::table('arp_entries')->insert($chunk);
+        $replace = array_filter([
+            'fdb_entries' => $tables->readFailed('fdb') ? null : array_values($fdb),
+            'arp_entries' => $tables->readFailed('arp') ? null : $arp,
+        ], fn (?array $rows) => $rows !== null);
+
+        DB::transaction(function () use ($device, $replace) {
+            foreach ($replace as $table => $rows) {
+                DB::table($table)->where('device_id', $device->id)->delete();
+                foreach (array_chunk($rows, self::CHUNK) as $chunk) {
+                    DB::table($table)->insert($chunk);
+                }
             }
         });
     }

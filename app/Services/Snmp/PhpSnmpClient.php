@@ -56,9 +56,9 @@ class PhpSnmpClient implements SnmpClient
         }
     }
 
-    public function walk(string $host, SnmpCredential $cred, string $baseOid): array
+    public function walk(string $host, SnmpCredential $cred, string $baseOid, ?int $timeoutUs = null, ?int $retries = null): array
     {
-        $session = $this->session($host, $cred);
+        $session = $this->session($host, $cred, $timeoutUs, $retries);
 
         try {
             // suffix_as_keys = true -> keys are the table index (ifIndex) relative
@@ -124,13 +124,15 @@ class PhpSnmpClient implements SnmpClient
         return $value;
     }
 
-    private function session(string $host, SnmpCredential $cred): SNMP
+    private function session(string $host, SnmpCredential $cred, ?int $timeoutUs = null, ?int $retries = null): SNMP
     {
+        $timeoutUs ??= $this->timeoutUs;
+        $retries ??= $this->retries;
         if ($cred->version === '3') {
             // v3: the "community" slot carries the USM security (user) name; credentials are then
             // applied with setSecurity. Only pass the auth/priv params the level actually uses so
             // net-snmp doesn't choke on empty protocol strings.
-            $session = new SNMP(SNMP::VERSION_3, $host, $cred->secName, $this->timeoutUs, $this->retries);
+            $session = new SNMP(SNMP::VERSION_3, $host, $cred->secName, $timeoutUs, $retries);
             if ($cred->secLevel === 'noAuthNoPriv') {
                 $session->setSecurity('noAuthNoPriv');
             } elseif ($cred->secLevel === 'authNoPriv') {
@@ -140,7 +142,7 @@ class PhpSnmpClient implements SnmpClient
             }
         } else {
             $version = $cred->version === '1' ? SNMP::VERSION_1 : SNMP::VERSION_2c;
-            $session = new SNMP($version, $host, $cred->community, $this->timeoutUs, $this->retries);
+            $session = new SNMP($version, $host, $cred->community, $timeoutUs, $retries);
         }
 
         $session->valueRetrieval = SNMP_VALUE_PLAIN;

@@ -14,19 +14,22 @@ use Throwable;
 /**
  * Read a centrally polled device's neighbour tables (GitHub #85): LLDP-MIB and the CDP cache over
  * SNMP, or /ip/neighbor over the RouterOS API. Plus its MAC tables (#106): the bridge forwarding
- * table and the ARP cache. Best-effort like the other discovery reads: a
- * device without LLDP, or one that times out, gives empty tables, never an exception. Agent-polled
+ * table and the ARP cache. Never throws: a table that can't be read is left out and the reason
+ * goes in the result's `errors` (#121), which RecordNeighbors keeps on the device. Agent-polled
  * devices are read by their agent instead (DiscoverInterfacesJob hands them over).
  */
 class ReadNeighbors
 {
-    /** LLDP, then the CDP cache. Each table's key column comes first. */
+    /** LLDP, then the CDP cache. Each table's key column comes first. Same shape as MAC_TABLES. */
     private const NEIGHBOR_TABLES = [
-        [NeighborTables::LLDP_REM_CHASSIS_ID, NeighborTables::LLDP_REM_SYS_NAME, NeighborTables::LLDP_REM_PORT_ID,
+        ['lldp', [NeighborTables::LLDP_REM_CHASSIS_ID, NeighborTables::LLDP_REM_SYS_NAME, NeighborTables::LLDP_REM_PORT_ID,
             NeighborTables::LLDP_REM_PORT_ID_SUBTYPE, NeighborTables::LLDP_REM_PORT_DESC, NeighborTables::LLDP_REM_MAN_ADDR,
-            NeighborTables::LLDP_LOC_PORT_ID, NeighborTables::LLDP_LOC_PORT_DESC],
-        [NeighborTables::CDP_DEVICE_ID, NeighborTables::CDP_DEVICE_PORT, NeighborTables::CDP_ADDRESS_TYPE, NeighborTables::CDP_ADDRESS],
+            NeighborTables::LLDP_LOC_PORT_ID, NeighborTables::LLDP_LOC_PORT_DESC]],
+        ['cdp', [NeighborTables::CDP_DEVICE_ID, NeighborTables::CDP_DEVICE_PORT, NeighborTables::CDP_ADDRESS_TYPE, NeighborTables::CDP_ADDRESS]],
     ];
+
+    /** sysUpTime.0: asked after a failed walk, to tell a slow table from a device that's gone. */
+    private const SYS_UPTIME = '1.3.6.1.2.1.1.3.0';
 
     public function __construct(
         private SnmpClient $snmp,
@@ -46,53 +49,100 @@ class ReadNeighbors
                 PollMethod::RouterOs => $this->fromRouterOs($device),
                 PollMethod::None => new NeighborTables,
             };
-        } catch (Throwable) {
-            return new NeighborTables;
+        } catch (Throwable $e) {
+            return new NeighborTables(errors: ['read' => $e->getMessage()]);
         }
     }
 
     private function fromSnmp(Device $device): NeighborTables
     {
         $cred = SnmpCredential::fromCredential($device->credential);
+        $ip = (string) $device->mgmt_ip;
+        $macTimeoutUs = max(1, (int) config('mymate.neighbors.mac_timeout', 15)) * 1_000_000;
+        $macRetries = max(0, (int) config('mymate.neighbors.mac_retries', 1));
+        $deadline = now()->addSeconds(max(1, (int) config('mymate.neighbors.budget', 45)));
+
         $walks = [];
+        $errors = [];
+        $gone = false;
         // Each table's key column first: no LLDP or CDP neighbours means the rest of that table
         // isn't worth asking for, which keeps this cheap on the many devices without either. The
-        // MAC tables follow (#106); the plain bridge table only when there's no Q-BRIDGE one. A
-        // walk that throws is a transport failure (the device went quiet), so stop there.
-        try {
-            foreach ([...self::NEIGHBOR_TABLES, ...NeighborTables::MAC_TABLES] as $columns) {
-                if ($columns[0] === NeighborTables::BRIDGE_FDB_PORT && isset($walks[NeighborTables::QBRIDGE_FDB_PORT])) {
-                    continue;
-                }
+        // MAC tables follow (#106) with their longer timeout; the plain bridge table only when
+        // there's no Q-BRIDGE one. A walk that throws loses only its own table (#121); the rest
+        // are still read unless the device has stopped answering altogether, so a dead device
+        // costs one timeout, not one per table.
+        $groups = [
+            ...array_map(fn (array $g) => [...$g, false], self::NEIGHBOR_TABLES),
+            ...array_map(fn (array $g) => [...$g, true], NeighborTables::MAC_TABLES),
+        ];
+        foreach ($groups as [$table, $columns, $slow]) {
+            if ($columns[0] === NeighborTables::BRIDGE_FDB_PORT
+                && (isset($walks[NeighborTables::QBRIDGE_FDB_PORT]) || isset($errors['fdb']))) {
+                continue;
+            }
+            if ($gone) {
+                $errors[$table] ??= 'not read, the device stopped answering';
+
+                continue;
+            }
+            if (now()->greaterThanOrEqualTo($deadline)) {
+                $errors[$table] ??= 'not read, out of time for this pass';
+
+                continue;
+            }
+            $read = [];
+            try {
                 foreach ($columns as $i => $oid) {
                     if (isset($walks[$oid])) {
                         continue; // dot1dBasePortIfIndex is in both bridge groups
                     }
-                    $rows = $this->snmp->walk($device->mgmt_ip, $cred, $oid);
+                    $rows = $slow
+                        ? $this->snmp->walk($ip, $cred, $oid, $macTimeoutUs, $macRetries)
+                        : $this->snmp->walk($ip, $cred, $oid);
                     if ($rows === [] && $i === 0) {
                         break;
                     }
                     if ($rows !== []) {
-                        $walks[$oid] = array_map('strval', $rows);
+                        $read[$oid] = array_map('strval', $rows);
                     }
                 }
+                $walks += $read;
+            } catch (Throwable $e) {
+                // A half-read table is dropped whole: an FDB without its status column would
+                // count the switch's own MACs as learned ones.
+                $errors[$table] = $e->getMessage();
+                $gone = ! $this->answers($ip, $cred);
             }
-        } catch (Throwable) {
-            return new NeighborTables($walks);
-        }
-        $scalars = [];
-        try {
-            // ext-snmp answers a get with numeric OIDs led by a dot (".1.0.8802..."), so the keys
-            // are brought back to the form NeighborTables looks them up by. Without this the
-            // device's own chassis id was never found, and chassis matching never worked (#106).
-            foreach ($this->snmp->get($device->mgmt_ip, $cred, NeighborTables::SCALARS) as $oid => $value) {
-                $scalars[ltrim((string) $oid, '.')] = (string) $value;
-            }
-        } catch (Throwable) {
-            $scalars = [];
         }
 
-        return new NeighborTables($walks, $scalars);
+        $scalars = [];
+        if (! $gone) {
+            try {
+                // ext-snmp answers a get with numeric OIDs led by a dot (".1.0.8802..."), so the
+                // keys are brought back to the form NeighborTables looks them up by. Without this
+                // the device's own chassis id was never found, and chassis matching never worked
+                // (#106).
+                foreach ($this->snmp->get($ip, $cred, NeighborTables::SCALARS) as $oid => $value) {
+                    $scalars[ltrim((string) $oid, '.')] = (string) $value;
+                }
+            } catch (Throwable) {
+                $scalars = [];
+            }
+        }
+
+        return new NeighborTables($walks, $scalars, errors: $errors);
+    }
+
+    /** Whether the device still answers a quick get, after a walk failed. */
+    private function answers(string $ip, SnmpCredential $cred): bool
+    {
+        try {
+            $this->snmp->get($ip, $cred, [self::SYS_UPTIME]);
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private function fromRouterOs(Device $device): NeighborTables
@@ -115,11 +165,13 @@ class ReadNeighbors
             // The bridge hosts and ARP table place hosts without LLDP (#106). Best-effort: a
             // router without a bridge, or a user without the right policy, just gives nothing.
             $extra = [];
+            $errors = [];
             foreach (['fdb' => '/interface/bridge/host/print', 'arp' => '/ip/arp/print'] as $key => $cmd) {
                 try {
                     $extra[$key] = array_values(array_filter($conn->query($cmd), 'is_array'));
-                } catch (Throwable) {
+                } catch (Throwable $e) {
                     $extra[$key] = [];
+                    $errors[$key] = $e->getMessage();
                 }
             }
         } finally {
@@ -130,6 +182,7 @@ class ReadNeighbors
             routeros: array_values(array_filter($rows, 'is_array')),
             routerosFdb: $extra['fdb'],
             routerosArp: $extra['arp'],
+            errors: $errors,
         );
     }
 }

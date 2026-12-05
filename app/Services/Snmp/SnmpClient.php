@@ -27,9 +27,13 @@ interface SnmpClient
      * Walk a table column (GETBULK). Keys are the OID **suffix** relative to the
      * walked column - for the if(X)Table that suffix is the `ifIndex`.
      *
+     * $timeoutUs / $retries override the client's short defaults for this one walk, for the few
+     * tables a device is known to be slow to start answering (the bridge forwarding table, #121).
+     * Null keeps the defaults.
+     *
      * @return array<string, string> indexSuffix => value
      *
      * @throws SnmpClientException on timeout / transport error.
      */
-    public function walk(string $host, SnmpCredential $cred, string $baseOid): array;
+    public function walk(string $host, SnmpCredential $cred, string $baseOid, ?int $timeoutUs = null, ?int $retries = null): array;
 }
