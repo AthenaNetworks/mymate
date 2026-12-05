@@ -13,6 +13,12 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Map tiles go dark in the dark theme, on the Geo page, in geographic mode and on wallboards. The
+  basemap is inverted with its colours turned back, so land is dark while water, parks and roads
+  keep roughly their colours; pins, links and labels keep their real status colours. High contrast
+  gets darker, crisper tiles. The light theme is unchanged.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

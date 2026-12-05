@@ -6,7 +6,8 @@ import { TILE_SIZE } from '../lib/mercator';
  * Map tiles drawn behind the React Flow nodes (GitHub #11). Node positions live in world-pixel
  * space at `baseZoom`, so we render the right slippy tiles for the current React Flow viewport and
  * apply the exact same transform - the map and the nodes pan/zoom in perfect lockstep. Purely a
- * backdrop: pointer-events off, so React Flow keeps handling all interaction.
+ * backdrop: pointer-events off, so React Flow keeps handling all interaction. `mm-map-tiles` darkens
+ * the tiles in the dark theme (app.css), the same as the Geo page's Leaflet layer.
  */
 export function GeoTileLayer({ baseZoom, tileUrl }: { baseZoom: number; tileUrl: string }) {
     const { x, y, zoom } = useViewport();
@@ -54,7 +55,7 @@ export function GeoTileLayer({ baseZoom, tileUrl }: { baseZoom: number; tileUrl:
     }
 
     return (
-        <div ref={ref} className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div ref={ref} className="mm-map-tiles pointer-events-none absolute inset-0 overflow-hidden">
             <div
                 className="absolute left-0 top-0"
                 style={{ transform: `translate(${x}px, ${y}px) scale(${zoom})`, transformOrigin: '0 0' }}

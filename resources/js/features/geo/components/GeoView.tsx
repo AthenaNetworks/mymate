@@ -363,7 +363,8 @@ export function GeoView() {
         if (!config?.enabled || !el || mapRef.current) return;
         // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill).
         const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
-        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
+        // mm-map-tiles: darkened in the dark theme (app.css); Leaflet puts it on the layer's container.
+        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19, className: 'mm-map-tiles' }).addTo(map);
         mapRef.current = map;
         // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
         const pulsePane = map.createPane('geoPulse');
