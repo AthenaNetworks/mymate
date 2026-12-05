@@ -362,6 +362,11 @@ of commit subjects.
   allowance. The shipped configs used to accept 4 GB on every address, so anyone, signed in or not,
   could fill the server's disk. If you raised `MYMATE_MAP_BACKGROUND_MAX_KB` past about 19 MB, raise
   `client_max_body_size` in your nginx site to match (#155).
+- Deleting a device or a credential now also removes it from the backup engine, which used to keep
+  the device's stored configs and the SSH login indefinitely. A factory reset clears the backup
+  engine too and no longer restarts numbering from 1, so a new device can't be shown an old device's
+  config history. A factory reset also now clears sites, saved graphs, the image library, saved
+  command templates, cached RouterOS packages and uploaded import files (#156).
 
 ## [2.2.0] - 2026-11-22
 

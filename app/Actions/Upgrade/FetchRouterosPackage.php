@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
  */
 class FetchRouterosPackage
 {
-    private const DIR = 'routeros-packages';
+    public const DIR = 'routeros-packages';
 
     public function __construct(private RouterosReleases $releases) {}
 

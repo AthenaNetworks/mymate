@@ -2,6 +2,7 @@
 
 namespace App\Actions\Import;
 
+use App\Actions\Backup\PurgeBackupEngine;
 use App\Actions\History\RollupHistory;
 use App\Enums\DeviceType;
 use App\Enums\ImportMode;
@@ -52,12 +53,21 @@ class ImportDudeDatabase
 
     private ImportProgress $progress;
 
+    /**
+     * Ids of the devices and credentials a fresh import wiped, until they have been removed from
+     * the backup engine too.
+     *
+     * @var array{devices: list<int>, credentials: list<int>}|null
+     */
+    private ?array $wiped = null;
+
     public function __construct(private Settings $settings) {}
 
     public function __invoke(ImportRun $run, string $exportDir, ?ImportProgress $progress = null): array
     {
         $this->dir = rtrim($exportDir, '/');
         $this->summary = [];
+        $this->wiped = null;
         $this->progress = $progress ?? new ImportProgress($run);
 
         // Config (small) imports in one transaction - a cancel or error here rolls
@@ -89,6 +99,14 @@ class ImportDudeDatabase
             $this->importOutages();
         });
 
+        // A fresh import deleted every device and credential. Their entries in the Rusted backup
+        // engine (stored configs, SSH logins) go now that the wipe is committed - not inside the
+        // transaction, where a rollback would bring the devices back without their backups.
+        if ($this->wiped !== null) {
+            app(PurgeBackupEngine::class)->only($this->wiped['devices'], $this->wiped['credentials']);
+            $this->wiped = null;
+        }
+
         if ($run->include_history) {
             $this->progress->stage('Importing history', 15);
             $this->importHistory();
@@ -108,6 +126,11 @@ class ImportDudeDatabase
      */
     private function wipe(): void
     {
+        $this->wiped = [
+            'devices' => DB::table('devices')->pluck('id')->map(fn ($id): int => (int) $id)->all(),
+            'credentials' => DB::table('credentials')->pluck('id')->map(fn ($id): int => (int) $id)->all(),
+        ];
+
         DB::table('links')->delete();
         DB::table('devices')->delete();         // cascades interfaces, positions, outages
         DB::table('credentials')->delete();

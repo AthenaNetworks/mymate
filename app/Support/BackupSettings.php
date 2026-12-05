@@ -154,6 +154,22 @@ class BackupSettings
     }
 
     /**
+     * Drop the default SSH login (username, password, enable password) and keep the engine's
+     * URL, token and timeout. For a factory reset: it promises every credential is gone, and
+     * this one lives in Settings rather than the credentials table.
+     */
+    public function forgetDefaultSshCredential(): void
+    {
+        $row = Setting::where('key', self::KEY)->first();
+        if ($row === null) {
+            return;
+        }
+
+        $row->value = ['ssh_username' => '', 'ssh_password' => null, 'ssh_enable' => ''] + (array) $row->value;
+        $row->save();
+    }
+
+    /**
      * Resolve one write-only secret on save: absent/null keeps the stored ciphertext,
      * '' clears it, a value is (re)encrypted.
      *

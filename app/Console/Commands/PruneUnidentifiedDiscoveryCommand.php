@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Actions\Devices\DeleteDevice;
 use App\Enums\DiscoveryStatus;
 use App\Enums\PollMethod;
 use App\Models\Device;
@@ -22,7 +23,7 @@ class PruneUnidentifiedDiscoveryCommand extends Command
 
     protected $description = 'Prune unidentified discovery candidates (and optionally the broken null-credential SNMP devices they created)';
 
-    public function handle(): int
+    public function handle(DeleteDevice $deleteDevice): int
     {
         // CMR candidates never have a detected method: they pair rather than answer a probe.
         $candidates = DiscoveryCandidate::whereNull('detected_method')
@@ -44,7 +45,7 @@ class PruneUnidentifiedDiscoveryCommand extends Command
 
             foreach ($orphans as $device) {
                 $this->line("  removing orphan device {$device->name} ({$device->mgmt_ip})");
-                $device->delete();
+                $deleteDevice($device); // also drops it from the backup engine
             }
             $this->info("Removed {$orphans->count()} orphan null-credential SNMP device(s).");
         }

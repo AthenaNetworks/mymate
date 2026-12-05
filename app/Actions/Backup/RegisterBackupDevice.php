@@ -24,6 +24,12 @@ use RuntimeException;
  */
 class RegisterBackupDevice
 {
+    /** The Rusted name of the default SSH login from Settings. */
+    public const DEFAULT_CREDENTIAL = 'mymate-default';
+
+    /** Rusted names of the credentials My Mate pushes are this + the credential id. */
+    public const CREDENTIAL_PREFIX = 'mymate-cred-';
+
     public function __construct(
         private RustedClient $client,
         private BackupSettings $settings,
@@ -56,6 +62,12 @@ class RegisterBackupDevice
         return config('mymate.backup.device_prefix', 'mymate-').$device->id;
     }
 
+    /** The Rusted credential name for a My Mate credential ("mymate-cred-{id}"). */
+    public static function credentialName(int $credentialId): string
+    {
+        return self::CREDENTIAL_PREFIX.$credentialId;
+    }
+
     /**
      * @return array{0: string, 1: array<string,mixed>} [credentialName, rustedCredentialPayload]
      */
@@ -65,8 +77,8 @@ class RegisterBackupDevice
         // Accessing username/password triggers the model's `encrypted` cast (decrypt).
         foreach ([$device->sshCredential, $device->credential] as $cred) {
             if ($cred !== null && (string) $cred->username !== '') {
-                return ["mymate-cred-{$cred->id}", [
-                    'name' => "mymate-cred-{$cred->id}",
+                return [self::credentialName($cred->id), [
+                    'name' => self::credentialName($cred->id),
                     'username' => (string) $cred->username,
                     'password' => (string) $cred->password,
                     'enable' => '',
@@ -78,8 +90,8 @@ class RegisterBackupDevice
 
         $fallback = $this->settings->defaultSshCredential();
         if ($fallback !== null) {
-            return ['mymate-default', [
-                'name' => 'mymate-default',
+            return [self::DEFAULT_CREDENTIAL, [
+                'name' => self::DEFAULT_CREDENTIAL,
                 'username' => $fallback['username'],
                 'password' => $fallback['password'],
                 'enable' => $fallback['enable'],

@@ -8,6 +8,7 @@ use App\Models\Credential;
 use App\Models\Device;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -73,6 +74,75 @@ class DeviceBackupApiTest extends TestCase
             ->assertJsonPath('data.backup_enabled', false);
 
         Http::assertSent(fn ($r) => str_contains($r->url(), '/api/devices/mymate-'.$device->id) && $r->method() === 'DELETE');
+    }
+
+    public function test_deleting_a_device_removes_it_from_rusted(): void
+    {
+        $this->configureEngine();
+        Http::fake(['*' => Http::response(['status' => 'deleted'], 200)]);
+        $this->actingAsUser();
+
+        $device = Device::factory()->create(['poll_method' => PollMethod::RouterOs, 'backup_enabled' => true, 'backup_driver' => 'mikrotik_routeros']);
+
+        $this->deleteJson("/api/devices/{$device->id}")->assertNoContent();
+
+        // Its stored configs and its entry in the engine must not outlive the device.
+        $this->assertDatabaseMissing('devices', ['id' => $device->id]);
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/api/devices/mymate-'.$device->id));
+    }
+
+    public function test_a_device_that_never_had_backups_on_is_removed_from_rusted_too(): void
+    {
+        // Running an SSH command against a device registers it with the engine as well, so the
+        // backup flag doesn't say whether Rusted knows it. An unknown name is a harmless 404.
+        $this->configureEngine();
+        Http::fake(['*' => Http::response(['error' => 'not found'], 404)]);
+        $this->actingAsUser();
+
+        $device = Device::factory()->create(['backup_enabled' => false]);
+
+        $this->deleteJson("/api/devices/{$device->id}")->assertNoContent();
+
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/api/devices/mymate-'.$device->id));
+    }
+
+    public function test_a_device_is_still_deleted_when_rusted_is_down(): void
+    {
+        $this->configureEngine();
+        Http::fake(['*' => fn () => throw new ConnectionException('Connection refused')]);
+        $this->actingAsUser();
+
+        $device = Device::factory()->create(['backup_enabled' => true, 'backup_driver' => 'mikrotik_routeros']);
+
+        $this->deleteJson("/api/devices/{$device->id}")->assertNoContent();
+
+        $this->assertDatabaseMissing('devices', ['id' => $device->id]);
+    }
+
+    public function test_deleting_a_device_calls_nothing_when_the_engine_is_unconfigured(): void
+    {
+        config()->set('mymate.backup.token', '');
+        Http::fake();
+        $this->actingAsUser();
+
+        $device = Device::factory()->create(['backup_enabled' => true, 'backup_driver' => 'mikrotik_routeros']);
+
+        $this->deleteJson("/api/devices/{$device->id}")->assertNoContent();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_pruning_orphan_devices_removes_them_from_rusted(): void
+    {
+        $this->configureEngine();
+        Http::fake(['*' => Http::response(['status' => 'deleted'], 200)]);
+
+        $orphan = Device::factory()->create(['poll_method' => PollMethod::Snmp, 'credential_id' => null]);
+
+        $this->artisan('mymate:discovery:prune --devices')->assertSuccessful();
+
+        $this->assertDatabaseMissing('devices', ['id' => $orphan->id]);
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/api/devices/mymate-'.$orphan->id));
     }
 
     public function test_run_queues_a_backup_job_and_marks_pending(): void
