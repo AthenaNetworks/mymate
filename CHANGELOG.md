@@ -297,6 +297,9 @@ of commit subjects.
   <domain> <proxy-address>` or in `.env`. Until you do, everything keeps working but every operator
   appears to come from the proxy's address and shares one sign-in limit; the engine log points it
   out. See deploy/ssl/README.md (#ISSUE-d1).
+- Updated the libraries behind passkey sign-in (`web-auth/webauthn-lib`, `web-auth/cose-lib`,
+  `spomky-labs/cbor-php`, `spomky-labs/pki-framework`) to versions that fix 40 published advisories,
+  mostly crashes or runaway CPU and memory from a crafted passkey response (#ISSUE-deps).
 
 ## [2.2.0] - 2026-11-22
 
