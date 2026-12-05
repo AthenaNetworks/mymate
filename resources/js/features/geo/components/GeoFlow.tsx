@@ -349,7 +349,8 @@ export function GeoFlow({
                 </div>
             )}
             {tilesControl && tileUrl && (
-                <div className="absolute bottom-6 right-4 z-10">
+                // z-30 so the phone sheet covers everything else on the canvas.
+                <div className="absolute bottom-6 right-4 z-30">
                     <MapTilesControl tiles={tilesLook} align="right" />
                 </div>
             )}
