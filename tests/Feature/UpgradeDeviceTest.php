@@ -50,6 +50,27 @@ class UpgradeDeviceTest extends TestCase
         ]);
     }
 
+    public function test_normalize_version_reads_real_versions_and_refuses_absurd_numbers(): void
+    {
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion('7.20.8 (stable)'));
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion(' 7.20.8'));
+        $this->assertSame('6.49', UpgradeDevice::normalizeVersion('6.49'));
+        $this->assertSame('7.21', UpgradeDevice::normalizeVersion('7.21beta3'));
+        $this->assertSame('7.20.8', UpgradeDevice::normalizeVersion('7.20.8.1'));
+        $this->assertNull(UpgradeDevice::normalizeVersion(''));
+        $this->assertNull(UpgradeDevice::normalizeVersion('stable'));
+
+        // What the device says is stored and sorted as numbers, so each part has to be one a
+        // version could have. Not a shorter number cut out of the long one either.
+        $this->assertNull(UpgradeDevice::normalizeVersion('99999999999.1'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('7.99999999999'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('7.20.99999999999 (stable)'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('99999999999.1.2'));
+        $this->assertNull(UpgradeDevice::normalizeVersion(str_repeat('9', 300).'.1'));
+        $this->assertSame('9999.9999.9999', UpgradeDevice::normalizeVersion('9999.9999.9999'));
+        $this->assertNull(UpgradeDevice::normalizeVersion('10000.1'));
+    }
+
     public function test_upgrades_when_a_newer_version_is_available(): void
     {
         $device = $this->routerOsDevice();

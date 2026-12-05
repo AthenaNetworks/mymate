@@ -46,8 +46,15 @@ class DeviceController extends Controller
 
     private const SORTS = ['name', 'status', 'mgmt_ip', 'last_change', 'vendor', 'model', 'os_version'];
 
-    /** os_version as an int array (7.9 before 7.10), null when it doesn't start with a number. */
-    private const VERSION_KEY = "string_to_array(substring(devices.os_version from '^[0-9]+(?:\\.[0-9]+)*'), '.')::int[]";
+    /**
+     * os_version as an int array (7.9 before 7.10), null when it doesn't start with a number.
+     *
+     * The column holds whatever a device once reported, so the key must work for any string: a
+     * part too big for an integer would fail the cast, and with it the whole query for everyone.
+     * Only parts of up to nine digits are read (they always fit), and the lookahead makes a
+     * longer one mean "no version" (sorted last) instead of its first nine digits.
+     */
+    private const VERSION_KEY = "string_to_array(substring(devices.os_version from '^[0-9]{1,9}(?:\\.[0-9]{1,9})*(?![0-9]|\\.[0-9])'), '.')::int[]";
 
     /**
      * One page of the fleet (GitHub #22). At ~25k devices the old "everything at once" payload

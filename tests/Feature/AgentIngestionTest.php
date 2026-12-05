@@ -350,6 +350,32 @@ class AgentIngestionTest extends TestCase
         $this->assertSame('7.23.2', $ingest(['sys_descr' => 'RouterOS RB5009UPr+S+ 7.23.2 (stable)', 'mtxr_version' => '7.1'])); // sysDescr wins
     }
 
+    public function test_an_agent_cannot_store_a_version_with_absurd_numbers(): void
+    {
+        // Stored, "99999999999.1" used to break the Devices tab's version list and sort for
+        // everyone (the sort key didn't fit an integer). Whichever field carries it, it's dropped.
+        $this->actingAsUser();
+        $agent = Agent::factory()->create();
+        $ingest = function (array $entry) use ($agent) {
+            $device = Device::factory()->create(['agent_id' => $agent->id, 'os_version' => null]);
+            app(IngestAgentResults::class)($agent, ['discovery' => [$entry + [
+                'device_id' => $device->id,
+                'interfaces' => [['if_index' => 1, 'name' => 'ether1', 'oper_up' => true]],
+            ]]]);
+
+            return $device->fresh();
+        };
+
+        $this->assertNull($ingest(['facts' => ['sys_descr' => 'RouterOS RB5009UPr+S+ 99999999999.1 (stable)']])->os_version);
+        $this->assertNull($ingest(['facts' => ['sys_descr' => 'RouterOS RB750Gr3', 'mtxr_version' => '99999999999.1']])->os_version);
+        $viaApi = $ingest(['routeros_facts' => ['version' => '7.99999999999.1 (stable)', 'model' => 'RB5009']]);
+        $this->assertNull($viaApi->os_version);
+        $this->assertSame('RB5009', $viaApi->model); // the rest of its facts still land
+
+        $this->getJson('/api/devices/versions')->assertOk()->assertExactJson(['data' => []]);
+        $this->getJson('/api/devices?sort=os_version')->assertOk();
+    }
+
     public function test_ingest_discovery_applies_routeros_facts(): void
     {
         $agent = Agent::factory()->create();

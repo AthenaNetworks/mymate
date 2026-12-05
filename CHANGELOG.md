@@ -367,6 +367,10 @@ of commit subjects.
   engine too and no longer restarts numbering from 1, so a new device can't be shown an old device's
   config history. A factory reset also now clears sites, saved graphs, the image library, saved
   command templates, cached RouterOS packages and uploaded import files (#156).
+- A device reporting a nonsense RouterOS version (a number with far too many digits) could break the
+  Devices list's version filter and sort for everyone until the row was fixed by hand. Such a
+  version is no longer stored, and one already stored sorts last instead of failing
+  (#157).
 
 ## [2.2.0] - 2026-11-22
 

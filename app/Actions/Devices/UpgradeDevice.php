@@ -41,6 +41,9 @@ use Throwable;
  */
 class UpgradeDevice
 {
+    /** The most digits one part of a version may have (RouterOS uses one or two). */
+    private const MAX_VERSION_PART_DIGITS = 4;
+
     private RouterosReleases $releases;
 
     private FetchRouterosPackage $packages;
@@ -389,14 +392,26 @@ class UpgradeDevice
         (new RecordUpgradeStatus)($device, $status, $message, $toVersion);
     }
 
-    /** "7.20.8 (stable)" / "7.20.8" -> "7.20.8"; null when nothing version-like is present. */
+    /**
+     * "7.20.8 (stable)" / "7.20.8" -> "7.20.8"; null when nothing version-like is present.
+     *
+     * The text is the device's own word (or an agent passing it on), and what comes back is
+     * stored and later sorted as numbers. So each part has to be a number a version could have,
+     * at most MAX_VERSION_PART_DIGITS digits: "99999999999.1" is no version at all, not a shorter
+     * one cut out of it. Every path that stores a reported version goes through here.
+     */
     public static function normalizeVersion(string $raw): ?string
     {
-        if (preg_match('/\d+\.\d+(\.\d+)?/', trim($raw), $m) === 1) {
-            return $m[0];
+        if (preg_match('/\d+\.\d+(\.\d+)?/', trim($raw), $m) !== 1) {
+            return null;
+        }
+        foreach (explode('.', $m[0]) as $part) {
+            if (strlen($part) > self::MAX_VERSION_PART_DIGITS) {
+                return null;
+            }
         }
 
-        return null;
+        return $m[0];
     }
 
     /**

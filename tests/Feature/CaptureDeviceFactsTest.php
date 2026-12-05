@@ -287,5 +287,25 @@ class CaptureDeviceFactsTest extends TestCase
 
         $this->assertNull(CaptureDeviceFacts::versionFromSysDescr('RouterOS RB5009UPr+S+'));
         $this->assertSame('7.21', CaptureDeviceFacts::versionFromSysDescr('RouterOS CCR2004-1G-12S+2XS 7.21beta3 (testing)'));
+
+        // Numbers no RouterOS version has (they'd overflow the version sort) aren't a version.
+        $this->assertNull($capture([$oids['sys_descr'] => 'RouterOS RB5009UPr+S+ 99999999999.1 (stable)']));
+        $this->assertNull($capture([$oids['sys_descr'] => 'RouterOS RB750Gr3', $oids['mtxr_lic_version'] => '7.99999999999']));
+    }
+
+    public function test_the_api_reported_version_is_bounded_too(): void
+    {
+        $cred = Credential::factory()->create(['type' => 'routeros', 'username' => 'admin', 'password' => 'pw']);
+        $device = Device::factory()->create(['poll_method' => PollMethod::RouterOs, 'credential_id' => $cred->id, 'os_version' => '7.20.7']);
+        $this->app->instance(RouterOsClient::class, new FakeRouterOsClient(replies: [
+            '/system/resource/print' => [['version' => '99999999999.1 (stable)', 'uptime' => '5m', 'board-name' => 'RB5009']],
+            '/system/routerboard/print' => [['model' => 'RB5009UG+S+']],
+        ]));
+
+        app(CaptureDeviceFacts::class)($device);
+
+        $device->refresh();
+        $this->assertSame('7.20.7', $device->os_version); // left alone
+        $this->assertSame('RB5009UG+S+', $device->model);  // the other facts still land
     }
 }
