@@ -20,29 +20,39 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Outage timeline. Newest-first, capped at LIMIT rows with the ongoing ones kept first, so a busy
- * range can't push a device that's still down off the list. Optional filters, all applied in the query before the
- * cap, so a quiet map's outages aren't crowded out by a busy one's:
+ * Outage timeline, paged (GitHub #118): the ones still down first, then the resolved ones, each
+ * newest first. Optional filters, shared with the histogram so the chart always covers the same
+ * set as the list (every page of it, not just the one on screen):
  *
- *  - `device_id` (one device), `state=open|closed`
+ *  - `q`: search the device's name, alias and IP, the cause, and the names of the maps it's on
+ *  - `device_id` (one device, list only), `state=open|closed`
  *  - `map_id` (devices placed on that map, plus its sub-maps unless `submaps=0`)
  *  - `device_types[]` (router, switch, ap, server, internet, unknown - any of them)
  *  - `min_duration` seconds: hide resolved outages shorter than this (ongoing ones always show)
  *  - `range` (a preset in OutageWindow, read on the viewer's clock `tz`): outages that started
  *    in it, plus any still ongoing. `from` + `to` instead narrow it to one histogram bar: only
- *    outages that started in that window. With neither, there's no time limit (the nav badge).
+ *    outages that started in that window. With neither, there's no time limit.
+ *
+ * Paging is keyset, not offset: `meta.next_cursor` names the last row sent and the next page
+ * starts after it. The list is live (outages open and close while it's on screen), so an offset
+ * would skip or repeat rows as they shift; a cursor doesn't, and a deep page costs no more than
+ * the first. The first page (no cursor) also carries the totals for the filters.
  *
  * The histogram counts, per bar of the range, how many distinct devices went down, split by the
  * map branch they're on or by device type (see histogram()).
  *
  * A restricted operator only sees outages for devices they can see (the Device visibility
- * scope, via whereHas), like every other device read.
+ * scope, via whereHas), like every other device read: in the list, the search, the totals and
+ * the open count.
  */
 class OutageController extends Controller
 {
-    private const LIMIT = 500;
+    private const DEFAULT_PER_PAGE = 100;
+
+    private const MAX_PER_PAGE = 500;
 
     /**
      * Segments in a histogram: up to this many groups are named; past it, the biggest
@@ -63,37 +73,56 @@ class OutageController extends Controller
             'device_id' => ['sometimes', 'integer'],
             'from' => ['sometimes', 'date', 'required_with:to'],
             'to' => ['sometimes', 'date', 'required_with:from', 'after:from'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
+            'cursor' => ['sometimes', 'string', 'max:200'],
         ]);
+        $perPage = (int) ($v['per_page'] ?? self::DEFAULT_PER_PAGE);
+        $after = isset($v['cursor']) ? $this->decodeCursor($v['cursor']) : null;
 
-        $query = $this->filtered($v)
-            // The device's maps ride along so the page can jump to one it's on; the Map scope
-            // drops any a restricted operator can't open.
-            ->with(['device.mapPositions.map:id,name,parent_map_id'])
-            // Ongoing outages claim the cap first: with a busy range, ones that started before it
-            // (still down, so still listed) would otherwise sort past the 500th row and drop off.
-            ->orderByRaw('(ended_at is null) desc')
-            ->orderByDesc('started_at')
-            ->orderByDesc('id');
-
-        $deviceId = (int) ($v['device_id'] ?? 0);
-        if ($deviceId > 0) {
-            $query->where('device_id', $deviceId);
+        // Two reads, each newest first and stopping at the page size: the ones still down (off the
+        // partial index on open outages), then, if the page has room, the resolved ones (off the
+        // started_at index). One ORDER BY (ended_at is null) would have to sort the whole range.
+        $rows = new BaseCollection;
+        if ($after === null || $after['open']) {
+            $rows = $this->segment($v, true, $after, $perPage + 1)->get();
+        }
+        if ($rows->count() <= $perPage) {
+            $rows = $rows->concat($this->segment($v, false, $after !== null && ! $after['open'] ? $after : null, $perPage + 1 - $rows->count())->get());
         }
 
-        if (isset($v['from'], $v['to'])) {
-            $query->where('started_at', '>=', CarbonImmutable::parse($v['from'])->utc())
-                ->where('started_at', '<', CarbonImmutable::parse($v['to'])->utc());
-        } elseif (isset($v['range'])) {
-            $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
-            $query->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
+        $more = $rows->count() > $perPage;
+        $rows = $rows->take($perPage)->values();
+        $last = $rows->last();
+
+        $meta = [
+            'per_page' => $perPage,
+            'next_cursor' => $more && $last instanceof Outage ? $this->encodeCursor($last) : null,
+        ];
+        if ($after === null) {
+            $totals = $this->listed($v)
+                ->toBase()
+                ->selectRaw('count(*) as total, count(*) filter (where ended_at is null) as open')
+                ->first();
+            $meta['total'] = (int) ($totals->total ?? 0);
+            $meta['open'] = (int) ($totals->open ?? 0);
         }
 
-        // Shown newest first whatever the cap kept.
-        $rows = $query->limit(self::LIMIT)->get()
-            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
-            ->values();
+        return OutageResource::collection($rows)->additional(['meta' => $meta]);
+    }
 
-        return OutageResource::collection($rows);
+    /**
+     * How many outages are still open: the nav badge, polled by every signed-in operator, so it's
+     * one count off the partial index on open outages rather than the list. Scoped to a
+     * restricted operator's devices like the list.
+     */
+    public function count(): JsonResponse
+    {
+        $query = Outage::query()->whereNull('ended_at');
+        if (Visibility::restrictedUser()) {
+            $query->whereHas('device');
+        }
+
+        return response()->json(['data' => ['open' => $query->count()]]);
     }
 
     /**
@@ -199,11 +228,101 @@ class OutageController extends Controller
             ->get();
     }
 
+    /**
+     * The outages the list's filters match, before paging: the shared filters plus the list's own
+     * `device_id` and time window. With `$open` null, both halves (what the totals count);
+     * true or false, only the ones still down or only the resolved ones. The range is applied to
+     * the resolved half directly, rather than as "started in it or still open", so its started_at
+     * index scan stops at the range's start.
+     *
+     * @param  array<string, mixed>  $v
+     * @return Builder<Outage>
+     */
+    private function listed(array $v, ?bool $open = null): Builder
+    {
+        $query = $this->filtered($v);
+        if ($open !== null) {
+            $open ? $query->whereNull('ended_at') : $query->whereNotNull('ended_at');
+        }
+
+        $deviceId = (int) ($v['device_id'] ?? 0);
+        if ($deviceId > 0) {
+            $query->where('device_id', $deviceId);
+        }
+
+        if (isset($v['from'], $v['to'])) {
+            $query->where('started_at', '>=', CarbonImmutable::parse($v['from'])->utc())
+                ->where('started_at', '<', CarbonImmutable::parse($v['to'])->utc());
+        } elseif (isset($v['range']) && $open !== true) {
+            $from = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC')->from;
+            $open === false
+                ? $query->where('started_at', '>=', $from)
+                : $query->where(fn (Builder $q) => $q->where('started_at', '>=', $from)->orWhereNull('ended_at'));
+        }
+
+        return $query;
+    }
+
+    /**
+     * One half of the list - the outages still down, or the resolved ones - newest first, after
+     * the cursor's row when it's in this half.
+     *
+     * @param  array<string, mixed>  $v
+     * @param  array{open: bool, started_at: string, id: int}|null  $after
+     * @return Builder<Outage>
+     */
+    private function segment(array $v, bool $open, ?array $after, int $limit): Builder
+    {
+        $query = $this->listed($v, $open)
+            // The device's maps ride along so the page can jump to one it's on; the Map scope
+            // drops any a restricted operator can't open.
+            ->with(['device.mapPositions.map:id,name,parent_map_id']);
+
+        if ($after !== null) {
+            // (started_at, id) before the cursor's. The plain started_at bound is what the index
+            // seeks on; the row comparison then settles ties on the same second.
+            $query->where('started_at', '<=', $after['started_at'])
+                ->whereRaw('(started_at, id) < (?::timestamp, ?)', [$after['started_at'], $after['id']]);
+        }
+
+        return $query->orderByDesc('started_at')->orderByDesc('id')->limit($limit);
+    }
+
+    /** The cursor naming the last row of a page: which half it's in, its start and id. Opaque to clients. */
+    private function encodeCursor(Outage $outage): string
+    {
+        $payload = json_encode([$outage->ended_at === null ? 1 : 0, (string) $outage->getRawOriginal('started_at'), (int) $outage->id]);
+
+        return rtrim(strtr(base64_encode((string) $payload), '+/', '-_'), '=');
+    }
+
+    /**
+     * @return array{open: bool, started_at: string, id: int}
+     *
+     * @throws ValidationException a cursor this server didn't hand out
+     */
+    private function decodeCursor(string $cursor): array
+    {
+        $raw = base64_decode(strtr($cursor, '-_', '+/'), true);
+        $data = $raw === false ? null : json_decode($raw, true);
+        if (
+            ! is_array($data) || count($data) !== 3
+            || ! in_array($data[0] ?? null, [0, 1], true)
+            || ! is_string($data[1] ?? null) || ! preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?$/', $data[1])
+            || ! is_int($data[2] ?? null) || $data[2] < 1
+        ) {
+            throw ValidationException::withMessages(['cursor' => 'This cursor is not valid. Start again from the first page.']);
+        }
+
+        return ['open' => $data[0] === 1, 'started_at' => $data[1], 'id' => $data[2]];
+    }
+
     /** @return array<string, list<mixed>> */
     private function filterRules(): array
     {
         return [
             'state' => ['sometimes', 'nullable', 'string'],
+            'q' => ['sometimes', 'nullable', 'string', 'max:200'],
             'map_id' => ['sometimes', 'integer'],
             'submaps' => ['sometimes', 'boolean'],
             'device_types' => ['sometimes', 'array'],
@@ -233,6 +352,20 @@ class OutageController extends Controller
             $query->whereNull('ended_at');
         } elseif ($state === 'closed') {
             $query->whereNotNull('ended_at');
+        }
+
+        if (($search = trim((string) ($v['q'] ?? ''))) !== '') {
+            // What the list shows: the device's name, alias and IP, the cause, and the maps it's
+            // on. Through the Device and Map scopes, so a restricted operator can't find an outage
+            // by a device or map they can't see.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $query->where(fn (Builder $w) => $w
+                ->where('cause', 'ilike', $like)
+                ->orWhereHas('device', fn (Builder $d) => $d->where(fn (Builder $m) => $m
+                    ->where('name', 'ilike', $like)
+                    ->orWhere('alias', 'ilike', $like)
+                    ->orWhere('mgmt_ip', 'ilike', $like)
+                    ->orWhereHas('mapPositions.map', fn (Builder $map) => $map->where('name', 'ilike', $like)))));
         }
 
         if (isset($v['map_id'])) {
