@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Subnet;
 
 use App\Services\Discovery\Scanner;
+use App\Support\MapPlacement;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -36,6 +37,11 @@ class StoreSubnetRequest extends FormRequest
             'enabled' => ['boolean'],
             'scan_interval_s' => ['integer', 'min:5', 'max:86400'],
             'agent_id' => ['nullable', 'integer', 'exists:agents,id'],
+            // Where devices added from this subnet go: a map (null = the default map), an edge of
+            // it, and whether to fill gaps in that edge's column/row or start a new one.
+            'map_id' => ['nullable', 'integer', 'exists:maps,id'],
+            'placement' => ['sometimes', 'string', Rule::in(MapPlacement::EDGES)],
+            'placement_fill' => ['sometimes', 'string', Rule::in(MapPlacement::FILLS)],
         ];
     }
 

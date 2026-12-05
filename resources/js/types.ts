@@ -951,12 +951,22 @@ export interface Subnet {
     scan_swept: number | null;
     scan_found: number | null;
     agent_id: number | null; // scanned by a remote agent when set, else centrally
+    map_id: number | null; // devices added from this range go on this map; null = the default map
+    placement: SubnetPlacement; // which edge of that map they're lined up along
+    placement_fill: SubnetFill; // fill gaps in that edge's column/row, or start a new one
 }
+
+/** Where on its map a device added from discovery goes (App\Support\MapPlacement). */
+export type SubnetPlacement = 'right' | 'left' | 'bottom' | 'top';
+/** gaps: the first free slot in the outermost column/row; new: a new column/row beyond everything. */
+export type SubnetFill = 'gaps' | 'new';
 
 export interface DiscoveryCandidate {
     id: number;
     ip: string;
     agent: { id: number; name: string | null } | null; // agent whose sweep found it; null = central
+    target_map?: { id: number; name: string } | null; // where Add puts it (its subnet's map, else the default)
+    target_placement?: { placement: SubnetPlacement; placement_fill: SubnetFill } | null; // the Add dialog's starting choice
     status: DiscoveryStatus;
     sysname: string | null;
     detected_method: PollMethod | null;

@@ -1,13 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { Subnet } from '../../../types';
+import type { Subnet, SubnetFill, SubnetPlacement } from '../../../types';
 import { subnetKeys } from './getSubnets';
+import { candidateKeys } from './getCandidates';
 
 export interface CreateSubnetInput {
     cidr: string;
     label?: string | null;
     scan_interval_s?: number;
     agent_id?: number | null;
+    map_id?: number | null;
+    placement?: SubnetPlacement;
+    placement_fill?: SubnetFill;
 }
 
 export function useCreateSubnet() {
@@ -17,6 +21,9 @@ export function useCreateSubnet() {
             const { data } = await apiClient.post<{ data: Subnet }>('/subnets', input);
             return data.data;
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: subnetKeys.all }),
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: subnetKeys.all });
+            qc.invalidateQueries({ queryKey: candidateKeys.all }); // a range's map decides where its hosts get added
+        },
     });
 }

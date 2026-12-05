@@ -8,7 +8,11 @@ use App\Enums\PollMethod;
 use App\Jobs\DiscoverInterfacesJob;
 use App\Jobs\PollInterfacesJob;
 use App\Models\Device;
+use App\Models\DeviceMapPosition;
 use App\Models\DiscoveryCandidate;
+use App\Models\Map;
+use App\Models\Subnet;
+use App\Support\MapPlacement;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -28,11 +32,17 @@ use Illuminate\Support\Facades\DB;
  */
 class PromoteCandidate
 {
-    public function __construct(private CreateDevice $createDevice) {}
+    public function __construct(private CreateDevice $createDevice, private MapPlacement $placement) {}
 
-    public function __invoke(DiscoveryCandidate $candidate): Device
+    /**
+     * $placement overrides where a new device goes (the Add dialog's choices); anything left out
+     * comes from the candidate's subnet, then the defaults.
+     *
+     * @param  array{map_id?: int|null, placement?: string|null, placement_fill?: string|null}  $placement
+     */
+    public function __invoke(DiscoveryCandidate $candidate, array $placement = []): Device
     {
-        $device = DB::transaction(function () use ($candidate): Device {
+        $device = DB::transaction(function () use ($candidate, $placement): Device {
             if ($candidate->isCmr()) {
                 return $this->promoteCmr($candidate);
             }
@@ -61,13 +71,19 @@ class PromoteCandidate
                     'poll_method' => $candidate->detected_method ?? PollMethod::None,
                     'credential_id' => $candidate->matched_credential_id,
                     'ssh_credential_id' => $candidate->matched_ssh_credential_id,
+                    'place_on_map' => false, // placed below, on its subnet's map
                 ];
 
                 try {
                     // A nested DB::transaction() becomes a SAVEPOINT - a unique-violation
                     // here only rolls back the insert attempt, not the outer transaction's
                     // candidate-status update below.
-                    $device = DB::transaction(fn (): Device => ($this->createDevice)($attributes));
+                    $device = DB::transaction(function () use ($attributes, $candidate, $placement): Device {
+                        $device = ($this->createDevice)($attributes);
+                        $this->place($device, $candidate, $placement);
+
+                        return $device;
+                    });
                 } catch (QueryException $e) {
                     // getCode() is a string SQLSTATE ('23505') from a real PDO/Postgres
                     // error, but PHP's base Exception coerces a numeric code to int -
@@ -90,6 +106,54 @@ class PromoteCandidate
         PollInterfacesJob::dispatch($device->id);
 
         return $device;
+    }
+
+    /**
+     * Put a newly added device on its subnet's map, at that subnet's chosen edge and fill mode,
+     * unless the Add dialog chose otherwise. The subnet is the most specific one (same scanner -
+     * this server or the same agent) that contains the device's IP, so a /24 inside a scanned /16
+     * gets the /24's map. No subnet, or one with no map, means the default map, as before.
+     *
+     * The device keeps its stored position (devices.map_x/map_y, what CreateDevice places on) when
+     * it has one and that spot is free; otherwise it takes the next free slot. A device created
+     * here has no stored position yet (both are 0, the column default), so in practice it always
+     * gets a slot. The map row is locked so two Adds at once don't take the same slot.
+     *
+     * @param  array{map_id?: int|null, placement?: string|null, placement_fill?: string|null}  $override
+     */
+    private function place(Device $device, DiscoveryCandidate $candidate, array $override): void
+    {
+        $subnet = Subnet::bestFor($candidate->ip, $candidate->agent_id);
+
+        $mapId = $override['map_id'] ?? $subnet?->map_id ?? Map::default()?->id;
+        if ($mapId === null) {
+            return; // no maps at all
+        }
+
+        // Deleted since it was chosen (or since the request was validated): say so, don't 500.
+        if (Map::withoutGlobalScopes()->whereKey($mapId)->lockForUpdate()->first() === null) {
+            throw new TargetMapGone('That map was deleted while the device was being added. Choose another map and try again.');
+        }
+
+        $slot = $this->placement->positionFor(
+            $mapId,
+            (float) $device->map_x,
+            (float) $device->map_y,
+            $override['placement'] ?? $subnet?->placement ?? MapPlacement::DEFAULT,
+            $override['placement_fill'] ?? $subnet?->placement_fill ?? MapPlacement::DEFAULT_FILL,
+        );
+
+        try {
+            DeviceMapPosition::firstOrCreate(
+                ['device_id' => $device->id, 'map_id' => $mapId],
+                ['x' => $slot['x'], 'y' => $slot['y']],
+            );
+        } catch (QueryException $e) {
+            if ((string) $e->getCode() === '23503') { // foreign_key_violation: the map just went
+                throw new TargetMapGone('That map was deleted while the device was being added. Choose another map and try again.', 0, $e);
+            }
+            throw $e;
+        }
     }
 
     /**
