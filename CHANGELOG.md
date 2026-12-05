@@ -269,6 +269,19 @@ of commit subjects.
 - Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
   read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
   full read; a newer agent reports the same for its devices (#121).
+- A NOCgenie recovery that was still retrying (NOCgenie briefly unavailable) could close the alert
+  for a newer outage of the same condition, leaving NOCgenie quiet while the device was down again;
+  likewise a late firing retry could reopen an alert that had already recovered. Once a newer alert
+  for the same policy and condition has fired, the older one's NOCgenie deliveries are dropped.
+- Changing an alert transport's type with its config left blank (say, Slack to NOCgenie without a
+  token) saved but then failed every alert sent through it. A type change now needs the new type's
+  required fields, and the form only says "leave blank to keep" when the type is unchanged. Editing
+  a Telegram transport's chat ID alone no longer drops its bot token.
+- A device-down alert still waiting out its "sustained for" time while hidden behind a down agent
+  or parent kept its timer, so it could page the moment the agent reconnected, before the device
+  was polled again. Only alerts that already fired are kept now; a pending one starts over.
+- The webhook reference now says to pair a recovery with its firing on `policy.id` plus
+  `alert.dedupe_key` (or on `alert.id`): the dedupe key alone is only unique within a policy.
 
 ## [2.2.0] - 2026-11-22
 

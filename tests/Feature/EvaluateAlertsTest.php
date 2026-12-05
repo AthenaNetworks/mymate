@@ -244,8 +244,8 @@ class EvaluateAlertsTest extends TestCase
 
         app(EvaluateAlerts::class)();
 
-        $keys = AlertEvent::where('status', 'firing')->pluck('dedupe_key')->sort()->values()->all();
-        $this->assertSame(["device:{$stale->id}:poll", "device:{$never->id}:poll"], $keys);
+        $keys = AlertEvent::where('status', 'firing')->pluck('dedupe_key')->all();
+        $this->assertEqualsCanonicalizing(["device:{$stale->id}:poll", "device:{$never->id}:poll"], $keys); // ids 9 and 10 sort as strings
         $this->assertStringContainsString('Unknown user name', AlertEvent::where('dedupe_key', "device:{$stale->id}:poll")->value('message'));
 
         // The credential is fixed: the next poll stamps the ports and clears the error.
@@ -448,6 +448,55 @@ class EvaluateAlertsTest extends TestCase
 
         $this->assertTrue($agent->fresh()->isDown());
         $this->assertSame('firing', $event->fresh()->status);
+    }
+
+    public function test_a_pending_alert_behind_a_down_agent_starts_over_instead_of_paging_on_reconnect(): void
+    {
+        // A pending breach must not keep its timer while the agent is dark: the reading is stale,
+        // and paging the moment the agent reconnects (before it re-polls) would be a false page.
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['duration_minutes' => 5]);
+        $agent = Agent::factory()->create(['status' => AgentStatus::Online, 'last_seen_at' => now()]);
+        $device = Device::factory()->create(['status' => DeviceStatus::Down, 'agent_id' => $agent->id]);
+
+        app(EvaluateAlerts::class)();
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$device->id}", 'status' => 'pending']);
+
+        $agent->update(['status' => AgentStatus::Offline, 'last_seen_at' => now()->subMinutes(5)]);
+        app(EvaluateAlerts::class)();
+        $this->assertSame(0, AlertEvent::count()); // dropped, not frozen
+
+        // Reconnect ten minutes on, the device's stored status still the old "down".
+        $this->travel(10)->minutes();
+        $agent->update(['status' => AgentStatus::Online, 'last_seen_at' => now()]);
+        app(EvaluateAlerts::class)();
+
+        $event = AlertEvent::where('dedupe_key', "device:{$device->id}")->sole();
+        $this->assertSame('pending', $event->status); // a fresh clock, not a page
+        $this->assertTrue($event->breach_started_at->gte(now()->subMinute()));
+        Http::assertNothingSent();
+    }
+
+    public function test_a_pending_child_behind_a_down_parent_restarts_its_timer(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['duration_minutes' => 5]);
+        $router = Device::factory()->create(['status' => DeviceStatus::Up]);
+        $switch = Device::factory()->create(['status' => DeviceStatus::Down, 'parent_device_id' => $router->id]);
+
+        app(EvaluateAlerts::class)();
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$switch->id}", 'status' => 'pending']);
+
+        $router->update(['status' => DeviceStatus::Down]);
+        app(EvaluateAlerts::class)();
+        $this->assertDatabaseMissing('alert_events', ['dedupe_key' => "device:{$switch->id}"]);
+
+        $this->travel(10)->minutes();
+        $router->update(['status' => DeviceStatus::Up]);
+        app(EvaluateAlerts::class)();
+
+        $this->assertSame('pending', AlertEvent::where('dedupe_key', "device:{$switch->id}")->sole()->status);
+        $this->assertSame(0, AlertEvent::where('dedupe_key', "device:{$switch->id}")->where('status', 'firing')->count());
     }
 
     public function test_dependency_suppression_can_be_disabled_per_policy(): void

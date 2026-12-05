@@ -450,7 +450,8 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
         enabled: initial?.enabled ?? true,
     });
     const set = <K extends keyof AlertTransportInput>(k: K, v: AlertTransportInput[K]) => setForm((f) => ({ ...f, [k]: v }));
-    const keepHint = initial ? ' (leave blank to keep)' : '';
+    // Blank keeps the stored value only while the type is unchanged; a new type needs its own config.
+    const keepHint = initial && form.type === initial.type ? ' (leave blank to keep)' : '';
 
     function submit() {
         save.mutate(form, {
@@ -458,7 +459,12 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                 pushToast({ title: initial ? 'Transport updated' : 'Transport added', tone: 'info' });
                 onDone();
             },
-            onError: () => pushToast({ title: 'Couldn\'t save transport', tone: 'down' }),
+            onError: (e) =>
+                pushToast({
+                    title: 'Couldn\'t save transport',
+                    detail: (e as { response?: { data?: { message?: string } } })?.response?.data?.message,
+                    tone: 'down',
+                }),
         });
     }
 

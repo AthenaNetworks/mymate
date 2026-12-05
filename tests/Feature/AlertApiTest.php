@@ -9,6 +9,7 @@ use App\Models\AlertTransport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AlertApiTest extends TestCase
@@ -213,6 +214,102 @@ class AlertApiTest extends TestCase
 
         $this->putJson("/api/alert-transports/{$id}", ['nocgenie_token' => 'NEW'])->assertOk();
         $this->assertSame(['nocgenie_token' => 'NEW', 'nocgenie_url' => 'https://noc.example.test'], AlertTransport::findOrFail($id)->config);
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, string>}> */
+    public static function conversions(): array
+    {
+        return [
+            'slack to nocgenie' => ['nocgenie', ['nocgenie_token' => 'NGTOKEN']],
+            'slack to email' => ['email', ['email' => 'noc@example.test']],
+            'slack to teams' => ['teams', ['webhook_url' => 'https://teams.example.test/hook']],
+            'slack to webhook' => ['webhook', ['webhook_url' => 'https://hooks.example.test/in']],
+            'slack to telegram' => ['telegram', ['telegram_token' => 'BOT', 'telegram_chat_id' => '42']],
+            'slack to pagerduty' => ['pagerduty', ['pagerduty_key' => 'RK']],
+        ];
+    }
+
+    /** @param array<string, string> $fields */
+    #[DataProvider('conversions')]
+    public function test_changing_the_type_needs_the_new_types_config(string $type, array $fields): void
+    {
+        $this->actingAsUser();
+        $transport = AlertTransport::factory()->create(); // slack, with a stored webhook URL
+        $before = $transport->config;
+
+        // Blank config would save and then fail every delivery: refuse it, change nothing.
+        $this->putJson("/api/alert-transports/{$transport->id}", ['type' => $type])
+            ->assertStatus(422)->assertJsonValidationErrors(array_keys($fields));
+        $this->assertSame('slack', $transport->fresh()->type->value);
+        $this->assertSame($before, $transport->fresh()->config);
+
+        $this->putJson("/api/alert-transports/{$transport->id}", ['type' => $type] + $fields)
+            ->assertOk()->assertJsonPath('data.type', $type);
+        $config = $transport->fresh()->config;
+        foreach ($fields as $field => $value) {
+            $this->assertSame($value, $config[$field]);
+        }
+        if (! isset($fields['webhook_url'])) {
+            $this->assertArrayNotHasKey('webhook_url', $config); // the Slack URL doesn't linger
+        }
+    }
+
+    public function test_switching_from_nocgenie_to_slack_needs_a_webhook_url(): void
+    {
+        $this->actingAsUser();
+        $transport = AlertTransport::factory()->create(['type' => 'nocgenie', 'config' => ['nocgenie_token' => 'T', 'nocgenie_url' => null]]);
+
+        $this->putJson("/api/alert-transports/{$transport->id}", ['type' => 'slack', 'nocgenie_token' => 'ignored'])
+            ->assertStatus(422)->assertJsonValidationErrors('webhook_url');
+
+        $this->putJson("/api/alert-transports/{$transport->id}", ['type' => 'slack', 'webhook_url' => 'https://hooks.example.test/s'])->assertOk();
+        $this->assertSame(['webhook_url' => 'https://hooks.example.test/s'], $transport->fresh()->config);
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, string|null>, 2: array<string, string>}> */
+    public static function sameTypeEdits(): array
+    {
+        return [
+            'slack' => ['slack', ['webhook_url' => 'https://hooks.example.test/a'], ['webhook_url' => 'https://hooks.example.test/b']],
+            'email' => ['email', ['email' => 'a@example.test'], ['email' => 'b@example.test']],
+            'webhook' => ['webhook', ['webhook_url' => 'https://hooks.example.test/a'], ['webhook_url' => 'https://hooks.example.test/b']],
+            'teams' => ['teams', ['webhook_url' => 'https://hooks.example.test/a'], ['webhook_url' => 'https://hooks.example.test/b']],
+            'nocgenie' => ['nocgenie', ['nocgenie_token' => 'A', 'nocgenie_url' => null], ['nocgenie_token' => 'B']],
+            'telegram' => ['telegram', ['telegram_token' => 'A', 'telegram_chat_id' => '1'], ['telegram_chat_id' => '2']],
+            'pagerduty' => ['pagerduty', ['pagerduty_key' => 'A'], ['pagerduty_key' => 'B']],
+        ];
+    }
+
+    /**
+     * @param  array<string, string|null>  $stored
+     * @param  array<string, string>  $change
+     */
+    #[DataProvider('sameTypeEdits')]
+    public function test_a_same_type_edit_keeps_blank_config_and_takes_a_new_value(string $type, array $stored, array $change): void
+    {
+        $this->actingAsUser();
+        $transport = AlertTransport::factory()->create(['type' => $type, 'config' => $stored]);
+
+        // Renaming with the config left blank (with or without the type resent) keeps it.
+        $this->putJson("/api/alert-transports/{$transport->id}", ['name' => 'Renamed'])->assertOk();
+        $this->putJson("/api/alert-transports/{$transport->id}", ['name' => 'Renamed', 'type' => $type])->assertOk();
+        $this->assertSame($stored, $transport->fresh()->config);
+
+        // A new value replaces just that field (Telegram keeps its token when only the chat changes).
+        $this->putJson("/api/alert-transports/{$transport->id}", $change)->assertOk();
+        $this->assertSame(array_merge($stored, $change), $transport->fresh()->config);
+    }
+
+    public function test_a_same_type_edit_needs_a_value_that_was_never_stored(): void
+    {
+        $this->actingAsUser();
+        $transport = AlertTransport::factory()->create(['type' => 'nocgenie', 'config' => ['nocgenie_token' => null, 'nocgenie_url' => null]]);
+
+        $this->putJson("/api/alert-transports/{$transport->id}", ['name' => 'NG', 'type' => 'nocgenie'])
+            ->assertStatus(422)->assertJsonValidationErrors('nocgenie_token');
+        // A partial update that only switches it off still goes through.
+        $this->putJson("/api/alert-transports/{$transport->id}", ['enabled' => false])->assertOk();
+        $this->assertFalse($transport->fresh()->enabled);
     }
 
     public function test_a_nocgenie_test_send_says_why_it_was_refused(): void

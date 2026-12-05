@@ -20,4 +20,20 @@ enum TransportType: string
     case Telegram = 'telegram';
     case Pagerduty = 'pagerduty';
     case Nocgenie = 'nocgenie';
+
+    /**
+     * The config fields this type can't deliver without (nocgenie_url is optional).
+     *
+     * @return list<string>
+     */
+    public function requiredConfig(): array
+    {
+        return match ($this) {
+            self::Email => ['email'],
+            self::Telegram => ['telegram_token', 'telegram_chat_id'],
+            self::Pagerduty => ['pagerduty_key'],
+            self::Nocgenie => ['nocgenie_token'],
+            self::Slack, self::Teams, self::Messenger, self::Webhook, self::Discord => ['webhook_url'],
+        };
+    }
 }

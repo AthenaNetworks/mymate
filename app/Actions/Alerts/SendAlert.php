@@ -129,8 +129,9 @@ class SendAlert
     /**
      * The structured part of a generic Webhook POST, sent beside `text` so a receiver
      * (an on-call tool, a script) can pair a recovery with its alert without parsing the
-     * wording. `alert.dedupe_key` is stable for the life of the condition; `message`
-     * can change while it fires (a latency or utilisation figure), so match on the key.
+     * wording. Pair on `policy.id` + `alert.dedupe_key` (or on `alert.id`): the key is stable for
+     * the life of the condition but only unique within a policy. `message` can change while it
+     * fires (a latency or utilisation figure), so don't match on that.
      *
      * @return array<string, mixed>
      */
