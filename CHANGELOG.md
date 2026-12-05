@@ -286,6 +286,9 @@ of commit subjects.
 - A restricted operator can no longer read the traffic history of interfaces, or the up/down history
   of probes, on devices outside the maps they were given. Both now answer 404 like the rest of a
   hidden device (#ISSUE-a34).
+- The output of a command run on devices can only be read through the command-run endpoint, which
+  checks you're an admin or the operator who started it. The general tool-run endpoint used to
+  return it to any signed-in operator who had the run's id (#ISSUE-toolrun).
 
 ## [2.2.0] - 2026-11-22
 

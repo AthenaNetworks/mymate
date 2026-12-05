@@ -116,6 +116,11 @@ class CommandRunApiTest extends TestCase
 
         $this->actingAs($other)->getJson('/api/command-runs/'.$runId)->assertForbidden();
         $this->actingAs($starter)->getJson('/api/command-runs/'.$runId)->assertOk();
+
+        // The generic Tools-page endpoint reads the same cache; it must not hand the run (and its
+        // output) to anyone, whatever their role - command-runs.show is the only way to read it.
+        $this->actingAs($other)->getJson('/api/tools/runs/'.$runId)->assertNotFound();
+        $this->actingAs($starter)->getJson('/api/tools/runs/'.$runId)->assertNotFound();
     }
 
     public function test_command_run_rejects_empty_command_and_missing_devices(): void
