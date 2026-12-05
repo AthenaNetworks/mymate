@@ -85,7 +85,13 @@ persisted_secret REVERB_APP_SECRET "$STATE_DIR/reverb_app_secret" "openssl rand 
 # local/debug mode. Write them into .env as well, which every artisan run reads. A real environment
 # variable still wins.
 set_dotenv() {
-    if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
+    # sed reads its expression on stdin (`-f -`) rather than as an argument: APP_KEY and the Reverb
+    # secret pass through here, and a command line is readable by every user on the Docker host.
+    if grep -q "^$1=" .env; then
+        printf 's|^%s=.*|%s=%s|\n' "$1" "$1" "$2" | sed -i -f - .env
+    else
+        printf '%s=%s\n' "$1" "$2" >> .env
+    fi
 }
 for k in APP_ENV APP_DEBUG DB_CONNECTION SESSION_DRIVER QUEUE_CONNECTION CACHE_STORE BROADCAST_CONNECTION APP_KEY REVERB_APP_SECRET; do
     eval "v=\${$k:-}"

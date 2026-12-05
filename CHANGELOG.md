@@ -379,6 +379,9 @@ of commit subjects.
 - A router's reported architecture and package names are checked before they're used to build
   package file names for an upgrade. A crafted value could have made an upgrade write or delete a
   file outside the package cache (still inside the app's private storage) (#159).
+- Installer: the backup-engine and CMR tokens, the database password and the application key are no
+  longer passed on command lines during install and upgrade, where any local user could read them
+  from the process list. `.env` is also private from the moment the package creates it (#160).
 
 ## [2.2.0] - 2026-11-22
 

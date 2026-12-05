@@ -16,8 +16,10 @@ as_app() { su -s /bin/sh "$RUN_USER" -c "cd $APP && $1"; }
 set_env() {
     key="$1"; val="$2"
     if grep -qE "^${key}=" "$ENVF" 2>/dev/null; then
-        # Use a temp + sed with a safe delimiter (values contain / and +).
-        sed -i "s|^${key}=.*|${key}=${val}|" "$ENVF"
+        # sed with a safe delimiter (values contain / and +). It reads the expression on stdin
+        # (`-f -`) rather than as an argument: some of these values are secrets (the DB password,
+        # the Reverb secret), and a command line is readable by every local user while it runs.
+        printf 's|^%s=.*|%s=%s|\n' "$key" "$key" "$val" | sed -i -f - "$ENVF"
     else
         printf '%s=%s\n' "$key" "$val" >> "$ENVF"
     fi
@@ -98,7 +100,9 @@ ICMPERR
     if [ ! -f "$ENVF" ]; then
         FIRST_INSTALL=1
         echo "my-mate: first install - generating configuration"
-        cp /usr/share/mymate/env.tmpl "$ENVF"
+        # Private from the moment it exists: the secrets go in next, and it only gets its real
+        # owner and mode in step 4. Until then nothing but root (this script) reads it.
+        ( umask 077; cp /usr/share/mymate/env.tmpl "$ENVF" )
 
         DB_PASS="$(openssl rand -hex 24)"
         REVERB_SECRET="$(openssl rand -hex 24)"
@@ -122,11 +126,16 @@ ICMPERR
         set_env APP_URL "http://${HOST_IP:-localhost}"
         set_env CORS_ALLOWED_ORIGINS "*"
 
-        # Create the Postgres role + database (idempotent).
+        # Create the Postgres role + database (idempotent). The statement with the password goes
+        # to psql on stdin, not in a -c argument (a command line is readable by every local user
+        # while it runs). ON_ERROR_STOP makes psql fail when the statement does, as -c did; -X
+        # keeps a psqlrc from switching that back off.
         if ! su postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$PG_USER'\"" | grep -q 1; then
-            su postgres -c "psql -c \"CREATE ROLE $PG_USER LOGIN PASSWORD '$DB_PASS'\"" >/dev/null
+            printf '%s\n' "CREATE ROLE $PG_USER LOGIN PASSWORD '$DB_PASS';" \
+                | su postgres -c "psql -X -v ON_ERROR_STOP=1" >/dev/null
         else
-            su postgres -c "psql -c \"ALTER ROLE $PG_USER LOGIN PASSWORD '$DB_PASS'\"" >/dev/null
+            printf '%s\n' "ALTER ROLE $PG_USER LOGIN PASSWORD '$DB_PASS';" \
+                | su postgres -c "psql -X -v ON_ERROR_STOP=1" >/dev/null
         fi
         if ! su postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$PG_DB'\"" | grep -q 1; then
             su postgres -c "createdb -O $PG_USER $PG_DB" >/dev/null

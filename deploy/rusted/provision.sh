@@ -130,8 +130,19 @@ if [ -f "$APP_DIR/artisan" ]; then
     TOKEN="$($SUDO grep -oP '^\s*api_token\s*=\s*"\K[^"]+' "$CONFIG" || true)"
     if [ -n "$TOKEN" ]; then
         say "Configuring My Mate to use it (as ${APP_USER})"
+        # In a file, not as an argument: a command line is readable by every local user (ps,
+        # /proc/<pid>/cmdline) for as long as the command runs, and whoever holds this token can
+        # run SSH commands on every backed-up device. The file carries the one api_token line
+        # (not the rest of the config, which has Rusted's encryption secret). mktemp creates it
+        # 0600; it is written while still root's, then handed to the app user to read, and
+        # removed however this script ends. /tmp by name rather than $TMPDIR, which can be a
+        # directory private to root that the app user couldn't reach into.
+        TOKEN_TMP="$($SUDO mktemp /tmp/mymate-rusted-token.XXXXXX)"
+        trap '$SUDO rm -f "$TOKEN_TMP" || true' EXIT
+        printf 'api_token = "%s"\n' "$TOKEN" | $SUDO tee "$TOKEN_TMP" >/dev/null
+        $SUDO chown "$APP_USER" "$TOKEN_TMP"
         run_as_app php "$APP_DIR/artisan" mymate:backup:configure \
-            --url "http://${RUSTED_ADDR}" --token "$TOKEN"
+            --url "http://${RUSTED_ADDR}" --from-rusted "$TOKEN_TMP"
     else
         echo "warning: couldn't read api_token from $CONFIG - set it in Settings manually." >&2
     fi
