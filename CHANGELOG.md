@@ -269,6 +269,10 @@ of commit subjects.
 - Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
   read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
   full read; a newer agent reports the same for its devices (#121).
+- Let's Encrypt (`mymate-ssl letsencrypt`) could not pass its challenge on an install already on the
+  HTTPS site, which is every fresh install: certbot wrote the challenge file to one directory and
+  nginx looked for it in another. Renewals were affected the same way. To pick the fix up on an
+  existing install, run `mymate-ssl letsencrypt <domain> <email>` again (#ISSUE-le).
 
 ### Security
 - A passkey tapped by one account no longer counts for a different account that signs in afterwards
