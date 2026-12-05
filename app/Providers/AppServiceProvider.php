@@ -14,6 +14,7 @@ use App\Services\Upgrade\DeviceRebootWaiter;
 use App\Services\Upgrade\PollingRebootWaiter;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Passkeys\Passkeys;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -22,6 +23,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // laravel/passkeys ships its own login / confirm / manage routes and registers them unless
+        // told not to. My Mate has its own passkey endpoints (Api\PasskeyController, behind the
+        // second-factor gate and the write restrictions); the package's would sit beside them with
+        // none of that, e.g. a passkey alone signing an operator in. Must run before the package's
+        // provider boots, hence here and not in boot().
+        Passkeys::ignoreRoutes();
+
         // Drivers live behind interfaces so they're swappable + fakeable in tests.
         $this->app->bind(Pinger::class, fn () => new FpingRunner(
             timeoutMs: (int) config('mymate.ping.timeout_ms', 500),

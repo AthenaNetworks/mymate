@@ -276,6 +276,11 @@ of commit subjects.
   someone with an account of their own and another operator's password could get in without that
   operator's passkey. Anyone signed in during the upgrade is asked for their passkey once more
   (#ISSUE-a1).
+- The passkey library's built-in sign-in and passkey-management addresses (`/passkeys/login`,
+  `/passkeys/confirm`, `/user/passkeys`) are switched off. My Mate never used them, but they were
+  live, and the sign-in one accepted a passkey on its own, with no password and without going
+  through SSO, so an operator removed at the identity provider could still get in with a passkey
+  enrolled earlier (#ISSUE-a2).
 
 ## [2.2.0] - 2026-11-22
 

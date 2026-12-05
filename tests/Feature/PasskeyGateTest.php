@@ -135,6 +135,23 @@ class PasskeyGateTest extends TestCase
             ->getJson('/api/devices')->assertOk();
     }
 
+    // --- Only My Mate's own passkey endpoints exist ---------------------------------------------
+
+    public function test_the_passkey_packages_own_routes_are_not_registered(): void
+    {
+        // laravel/passkeys would add a passkey-only sign-in and its own manage/confirm endpoints,
+        // none of them behind the second-factor gate or the operator write restrictions.
+        $routes = collect(app('router')->getRoutes()->getRoutes())->map(fn ($route) => $route->uri())->all();
+
+        foreach (['passkeys/login', 'passkeys/login/options', 'passkeys/confirm', 'passkeys/confirm/options',
+            'user/passkeys', 'user/passkeys/options', 'user/passkeys/{passkey}'] as $uri) {
+            $this->assertNotContains($uri, $routes, "the package route {$uri} must not be live");
+        }
+        // The app's own are still there.
+        $this->assertContains('api/passkeys/verify', $routes);
+        $this->assertContains('api/passkeys/register', $routes);
+    }
+
     public function test_the_verify_ceremony_stays_reachable_for_a_passkey_holder(): void
     {
         // The legitimate way to become verified must NOT be gated, or a 2FA user could never log in.
