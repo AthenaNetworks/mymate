@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\DiscoveryCandidate;
 use App\Models\User;
 use App\Support\CmrSettings;
+use App\Support\OutboundHostGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -336,6 +337,29 @@ class CmrControllerTest extends TestCase
         $this->postJson('/api/settings/cmr/test')->assertOk()->assertJsonPath('ok', false);
 
         Http::assertNothingSent();
+    }
+
+    public function test_the_controller_is_called_on_the_addresses_that_were_checked_or_not_at_all(): void
+    {
+        app(CmrSettings::class)->save(['enabled' => true, 'api_url' => 'http://cmr.internal:8411', 'api_token' => 't']);
+        $pins = [];
+        Http::fake(function ($request, array $options) use (&$pins) {
+            $pins[] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+            return Http::response([$this->row()]);
+        });
+
+        OutboundHostGuard::resolveUsing(static fn (): array => ['10.0.0.9']);
+        $this->artisan('mymate:cmr:sync')->assertSuccessful();
+        $this->assertSame([['cmr.internal:8411:10.0.0.9', 'cmr.internal.:8411:10.0.0.9']], $pins);
+
+        // The name leads to the metadata service now, then nowhere: no request either time.
+        OutboundHostGuard::resolveUsing(static fn (): array => ['169.254.169.254']);
+        $this->artisan('mymate:cmr:sync')->expectsOutputToContain('link-local or cloud metadata')->assertFailed();
+        OutboundHostGuard::resolveUsing(static fn (): array => []);
+        $this->artisan('mymate:cmr:sync')->expectsOutputToContain('host name could not be resolved')->assertFailed();
+
+        $this->assertCount(1, $pins);
     }
 
     public function test_the_sync_refuses_a_stored_controller_url_pointing_at_cloud_metadata(): void

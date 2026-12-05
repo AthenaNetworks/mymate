@@ -385,6 +385,14 @@ of commit subjects.
 - Release builds: the build jobs in the release workflow now get a read-only token, and only the
   final publish step can write to the repository. A compromised dependency or build step could
   previously have altered a release's files (#162).
+- The check that keeps webhook, NOCgenie, SSO, LibreNMS and mail destinations away from the server
+  itself and from cloud metadata addresses could be sidestepped, for example with `localhost` or a
+  name that changes its answer between the check and the request. It now resolves names the way the
+  request does, connects only to the addresses it checked, and no longer follows redirects on the
+  LibreNMS import. **A destination whose name doesn't resolve from the server is now refused with
+  its own message** instead of being attempted. If the server reaches the internet only through a
+  forward proxy and can't resolve external names itself, hold this change back or give it working
+  DNS (#170).
 
 ## [2.2.0] - 2026-11-22
 

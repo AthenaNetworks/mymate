@@ -43,7 +43,8 @@ class RustedClient
             throw new RuntimeException('The backup engine (Rusted) is not configured - set its URL and token in Settings.');
         }
 
-        return Http::baseUrl($this->baseUrl())
+        return Http::baseUrl($this->settings->apiUrl())
+            ->withOptions($this->connection())
             ->withToken($this->settings->apiToken())
             ->acceptJson()
             ->withoutRedirecting()
@@ -57,27 +58,26 @@ class RustedClient
     }
 
     /**
-     * The engine's base URL, checked here rather than trusted because the settings form checks
+     * The engine's URL is checked here rather than trusted because the settings form checks
      * it: the value can also come from the environment, or from a row saved before the form
      * did. A URL that isn't a plain address is never requested - with a "?" on the end every
      * path below would become a query string and the reply would be shown as a device config.
+     * What comes back are the client options that send the request to the addresses the
+     * check saw. Throws with the reason only, never the URL: it may hold credentials.
+     *
+     * @return array<string, mixed>
      */
-    private function baseUrl(): string
+    private function connection(): array
     {
-        $url = $this->settings->apiUrl();
-        if (($problem = SidecarUrl::problem($url)) !== null) {
-            // The reason only, never the URL: it may be refused for holding credentials.
-            throw new RuntimeException("The backup engine (Rusted) URL can't be used: it {$problem}.");
-        }
-
-        return $url;
+        return SidecarUrl::pinned($this->settings->apiUrl(), 'backup engine (Rusted)');
     }
 
     /** Reachability probe - true if Rusted answers `/healthz`. Never throws. */
     public function healthy(): bool
     {
         try {
-            return Http::baseUrl($this->baseUrl())
+            return Http::baseUrl($this->settings->apiUrl())
+                ->withOptions($this->connection())
                 ->timeout(min(10, $this->settings->timeout()))
                 ->get('/healthz')
                 ->successful();

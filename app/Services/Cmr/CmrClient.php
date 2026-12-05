@@ -30,13 +30,12 @@ class CmrClient
         }
 
         // Checked on every call, not just when saved: the URL can come from the environment or
-        // from a row stored before the settings form checked it ({@see SidecarUrl}).
+        // from a row stored before the settings form checked it ({@see SidecarUrl}). The
+        // request then goes to the addresses that check saw.
         $url = $this->settings->apiUrl();
-        if (($problem = SidecarUrl::problem($url)) !== null) {
-            throw new RuntimeException("The CMR controller URL can't be used: it {$problem}.");
-        }
 
         return Http::baseUrl($url)
+            ->withOptions(SidecarUrl::pinned($url, 'CMR controller'))
             ->withToken($this->settings->apiToken())
             ->acceptJson()
             ->withoutRedirecting()

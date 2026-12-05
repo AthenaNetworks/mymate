@@ -13,6 +13,19 @@ use PHPUnit\Framework\TestCase;
  */
 class SidecarUrlTest extends TestCase
 {
+    /** No real lookups: only this one name resolves, to the metadata service. */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        OutboundHostGuard::resolveUsing(static fn (string $host): array => $host === 'metadata.internal' ? ['169.254.169.254'] : []);
+    }
+
+    protected function tearDown(): void
+    {
+        OutboundHostGuard::resolveUsing(null);
+        parent::tearDown();
+    }
+
     #[DataProvider('usable')]
     public function test_a_plain_address_is_usable(string $url): void
     {
@@ -93,14 +106,48 @@ class SidecarUrlTest extends TestCase
             'IPv4-mapped' => ['http://[::ffff:169.254.169.254]'],
             'IPv4-mapped, hex groups' => ['http://[::ffff:a9fe:a9fe]'],
             'IPv4-mapped Alibaba' => ['http://[::ffff:100.100.100.200]'],
+            'a name that resolves there' => ['http://metadata.internal:8410'],
         ];
     }
 
     /** The check is only for those ranges: nothing else about the address matters here. */
     public function test_neighbouring_and_ordinary_addresses_are_not_flagged(): void
     {
-        foreach (['127.0.0.1', '::1', '10.0.0.9', '192.168.1.5', '169.253.255.255', '169.255.0.1', '100.100.100.201', '100.64.0.1', 'fec0::1', 'fd00:ec2::253', 'fd00::1', '8.8.8.8', '2001:db8::1'] as $ip) {
-            $this->assertFalse(OutboundHostGuard::isLinkLocalOrMetadataHost($ip), $ip);
+        foreach (['127.0.0.1', '[::1]', '10.0.0.9', '192.168.1.5', '169.253.255.255', '169.255.0.1', '100.100.100.201', '100.64.0.1', '[fec0::1]', '[fd00:ec2::253]', '[fd00::1]', '8.8.8.8', '[2001:db8::1]'] as $host) {
+            $this->assertNull(SidecarUrl::problem("http://{$host}:8410"), $host);
         }
+    }
+
+    /**
+     * What the clients ask for: the options that send the request to the addresses that were
+     * checked - or the reason the sidecar can't be called, without the URL in it.
+     */
+    public function test_a_client_gets_the_checked_addresses_or_a_reason(): void
+    {
+        OutboundHostGuard::resolveUsing(static fn (string $host): array => ['rusted.internal' => ['10.0.0.9'], 'metadata.internal' => ['169.254.169.254']][$host] ?? []);
+
+        $this->assertSame([], SidecarUrl::pinned('http://127.0.0.1:8410', 'backup engine (Rusted)')); // an address needs no pin
+        if (defined('CURLOPT_RESOLVE')) {
+            $this->assertSame(
+                ['curl' => [CURLOPT_RESOLVE => ['rusted.internal:8080:10.0.0.9', 'rusted.internal.:8080:10.0.0.9']]],
+                SidecarUrl::pinned('http://rusted.internal:8080/base', 'backup engine (Rusted)'),
+            );
+        }
+
+        $refusal = function (string $url): string {
+            try {
+                SidecarUrl::pinned($url, 'CMR controller');
+            } catch (\RuntimeException $e) {
+                return $e->getMessage();
+            }
+
+            return 'no refusal';
+        };
+        $this->assertSame("The CMR controller URL can't be used: it must not point at a link-local or cloud metadata address.", $refusal('http://metadata.internal:8411'));
+        $this->assertStringStartsWith("The CMR controller URL can't be used: it must be an address and nothing else", $refusal('http://admin:hunter2@127.0.0.1:8411'));
+        $this->assertStringNotContainsString('hunter2', $refusal('http://admin:hunter2@127.0.0.1:8411'));
+        // Saving a name that doesn't resolve yet is fine; calling it is not - nothing was checked.
+        $this->assertNull(SidecarUrl::problem('http://not-up-yet.internal:8411'));
+        $this->assertSame('The CMR controller host name could not be resolved.', $refusal('http://not-up-yet.internal:8411'));
     }
 }

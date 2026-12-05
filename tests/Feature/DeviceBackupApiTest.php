@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\User;
 use App\Services\Backup\RustedClient;
 use App\Support\BackupSettings;
+use App\Support\OutboundHostGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -269,6 +270,55 @@ class DeviceBackupApiTest extends TestCase
         $this->assertNotNull($refusal, 'A client was built for a URL with credentials in it.');
         $this->assertStringContainsString('backup engine (Rusted) URL', $refusal);
         $this->assertStringNotContainsString('hunter2', $refusal);
+        Http::assertNothingSent();
+    }
+
+    /**
+     * The check and the request must not each look the name up: a name that answers differently
+     * the second time would be checked on one address and called, token and all, on another.
+     */
+    public function test_the_engine_is_called_on_the_addresses_that_were_checked(): void
+    {
+        config()->set('mymate.backup.url', 'http://rusted.internal:8080/base');
+        config()->set('mymate.backup.token', 'test-token');
+        OutboundHostGuard::resolveUsing(static fn (): array => ['10.0.0.9']);
+        $pins = [];
+        Http::fake(function ($request, array $options) use (&$pins) {
+            $pins[$request->url()] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+            return Http::response(['status' => 'ok']);
+        });
+
+        app(RustedClient::class)->drivers();
+        $this->assertTrue(app(RustedClient::class)->healthy());
+
+        $pin = ['rusted.internal:8080:10.0.0.9', 'rusted.internal.:8080:10.0.0.9'];
+        $this->assertSame(['http://rusted.internal:8080/base/api/drivers' => $pin, 'http://rusted.internal:8080/base/healthz' => $pin], $pins);
+    }
+
+    public function test_an_engine_name_that_now_leads_to_cloud_metadata_or_nowhere_is_not_called(): void
+    {
+        config()->set('mymate.backup.url', 'http://rusted.internal:8080');
+        config()->set('mymate.backup.token', 'test-token');
+        Http::fake(['*' => Http::response('TOP-SECRET', 200)]);
+        $this->actingAsUser();
+        $device = Device::factory()->create();
+
+        OutboundHostGuard::resolveUsing(static fn (): array => ['10.0.0.9', '169.254.169.254']);
+        $this->getJson("/api/devices/{$device->id}/backups/latest")->assertOk()->assertJsonPath('data.config', null);
+        $this->assertFalse(app(RustedClient::class)->healthy());
+
+        // No address at all: nothing was checked, so nothing is sent - and the reason says so.
+        OutboundHostGuard::resolveUsing(static fn (): array => []);
+        $this->getJson("/api/devices/{$device->id}/backups/latest")->assertOk()->assertJsonPath('data.config', null);
+        $refusal = null;
+        try {
+            app(RustedClient::class)->drivers();
+        } catch (\RuntimeException $e) {
+            $refusal = $e->getMessage();
+        }
+        $this->assertSame('The backup engine (Rusted) host name could not be resolved.', $refusal);
+
         Http::assertNothingSent();
     }
 

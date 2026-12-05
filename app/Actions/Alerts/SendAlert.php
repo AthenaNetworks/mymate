@@ -224,9 +224,10 @@ class SendAlert
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
             // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).
-            //  SSRF hardening: re-check the target immediately before sending (closes
-            // the DNS-rebinding gap since save-time validation) and never follow a redirect
-            // (a validated public URL could otherwise 302 to an internal target).
+            //  SSRF hardening: re-check the target immediately before sending, send to the
+            // addresses that were checked (a second lookup could answer differently - DNS
+            // rebinding) and never follow a redirect (a validated public URL could otherwise
+            // 302 to an internal target).
             TransportType::Slack, TransportType::Messenger => $this->deliverWebhook($config, $message),
             // Teams webhooks are Power Automate Workflows now (the Office 365 connectors are
             // retired), and those only post an Adaptive Card. A bare {"text"} is accepted with a
@@ -251,11 +252,17 @@ class SendAlert
     {
         $url = (string) ($config['webhook_url'] ?? '');
 
-        if (! OutboundHostGuard::isSafeUrl($url)) {
+        $target = OutboundHostGuard::inspectUrl($url);
+        if ($target->isUnresolved()) {
+            // A lookup that failed just now, not a bad destination: say that, and nothing is
+            // written off - the next alert looks the name up again.
+            throw new RuntimeException('Webhook host name could not be resolved.');
+        }
+        if (! $target->isSafe()) {
             throw new RuntimeException('Webhook target is not a safe outbound destination.');
         }
 
-        Http::asJson()->withoutRedirecting()->post($url, [$key => $message] + $extra)->throw();
+        Http::asJson()->withoutRedirecting()->withOptions($target->pinned())->post($url, [$key => $message] + $extra)->throw();
     }
 
     /**
@@ -292,8 +299,9 @@ class SendAlert
      * `<base>/api/v1/inbound` with the integration token in `X-NOCgenie-Token`. The base
      * defaults to the hosted service; a self-hosted one is guarded like any operator-supplied
      * URL. Retrying is the caller's job ({@see DeliverNocgenieAlertJob}; the Test button tries
-     * once): a 5xx or 429 throws {@see NocgenieUnavailable}, a dropped connection throws
-     * ConnectionException, and anything that won't fix itself throws {@see TransportRejected}.
+     * once): a 5xx or 429 - or a host name that doesn't resolve just now - throws
+     * {@see NocgenieUnavailable}, a dropped connection throws ConnectionException, and anything
+     * that won't fix itself throws {@see TransportRejected}.
      *
      * @param  array<string, mixed>  $config
      * @param  array<string, mixed>  $context
@@ -305,11 +313,17 @@ class SendAlert
             throw new TransportRejected('NOCgenie transport is missing its integration token.');
         }
         $base = rtrim((string) (($config['nocgenie_url'] ?? '') ?: self::NOCGENIE_URL), '/');
-        if (! OutboundHostGuard::isSafeUrl($base)) {
+        $target = OutboundHostGuard::inspectUrl($base);
+        if ($target->isUnresolved()) {
+            // DNS failing is an outage like any other, not a verdict on the URL: retry it.
+            throw new NocgenieUnavailable('NOCgenie host name could not be resolved.');
+        }
+        if (! $target->isSafe()) {
             throw new TransportRejected('NOCgenie URL is not a safe outbound destination.');
         }
 
         $res = Http::asJson()->acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(15)
+            ->withOptions($target->pinned()) // connect to the addresses that were just checked
             ->withHeaders(['X-NOCgenie-Token' => $token])
             ->post("{$base}/api/v1/inbound", ['text' => $message] + $context);
 
