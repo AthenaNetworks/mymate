@@ -70,7 +70,7 @@ class GeoController extends Controller
      * an uplink on a map they can't see, and dropping that uplink would silently drop the device
      * off their Geo map. The hidden uplink lends its coordinates and is never emitted.
      */
-    public function devices(): JsonResponse
+    public function devices(Request $request): JsonResponse
     {
         // Plain rows, not models: this reads the whole fleet, and 25k hydrated devices cost about
         // 270 MB (GitHub #22). Unscoped on purpose so uplink inheritance sees every device; what a
@@ -124,7 +124,30 @@ class GeoController extends Controller
             ];
         }
 
-        return response()->json(['data' => $out]);
+        return response()->json(['data' => $out, 'meta' => ['movable' => $this->movable($request, $out)]]);
+    }
+
+    /**
+     * Which of these pins the caller may drag (GitHub #122): true for all of them, false for none, or
+     * the ids allowed by the map-limited roles giving them `devices.location`.
+     *
+     * @param  list<array<string, mixed>>  $out
+     * @return bool|list<int>
+     */
+    private function movable(Request $request, array $out): bool|array
+    {
+        $user = $request->user();
+        $maps = $user->permissionMapIds('devices.location');
+        if ($maps === null) {
+            return true;
+        }
+        if ($maps === []) {
+            return false;
+        }
+
+        $onMaps = array_flip(DB::table('device_map_positions')->whereIn('map_id', $maps)->pluck('device_id')->map(fn ($id) => (int) $id)->all());
+
+        return array_values(array_filter(array_column($out, 'id'), fn (int $id) => isset($onMaps[$id])));
     }
 
     /**

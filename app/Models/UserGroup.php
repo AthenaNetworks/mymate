@@ -19,8 +19,8 @@ class UserGroup extends Model
 
     protected $casts = [
         'restricted' => 'boolean',
-        // Features its members are let into (RestrictedPermissions keys), when the group is
-        // restricted. A privilege like `restricted`: set explicitly, never fillable.
+        // The #108 feature grants, replaced by roles (GitHub #122). No longer read or written; kept
+        // until a later release so the upgrade can be rolled back.
         'permissions' => 'array',
     ];
 
@@ -32,5 +32,11 @@ class UserGroup extends Model
     public function maps(): BelongsToMany
     {
         return $this->belongsToMany(Map::class, 'map_user_group');
+    }
+
+    /** Custom roles every member holds (GitHub #122). */
+    public function roles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'role_user_group');
     }
 }

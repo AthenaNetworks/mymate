@@ -33,7 +33,7 @@ class Device extends Model
     protected $fillable = [
         'name', 'alias', 'mgmt_ip', 'ping_source', 'poll_method', 'credential_id', 'ssh_credential_id', 'routeros_credential_id', 'agent_id',
         'status', 'monitored', 'last_change', 'fail_streak', 'map_x', 'map_y', 'latitude', 'longitude', 'geo_source', 'snmp_latitude', 'snmp_longitude',
-        'site_id', 'site_source',
+        'site_id', 'site_source', 'note',
         'device_type', 'icon', 'icon_color', 'parent_device_id', 'vendor', 'model', 'serial', 'cpu', 'ram_bytes', 'arch', 'uptime_seconds', 'uptime_at',
         'os_version', 'latest_version', 'upgrade_status', 'upgrade_message', 'upgrade_at',
         'discovery_error', 'discovered_at', 'poll_error', 'neighbor_error',

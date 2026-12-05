@@ -9,7 +9,6 @@ use App\Models\User;
 use App\Support\EngineLog;
 use App\Support\PasskeyRecovery;
 use App\Support\RestrictedAudience;
-use App\Support\RestrictedPermissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -52,6 +51,7 @@ class UserController extends Controller
         $user->save();
         $this->syncMaps($user, $request);
         $this->syncGroups($user, $request);
+        $this->syncRoles($user, $request);
 
         EngineLog::warning('auth: operator created', [
             'actor_id' => $request->user()->id,
@@ -112,13 +112,14 @@ class UserController extends Controller
         $user->save();
         $this->syncMaps($user, $request);
         $this->syncGroups($user, $request);
+        $this->syncRoles($user, $request);
 
         EngineLog::warning('auth: operator updated', [
             'actor_id' => $request->user()->id,
             'user_id' => $user->id,
             'is_admin' => $user->is_admin,
             'disabled' => $user->disabled_at !== null,
-            'permissions' => RestrictedPermissions::normalise($user->permissions),
+            'role_ids' => $user->roles()->pluck('roles.id')->all(),
             'ip' => $request->ip(),
         ]);
 
@@ -184,14 +185,8 @@ class UserController extends Controller
         if ($request->has('restricted')) {
             $user->restricted = $request->boolean('restricted') && ! $user->is_admin;
         }
-        // Feature grants (RestrictedPermissions) only mean something for a restricted operator, so
-        // they're kept as given but ignored otherwise; an admin's are cleared like `restricted`.
-        if ($request->has('permissions')) {
-            $user->permissions = RestrictedPermissions::normalise($request->validated('permissions'));
-        }
         if ($user->is_admin) {
             $user->restricted = false;
-            $user->permissions = [];
         }
         // Exclude this operator from a mandatory-passkey rule (wallboard/kiosk). Explicit privilege.
         if ($request->has('passkey_exempt')) {
@@ -227,6 +222,22 @@ class UserController extends Controller
     }
 
     /**
+     * Sync the operator's custom roles (GitHub #122) when the payload carries them. An admin already
+     * has every permission, so becoming admin drops their roles, same as their groups.
+     */
+    private function syncRoles(User $user, Request $request): void
+    {
+        if ($user->is_admin) {
+            $user->roles()->detach();
+
+            return;
+        }
+        if ($request->has('role_ids')) {
+            $user->roles()->sync(array_map('intval', (array) $request->input('role_ids', [])));
+        }
+    }
+
+    /**
      * Tier-shaped payload. Passwords are never present (model `$hidden`); a non-admin also
      * never sees email or timestamps - "can view the roster, not sensitive data".
      *
@@ -248,7 +259,9 @@ class UserController extends Controller
             ...$base,
             'restricted' => (bool) $user->restricted,
             'map_ids' => $user->restricted ? $user->maps()->withoutGlobalScopes()->pluck('maps.id')->all() : [],
-            'permissions' => RestrictedPermissions::normalise($user->permissions),
+            // Built-in role (the access level) and custom roles held directly (GitHub #122).
+            'level' => $user->level(),
+            'role_ids' => $user->roles()->pluck('roles.id')->map(fn ($id) => (int) $id)->all(),
             'group_ids' => $user->groups()->pluck('user_groups.id')->map(fn ($id) => (int) $id)->all(),
             'passkey_exempt' => (bool) $user->passkey_exempt,
             'email' => $user->email,

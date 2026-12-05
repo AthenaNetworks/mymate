@@ -8,6 +8,7 @@ use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Models\Role;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -185,8 +186,12 @@ class OutageApiTest extends TestCase
         Outage::factory()->for($visible)->create();
         Outage::factory()->for($hidden)->create();
 
-        $user = User::factory()->create(['is_admin' => false, 'restricted' => true, 'permissions' => ['outages']]);
+        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
         $user->maps()->attach($mine->id);
+        $outages = new Role(['name' => 'Outages']);
+        $outages->permissions = ['outages'];
+        $outages->save();
+        $user->roles()->attach($outages->id);
         $this->actingAs($user);
 
         $this->getJson('/api/outages')

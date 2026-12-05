@@ -128,6 +128,42 @@ class Map extends Model
     }
 
     /** The default map new devices join (the flagged one, else the oldest). */
+    /**
+     * The given map ids plus every sub-map below them, walking the whole tree unscoped (so resolving
+     * a grant never recurses through the visibility scope). Granting a region includes its towns.
+     *
+     * @param  array<int|string>  $ids
+     * @return list<int>
+     */
+    public static function withDescendants(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $childrenOf = [];
+        foreach (self::withoutGlobalScopes()->get(['id', 'parent_map_id']) as $m) {
+            $childrenOf[$m->parent_map_id][] = $m->id;
+        }
+
+        $out = [];
+        $seen = [];
+        $stack = $ids;
+        while ($stack !== []) {
+            $id = (int) array_pop($stack);
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $out[] = $id;
+            foreach ($childrenOf[$id] ?? [] as $child) {
+                $stack[] = $child;
+            }
+        }
+
+        return $out;
+    }
+
     public static function default(): ?self
     {
         return static::where('is_default', true)->first() ?? static::orderBy('id')->first();

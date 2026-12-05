@@ -2,8 +2,9 @@
 
 namespace App\Models;
 
-use App\Support\RestrictedPermissions;
+use App\Support\Permissions;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -51,8 +52,8 @@ class User extends Authenticatable implements PasskeyUser
         // Excludes this operator from a mandatory-passkey requirement (eg a wallboard/kiosk
         // account on a TV). Also a privilege - set explicitly after the admin gate, never fillable.
         'passkey_exempt' => 'boolean',
-        // Features a restricted operator is let into on top of the maps (RestrictedPermissions
-        // keys). A privilege like `restricted` - set explicitly after the admin gate, never fillable.
+        // The #108 feature grants, replaced by roles (GitHub #122). No longer read or written; kept
+        // until a later release so the upgrade can be rolled back.
         'permissions' => 'array',
         'passkey_recovery_codes' => 'array', // hashes only (App\Support\PasskeyRecovery)
         // Single sign-on: linked to an identity at the provider (issuer + subject). Set by
@@ -71,6 +72,9 @@ class User extends Authenticatable implements PasskeyUser
 
     /** @var list<string>|null */
     private ?array $memoPermissions = null;
+
+    /** @var Collection<int, Role>|null */
+    private ?Collection $memoRoles = null;
 
     /** Linked to a single sign-on identity. */
     public function usesSso(): bool
@@ -115,35 +119,136 @@ class User extends Authenticatable implements PasskeyUser
     }
 
     /**
-     * Features this operator may use beyond the map-viewing surface (RestrictedPermissions keys).
-     * Admins and unrestricted operators have all of them. A restricted operator has the ones
-     * granted to them directly plus those of every restricted group they're in - a grant only ever
-     * adds a feature; what its rows show stays scoped to their maps. Memoised for the request.
+     * The built-in role this account holds (GitHub #122): its access level, read from is_admin and
+     * isRestricted() exactly as before roles existed.
+     */
+    public function level(): string
+    {
+        if ($this->isAdmin()) {
+            return Role::ADMIN;
+        }
+
+        return $this->isRestricted() ? Role::RESTRICTED : Role::OPERATOR;
+    }
+
+    /** Custom roles assigned to this operator directly. */
+    public function roles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'role_user');
+    }
+
+    /**
+     * Custom roles this operator holds, directly or through any of their groups, with their maps.
+     * An admin holds none that matter (they have everything). Memoised for the request.
+     *
+     * @return Collection<int, Role>
+     */
+    public function customRoles(): Collection
+    {
+        if ($this->memoRoles !== null) {
+            return $this->memoRoles;
+        }
+        if ($this->isAdmin()) {
+            return $this->memoRoles = new Collection;
+        }
+
+        $groupIds = $this->groups()->pluck('user_groups.id')->all();
+
+        return $this->memoRoles = Role::query()
+            ->whereNull('key')
+            ->where(function ($q) use ($groupIds): void {
+                $q->whereIn('id', fn ($s) => $s->select('role_id')->from('role_user')->where('user_id', $this->id));
+                if ($groupIds !== []) {
+                    $q->orWhereIn('id', fn ($s) => $s->select('role_id')->from('role_user_group')->whereIn('user_group_id', $groupIds));
+                }
+            })
+            ->with(['maps' => fn ($m) => $m->withoutGlobalScopes()->select('maps.id')])
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * Permissions this operator holds (App\Support\Permissions keys): their level's, plus those of
+     * every custom role they hold. An admin has all of them, an operator every read, a restricted
+     * operator none until a role gives one. A role only ever adds. Memoised for the request.
      *
      * @return list<string>
      */
     public function permissionKeys(): array
     {
-        if (! $this->isRestricted()) {
-            return RestrictedPermissions::keys();
-        }
         if ($this->memoPermissions !== null) {
             return $this->memoPermissions;
         }
 
-        $granted = (array) ($this->permissions ?? []);
-        $groupGrants = $this->groups()->where('user_groups.restricted', true)->pluck('user_groups.permissions');
-        foreach ($groupGrants as $list) {
-            $list = is_string($list) ? json_decode($list, true) : $list;
-            $granted = array_merge($granted, (array) ($list ?? []));
+        $keys = $this->levelPermissionKeys();
+        foreach ($this->customRoles() as $role) {
+            $keys = array_merge($keys, $role->permissionKeys());
         }
 
-        return $this->memoPermissions = RestrictedPermissions::normalise($granted);
+        return $this->memoPermissions = Permissions::normalise($keys);
     }
 
     public function hasPermission(string $key): bool
     {
         return in_array($key, $this->permissionKeys(), true);
+    }
+
+    /**
+     * Where a permission applies: null for anywhere this operator can see, else the map ids (sub-maps
+     * included) of the map-limited roles granting it. Empty when they don't hold it at all. Reads
+     * are never map-limited: what they show is bounded by the operator's own visibility.
+     *
+     * @return list<int>|null
+     */
+    public function permissionMapIds(string $key): ?array
+    {
+        if (! $this->hasPermission($key)) {
+            return [];
+        }
+        if (in_array($key, $this->levelPermissionKeys(), true) || ! Permissions::isWrite($key)) {
+            return null;
+        }
+
+        $maps = [];
+        foreach ($this->rolesGranting($key) as $role) {
+            if (! $role->map_scoped) {
+                return null;
+            }
+            $maps = array_merge($maps, $role->maps->pluck('id')->all());
+        }
+
+        return Map::withDescendants($maps);
+    }
+
+    /**
+     * May this operator use the permission on this device? Visibility is already enforced by the
+     * device's global scope (a restricted operator's route binding 404s the rest), so this only adds
+     * the map limit of the roles granting it.
+     */
+    public function hasPermissionOnDevice(string $key, Device $device): bool
+    {
+        $maps = $this->permissionMapIds($key);
+        if ($maps === null) {
+            return $this->hasPermission($key);
+        }
+
+        return $maps !== [] && DeviceMapPosition::where('device_id', $device->id)->whereIn('map_id', $maps)->exists();
+    }
+
+    /**
+     * The custom roles granting a permission (for the audit log).
+     *
+     * @return Collection<int, Role>
+     */
+    public function rolesGranting(string $key): Collection
+    {
+        return $this->customRoles()->filter(fn (Role $r) => in_array($key, $r->permissionKeys(), true))->values();
+    }
+
+    /** @return list<string> */
+    private function levelPermissionKeys(): array
+    {
+        return Role::builtInPermissionKeys($this->level());
     }
 
     /** Maps explicitly granted to this operator. */
@@ -184,28 +289,7 @@ class User extends Authenticatable implements PasskeyUser
                 ->whereIn('user_group_id', $groupIds)->pluck('map_id')->all());
         }
 
-        // Walk the full map tree (unscoped) to add descendants of each granted map.
-        $childrenOf = [];
-        foreach (Map::withoutGlobalScopes()->get(['id', 'parent_map_id']) as $m) {
-            $childrenOf[$m->parent_map_id][] = $m->id;
-        }
-
-        $out = [];
-        $seen = [];
-        $stack = $granted;
-        while ($stack !== []) {
-            $id = (int) array_pop($stack);
-            if (isset($seen[$id])) {
-                continue;
-            }
-            $seen[$id] = true;
-            $out[] = $id;
-            foreach ($childrenOf[$id] ?? [] as $child) {
-                $stack[] = $child;
-            }
-        }
-
-        return $this->memoMapIds = $out;
+        return $this->memoMapIds = Map::withDescendants($granted);
     }
 
     /**

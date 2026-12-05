@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AlertEventController;
 use App\Http\Controllers\Api\AlertPolicyController;
 use App\Http\Controllers\Api\AlertTransportController;
 use App\Http\Controllers\Api\ApiTokenController;
+use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BackupSettingController;
 use App\Http\Controllers\Api\CmrSettingController;
@@ -41,9 +42,10 @@ use App\Http\Controllers\Api\OutageController;
 use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\ProbeController;
 use App\Http\Controllers\Api\PublicWallController;
+use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\RouterosUpgradeController;
-use App\Http\Controllers\Api\SecuritySettingController;
 use App\Http\Controllers\Api\ScopePreviewController;
+use App\Http\Controllers\Api\SecuritySettingController;
 use App\Http\Controllers\Api\SensorController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SiteController;
@@ -174,6 +176,16 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         Route::delete('user-groups/{userGroup}', [UserGroupController::class, 'destroy'])->name('user-groups.destroy');
     });
 
+    // Roles (GitHub #122). Admin-only end to end, like groups: a role decides what someone can
+    // change. The audit log of changes made through limited roles is admin-only too.
+    Route::middleware(['admin', 'throttle:30,1'])->group(function (): void {
+        Route::get('roles', [RoleController::class, 'index'])->name('roles.index');
+        Route::post('roles', [RoleController::class, 'store'])->name('roles.store');
+        Route::put('roles/{role}', [RoleController::class, 'update'])->name('roles.update');
+        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->name('roles.destroy');
+    });
+    Route::get('audit-log', [AuditLogController::class, 'index'])->middleware('admin')->name('audit-log.index');
+
     // Danger zone: wipe all monitoring data, keep only admin accounts. Admin-only + password-
     // confirmed in the controller, and tightly rate-limited.
     Route::post('system/factory-reset', [FactoryResetController::class, 'store'])
@@ -182,6 +194,13 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Device CRUD + map position.
     Route::patch('devices/{device}/position', [DeviceController::class, 'updatePosition'])
         ->name('devices.position');
+    // The two limited writes a role can grant (GitHub #122): pin the device on the geo map, and its
+    // note. Admins use them too; for anyone else RestrictWritesToAdmins lets them through on the
+    // permission and the form request checks the role's maps.
+    Route::patch('devices/{device}/location', [DeviceController::class, 'updateLocation'])
+        ->name('devices.location.update');
+    Route::put('devices/{device}/note', [DeviceController::class, 'updateNote'])
+        ->middleware('throttle:60,1')->name('devices.note.update');
     // Take a device off every map at once (Devices list bulk action). A write, so
     // RestrictWritesToAdmins keeps it admin-only.
     Route::delete('devices/{device}/map-positions', [DeviceController::class, 'unplace'])
