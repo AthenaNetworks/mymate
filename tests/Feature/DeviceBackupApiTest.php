@@ -7,6 +7,8 @@ use App\Jobs\RunDeviceBackupJob;
 use App\Models\Credential;
 use App\Models\Device;
 use App\Models\User;
+use App\Services\Backup\RustedClient;
+use App\Support\BackupSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -209,6 +211,65 @@ class DeviceBackupApiTest extends TestCase
         $this->getJson("/api/devices/{$device->id}/backups/latest")
             ->assertOk()
             ->assertJsonPath('data.config', "/system identity set name=RB1\n");
+    }
+
+    /**
+     * The URL is checked again where the client is built, so a value that never went through
+     * the settings form (the environment's, or one stored by an older version) can't turn the
+     * config viewer into a way of reading some other URL: the "?" would make the engine's own
+     * path a query string and the answer would come back as the "config".
+     */
+    public function test_an_engine_url_ending_in_a_question_mark_is_never_requested(): void
+    {
+        config()->set('mymate.backup.url', 'http://127.0.0.1:9000/internal/secrets?');
+        config()->set('mymate.backup.token', 'test-token');
+        Http::fake(['*' => Http::response('TOP-SECRET', 200)]);
+        $this->actingAsUser();
+        $device = Device::factory()->create();
+
+        $this->getJson("/api/devices/{$device->id}/backups/latest")
+            ->assertOk()
+            ->assertJsonPath('data.config', null);
+        $this->getJson("/api/devices/{$device->id}/backups")->assertOk()->assertJsonPath('data', []);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_a_stored_engine_url_pointing_at_cloud_metadata_is_never_requested(): void
+    {
+        // Saved directly, as an older version's settings form would have allowed.
+        app(BackupSettings::class)->save(['api_url' => 'http://169.254.169.254/latest/meta-data', 'api_token' => 't']);
+        Http::fake(['*' => Http::response('TOP-SECRET', 200)]);
+        $this->actingAsUser();
+        $device = Device::factory()->create();
+
+        $this->getJson("/api/devices/{$device->id}/backups/latest")
+            ->assertOk()
+            ->assertJsonPath('data.config', null);
+        // The reachability probes (status board, "Test connection") don't go there either.
+        $this->assertFalse(app(RustedClient::class)->healthy());
+        $this->postJson('/api/settings/backup/test')->assertOk()->assertJsonPath('ok', false);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_the_refusal_says_why_without_repeating_the_url(): void
+    {
+        config()->set('mymate.backup.url', 'http://admin:hunter2@127.0.0.1:8410');
+        config()->set('mymate.backup.token', 'test-token');
+        Http::fake();
+
+        $refusal = null;
+        try {
+            app(RustedClient::class)->drivers();
+        } catch (\RuntimeException $e) {
+            $refusal = $e->getMessage();
+        }
+
+        $this->assertNotNull($refusal, 'A client was built for a URL with credentials in it.');
+        $this->assertStringContainsString('backup engine (Rusted) URL', $refusal);
+        $this->assertStringNotContainsString('hunter2', $refusal);
+        Http::assertNothingSent();
     }
 
     public function test_non_admin_cannot_change_backup_config_or_run(): void

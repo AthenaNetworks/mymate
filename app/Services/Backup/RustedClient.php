@@ -2,6 +2,7 @@
 
 namespace App\Services\Backup;
 
+use App\Rules\SidecarUrl;
 use App\Support\BackupSettings;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -20,7 +21,9 @@ use RuntimeException;
  *   POST /api/devices/{name}/backup (run now)
  *
  * The Rusted URL is trusted admin-only infra pointing at loopback, so - unlike operator-
- * supplied webhooks - calls here are NOT run through OutboundHostGuard (see BackupSettings).
+ * supplied webhooks - calls here are NOT run through OutboundHostGuard's loopback/private
+ * checks (see BackupSettings). It does have to be a plain address that isn't link-local or a
+ * cloud metadata service ({@see SidecarUrl}), and that is checked on every call.
  */
 class RustedClient
 {
@@ -40,7 +43,7 @@ class RustedClient
             throw new RuntimeException('The backup engine (Rusted) is not configured - set its URL and token in Settings.');
         }
 
-        return Http::baseUrl($this->settings->apiUrl())
+        return Http::baseUrl($this->baseUrl())
             ->withToken($this->settings->apiToken())
             ->acceptJson()
             ->withoutRedirecting()
@@ -53,11 +56,28 @@ class RustedClient
         return $this->client()->timeout(min(self::CLEANUP_TIMEOUT, $this->settings->timeout()));
     }
 
+    /**
+     * The engine's base URL, checked here rather than trusted because the settings form checks
+     * it: the value can also come from the environment, or from a row saved before the form
+     * did. A URL that isn't a plain address is never requested - with a "?" on the end every
+     * path below would become a query string and the reply would be shown as a device config.
+     */
+    private function baseUrl(): string
+    {
+        $url = $this->settings->apiUrl();
+        if (($problem = SidecarUrl::problem($url)) !== null) {
+            // The reason only, never the URL: it may be refused for holding credentials.
+            throw new RuntimeException("The backup engine (Rusted) URL can't be used: it {$problem}.");
+        }
+
+        return $url;
+    }
+
     /** Reachability probe - true if Rusted answers `/healthz`. Never throws. */
     public function healthy(): bool
     {
         try {
-            return Http::baseUrl($this->settings->apiUrl())
+            return Http::baseUrl($this->baseUrl())
                 ->timeout(min(10, $this->settings->timeout()))
                 ->get('/healthz')
                 ->successful();

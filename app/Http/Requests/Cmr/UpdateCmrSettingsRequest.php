@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Cmr;
 
+use App\Rules\SidecarUrl;
 use App\Support\CmrSettings;
 use App\Support\KeptSecret;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,8 +11,9 @@ use Illuminate\Validation\Validator;
 /**
  * CMR controller connection config. Admin-only (route middleware). The token is write-only
  * (blank/omitted = keep, while the URL still points at the same host and port). As with the
- * Rusted URL, the API URL is loopback infra, so it's checked
- * as a well-formed http(s) URL only, not through the SSRF guard.
+ * Rusted URL, the API URL is loopback infra, so it isn't run through the SSRF guard - but it
+ * has to be an address and nothing else, and not a link-local or cloud metadata one
+ * ({@see SidecarUrl}).
  */
 class UpdateCmrSettingsRequest extends FormRequest
 {
@@ -25,7 +27,7 @@ class UpdateCmrSettingsRequest extends FormRequest
     {
         return [
             'enabled' => ['required', 'boolean'],
-            'api_url' => ['required', 'string', 'max:255', 'url:http,https'],
+            'api_url' => ['required', 'string', 'max:255', 'url:http,https', new SidecarUrl],
             'api_token' => ['nullable', 'string', 'max:1024'],
             // What devices are told to connect to: a host name or an IP, no scheme or port.
             'public_host' => ['nullable', 'string', 'max:253', 'regex:/^[A-Za-z0-9.:\-\[\]]+$/'],

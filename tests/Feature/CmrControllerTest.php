@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -281,6 +282,81 @@ class CmrControllerTest extends TestCase
         // Left where it is, the environment's token keeps working.
         $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => self::API.'/'])->assertOk();
         $this->assertSame('env-token', app(CmrSettings::class)->apiToken());
+    }
+
+    /** The same rule as the backup engine's URL: an address and nothing else, never link-local. */
+    #[DataProvider('unusableControllerUrls')]
+    public function test_the_controller_url_must_be_a_plain_address_that_is_not_link_local(string $url): void
+    {
+        Http::fake();
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => $url, 'api_token' => 't'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('api_url');
+
+        $this->assertNull(DB::table('settings')->where('key', 'cmr.controller')->first());
+        Http::assertNothingSent();
+    }
+
+    /** @return array<string, array{string}> */
+    public static function unusableControllerUrls(): array
+    {
+        return [
+            'a bare question mark' => ['http://127.0.0.1:8411/internal/admin?'],
+            'a query string' => ['http://127.0.0.1:8411/?x=1'],
+            'a fragment' => ['http://127.0.0.1:8411/#frag'],
+            'a user name and password' => ['http://user:pass@127.0.0.1:8411'],
+            'the metadata address' => ['http://169.254.169.254'],
+            'IPv6 link-local' => ['http://[fe80::1]:8411'],
+            'the IPv6 metadata address' => ['http://[fd00:ec2::254]'],
+            'the Alibaba metadata address' => ['http://100.100.100.200'],
+        ];
+    }
+
+    public function test_an_internal_controller_address_with_a_base_path_is_still_accepted(): void
+    {
+        Http::fake(['http://cmr.internal:8080/base/identity' => Http::response(['fingerprint' => 'ab', 'listen_addr' => '', 'version' => 'v1'])]);
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/cmr', ['enabled' => true, 'api_url' => 'http://cmr.internal:8080/base', 'api_token' => 't'])
+            ->assertOk()
+            ->assertJsonPath('data.api_url', 'http://cmr.internal:8080/base')
+            ->assertJsonPath('data.identity.fingerprint', 'ab');
+    }
+
+    /** A value from the environment, or stored by an older version, is checked where it is used. */
+    public function test_a_controller_url_that_is_not_a_plain_address_is_never_requested(): void
+    {
+        config(['mymate.cmr.url' => 'http://127.0.0.1:9000/internal/secrets?', 'mymate.cmr.token' => 'env-token']);
+        Http::fake(['*' => Http::response([['id' => 'x']], 200)]);
+        $this->actingAsUser();
+
+        $this->getJson('/api/settings/cmr')->assertOk()->assertJsonPath('data.identity', null);
+        $this->postJson('/api/settings/cmr/test')->assertOk()->assertJsonPath('ok', false);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_the_sync_refuses_a_stored_controller_url_pointing_at_cloud_metadata(): void
+    {
+        app(CmrSettings::class)->save(['enabled' => true, 'api_url' => 'http://169.254.169.254', 'api_token' => 't']);
+        Http::fake(['*' => Http::response([$this->row()], 200)]);
+
+        $this->artisan('mymate:cmr:sync')
+            ->expectsOutputToContain('CMR controller URL')
+            ->assertFailed();
+
+        Http::assertNothingSent();
+        $this->assertSame(0, DiscoveryCandidate::count());
+    }
+
+    public function test_the_configure_command_refuses_a_url_that_is_not_a_plain_address(): void
+    {
+        $this->artisan('mymate:cmr:configure', ['--url' => 'http://127.0.0.1:8411/x?', '--token' => 't'])->assertFailed();
+        $this->artisan('mymate:cmr:configure', ['--url' => 'http://169.254.169.254', '--token' => 't'])->assertFailed();
+
+        $this->assertNull(DB::table('settings')->where('key', 'cmr.controller')->first());
     }
 
     public function test_settings_are_admin_only(): void

@@ -45,6 +45,48 @@ class OutboundHostGuard
     }
 
     /**
+     * Does the host lead to a link-local address or a cloud metadata service? This is the
+     * narrower check for the sidecar URLs (the Rusted engine, the CMR controller): they live
+     * on loopback or a private address, which isSafeHost() refuses or has no opinion on, but
+     * are never at one of these. A name that doesn't resolve is not flagged.
+     */
+    public static function isLinkLocalOrMetadataHost(string $host): bool
+    {
+        // A trailing dot is still the same host ("169.254.169.254." included).
+        foreach (self::resolve(rtrim($host, '.')) as $ip) {
+            if (self::isLinkLocalOrMetadata($ip)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 169.254.0.0/16 and fe80::/10, plus the metadata services that sit outside link-local
+     * space: AWS's IPv6 endpoint and Alibaba Cloud's. Compared as bytes, so the way an address
+     * happens to be written doesn't matter.
+     */
+    private static function isLinkLocalOrMetadata(string $ip): bool
+    {
+        $bin = @inet_pton($ip);
+        if ($bin === false) {
+            return false;
+        }
+
+        // An IPv4-mapped IPv6 address (::ffff:a.b.c.d) connects to the IPv4 address inside it.
+        if (strlen($bin) === 16 && str_starts_with($bin, str_repeat("\0", 10)."\xFF\xFF")) {
+            $bin = substr($bin, 12);
+        }
+
+        if (strlen($bin) === 4) {
+            return str_starts_with($bin, "\xA9\xFE") || $bin === inet_pton('100.100.100.200');
+        }
+
+        return (ord($bin[0]) === 0xFE && (ord($bin[1]) & 0xC0) === 0x80) || $bin === inet_pton('fd00:ec2::254');
+    }
+
+    /**
      * FILTER_FLAG_NO_RES_RANGE covers 240.0.0.0/4 but not 224.0.0.0/4 (IPv4 multicast),
      * and does not cover ff00::/8 (IPv6 multicast) either - add both explicitly.
      */

@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\Crypt;
  *
  * Note on SSRF: the Rusted URL is admin-only trusted infrastructure and points at loopback
  * by design, so - unlike operator-supplied alert webhooks / SMTP hosts - it is deliberately
- * NOT run through {@see OutboundHostGuard} (which would reject the loopback default).
+ * NOT run through {@see OutboundHostGuard}'s loopback check (which would reject the default).
+ * The SidecarUrl rule keeps it to a plain address that isn't link-local or a cloud metadata
+ * service, on save and again where RustedClient builds its requests.
  */
 class BackupSettings
 {

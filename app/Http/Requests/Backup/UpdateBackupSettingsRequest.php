@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Backup;
 
+use App\Rules\SidecarUrl;
 use App\Support\BackupSettings;
 use App\Support\KeptSecret;
 use Illuminate\Foundation\Http\FormRequest;
@@ -15,8 +16,9 @@ use Illuminate\Validation\Validator;
  *
  * The `api_url` is deliberately NOT run through SafeOutboundHost/OutboundHostGuard: unlike
  * an operator-supplied alert webhook, this is trusted admin-only infrastructure that points
- * at loopback by design - the SSRF guard would reject the correct default. It's validated as
- * a well-formed http(s) URL only.
+ * at loopback by design - the SSRF guard would reject the correct default. It does have to be
+ * an address and nothing else (no query string, fragment or credentials) and not a link-local
+ * or cloud metadata one ({@see SidecarUrl}).
  */
 class UpdateBackupSettingsRequest extends FormRequest
 {
@@ -29,7 +31,7 @@ class UpdateBackupSettingsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'api_url' => ['required', 'string', 'max:255', 'url:http,https'],
+            'api_url' => ['required', 'string', 'max:255', 'url:http,https', new SidecarUrl],
             'timeout' => ['nullable', 'integer', 'min:5', 'max:600'],
             // Write-only secret - blank/omitted keeps the stored token.
             'api_token' => ['nullable', 'string', 'max:1024'],

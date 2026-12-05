@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Rules\SidecarUrl;
 use App\Support\CmrSettings;
 use Illuminate\Console\Command;
 
@@ -45,6 +46,13 @@ class CmrConfigureCommand extends Command
 
         if ($url === '' || $token === '') {
             $this->error('Need a --url and a --token (or --token-file).');
+
+            return self::FAILURE;
+        }
+
+        // The same check the settings form makes: an address only, and not a link-local one.
+        if (($problem = SidecarUrl::problem($url)) !== null) {
+            $this->error("The --url {$problem}.");
 
             return self::FAILURE;
         }

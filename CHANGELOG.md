@@ -371,6 +371,11 @@ of commit subjects.
   Devices list's version filter and sort for everyone until the row was fixed by hand. Such a
   version is no longer stored, and one already stored sorts last instead of failing
   (#157).
+- The backup engine and CMR controller addresses in Settings must now be a plain address (host,
+  optional port and base path), and can't point at link-local or cloud metadata addresses. A crafted
+  address used to let an admin session make the server fetch other internal URLs with the stored
+  token and read the reply. An address saved with a query string or a user name in it stops working
+  until it is saved again as a plain one (#158).
 
 ## [2.2.0] - 2026-11-22
 

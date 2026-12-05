@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -234,6 +235,91 @@ class BackupSettingsApiTest extends TestCase
         $this->putJson('/api/settings/backup', ['api_url' => 'ftp://nope'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('api_url');
+    }
+
+    /**
+     * The engine's paths are appended to this URL, so anything after the base path would
+     * swallow them: a trailing "?" turns "/api/devices/x/config" into a query string and the
+     * request goes to a path of the admin's choosing, with the answer shown in the UI.
+     */
+    #[DataProvider('urlsThatAreMoreThanAnAddress')]
+    public function test_the_engine_url_must_be_just_an_address(string $url): void
+    {
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/backup', ['api_url' => $url, 'api_token' => 't'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('api_url');
+
+        $this->assertNull(Setting::where('key', 'backup.rusted')->first());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function urlsThatAreMoreThanAnAddress(): array
+    {
+        return [
+            'a bare question mark' => ['http://127.0.0.1:8410/internal/admin?'],
+            'a query string' => ['http://127.0.0.1:8410/?x=1'],
+            'a fragment' => ['http://127.0.0.1:8410/#frag'],
+            'a bare hash' => ['http://127.0.0.1:8410#'],
+            'a user name and password' => ['http://user:pass@127.0.0.1:8410'],
+            'a user name' => ['http://user@127.0.0.1:8410'],
+            'a port that does not exist' => ['http://127.0.0.1:99999'],
+        ];
+    }
+
+    /** Loopback and private addresses are where the engine lives; these are never it. */
+    #[DataProvider('linkLocalAndMetadataUrls')]
+    public function test_the_engine_url_cannot_point_at_a_link_local_or_cloud_metadata_address(string $url): void
+    {
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/backup', ['api_url' => $url, 'api_token' => 't'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('api_url');
+
+        $this->assertNull(Setting::where('key', 'backup.rusted')->first());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function linkLocalAndMetadataUrls(): array
+    {
+        return [
+            'the metadata address' => ['http://169.254.169.254'],
+            'metadata, with a path' => ['http://169.254.169.254/latest/meta-data'],
+            'another link-local address' => ['http://169.254.10.20:8410'],
+            'IPv6 link-local' => ['http://[fe80::1]:8410'],
+            'the IPv6 metadata address' => ['http://[fd00:ec2::254]'],
+            'the Alibaba metadata address' => ['http://100.100.100.200'],
+            'metadata written as one number' => ['http://2852039166'],
+            'metadata written in hex' => ['http://0xa9.0xfe.0xa9.0xfe'],
+            'metadata as an IPv4-mapped address' => ['http://[::ffff:169.254.169.254]'],
+            'the same, in hex groups' => ['http://[::ffff:a9fe:a9fe]'],
+        ];
+    }
+
+    #[DataProvider('ordinaryEngineUrls')]
+    public function test_a_loopback_or_internal_engine_address_is_still_accepted(string $url): void
+    {
+        $this->actingAsUser();
+
+        $this->putJson('/api/settings/backup', ['api_url' => $url, 'api_token' => 't'])
+            ->assertOk()
+            ->assertJsonPath('data.api_url', $url)
+            ->assertJsonPath('data.configured', true);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function ordinaryEngineUrls(): array
+    {
+        return [
+            'loopback' => ['http://127.0.0.1:8080'],
+            'IPv6 loopback' => ['http://[::1]:8410'],
+            'a private address' => ['http://10.0.0.9:8410'],
+            'an internal name with a base path' => ['http://rusted.internal:8080/base'],
+            'https, default port' => ['https://rusted.internal'],
+            'a single-label name' => ['http://rusted:8410'],
+        ];
     }
 
     public function test_test_endpoint_probes_healthz(): void
