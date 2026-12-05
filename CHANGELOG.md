@@ -322,6 +322,10 @@ of commit subjects.
   the development defaults, which left the Horizon queue dashboard open without a login and returned
   full error traces. The session cookie is also marked Secure whenever the site is served over HTTPS
   (#ISSUE-d2).
+- Agent: a RouterOS device that accepted the API connection and then stopped answering could hang
+  the agent's whole poll, so nothing was reported for any device behind that agent until it was
+  restarted. Every RouterOS call now has a time limit. Agent-only fix; older and newer servers work
+  with it unchanged (#ISSUE-c1).
 
 ## [2.2.0] - 2026-11-22
 

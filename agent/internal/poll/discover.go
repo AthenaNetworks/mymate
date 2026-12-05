@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
-	"github.com/go-routeros/routeros/v3"
 	"github.com/gosnmp/gosnmp"
 )
 
@@ -155,11 +154,7 @@ func snmpSysName(ip, community string, auth proto.SNMPAuth) (string, bool) {
 }
 
 func routerosLoginOK(ip string, rc proto.RouterOSCred) bool {
-	port := rc.APIPort
-	if port == 0 {
-		port = 8728
-	}
-	c, err := routeros.DialTimeout(fmt.Sprintf("%s:%d", ip, port), rc.Username, rc.Password, 2*time.Second)
+	c, err := dialRouterOS(ip, rc.APIPort, rc.Username, rc.Password, routerOSScanLoginTimeout)
 	if err != nil {
 		return false
 	}

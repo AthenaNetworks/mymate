@@ -1,7 +1,6 @@
 package poll
 
 import (
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
-	"github.com/go-routeros/routeros/v3"
 )
 
 // routerOSPortFields maps the /interface/print counters to the port rate names the server uses.
@@ -32,14 +30,9 @@ func (p *Poller) pollRouterOS(t proto.RouterOSTarget) []proto.FlowResult {
 	if len(t.Interfaces) == 0 {
 		return nil
 	}
-	port := t.APIPort
-	if port == 0 {
-		port = 8728
-	}
-
-	c, err := routeros.DialTimeout(fmt.Sprintf("%s:%d", t.IP, port), t.Username, t.Password, 3*time.Second)
+	c, err := dialRouterOS(t.IP, t.APIPort, t.Username, t.Password, routerOSLoginTimeout)
 	if err != nil {
-		return nil // filtered port / bad creds - skip this device, don't sink the batch
+		return nil // filtered port / bad creds / no answer - skip this device, don't sink the batch
 	}
 	defer c.Close()
 
@@ -157,11 +150,7 @@ func parseFloat(s string) float64 {
 // For the device page it also reports the uptime and the memory / system disk sizes (both from
 // the same /system/resource row) and the load per core from /system/resource/cpu.
 func (p *Poller) pollRouterOSMetrics(t proto.RouterOSTarget) *proto.MetricsResult {
-	port := t.APIPort
-	if port == 0 {
-		port = 8728
-	}
-	c, err := routeros.DialTimeout(fmt.Sprintf("%s:%d", t.IP, port), t.Username, t.Password, 3*time.Second)
+	c, err := dialRouterOS(t.IP, t.APIPort, t.Username, t.Password, routerOSLoginTimeout)
 	if err != nil {
 		return nil
 	}
