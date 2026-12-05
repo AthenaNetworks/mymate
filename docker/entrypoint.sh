@@ -12,6 +12,14 @@ export QUEUE_CONNECTION="${QUEUE_CONNECTION:-redis}"
 export CACHE_STORE="${CACHE_STORE:-redis}"
 export BROADCAST_CONNECTION="${BROADCAST_CONNECTION:-reverb}"
 
+# .env.example is a development file: APP_ENV=local and APP_DEBUG=true. A container that wasn't
+# told otherwise (plain `docker run`, or a compose/Kubernetes definition without the two) must not
+# inherit that: in "local" Horizon serves its dashboard and API (queue contents, failed-job traces)
+# to anyone without a login, and debug mode answers an error with a full stack trace. So it's
+# production with debug off unless you pass APP_ENV / APP_DEBUG to the container yourself.
+export APP_ENV="${APP_ENV:-production}"
+export APP_DEBUG="${APP_DEBUG:-false}"
+
 # A .env so artisan is happy; real container env vars take precedence over it in Laravel,
 # so this only supplies defaults for anything you didn't set.
 # It holds APP_KEY, so only root and the mymate group can read it.
@@ -73,12 +81,13 @@ fi
 persisted_secret REVERB_APP_SECRET "$STATE_DIR/reverb_app_secret" "openssl rand -hex 32"
 
 # `docker compose exec app php artisan ...` (creating the first admin, say) doesn't run through this
-# script, so it never sees the exports above: no APP_KEY, and .env.example's sqlite database. Write
-# them into .env as well, which every artisan run reads. A real environment variable still wins.
+# script, so it never sees the exports above: no APP_KEY, and .env.example's sqlite database and
+# local/debug mode. Write them into .env as well, which every artisan run reads. A real environment
+# variable still wins.
 set_dotenv() {
     if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
 }
-for k in DB_CONNECTION SESSION_DRIVER QUEUE_CONNECTION CACHE_STORE BROADCAST_CONNECTION APP_KEY REVERB_APP_SECRET; do
+for k in APP_ENV APP_DEBUG DB_CONNECTION SESSION_DRIVER QUEUE_CONNECTION CACHE_STORE BROADCAST_CONNECTION APP_KEY REVERB_APP_SECRET; do
     eval "v=\${$k:-}"
     [ -n "$v" ] && set_dotenv "$k" "$v"
 done

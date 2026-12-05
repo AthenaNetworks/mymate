@@ -314,6 +314,14 @@ of commit subjects.
 - The "contact sales" form endpoint (`POST /api/contact`) now only exists on a demo instance. On a
   real install anyone who could reach it could make it send mail through your mail server
   (#ISSUE-e7).
+- Device names on the Geo map are shown as plain text. A name containing HTML (a device can report
+  anything as its identity) was inserted into the page as markup when someone hovered its pin
+  (#ISSUE-d5).
+- Docker: a container started without `APP_ENV` / `APP_DEBUG` (plain `docker run`, or your own
+  compose or Kubernetes definition) now runs in production mode with debug off. It used to inherit
+  the development defaults, which left the Horizon queue dashboard open without a login and returned
+  full error traces. The session cookie is also marked Secure whenever the site is served over HTTPS
+  (#ISSUE-d2).
 
 ## [2.2.0] - 2026-11-22
 
