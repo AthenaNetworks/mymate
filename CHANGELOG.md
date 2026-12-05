@@ -252,6 +252,23 @@ of commit subjects.
   devices. They can also look up addresses from the Geo page.
 - A public wallboard keeps its /wall/... address. The page used to change it to / as it loaded, so
   a screen that reloaded showed the login page instead of the wallboard.
+- MikroTik CCR2004 and RB5009 routers (and other slow devices) never gave a MAC table or ARP
+  cache, so hosts behind them were never placed (#121). They take about 9 seconds to start
+  answering the bridge table and polling's 1 second SNMP timeout gave up. The bridge table and ARP
+  walks now get their own timeout, 15 seconds with 1 retry (`MYMATE_NEIGHBORS_MAC_TIMEOUT`,
+  `MYMATE_NEIGHBORS_MAC_RETRIES`), on the server and in the agent. Polling is unchanged. The read
+  runs as its own job after discovery, and starts no new walk after 45 seconds
+  (`MYMATE_NEIGHBORS_BUDGET`), so a slow device can't overrun the discovery job.
+- One table that timed out no longer stops the rest: a failed bridge table still reads the ARP
+  cache. A device that stops answering altogether is given up on after its first failure, not
+  waited out once per table. A table that couldn't be read keeps the entries from its last good
+  read instead of being emptied (#121).
+- The ARP cache dropped no entries, so a MikroTik's thousands of invalid ones were stored and used
+  to place hosts. Only dynamic and static entries are kept now (`ipNetToMediaType`); devices and
+  older agents that don't give the type keep every entry, as before (#121).
+- Neighbour and MAC table reads failed silently. A device now records which tables it couldn't
+  read and why (`neighbor_error`, shown on its Ports tab and in the engine log), cleared on the next
+  full read; a newer agent reports the same for its devices (#121).
 
 ## [2.2.0] - 2026-11-22
 

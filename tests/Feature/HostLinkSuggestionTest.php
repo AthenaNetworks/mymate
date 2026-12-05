@@ -17,7 +17,6 @@ use App\Services\Neighbors\NeighborTables as T;
 use App\Services\Neighbors\Octets;
 use App\Services\RouterOs\RouterOsClient;
 use App\Services\Snmp\SnmpClient;
-use App\Services\Snmp\SnmpCredential;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\FakeRouterOsClient;
@@ -141,17 +140,7 @@ class HostLinkSuggestionTest extends TestCase
         $sw = Device::factory()->create(['poll_method' => PollMethod::Snmp, 'credential_id' => $cred->id]);
         $this->iface($sw, 5, 'port5');
 
-        $snmp = new class extends FakeSnmpClient
-        {
-            public array $asked = [];
-
-            public function walk(string $host, SnmpCredential $cred, string $baseOid): array
-            {
-                $this->asked[] = $baseOid;
-
-                return parent::walk($host, $cred, $baseOid);
-            }
-        };
+        $snmp = new FakeSnmpClient;
         $snmp->walks = [
             T::QBRIDGE_FDB_PORT => ['1.0.17.34.51.68.85' => '105'],
             T::QBRIDGE_FDB_STATUS => ['1.0.17.34.51.68.85' => '3'],
@@ -162,8 +151,9 @@ class HostLinkSuggestionTest extends TestCase
 
         $this->record($sw, app(ReadNeighbors::class)($sw));
 
-        $this->assertNotContains(T::BRIDGE_FDB_PORT, $snmp->asked);
-        $this->assertSame(1, count(array_keys($snmp->asked, T::BRIDGE_PORT_IFINDEX)));
+        $asked = array_column($snmp->walkCalls, 'oid');
+        $this->assertNotContains(T::BRIDGE_FDB_PORT, $asked);
+        $this->assertSame(1, count(array_keys($asked, T::BRIDGE_PORT_IFINDEX)));
         $this->assertDatabaseHas('fdb_entries', ['device_id' => $sw->id, 'mac' => '00:11:22:33:44:55', 'vlan' => 1]);
         $this->assertDatabaseHas('arp_entries', ['device_id' => $sw->id, 'ip' => '10.0.0.9', 'mac' => '00:11:22:33:44:55']);
     }

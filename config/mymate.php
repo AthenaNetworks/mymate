@@ -204,6 +204,19 @@ return [
         'default_speed_mbps' => (int) env('MYMATE_LINK_DEFAULT_SPEED_MBPS', 1000),
     ],
 
+    // Reading a device's neighbour and MAC tables after discovery (#85, #106), in its own job on
+    // the `poll` queue (ReadNeighborsJob). The bridge forwarding table and the ARP cache get a
+    // longer SNMP timeout than polling: a MikroTik CCR2004 or RB5009 takes about 9s to start
+    // answering the bridge table, so polling's 1s gave up every time (#121). LLDP and CDP keep
+    // polling's timeout. No new walk starts after `budget` seconds; the job's own timeout is that
+    // plus one failed slow walk (timeout x (retries + 1)) plus 10s, 85s with these defaults, and
+    // must stay under the redis queue's retry_after (90s, config/queue.php).
+    'neighbors' => [
+        'mac_timeout' => (int) env('MYMATE_NEIGHBORS_MAC_TIMEOUT', 15), // seconds
+        'mac_retries' => (int) env('MYMATE_NEIGHBORS_MAC_RETRIES', 1),
+        'budget' => (int) env('MYMATE_NEIGHBORS_BUDGET', 45), // seconds
+    ],
+
     // Site-to-site backhaul liveness (GitHub #94). A link's state is derived from its bound
     // interfaces; `role` on the link says where the circuit is *supposed* to be, these numbers
     // decide when the map says it isn't there any more.

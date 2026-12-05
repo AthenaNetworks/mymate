@@ -16,6 +16,10 @@ namespace App\Services\Neighbors;
  * The same walks also carry the bridge forwarding table and the ARP cache (#106), read by fdb()
  * and arp(); for a RouterOS-API device those come as `routeros_fdb` (/interface/bridge/host)
  * and `routeros_arp` (/ip/arp) rows.
+ *
+ * `errors` says which tables couldn't be read this pass and why (#121), keyed by table: lldp,
+ * cdp, fdb, arp, or `read` when nothing could be. A table that failed keeps what was stored for
+ * it last time rather than being emptied (RecordMacTables).
  */
 final class NeighborTables
 {
@@ -63,25 +67,34 @@ final class NeighborTables
     /** ipNetToMediaPhysAddress: index ifIndex.a.b.c.d => MAC. */
     public const ARP_PHYS_ADDRESS = '1.3.6.1.2.1.4.22.1.2';
 
+    /** ipNetToMediaType: same index => 1 other, 2 invalid, 3 dynamic, 4 static. */
+    public const ARP_TYPE = '1.3.6.1.2.1.4.22.1.4';
+
     public const WALKS = [
         self::LLDP_LOC_PORT_ID, self::LLDP_LOC_PORT_DESC,
         self::LLDP_REM_CHASSIS_ID, self::LLDP_REM_PORT_ID_SUBTYPE, self::LLDP_REM_PORT_ID,
         self::LLDP_REM_PORT_DESC, self::LLDP_REM_SYS_NAME, self::LLDP_REM_MAN_ADDR,
         self::CDP_ADDRESS_TYPE, self::CDP_ADDRESS, self::CDP_DEVICE_ID, self::CDP_DEVICE_PORT,
         self::BRIDGE_PORT_IFINDEX, self::QBRIDGE_FDB_PORT, self::QBRIDGE_FDB_STATUS,
-        self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::ARP_PHYS_ADDRESS,
+        self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::ARP_PHYS_ADDRESS, self::ARP_TYPE,
     ];
 
     /**
      * The MAC tables, read after the neighbour tables, for placing hosts without LLDP on their
      * switch port (#106). Same rule as the neighbour tables: each group's first column is its key,
-     * and an empty key column skips the rest of the group.
+     * and an empty key column skips the rest of the group. Each group is [table, columns].
      */
     public const MAC_TABLES = [
-        [self::QBRIDGE_FDB_PORT, self::QBRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX],
-        [self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX],
-        [self::ARP_PHYS_ADDRESS],
+        ['fdb', [self::QBRIDGE_FDB_PORT, self::QBRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX]],
+        ['fdb', [self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX]],
+        ['arp', [self::ARP_PHYS_ADDRESS, self::ARP_TYPE]],
     ];
+
+    /** ipNetToMediaType dynamic(3) and static(4): the entries that are really there. */
+    private const ARP_KEPT = ['3', '4'];
+
+    /** An agent's reason is cut to this, so one odd device can't fill the column. */
+    private const ERROR_MAX = 300;
 
     /** dot1qTpFdbStatus / dot1dTpFdbStatus learned(3): the only entries that say where a host is. */
     private const FDB_LEARNED = '3';
@@ -97,6 +110,7 @@ final class NeighborTables
      * @param  list<array<string, string>>  $routeros
      * @param  list<array<string, string>>  $routerosFdb
      * @param  list<array<string, string>>  $routerosArp
+     * @param  array<string, string>  $errors
      */
     public function __construct(
         public readonly array $walks = [],
@@ -104,7 +118,24 @@ final class NeighborTables
         public readonly array $routeros = [],
         public readonly array $routerosFdb = [],
         public readonly array $routerosArp = [],
+        public readonly array $errors = [],
     ) {}
+
+    /** True when this table couldn't be read this pass, so what's stored for it should stay. */
+    public function readFailed(string $table): bool
+    {
+        return isset($this->errors[$table]) || isset($this->errors['read']);
+    }
+
+    /** The errors as one line for the device ("fdb: ...; arp: ..."), null when there were none. */
+    public function errorSummary(): ?string
+    {
+        if ($this->errors === []) {
+            return null;
+        }
+
+        return implode('; ', array_map(fn (string $t, string $why) => "{$t}: {$why}", array_keys($this->errors), $this->errors));
+    }
 
     /**
      * From an agent's payload (or anything shaped like it). Tolerant: a missing or odd key is
@@ -135,7 +166,15 @@ final class NeighborTables
             return $out;
         };
 
-        return new self($walks, $scalars, $rows('routeros'), $rows('routeros_fdb'), $rows('routeros_arp'));
+        // Agents from before #121 never send errors.
+        $errors = [];
+        foreach ((array) ($raw['errors'] ?? []) as $table => $why) {
+            if (is_string($table) && is_scalar($why) && preg_match('/^[a-z_]{1,20}$/', $table) === 1) {
+                $errors[$table] = mb_substr(trim((string) $why), 0, self::ERROR_MAX);
+            }
+        }
+
+        return new self($walks, $scalars, $rows('routeros'), $rows('routeros_fdb'), $rows('routeros_arp'), $errors);
     }
 
     /**
@@ -198,14 +237,20 @@ final class NeighborTables
 
     /**
      * The ARP cache: IPv4 address => MAC, from a router's point of view. Incomplete and failed
-     * entries are dropped.
+     * entries are dropped, and so are invalid(2) and other(1) ones by ipNetToMediaType (#121):
+     * RouterOS keeps thousands of invalid entries in the table. Without the type column (an older
+     * agent, or a device that doesn't have it) every entry is kept.
      *
      * @return array<string, string>
      */
     public function arp(): array
     {
         $out = [];
+        $types = $this->walks[self::ARP_TYPE] ?? [];
         foreach ($this->walks[self::ARP_PHYS_ADDRESS] ?? [] as $index => $value) {
+            if (isset($types[$index]) && ! in_array($types[$index], self::ARP_KEPT, true)) {
+                continue;
+            }
             $p = explode('.', (string) $index);
             $mac = Octets::mac($value);
             if (count($p) === 5 && $mac !== null) {

@@ -3048,6 +3048,7 @@ components:
         backup_at: { type: string, format: date-time, nullable: true }
         discovery_error: { type: string, nullable: true }
         poll_error: { type: string, nullable: true, description: "Why the last SNMP / RouterOS API poll failed; null once one works again." }
+        neighbor_error: { type: string, nullable: true, description: "Which neighbour / MAC tables (lldp, cdp, fdb, arp) the last discovery couldn't read, and why; null once they all read." }
         discovered_at: { type: string, format: date-time, nullable: true }
     DeviceEnvelope:
       type: object

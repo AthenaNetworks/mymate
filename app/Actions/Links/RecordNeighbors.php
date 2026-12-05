@@ -8,6 +8,7 @@ use App\Models\LinkSuggestion;
 use App\Models\NetworkInterface;
 use App\Services\Neighbors\Neighbor;
 use App\Services\Neighbors\NeighborTables;
+use App\Support\EngineLog;
 use Illuminate\Support\Collection;
 
 /**
@@ -47,6 +48,7 @@ class RecordNeighbors
         }
 
         ($this->macTables)($device, $tables);
+        $this->recordError($device, $tables->errorSummary());
 
         $n = 0;
         foreach ($tables->parse() as $neighbor) {
@@ -56,6 +58,24 @@ class RecordNeighbors
         LinkSuggestion::where('status', 'new')->where('last_seen_at', '<', now()->subDays(self::STALE_DAYS))->delete();
 
         return $n;
+    }
+
+    /**
+     * Keep why this pass couldn't read some of the device's tables on the device (#121), cleared
+     * by the next pass that reads them all. Separate from discovery_error, which is about the
+     * interfaces.
+     */
+    public function recordError(Device $device, ?string $why): void
+    {
+        $why = $why !== null ? mb_substr($why, 0, 1000) : null;
+        if ($device->neighbor_error === $why) {
+            return;
+        }
+        // Logged when it changes, not every pass a device keeps failing the same way.
+        if ($why !== null) {
+            EngineLog::warning('neighbors: read incomplete', ['device_id' => $device->id, 'ip' => $device->mgmt_ip, 'error' => $why]);
+        }
+        $device->forceFill(['neighbor_error' => $why])->save();
     }
 
     private function record(Device $device, Neighbor $nb): bool

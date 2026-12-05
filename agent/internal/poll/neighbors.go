@@ -3,6 +3,7 @@ package poll
 import (
 	"encoding/hex"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
@@ -12,9 +13,16 @@ import (
 // LLDP-MIB and the CDP cache, for link suggestions (#85). The server keeps the same list in
 // App\Services\Neighbors\NeighborTables and does all the parsing; this file only reads them.
 // Each table's first column is its key: when it's empty the rest of that table is skipped, which
-// keeps a discovery pass cheap on the many devices with no LLDP or CDP.
-var neighborTables = [][]string{
-	{
+// keeps a discovery pass cheap on the many devices with no LLDP or CDP. Only these columns are
+// walked, never the whole LLDP-MIB (its lldpXdot1 extension is huge on Comware).
+type neighborTable struct {
+	name    string // the key a failure is reported under: lldp, cdp, fdb or arp
+	slow    bool   // walked with the longer MAC table timeout
+	columns []string
+}
+
+var neighborTables = []neighborTable{
+	{name: "lldp", columns: []string{
 		"1.0.8802.1.1.2.1.4.1.1.5", // lldpRemChassisId
 		"1.0.8802.1.1.2.1.4.1.1.9", // lldpRemSysName
 		"1.0.8802.1.1.2.1.4.1.1.7", // lldpRemPortId
@@ -23,28 +31,29 @@ var neighborTables = [][]string{
 		"1.0.8802.1.1.2.1.4.2.1.3", // lldpRemManAddrIfSubtype (the address is in the index)
 		"1.0.8802.1.1.2.1.3.7.1.3", // lldpLocPortId
 		"1.0.8802.1.1.2.1.3.7.1.4", // lldpLocPortDesc
-	},
-	{
+	}},
+	{name: "cdp", columns: []string{
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.6", // cdpCacheDeviceId
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.7", // cdpCacheDevicePort
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.3", // cdpCacheAddressType
 		"1.3.6.1.4.1.9.9.23.1.2.1.1.4", // cdpCacheAddress
-	},
+	}},
 	// The MAC tables (#106), for placing hosts without LLDP on their switch port. An older
 	// server drops OIDs it doesn't know, so sending these is harmless there.
-	{
+	{name: "fdb", slow: true, columns: []string{
 		oidQBridgeFdbPort,            // dot1qTpFdbPort
 		"1.3.6.1.2.1.17.7.1.2.2.1.3", // dot1qTpFdbStatus
 		oidBridgePortIfIndex,         // dot1dBasePortIfIndex
-	},
-	{
+	}},
+	{name: "fdb", slow: true, columns: []string{
 		oidBridgeFdbPort,         // dot1dTpFdbPort, only when there's no Q-BRIDGE table
 		"1.3.6.1.2.1.17.4.3.1.3", // dot1dTpFdbStatus
 		oidBridgePortIfIndex,
-	},
-	{
+	}},
+	{name: "arp", slow: true, columns: []string{
 		"1.3.6.1.2.1.4.22.1.2", // ipNetToMediaPhysAddress
-	},
+		"1.3.6.1.2.1.4.22.1.4", // ipNetToMediaType, so the server can drop invalid entries (#121)
+	}},
 }
 
 const (
@@ -53,6 +62,21 @@ const (
 	oidBridgePortIfIndex = "1.3.6.1.2.1.17.1.4.1.2"
 )
 
+// The MAC table walks get a longer timeout than polling (#121): a MikroTik CCR2004 or RB5009
+// takes about 9s to start answering its bridge table, and the 2s one gave up every time. Same
+// defaults as the server's mymate.neighbors settings.
+const (
+	macWalkTimeout = 15 * time.Second
+	macWalkRetries = 1
+)
+
+// neighborBudget: no new walk starts once a device's read has taken this long, so one slow
+// device holds up its discovery pass by at most this plus one failed slow walk.
+var neighborBudget = 45 * time.Second
+
+// clock is swapped in tests.
+var clock = time.Now
+
 // maxTableRows caps one walked column. A core switch's forwarding table can run to tens of
 // thousands of MACs; past this the group is left out rather than sent half-read.
 const maxTableRows = 32768
@@ -60,36 +84,65 @@ const maxTableRows = 32768
 // lldpLocChassisId: the device's own chassis id, so others' neighbour entries can be matched to it.
 const oidLldpLocChassisID = "1.0.8802.1.1.2.1.3.2.0"
 
-// walkNeighbors reads the neighbour tables. Nil when the device has neither LLDP nor CDP and no
-// chassis id; a walk error stops it there (the device went quiet) with whatever it had.
+// walkNeighbors reads the neighbour tables. Nil when the device has neither LLDP nor CDP, no
+// chassis id and nothing failed.
 func walkNeighbors(g *gosnmp.GoSNMP) *proto.NeighborTables {
-	return readNeighbors(g.Get, g.WalkAll)
+	slow := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		timeout, retries := g.Timeout, g.Retries
+		g.Timeout, g.Retries = macWalkTimeout, macWalkRetries
+		defer func() { g.Timeout, g.Retries = timeout, retries }()
+		return g.WalkAll(oid)
+	}
+	return readNeighbors(g.Get, g.WalkAll, slow)
 }
 
-func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll func(string) ([]gosnmp.SnmpPDU, error)) *proto.NeighborTables {
+// readNeighbors walks each table in turn. A walk that fails loses only its own table, reported in
+// Errors (#121); the rest are still read unless the device has stopped answering altogether, so
+// a dead device costs one timeout rather than one per table. An older server ignores Errors.
+func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll, slowWalkAll func(string) ([]gosnmp.SnmpPDU, error)) *proto.NeighborTables {
 	nt := &proto.NeighborTables{Walks: map[string]map[string]string{}, Scalars: map[string]string{}}
-walk:
-	for _, columns := range neighborTables {
-		if columns[0] == oidBridgeFdbPort && nt.Walks[oidQBridgeFdbPort] != nil {
+	errs := map[string]string{}
+	deadline := clock().Add(neighborBudget)
+	gone := false
+	for _, table := range neighborTables {
+		if table.columns[0] == oidBridgeFdbPort && (nt.Walks[oidQBridgeFdbPort] != nil || errs["fdb"] != "") {
 			continue
 		}
-		for i, oid := range columns {
+		if gone {
+			if errs[table.name] == "" {
+				errs[table.name] = "not read, the device stopped answering"
+			}
+			continue
+		}
+		if !clock().Before(deadline) {
+			if errs[table.name] == "" {
+				errs[table.name] = "not read, out of time for this pass"
+			}
+			continue
+		}
+		walk := walkAll
+		if table.slow {
+			walk = slowWalkAll
+		}
+		read := map[string]map[string]string{}
+		failed := false
+		for i, oid := range table.columns {
 			if _, done := nt.Walks[oid]; done {
 				continue // dot1dBasePortIfIndex is in both bridge groups
 			}
-			pdus, err := walkAll(oid)
+			pdus, err := walk(oid)
 			if err != nil {
-				break walk
+				// A half-read table is dropped whole: an FDB without its status column would
+				// count the switch's own MACs as learned ones.
+				errs[table.name] = err.Error()
+				failed = true
+				break
 			}
 			if len(pdus) == 0 && i == 0 {
 				break
 			}
 			if len(pdus) > maxTableRows {
-				for _, o := range columns[:i] {
-					if o != oidBridgePortIfIndex {
-						delete(nt.Walks, o)
-					}
-				}
+				read = nil
 				break
 			}
 			rows := map[string]string{}
@@ -99,18 +152,31 @@ walk:
 				}
 			}
 			if len(rows) > 0 {
-				nt.Walks[oid] = rows
+				read[oid] = rows
+			}
+		}
+		if failed {
+			_, err := get([]string{oidSysUpTime})
+			gone = err != nil
+			continue
+		}
+		for oid, rows := range read {
+			nt.Walks[oid] = rows
+		}
+	}
+	if !gone {
+		if res, err := get([]string{oidLldpLocChassisID}); err == nil && res != nil {
+			for _, v := range res.Variables {
+				if s, ok := rawValue(v); ok && s != "" {
+					nt.Scalars[oidLldpLocChassisID] = s
+				}
 			}
 		}
 	}
-	if res, err := get([]string{oidLldpLocChassisID}); err == nil && res != nil {
-		for _, v := range res.Variables {
-			if s, ok := rawValue(v); ok && s != "" {
-				nt.Scalars[oidLldpLocChassisID] = s
-			}
-		}
+	if len(errs) > 0 {
+		nt.Errors = errs
 	}
-	if len(nt.Walks) == 0 && len(nt.Scalars) == 0 {
+	if len(nt.Walks) == 0 && len(nt.Scalars) == 0 && len(errs) == 0 {
 		return nil
 	}
 	return nt

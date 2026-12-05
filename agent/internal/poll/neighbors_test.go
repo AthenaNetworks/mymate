@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AthenaNetworks/mymate/agent/internal/proto"
 	"github.com/go-routeros/routeros/v3"
@@ -27,7 +28,7 @@ func TestReadNeighborsSendsLLDPRawWithBinaryAsHex(t *testing.T) {
 		return &gosnmp.SnmpPacket{Variables: []gosnmp.SnmpPDU{strPDU(".1.0.8802.1.1.2.1.3.2.0", []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff})}}, nil
 	}
 
-	nt := readNeighbors(get, walk)
+	nt := readNeighbors(get, walk, walk)
 	if nt == nil {
 		t.Fatal("want tables")
 	}
@@ -58,7 +59,7 @@ func TestReadNeighborsSkipsEmptyTablesAndStopsOnAWalkError(t *testing.T) {
 	}
 	none := func([]string) (*gosnmp.SnmpPacket, error) { return nil, errors.New("timeout") }
 
-	if nt := readNeighbors(none, walk); nt != nil {
+	if nt := readNeighbors(none, walk, walk); nt != nil {
 		t.Errorf("no neighbours and no chassis should be nil, got %+v", nt)
 	}
 	// Only each table's key column was asked for: LLDP, CDP, Q-BRIDGE, BRIDGE, ARP.
@@ -71,7 +72,7 @@ func TestReadNeighborsSkipsEmptyTablesAndStopsOnAWalkError(t *testing.T) {
 		asked = append(asked, oid)
 		return nil, errors.New("timeout")
 	}
-	readNeighbors(none, failing)
+	readNeighbors(none, failing, failing)
 	if len(asked) != 1 {
 		t.Errorf("a failed walk should stop the pass, asked %v", asked)
 	}
@@ -105,7 +106,7 @@ func TestReadNeighborsSendsTheMacTables(t *testing.T) {
 	}
 	none := func([]string) (*gosnmp.SnmpPacket, error) { return nil, errors.New("timeout") }
 
-	nt := readNeighbors(none, walk)
+	nt := readNeighbors(none, walk, walk)
 	if nt == nil {
 		t.Fatal("want tables")
 	}
@@ -144,7 +145,7 @@ func TestReadNeighborsLeavesOutAnOversizedTable(t *testing.T) {
 	})
 	none := func([]string) (*gosnmp.SnmpPacket, error) { return nil, errors.New("timeout") }
 
-	nt := readNeighbors(none, walk)
+	nt := readNeighbors(none, walk, walk)
 	if nt == nil || nt.Walks[oidQBridgeFdbPort] != nil {
 		t.Fatalf("oversized fdb should be left out, got %+v", nt)
 	}
@@ -194,5 +195,119 @@ func TestRouterOsTablesReadsBridgeHostsAndArp(t *testing.T) {
 	empty := func(...string) (*routeros.Reply, error) { return &routeros.Reply{}, nil }
 	if routerOsTables(empty) != nil {
 		t.Errorf("nothing at all should be nil")
+	}
+}
+
+// #121: a slow bridge table that times out costs only the bridge table. The ARP cache is still
+// read, with the longer timeout, and the reason goes to the server.
+func TestReadNeighborsCarriesOnPastAFailedMacTable(t *testing.T) {
+	tables := map[string][]gosnmp.SnmpPDU{
+		oidQBridgeFdbPort:      {intPDU(".1.3.6.1.2.1.17.7.1.2.2.1.2.1.0.17.34.51.68.85", 5)},
+		"1.3.6.1.2.1.4.22.1.2": {strPDU(".1.3.6.1.2.1.4.22.1.2.3.10.0.0.9", []byte{0, 0x11, 0x22, 0x33, 0x44, 0x55})},
+		"1.3.6.1.2.1.4.22.1.4": {intPDU(".1.3.6.1.2.1.4.22.1.4.3.10.0.0.9", 3)},
+	}
+	var fast, slow []string
+	walk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		fast = append(fast, oid)
+		return tables[oid], nil
+	}
+	slowWalk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		slow = append(slow, oid)
+		if oid == "1.3.6.1.2.1.17.7.1.2.2.1.3" { // dot1qTpFdbStatus times out
+			return nil, errors.New("request timeout")
+		}
+		return tables[oid], nil
+	}
+	up := func([]string) (*gosnmp.SnmpPacket, error) { return &gosnmp.SnmpPacket{}, nil }
+
+	nt := readNeighbors(up, walk, slowWalk)
+	if nt == nil {
+		t.Fatal("want tables")
+	}
+	if nt.Walks[oidQBridgeFdbPort] != nil {
+		t.Errorf("a half-read fdb should be left out: %+v", nt.Walks)
+	}
+	if nt.Errors["fdb"] != "request timeout" {
+		t.Errorf("errors = %+v", nt.Errors)
+	}
+	if nt.Walks["1.3.6.1.2.1.4.22.1.4"]["3.10.0.0.9"] != "3" || nt.Walks["1.3.6.1.2.1.4.22.1.2"] == nil {
+		t.Errorf("the ARP cache and its type should still be read: %+v", nt.Walks)
+	}
+	for _, o := range fast {
+		if o == oidQBridgeFdbPort || o == "1.3.6.1.2.1.4.22.1.2" {
+			t.Errorf("MAC table %s walked with the short timeout", o)
+		}
+	}
+	for _, o := range slow {
+		if o == oidBridgeFdbPort {
+			t.Errorf("the plain bridge table was walked after Q-BRIDGE failed")
+		}
+	}
+}
+
+func TestReadNeighborsStopsWhenTheDeviceStopsAnswering(t *testing.T) {
+	var asked []string
+	walk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		asked = append(asked, oid)
+		if oid == "1.3.6.1.4.1.9.9.23.1.2.1.1.6" { // the CDP key column
+			return nil, errors.New("request timeout")
+		}
+		return nil, nil
+	}
+	down := func([]string) (*gosnmp.SnmpPacket, error) { return nil, errors.New("request timeout") }
+
+	nt := readNeighbors(down, walk, walk)
+	if len(asked) != 2 {
+		t.Errorf("should stop after the device stopped answering, asked %v", asked)
+	}
+	if nt == nil || nt.Errors["cdp"] == "" || nt.Errors["fdb"] == "" || nt.Errors["arp"] == "" || nt.Errors["lldp"] != "" {
+		t.Errorf("errors = %+v", nt)
+	}
+}
+
+func TestReadNeighborsStopsStartingWalksWhenOutOfTime(t *testing.T) {
+	start := time.Now()
+	now := start
+	clock = func() time.Time { return now }
+	defer func() { clock = time.Now }()
+	var asked []string
+	walk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+		asked = append(asked, oid)
+		now = now.Add(neighborBudget) // the first walk uses the whole budget
+		return nil, nil
+	}
+	none := func([]string) (*gosnmp.SnmpPacket, error) { return nil, nil }
+
+	nt := readNeighbors(none, walk, walk)
+	if len(asked) != 1 {
+		t.Errorf("asked %v", asked)
+	}
+	if nt == nil || nt.Errors["arp"] != "not read, out of time for this pass" {
+		t.Errorf("got %+v", nt)
+	}
+}
+
+// Both directions of agent/COMPATIBILITY.md for Errors: omitted when empty, absent decodes as nil.
+func TestNeighborErrorsAreOptionalOnTheWire(t *testing.T) {
+	b, _ := json.Marshal(proto.NeighborTables{Scalars: map[string]string{"x": "y"}})
+	if strings.Contains(string(b), "errors") {
+		t.Errorf("empty errors should be omitted: %s", b)
+	}
+	var nt proto.NeighborTables
+	if err := json.Unmarshal([]byte(`{"walks":{}}`), &nt); err != nil || nt.Errors != nil {
+		t.Errorf("decode without errors: %v %+v", err, nt)
+	}
+}
+
+func TestRouterOsTablesReportsAFailedTable(t *testing.T) {
+	run := func(sentence ...string) (*routeros.Reply, error) {
+		if sentence[0] == "/interface/bridge/host/print" {
+			return nil, errors.New("not enough permissions")
+		}
+		return &routeros.Reply{}, nil
+	}
+	nt := routerOsTables(run)
+	if nt == nil || nt.Errors["fdb"] != "not enough permissions" || nt.Errors["arp"] != "" {
+		t.Errorf("got %+v", nt)
 	}
 }
