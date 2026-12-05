@@ -621,7 +621,7 @@ if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
-    // The Graphs page keeps its query too (?graph=id), so a shared link opens that graph.
+    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'

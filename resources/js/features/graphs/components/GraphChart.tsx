@@ -205,13 +205,51 @@ export function GraphChart({ data, style, svgRef, legendRef }: { data: GraphData
         setHover(Math.round(frac * (times.length - 1)));
     }
 
+    // Touch and pen: a tap shows the values and they stay up; a second tap on the chart (one that
+    // doesn't drag) or a tap anywhere else puts them away. A mouse clears them on leaving instead.
+    const touch = useRef<{ x: number; wasOpen: boolean; moved: boolean } | null>(null);
+    function onDown(e: React.PointerEvent) {
+        if (e.pointerType === 'mouse') return onMove(e);
+        touch.current = { x: e.clientX, wasOpen: hover != null, moved: false };
+        if (hover == null) onMove(e);
+    }
+    function onPointerMove(e: React.PointerEvent) {
+        const t = touch.current;
+        if (e.pointerType !== 'mouse' && t) {
+            if (!t.moved && Math.abs(e.clientX - t.x) < 8) return; // a tap's jitter isn't a drag
+            t.moved = true;
+        }
+        onMove(e);
+    }
+    function onUp(e: React.PointerEvent) {
+        const t = touch.current;
+        touch.current = null;
+        if (e.pointerType !== 'mouse' && t?.wasOpen && !t.moved) setHover(null);
+    }
+    const open = hover != null;
+    useEffect(() => {
+        if (!open) return;
+        const outside = (e: PointerEvent) => {
+            if (wrap.current && !wrap.current.contains(e.target as Node)) setHover(null);
+        };
+        document.addEventListener('pointerdown', outside);
+        return () => document.removeEventListener('pointerdown', outside);
+    }, [open]);
+
     const hi = hover != null && hover >= 0 && hover < times.length ? hover : null;
+    // The tooltip opens away from the nearer edge, so it never runs off a narrow chart: anchored
+    // by its left edge in the left half, by its right edge in the right half.
+    const tipFrac = hi != null ? Math.min(1, Math.max(0, x(times[hi]) / W)) : 0;
+    const tipStyle: React.CSSProperties = tipFrac > 0.5
+        ? { right: `${(1 - tipFrac) * 100}%`, maxWidth: `${tipFrac * 100}%` }
+        : { left: `${tipFrac * 100}%`, maxWidth: `${(1 - tipFrac) * 100}%` };
 
     return (
         <div className="space-y-2">
             {/* Pointer events so a tap or a sideways drag reads values on a touch screen; the tooltip stays
                 put after a tap (a mouse clears it on leaving), and vertical drags still scroll the page. */}
-            <div ref={wrap} className="relative touch-pan-y" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHover(null); }}>
+            <div ref={wrap} className="relative touch-pan-y" onPointerMove={onPointerMove} onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={() => { touch.current = null; }}
+                onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHover(null); }}>
                 <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Custom graph">
                     {ticks.map((f, i) => {
                         const yp = PAD.t + (1 - f) * (H - PAD.t - PAD.b);
@@ -255,7 +293,7 @@ export function GraphChart({ data, style, svgRef, legendRef }: { data: GraphData
 
                 {hi != null && !noData && (
                     <div className="pointer-events-none absolute top-2 rounded-lg bg-surface/95 px-2.5 py-1.5 text-[11px] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.8)] ring-1 ring-white/10"
-                        style={{ left: `${Math.min(72, (x(times[hi]) / W) * 100)}%` }}>
+                        style={tipStyle}>
                         <div className="mb-1 font-mono text-[10px] text-white/45">{fmtDate(times[hi])}</div>
                         {drawn.map((d) => (
                             <div key={d.line.key} className="flex items-center gap-1.5">

@@ -4,6 +4,7 @@ import { useMaps, useSaveMap, useDeleteMap, useExportMap, useImportMap } from '.
 import { useIsAdmin } from '../../auth/api/auth';
 import { useActiveMapId, setActiveMap } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
+import { useListKeys } from '../../../lib/useListKeys';
 import { PromptDialog, ConfirmDialog } from '../../../components/Dialog';
 import { ShareWallboardDialog } from './ShareWallboardDialog';
 import { setBackgroundEditorOpen } from '../api/background';
@@ -46,15 +47,8 @@ export function MapSwitcher() {
     const [open, setOpen] = useState(false);
     // Search at the top of the list. Starts empty every time the list opens.
     const [query, setQuery] = useState('');
-    const [highlight, setHighlight] = useState(0); // index into `shown`, for the arrow keys
-    const [navigated, setNavigated] = useState(false); // arrow keys used: show the highlight with no search too
-    const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
     useEffect(() => {
-        if (!open) {
-            setQuery('');
-            setHighlight(0);
-            setNavigated(false);
-        }
+        if (!open) setQuery('');
     }, [open]);
     // The list sizes to its longest map name (CSS `w-max`), but can't run past the right
     // edge of the viewport: measure the room right of the panel's left edge on open/resize.
@@ -94,39 +88,20 @@ export function MapSwitcher() {
 
     const active = maps?.find((m) => m.id === activeId) ?? null;
     const shown = filterMaps(maps ?? [], query);
-    const hi = Math.min(highlight, Math.max(0, shown.length - 1));
-    const showHi = query !== '' || navigated;
-    useEffect(() => {
-        if (open && showHi) rowRefs.current[hi]?.scrollIntoView({ block: 'nearest' });
-    }, [open, showHi, hi]);
 
     function pick(id: number) {
         setActiveMap(id);
         setOpen(false);
     }
 
-    function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            if (shown.length === 0) return;
-            setNavigated(true);
-            setHighlight((hi + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length);
-        } else if (e.key === 'Enter') {
-            e.preventDefault();
-            if (showHi && shown[hi]) pick(shown[hi].id); // nothing typed or picked yet: stay put
-        } else if (e.key === 'Escape') {
-            // First Esc clears the search, the next closes the list. Kept away from the map canvas,
-            // which uses Esc for its own things (clearing a selection).
-            e.preventDefault();
-            e.stopPropagation();
-            if (query !== '') {
-                setQuery('');
-                setHighlight(0);
-            } else {
-                setOpen(false);
-            }
-        }
-    }
+    // Arrow keys / Enter / Esc in the search (the first Esc clears it, the next closes the list).
+    const { hi, showHi, setHighlight, rowRefs, onKeyDown: onSearchKey } = useListKeys(shown, {
+        open,
+        query,
+        clearQuery: () => setQuery(''),
+        onPick: (m) => pick(m.id),
+        onClose: () => setOpen(false),
+    });
 
     function openDialog(d: MapDialog) {
         setOpen(false);

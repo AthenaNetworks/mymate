@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CaretDown, CaretLeft, CaretRight, ChartLine, Check, DownloadSimple, MagnifyingGlass, Plus, PencilSimple, Trash } from '@phosphor-icons/react';
 import { useGraphs, useDeleteGraph, useGraphData, useGraphStyleDefaults } from '../api/graphs';
 import { GraphChart } from './GraphChart';
@@ -7,6 +7,8 @@ import { downloadGraphCsv, downloadGraphPng, downloadGraphSvg, graphFileBase, ty
 import { useIsAdmin } from '../../auth/api/auth';
 import { setQuery, useLocationHref } from '../../device-page/lib/location';
 import { pushToast } from '../../../lib/toast';
+import { useListKeys } from '../../../lib/useListKeys';
+import { ConfirmDialog } from '../../../components/Dialog';
 import type { Graph } from '../../../types';
 
 const RANGES: { key: string; label: string; seconds: number }[] = [
@@ -28,20 +30,46 @@ const pill = (active: boolean) =>
 // Toolbar icon buttons: 44px tall on a phone, compact from tablet width up.
 const iconBtn = 'grid h-11 w-10 place-items-center rounded-lg text-white/45 md:h-auto md:w-auto md:p-1.5';
 
-/** The `?graph=` id in the URL, so a link (or a reload) opens that graph. */
-function graphParam(href: string): number | null {
-    const raw = new URL(href, window.location.origin).searchParams.get('graph');
-    const id = raw === null ? NaN : Number(raw);
-    return Number.isInteger(id) && id > 0 ? id : null;
+const DEFAULT_RANGE = '24h';
+
+/**
+ * The view's state from the URL, so a link (or a reload) reproduces it: `?graph=` the graph,
+ * `?range=` the range preset and `?end=` where a stepped-back window ends (unix seconds). Bad or
+ * default values read as the default (24h, ending now); `stale` lists the params to drop.
+ */
+function graphsQuery(href: string): { graph: number | null; range: string; end: number | null; stale: string[] } {
+    const params = new URL(href, window.location.origin).searchParams;
+    const stale: string[] = [];
+    const posInt = (key: string) => {
+        const raw = params.get(key);
+        if (raw === null) return null;
+        const n = Number(raw);
+        if (Number.isInteger(n) && n > 0) return n;
+        stale.push(key);
+        return null;
+    };
+    const graph = posInt('graph');
+    const rawRange = params.get('range');
+    const range = rawRange !== null && RANGES.some((r) => r.key === rawRange) ? rawRange : DEFAULT_RANGE;
+    if (rawRange !== null && (range !== rawRange || range === DEFAULT_RANGE)) stale.push('range');
+    let end = posInt('end');
+    if (end !== null && end >= Date.now() / 1000) {
+        end = null; // a window ending in the future is just "now"
+        stale.push('end');
+    }
+    return { graph, range, end, stale };
 }
 
 /**
  * The graph list on a phone: a full-width button naming the current graph that opens a
  * searchable menu, standing in for the side list (which leaves the chart no room there).
+ * The keys work as in the map switcher: arrows move, Enter picks, Esc clears then closes.
  */
 function GraphPicker({ graphs, selected, onSelect }: { graphs: Graph[]; selected: Graph | null; onSelect: (id: number) => void }) {
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState('');
+    const trigger = useRef<HTMLButtonElement>(null);
+    const listId = useId();
     const shown = useMemo(() => {
         const needle = q.trim().toLowerCase();
         return needle === '' ? graphs : graphs.filter((g) => g.name.toLowerCase().includes(needle));
@@ -51,15 +79,25 @@ function GraphPicker({ graphs, selected, onSelect }: { graphs: Graph[]; selected
     function close() {
         setOpen(false);
         setQ('');
+        trigger.current?.focus();
     }
     function pick(id: number) {
         onSelect(id);
         close();
     }
+    const { hi, showHi, setHighlight, rowRefs, onKeyDown } = useListKeys(shown, {
+        open,
+        query: q,
+        clearQuery: () => setQ(''),
+        onPick: (g) => pick(g.id),
+        onClose: close,
+    });
+    const optionId = (i: number) => `${listId}-${i}`;
 
     return (
         <div className="relative min-w-0 flex-1">
             <button
+                ref={trigger}
                 type="button"
                 onClick={() => (open ? close() : setOpen(true))}
                 aria-haspopup="listbox"
@@ -78,28 +116,40 @@ function GraphPicker({ graphs, selected, onSelect }: { graphs: Graph[]; selected
                         <label className="flex h-10 items-center gap-2 rounded-lg bg-white/5 px-2.5 ring-1 ring-white/10 focus-within:ring-emerald-400/40">
                             <MagnifyingGlass weight="bold" className="h-3.5 w-3.5 shrink-0 text-white/45" />
                             <input
+                                autoFocus
                                 value={q}
-                                onChange={(e) => setQ(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Escape') close();
-                                    else if (e.key === 'Enter' && shown.length > 0) pick(shown[0].id);
+                                onChange={(e) => {
+                                    setQ(e.target.value);
+                                    setHighlight(0);
                                 }}
+                                onKeyDown={onKeyDown}
+                                role="combobox"
+                                aria-expanded
+                                aria-controls={listId}
+                                aria-autocomplete="list"
+                                aria-activedescendant={showHi && shown[hi] ? optionId(hi) : undefined}
                                 placeholder="Search graphs"
                                 aria-label="Search graphs"
                                 className="w-full border-0 bg-transparent text-[15px] text-white/90 outline-none placeholder:text-white/35"
                             />
                         </label>
-                        <ul role="listbox" aria-label="Graphs" className="mt-1.5 max-h-[60vh] space-y-0.5 overflow-y-auto">
-                            {shown.map((g) => {
+                        <ul id={listId} role="listbox" aria-label="Graphs" className="mt-1.5 max-h-[60vh] space-y-0.5 overflow-y-auto">
+                            {shown.map((g, i) => {
                                 const on = g.id === selected?.id;
+                                const lit = showHi && i === hi;
                                 return (
-                                    <li key={g.id}>
+                                    <li key={g.id} role="presentation">
                                         <button
+                                            ref={(el) => {
+                                                rowRefs.current[i] = el;
+                                            }}
+                                            id={optionId(i)}
                                             type="button"
                                             role="option"
+                                            tabIndex={-1}
                                             aria-selected={on}
                                             onClick={() => pick(g.id)}
-                                            className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[15px] transition-colors ${on ? 'bg-white/[0.07] text-white' : 'text-white/75 hover:bg-white/[0.04]'}`}
+                                            className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[15px] transition-colors ${on ? 'bg-white/[0.07] text-white' : lit ? 'bg-white/5 text-white/90' : 'text-white/75 hover:bg-white/[0.04]'} ${lit ? 'ring-1 ring-white/15' : ''}`}
                                         >
                                             <ChartLine weight="light" className="h-4 w-4 shrink-0 text-emerald-300/70" />
                                             <span className="min-w-0 flex-1 truncate">{g.name}</span>
@@ -108,8 +158,8 @@ function GraphPicker({ graphs, selected, onSelect }: { graphs: Graph[]; selected
                                     </li>
                                 );
                             })}
-                            {shown.length === 0 && <li className="px-2.5 py-3 text-sm text-white/45">No graphs match.</li>}
                         </ul>
+                        {shown.length === 0 && <p className="px-2.5 py-3 text-sm text-white/45">No graphs match.</p>}
                     </div>
                 </>
             )}
@@ -121,21 +171,31 @@ export function GraphsView() {
     const isAdmin = useIsAdmin();
     const { data: graphs } = useGraphs();
     const del = useDeleteGraph();
-    // The selected graph lives in the URL (?graph=id) so a link or a reload opens it; with none,
-    // or one that no longer exists, the first graph shows.
+    // The selected graph, range and window end live in the URL so a link or a reload shows the
+    // same view; with no graph, or one that no longer exists, the first graph shows. `end` is
+    // where the window ends, unix seconds; null follows now. The arrows step it a whole window (GH #59).
     const href = useLocationHref();
-    const wanted = graphParam(href);
-    const [range, setRange] = useState('24h');
-    // Where the window ends, unix seconds; null follows now. The arrows step it a whole window (GH #59).
-    const [end, setEnd] = useState<number | null>(null);
+    const { graph: wanted, range, end, stale } = useMemo(() => graphsQuery(href), [href]);
+    const setRange = (key: string) => setQuery({ range: key === DEFAULT_RANGE ? null : key, end: null });
+    const setEnd = (unix: number | null) => setQuery({ end: unix === null ? null : String(unix) });
     const [editing, setEditing] = useState<Graph | 'new' | null>(null);
     const [exportOpen, setExportOpen] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
     const svgRef = useRef<SVGSVGElement>(null);
     const legendRef = useRef<PngLegend | null>(null);
 
     const selected = graphs?.find((g) => g.id === wanted) ?? graphs?.[0] ?? null;
     const selectedId = selected?.id ?? null;
     const select = (id: number) => setQuery({ graph: String(id) });
+    // Tidy the URL once graphs load: a graph id that's gone (deleted, or a stale link) becomes the
+    // one shown, and bad or default range/end values are dropped. Replaces, so Back is unchanged.
+    const staleGraph = graphs !== undefined && wanted !== null && wanted !== selectedId;
+    useEffect(() => {
+        if (!staleGraph && stale.length === 0) return;
+        const patch: Record<string, string | null> = Object.fromEntries(stale.map((k) => [k, null]));
+        if (staleGraph) patch.graph = selectedId === null ? null : String(selectedId);
+        setQuery(patch);
+    }, [staleGraph, stale, selectedId]);
     const { data: graphData, isLoading } = useGraphData(editing ? null : selectedId, range, end);
     const rangeSeconds = RANGES.find((r) => r.key === range)?.seconds ?? 86400;
     // Step from the window the server actually served (it clamps to what's kept).
@@ -198,13 +258,22 @@ export function GraphsView() {
             {isAdmin && (
                 <>
                     <button onClick={() => setEditing(selected)} title="Edit" aria-label="Edit graph" className={`${iconBtn} hover:bg-white/5 hover:text-white/85`}><PencilSimple weight="bold" className="h-4 w-4" /></button>
-                    <button
-                        onClick={() => del.mutate(selected.id, { onSuccess: () => { setQuery({ graph: null }); pushToast({ title: 'Graph deleted', tone: 'info' }); } })}
-                        title="Delete" aria-label="Delete graph" className={`${iconBtn} hover:bg-rose-500/10 hover:text-rose-300`}><Trash weight="bold" className="h-4 w-4" /></button>
+                    <button onClick={() => setConfirmDelete(true)} title="Delete" aria-label="Delete graph" className={`${iconBtn} hover:bg-rose-500/10 hover:text-rose-300`}><Trash weight="bold" className="h-4 w-4" /></button>
                 </>
             )}
         </>
     ) : null;
+
+    function doDelete(id: number) {
+        del.mutate(id, {
+            onSuccess: () => {
+                setConfirmDelete(false);
+                setQuery({ graph: null });
+                pushToast({ title: 'Graph deleted', tone: 'info' });
+            },
+            onError: () => pushToast({ title: "Couldn't delete the graph", tone: 'down' }),
+        });
+    }
 
     if (editing) {
         return (
@@ -275,7 +344,7 @@ export function GraphsView() {
                                 <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
                                     <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                                         {RANGES.map((r) => (
-                                            <button key={r.key} onClick={() => { setRange(r.key); setEnd(null); }} className={pill(range === r.key)}>{r.label}</button>
+                                            <button key={r.key} onClick={() => setRange(r.key)} className={pill(range === r.key)}>{r.label}</button>
                                         ))}
                                     </div>
                                     <div className="flex items-center justify-between gap-2">
@@ -306,6 +375,23 @@ export function GraphsView() {
                     )}
                 </main>
             </div>
+
+            {confirmDelete && selected && (
+                <ConfirmDialog
+                    title="Delete graph"
+                    icon={<Trash weight="light" className="h-5 w-5" />}
+                    message={
+                        <>
+                            Delete graph <span className="font-semibold text-white/85">"{selected.name}"</span>? The interfaces and their history stay - only this graph is removed.
+                        </>
+                    }
+                    confirmLabel="Delete graph"
+                    tone="danger"
+                    busy={del.isPending}
+                    onConfirm={() => doDelete(selected.id)}
+                    onClose={() => setConfirmDelete(false)}
+                />
+            )}
         </div>
     );
 }

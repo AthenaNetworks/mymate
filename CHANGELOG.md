@@ -16,10 +16,13 @@ of commit subjects.
 ### Added
 - The Graphs page now works on a phone. Below tablet width, the graph list becomes a searchable
   picker naming the current graph, with Export, Edit and Delete beside it, so the chart gets the
-  full width. The range buttons scroll sideways, and the back and forward arrows sit on their own
-  row. The chart now draws at the screen's real width, so it keeps its height and its labels are
-  readable, and a tap shows the values at that point. The selected graph is in the URL
-  (`/graphs?graph=3`), so a link or a reload opens the same graph.
+  full width (it works from the keyboard too: arrows, Enter, and Esc to clear then close). The
+  range buttons scroll sideways, and the back and forward arrows sit on their own row. The chart
+  now draws at the screen's real width, so it keeps its height and its labels are readable; a PNG
+  or SVG export follows that on-screen width. A tap shows the values at that point, and a second
+  tap or a tap elsewhere puts them away. The selected graph, the range and a stepped-back window
+  are in the URL (`/graphs?graph=3&range=7d&end=...`, defaults left out), so a link or a reload
+  opens the same view. Deleting a graph now asks first.
 - Alert policies, maintenance windows and custom sensors can target several device types and maps
   at once, with exceptions. Applies to now takes any of the chosen device types, on any of the
   chosen maps (both together means a device must match each), plus devices added by name; a map can
