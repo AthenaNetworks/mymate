@@ -246,6 +246,8 @@ return [
         'geocoder_url' => env('MYMATE_MAP_GEOCODER_URL', 'https://nominatim.openstreetmap.org/search'),
         // Custom background image per logical map (GitHub #37): max upload size (KB) and the
         // largest side (px) we'll accept, so a 30k-pixel scan can't stall every browser that opens it.
+        // This is the largest ordinary upload, and the shipped nginx configs size their default
+        // client_max_body_size (20m) for it: raise that too if you raise this past ~19 MB.
         'background_max_kb' => (int) env('MYMATE_MAP_BACKGROUND_MAX_KB', 10240),
         'background_max_px' => (int) env('MYMATE_MAP_BACKGROUND_MAX_PX', 16384),
         // The image library (device icons, pictures on maps, GitHub #53): smaller limits, these

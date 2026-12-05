@@ -358,6 +358,10 @@ of commit subjects.
   encryption or username, or the SSO tenant or issuer, now asks for the secret to be entered again
   in the same save. Before, someone with an admin session could point an integration at their own
   server and receive a secret they were never shown (#154).
+- nginx: request bodies are limited to 20 MB, and only the Dude database upload keeps the 4 GB
+  allowance. The shipped configs used to accept 4 GB on every address, so anyone, signed in or not,
+  could fill the server's disk. If you raised `MYMATE_MAP_BACKGROUND_MAX_KB` past about 19 MB, raise
+  `client_max_body_size` in your nginx site to match (#155).
 
 ## [2.2.0] - 2026-11-22
 
