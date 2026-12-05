@@ -79,7 +79,50 @@ class RolesMigrationTest extends TestCase
         $this->assertSame(['outages'], $late->fresh()->permissions);
         $this->assertNull($plain->fresh()->permissions);
         $this->assertSame(['outages'], $field->fresh()->permissions);
-        $this->assertSame(['outages'], $noc->fresh()->permissions); // untouched
+        // Never counted (unrestricted group), and rewritten from the roles like every other row.
+        $this->assertNull($noc->fresh()->permissions);
+        $this->assertNull($admin->fresh()->permissions);
+    }
+
+    public function test_rollback_keeps_revocations_and_carries_every_role_granting_outages(): void
+    {
+        $map = Map::factory()->create();
+        $revoked = User::factory()->create(['restricted' => true, 'permissions' => ['outages']]);
+        $revoked->maps()->attach($map->id);
+        $field = $this->group('Field', true, ['outages']);
+        $kept = User::factory()->create(['restricted' => true, 'permissions' => ['outages']]);
+
+        $this->migration()->up();
+        $role = Role::where('name', 'Outages')->sole();
+
+        // Since the upgrade: one operator and the Field group lose the grant...
+        $role->users()->detach($revoked->id);
+        $role->groups()->detach($field->id);
+        // ...a map-limited role grants Outages plus a write (the map limit only bounds the write)...
+        $mixed = new Role(['name' => 'North field']);
+        $mixed->permissions = ['outages', 'devices.note'];
+        $mixed->map_scoped = true;
+        $mixed->save();
+        $mixed->maps()->attach($map->id);
+        $scopedHolder = User::factory()->create(['restricted' => true]);
+        $mixed->users()->attach($scopedHolder->id);
+        // ...and an unrestricted group with a restricted member gets it (the old code ignored grants
+        // on unrestricted groups, so it has to land on the member).
+        $noc = $this->group('NOC', false, null);
+        $nocMember = User::factory()->create(['restricted' => true]);
+        $nocMember->groups()->attach($noc->id);
+        $mixed->groups()->attach($noc->id);
+        $this->assertTrue($nocMember->fresh()->hasPermission('outages'));
+
+        $this->migration()->down();
+
+        $this->assertNull($revoked->fresh()->permissions);
+        $this->assertNull($field->fresh()->permissions);
+        $this->assertSame(['outages'], $kept->fresh()->permissions);
+        $this->assertSame(['outages'], $scopedHolder->fresh()->permissions);
+        $this->assertSame(['outages'], $nocMember->fresh()->permissions);
+        $this->assertNull($noc->fresh()->permissions);
+        $this->assertDatabaseHas('roles', ['id' => $mixed->id]); // an admin's own role stays
     }
 
     public function test_nothing_to_carry_over_makes_no_role(): void

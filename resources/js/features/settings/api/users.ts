@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { Operator } from '../../../types';
+import { rolesKey } from './roles';
 
 const usersKey = ['users'] as const;
 
@@ -30,8 +31,17 @@ export interface UserInput {
     disabled?: boolean; // switched off: can't sign in, sessions end, API keys refused
 }
 
-export function useSaveUser() {
+// An operator's roles show on the role rows too (and their level decides whether they may hold any).
+function useInvalidate() {
     const qc = useQueryClient();
+    return () => {
+        qc.invalidateQueries({ queryKey: usersKey });
+        qc.invalidateQueries({ queryKey: rolesKey });
+    };
+}
+
+export function useSaveUser() {
+    const invalidate = useInvalidate();
     return useMutation({
         mutationFn: async ({ id, ...input }: UserInput): Promise<Operator> => {
             const { data } = id
@@ -39,17 +49,17 @@ export function useSaveUser() {
                 : await apiClient.post<Operator>('/users', input);
             return data;
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: usersKey }),
+        onSuccess: invalidate,
     });
 }
 
 export function useDeleteUser() {
-    const qc = useQueryClient();
+    const invalidate = useInvalidate();
     return useMutation({
         mutationFn: async (id: number): Promise<void> => {
             await apiClient.delete(`/users/${id}`);
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: usersKey }),
+        onSuccess: invalidate,
     });
 }
 

@@ -217,7 +217,11 @@ class User extends Authenticatable implements PasskeyUser
             $maps = array_merge($maps, $role->maps->pluck('id')->all());
         }
 
-        return Map::withDescendants($maps);
+        $maps = Map::withDescendants($maps);
+
+        // A role may name maps this operator can't see. Those grant nothing (the device scope hides
+        // their devices) and their ids aren't theirs to learn, so leave them out.
+        return $this->isRestricted() ? array_values(array_intersect($maps, $this->visibleMapIds())) : $maps;
     }
 
     /**
@@ -243,6 +247,22 @@ class User extends Authenticatable implements PasskeyUser
     public function rolesGranting(string $key): Collection
     {
         return $this->customRoles()->filter(fn (Role $r) => in_array($key, $r->permissionKeys(), true))->values();
+    }
+
+    /**
+     * The custom roles granting a permission on this device: the unscoped ones, and the map-limited
+     * ones with the device on one of their maps or sub-maps. The audit log credits only these.
+     *
+     * @return Collection<int, Role>
+     */
+    public function rolesGrantingOnDevice(string $key, Device $device): Collection
+    {
+        $deviceMaps = DeviceMapPosition::where('device_id', $device->id)->pluck('map_id')->map(fn ($id) => (int) $id)->all();
+
+        return $this->rolesGranting($key)
+            ->filter(fn (Role $r) => ! $r->map_scoped
+                || array_intersect($deviceMaps, Map::withDescendants($r->maps->pluck('id')->all())) !== [])
+            ->values();
     }
 
     /** @return list<string> */

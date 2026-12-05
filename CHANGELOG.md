@@ -21,9 +21,10 @@ of commit subjects.
   Move pin from its menu on a phone) and edit device notes, either everywhere they can see or only
   on chosen maps (and their sub-maps), and can give a restricted operator the Outages page. Changes
   made through a role are recorded, and the latest show under Settings > Operators > Changes by
-  roles (the full log is `GET /api/audit-log`, filterable by time for reports). The Operators list
-  shows each operator's roles. Run migrations after upgrading: they add the roles and audit tables
-  and a note column on devices, and move existing Outages grants into an "Outages" role.
+  roles (the full log is `GET /api/audit-log`, filterable by time for reports, and cleared by a
+  factory reset). The Operators list shows each operator's roles. Run migrations after upgrading:
+  they add the roles and audit tables and a note column on devices, and move existing Outages
+  grants into an "Outages" role.
 - Devices have a note, shown and edited on the device page's Overview (eg "moved to the site
   office, rack 2"). `PUT /api/devices/{device}/note` sets it.
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public

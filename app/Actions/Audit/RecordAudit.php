@@ -3,6 +3,7 @@
 namespace App\Actions\Audit;
 
 use App\Models\AuditLog;
+use App\Models\Device;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -28,7 +29,10 @@ class RecordAudit
             'subject_id' => $subject->getKey(),
             'subject_name' => $subject->getAttribute('name'),
             'changes' => $changes,
-            'role_ids' => $actor->rolesGranting($permission)->pluck('id')->all(),
+            // Only the roles that cover this subject, not every role holding the permission.
+            'role_ids' => ($subject instanceof Device
+                ? $actor->rolesGrantingOnDevice($permission, $subject)
+                : $actor->rolesGranting($permission))->pluck('id')->all(),
             'ip' => $ip,
         ]);
     }

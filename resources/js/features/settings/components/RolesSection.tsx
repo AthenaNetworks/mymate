@@ -25,8 +25,22 @@ function firstError(e: unknown, fields: string[]): string | null {
     return null;
 }
 
-function toggle(list: number[], id: number): number[] {
-    return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+function toggle(list: number[] | undefined, id: number): number[] {
+    const ids = list ?? [];
+    return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+}
+
+/**
+ * What to send for an assignment list on a role edit: nothing when it wasn't changed here, else the
+ * toggles made here applied to the latest list. The operator and group forms assign roles too, so
+ * the list from when this form opened may be out of date, and sending it would undo those.
+ */
+function editedIds(initial: number[], edited: number[] | undefined, latest: number[]): number[] | undefined {
+    const now = edited ?? [];
+    const added = now.filter((id) => !initial.includes(id));
+    const removed = initial.filter((id) => !now.includes(id));
+    if (added.length === 0 && removed.length === 0) return undefined;
+    return [...new Set([...latest, ...added])].filter((id) => !removed.includes(id));
 }
 
 /**
@@ -57,6 +71,7 @@ function permissionLabel(catalogue: PermissionInfo[], key: Permission): string {
 
 function RoleForm({ initial, catalogue, onDone }: { initial?: Role; catalogue: PermissionInfo[]; onDone: () => void }) {
     const save = useSaveRole();
+    const { data: roles } = useRoles();
     const { data: users } = useUsers();
     const { data: groups } = useUserGroups();
     const [form, setForm] = useState<RoleInput>({
@@ -78,7 +93,16 @@ function RoleForm({ initial, catalogue, onDone }: { initial?: Role; catalogue: P
     function submit() {
         if (save.isPending) return;
         setError(null);
-        save.mutate(form, {
+        const input: RoleInput = { ...form };
+        if (initial) {
+            const latest = roles?.roles.find((r) => r.id === initial.id) ?? initial;
+            for (const k of ['map_ids', 'user_ids', 'group_ids'] as const) {
+                const ids = editedIds(initial[k], form[k], latest[k]);
+                if (ids === undefined) delete input[k];
+                else input[k] = ids;
+            }
+        }
+        save.mutate(input, {
             onSuccess: () => {
                 pushToast({ title: initial ? 'Role updated' : 'Role added', tone: 'up' });
                 onDone();
@@ -124,7 +148,7 @@ function RoleForm({ initial, catalogue, onDone }: { initial?: Role; catalogue: P
                             </button>
                         ))}
                     </div>
-                    {form.map_scoped && <MapChecklist value={form.map_ids} onChange={(ids) => set('map_ids', ids)} />}
+                    {form.map_scoped && <MapChecklist value={form.map_ids ?? []} onChange={(ids) => set('map_ids', ids)} />}
                 </>
             )}
 
@@ -133,7 +157,7 @@ function RoleForm({ initial, catalogue, onDone }: { initial?: Role; catalogue: P
                 {candidates.length === 0 && <p className="text-xs text-white/35">No non-admin operators yet.</p>}
                 <div className="flex flex-wrap gap-1.5">
                     {candidates.map((u) => (
-                        <button key={u.id} type="button" onClick={() => set('user_ids', toggle(form.user_ids, u.id))} className={chip(form.user_ids.includes(u.id))}>
+                        <button key={u.id} type="button" onClick={() => set('user_ids', toggle(form.user_ids, u.id))} className={chip((form.user_ids ?? []).includes(u.id))}>
                             {u.name}
                         </button>
                     ))}
@@ -144,7 +168,7 @@ function RoleForm({ initial, catalogue, onDone }: { initial?: Role; catalogue: P
                     <p className="text-xs text-white/45">Groups - every member gets the role</p>
                     <div className="flex flex-wrap gap-1.5">
                         {(groups ?? []).map((g) => (
-                            <button key={g.id} type="button" onClick={() => set('group_ids', toggle(form.group_ids, g.id))} className={chip(form.group_ids.includes(g.id))}>
+                            <button key={g.id} type="button" onClick={() => set('group_ids', toggle(form.group_ids, g.id))} className={chip((form.group_ids ?? []).includes(g.id))}>
                                 {g.name}
                             </button>
                         ))}

@@ -2661,7 +2661,8 @@ paths:
                     type: object
                     description: |
                       For each write permission held: `null` when it applies to every device they can
-                      see, else the map ids (sub-maps included) it is limited to.
+                      see, else the map ids (sub-maps included) it is limited to. For a restricted
+                      operator, only maps they can see are listed.
                     additionalProperties:
                       oneOf:
                         - { type: "null" }
@@ -2744,7 +2745,7 @@ paths:
       summary: Changes made through roles
       description: Admin only. Newest first. Changes by admins aren't recorded here.
       parameters:
-        - { name: since, in: query, schema: { type: string, format: date-time }, description: Only entries at or after this time. }
+        - { name: since, in: query, schema: { type: string, format: date-time }, description: "Only entries at or after this time. A timezone offset is honoured; without one it is read as UTC." }
         - { name: user_id, in: query, schema: { type: integer } }
         - { name: action, in: query, schema: { type: string, enum: [devices.location, devices.note] } }
         - { name: subject_type, in: query, schema: { type: string }, description: eg `device`. }
@@ -3276,6 +3277,7 @@ components:
         user_count: { type: integer, description: "Built-in: accounts at that level. Custom: operators given it directly." }
     RoleInput:
       type: object
+      description: On an edit every field is optional. `map_ids`, `user_ids` and `group_ids` each replace the current list; leave one out to keep it.
       properties:
         name: { type: string, maxLength: 255 }
         description: { type: string, nullable: true, maxLength: 255 }

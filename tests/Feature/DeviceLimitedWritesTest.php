@@ -184,6 +184,33 @@ class DeviceLimitedWritesTest extends TestCase
         $this->move($this->southDevice)->assertOk();
     }
 
+    public function test_the_log_credits_only_the_roles_that_cover_the_device(): void
+    {
+        $user = $this->operatorWith(['devices.note'], [$this->north]);
+        $northRole = $user->roles()->sole();
+        $southRole = $this->role(['devices.note'], [$this->south]);
+        $anywhere = $this->role(['devices.note']);
+        $user->roles()->attach([$southRole->id, $anywhere->id]);
+
+        $this->actingAs($user);
+        $this->putJson("/api/devices/{$this->townDevice->id}/note", ['note' => 'Rack 2'])->assertOk();
+
+        $this->assertEqualsCanonicalizing([$northRole->id, $anywhere->id], AuditLog::sole()->role_ids);
+    }
+
+    public function test_a_role_never_reveals_maps_a_restricted_operator_cannot_see(): void
+    {
+        $user = User::factory()->create(['restricted' => true]);
+        $user->maps()->attach($this->north->id);
+        $user->roles()->attach($this->role(['devices.note'], [$this->north, $this->south])->id);
+
+        $this->actingAs($user);
+        $maps = $this->getJson('/api/user')->assertOk()->json('permission_maps')['devices.note'];
+        $this->assertEqualsCanonicalizing([$this->north->id, $this->northTown->id], $maps);
+        $this->putJson("/api/devices/{$this->northDevice->id}/note", ['note' => 'x'])->assertOk();
+        $this->putJson("/api/devices/{$this->southDevice->id}/note", ['note' => 'x'])->assertNotFound();
+    }
+
     public function test_a_restricted_operator_never_reaches_a_device_outside_their_maps(): void
     {
         $user = User::factory()->create(['restricted' => true]);

@@ -12,9 +12,9 @@ use Illuminate\Support\Facades\DB;
  *    it. An unrestricted group's grant never counted (its members already had every read), so it
  *    isn't carried over: as a role it would start counting for members restricted some other way.
  *
- * The old columns are left in place, untouched, so the code can be rolled back. down() writes the
- * role assignments back into them (so grants made since still survive a rollback) and drops the
- * migrated roles. The columns themselves go in a later release.
+ * The old columns are left in place, untouched, so the code can be rolled back. down() rewrites
+ * them from the role assignments (so grants made since survive a rollback and grants revoked since
+ * stay revoked) and drops the migrated roles. The columns themselves go in a later release.
  */
 return new class extends Migration
 {
@@ -45,9 +45,11 @@ return new class extends Migration
 
     public function down(): void
     {
-        // Every custom role without a map limit that grants an old key counts, not only the ones
-        // made above, so a grant made after the upgrade isn't lost by rolling back.
-        $roles = DB::table('roles')->whereNull('key')->where('map_scoped', false)->get(['id', 'name', 'permissions']);
+        // Every custom role that grants an old key counts, not only the ones made above, so a grant
+        // made after the upgrade isn't lost by rolling back. Map-limited ones too: the limit only
+        // ever applied to writes, and the old keys are all reads.
+        $roles = DB::table('roles')->whereNull('key')->get(['id', 'permissions']);
+        $restrictedGroups = DB::table('user_groups')->where('restricted', true)->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         $users = [];
         $groups = [];
@@ -57,15 +59,29 @@ return new class extends Migration
                 continue;
             }
             foreach (DB::table('role_user')->where('role_id', $role->id)->pluck('user_id') as $id) {
-                $users[$id] = array_merge($users[$id] ?? [], $keys);
+                $users[(int) $id] = array_merge($users[(int) $id] ?? [], $keys);
             }
             foreach (DB::table('role_user_group')->where('role_id', $role->id)->pluck('user_group_id') as $id) {
-                $groups[$id] = array_merge($groups[$id] ?? [], $keys);
+                $id = (int) $id;
+                if (in_array($id, $restrictedGroups, true)) {
+                    $groups[$id] = array_merge($groups[$id] ?? [], $keys);
+
+                    continue;
+                }
+                // The old code only read grants on restricted groups, so hand an unrestricted
+                // group's grant to its members directly.
+                foreach (DB::table('user_group_user')->where('user_group_id', $id)->pluck('user_id') as $uid) {
+                    $users[(int) $uid] = array_merge($users[(int) $uid] ?? [], $keys);
+                }
             }
         }
 
+        // Rewrite the old columns from the roles rather than adding to them: they still hold the
+        // pre-upgrade grants, and one revoked since must not come back with the old code.
+        DB::table('users')->whereNotNull('permissions')->update(['permissions' => null]);
+        DB::table('user_groups')->whereNotNull('permissions')->update(['permissions' => null]);
         foreach ($users as $id => $keys) {
-            DB::table('users')->where('id', $id)->update(['permissions' => json_encode(array_values(array_unique($keys)))]);
+            DB::table('users')->where('id', $id)->where('is_admin', false)->update(['permissions' => json_encode(array_values(array_unique($keys)))]);
         }
         foreach ($groups as $id => $keys) {
             DB::table('user_groups')->where('id', $id)->update(['permissions' => json_encode(array_values(array_unique($keys)))]);

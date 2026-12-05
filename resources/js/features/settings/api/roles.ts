@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { AuditEntry, Permission, PermissionInfo, Role } from '../../../types';
 
-const rolesKey = ['roles'] as const;
+// Shared with the operator and group mutations, which change role assignments too.
+export const rolesKey = ['roles'] as const;
 
 /** Roles (GitHub #122) plus the permission catalogue. Admin-only on the server, so only fetch when `enabled`. */
 export function useRoles(enabled = true) {
@@ -22,9 +23,10 @@ export interface RoleInput {
     description?: string | null;
     permissions: Permission[];
     map_scoped: boolean;
-    map_ids: number[];
-    user_ids: number[];
-    group_ids: number[];
+    // Left out on an edit when unchanged, so a stale list can't overwrite assignments made elsewhere.
+    map_ids?: number[];
+    user_ids?: number[];
+    group_ids?: number[];
 }
 
 // Assignments show on the operator and group rows too, so refresh all three after a change.

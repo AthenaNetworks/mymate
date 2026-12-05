@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Support\Permissions;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -31,7 +32,8 @@ class AuditLogController extends Controller
             ->when(isset($filters['action']), fn ($q) => $q->where('action', $filters['action']))
             ->when(isset($filters['subject_type']), fn ($q) => $q->where('subject_type', $filters['subject_type']))
             ->when(isset($filters['subject_id']), fn ($q) => $q->where('subject_id', $filters['subject_id']))
-            ->when(isset($filters['since']), fn ($q) => $q->where('created_at', '>=', $filters['since']))
+            // Stored in UTC without a zone, so honour any offset on `since` before comparing.
+            ->when(isset($filters['since']), fn ($q) => $q->where('created_at', '>=', CarbonImmutable::parse($filters['since'])->utc()))
             ->orderByDesc('created_at')->orderByDesc('id')
             ->paginate((int) ($filters['per_page'] ?? 50));
 

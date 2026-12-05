@@ -40,6 +40,14 @@ class AuditLogTest extends TestCase
             ->assertJsonPath('meta.total', 2);
         $this->getJson('/api/audit-log?since=2026-12-03')->assertOk()
             ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $new->id);
+        // `since` with an offset is compared in UTC: the newer entry is at 10:00 UTC, so a cutoff a
+        // second either side of 05:00-05:00 includes it or not.
+        $this->getJson('/api/audit-log?since='.urlencode('2026-12-04T04:59:59-05:00'))->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $new->id);
+        $this->getJson('/api/audit-log?since='.urlencode('2026-12-04T05:00:01-05:00'))->assertOk()
+            ->assertJsonCount(0, 'data');
+        $this->getJson('/api/audit-log?since='.urlencode('2026-12-04T11:00:00+02:00'))->assertOk()
+            ->assertJsonCount(1, 'data');
         $this->getJson('/api/audit-log?action=devices.note')->assertOk()
             ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $old->id);
         $this->getJson('/api/audit-log?action=settings')->assertUnprocessable();
