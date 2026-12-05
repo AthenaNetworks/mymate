@@ -855,7 +855,7 @@ export function GeoView() {
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}
-            <div ref={containerRef} className="h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
+            <div ref={containerRef} className="mm-map-backdrop h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}

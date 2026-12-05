@@ -1184,20 +1184,29 @@ label,
    colours. Only the tile layer is filtered (.mm-map-tiles: the Geo page's Leaflet tile layer and
    GeoTileLayer behind geographic mode and wallboards); pins, links, labels and controls keep their
    real status colours. The light theme leaves the tiles alone. Tune the look with the variables,
-   eg live in the browser's dev tools on :root. */
+   eg live in the browser's dev tools on :root.
+
+   --map-tiles-backdrop is what shows behind the Geo page's tiles while they load (eg zooming out).
+   It's OpenStreetMap's land colour after the filter, so a gap reads as land rather than a flash.
+   Leaflet's own stylesheet sets #ddd there, which flashed light grey. */
 :root[data-theme='dark'] {
     --map-tiles-brightness: 0.95;
     --map-tiles-contrast: 0.9;
     --map-tiles-saturate: 0.8;
+    --map-tiles-backdrop: #1c1a16;
 }
 :root[data-theme='dark'][data-contrast='high'] {
     --map-tiles-brightness: 0.85;
     --map-tiles-contrast: 1.25;
     --map-tiles-saturate: 0.5;
+    --map-tiles-backdrop: #000000;
 }
 :root[data-theme='dark'] .mm-map-tiles {
     filter: invert(1) hue-rotate(180deg) brightness(var(--map-tiles-brightness)) contrast(var(--map-tiles-contrast))
         saturate(var(--map-tiles-saturate));
+}
+:root[data-theme='dark'] .leaflet-container.mm-map-backdrop {
+    background: var(--map-tiles-backdrop);
 }
 
 /* Geo map: a pin or cluster bubble pulses when one of its devices goes down (red) or recovers
