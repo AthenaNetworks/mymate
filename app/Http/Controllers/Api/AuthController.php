@@ -7,8 +7,9 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\UpdatePasswordRequest;
 use App\Models\User;
 use App\Support\AuthSettings;
-use App\Support\PasskeyRecovery;
 use App\Support\EngineLog;
+use App\Support\PasskeyRecovery;
+use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -97,9 +98,15 @@ class AuthController extends Controller
             'sso' => $user->usesSso(),
             'has_password' => $user->hasPassword(),
             'restricted' => $user->isRestricted(), // GitHub #28: confined to granted maps
-            // Features beyond the maps they may use (RestrictedPermissions keys): all of them unless
-            // restricted, then only those granted to them or a restricted group they're in.
+            // Built-in role (the access level) - admin / operator / restricted (GitHub #122).
+            'level' => $user->level(),
+            // Permissions they hold (App\Support\Permissions keys): their level's plus their roles'.
             'permissions' => $user->permissionKeys(),
+            // Where each held write applies: null = every device they can see, else map ids (sub-maps
+            // included) - so the UI only offers a drag or an edit the API will take.
+            'permission_maps' => (object) collect(Permissions::writeKeys())
+                ->filter(fn (string $k) => $user->hasPermission($k))
+                ->mapWithKeys(fn (string $k) => [$k => $user->permissionMapIds($k)])->all(),
             'can_view_outages' => $user->hasPermission('outages'),
             // Passkey state drives the SPA's post-login gate (enrol / 2FA challenge / straight in).
             'passkey_required' => app(AuthSettings::class)->passkeyRequired(),

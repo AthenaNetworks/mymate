@@ -44,6 +44,17 @@ class DeviceResource extends JsonResource
             'geo_latitude' => $this->geo_latitude ?? $this->latitude,
             'geo_longitude' => $this->geo_longitude ?? $this->longitude,
             'geo_inherited' => (bool) ($this->geo_inherited ?? false),
+            // Free-text note (GitHub #122).
+            'note' => $this->note,
+            // What the caller may change on this device beyond being an admin (GitHub #122): the
+            // limited writes a role gives them. Only on the single-device responses.
+            'can' => $this->when(
+                $request->user() !== null && $request->routeIs('devices.show', 'devices.location.update', 'devices.note.update'),
+                fn () => [
+                    'location' => $request->user()->hasPermissionOnDevice('devices.location', $this->resource),
+                    'note' => $request->user()->hasPermissionOnDevice('devices.note', $this->resource),
+                ],
+            ),
             'credential_id' => $this->credential_id,
             'ssh_credential_id' => $this->ssh_credential_id,
             'routeros_credential_id' => $this->routeros_credential_id,

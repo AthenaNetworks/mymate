@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Actions\System\FactoryReset;
+use App\Models\AuditLog;
 use App\Models\Device;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -17,10 +18,14 @@ class FactoryResetTest extends TestCase
         $admin = User::factory()->create(['is_admin' => true]);
         $operator = User::factory()->create(['is_admin' => false]);
         Device::factory()->count(3)->create();
+        // The change log names devices by id, and the reset reuses ids, so it goes too (GitHub #122).
+        AuditLog::create(['user_id' => $operator->id, 'user_name' => $operator->name, 'action' => 'devices.note',
+            'subject_type' => 'device', 'subject_id' => 1, 'subject_name' => 'rtr', 'changes' => ['note' => ['from' => null, 'to' => 'x']]]);
 
         (new FactoryReset)();
 
         $this->assertDatabaseCount('devices', 0);
+        $this->assertDatabaseCount('audit_logs', 0);
         $this->assertDatabaseHas('users', ['id' => $admin->id]);
         $this->assertDatabaseMissing('users', ['id' => $operator->id]);
 

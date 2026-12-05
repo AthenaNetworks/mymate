@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Models\Role;
 use App\Models\User;
 use App\Support\OutageWindow;
 use Carbon\CarbonImmutable;
@@ -280,16 +281,20 @@ class OutageHistogramTest extends TestCase
         $this->down($visible, '2026-11-17 18:10:00');
         $this->down($hidden, '2026-11-17 18:10:00');
 
-        $user = User::factory()->create(['is_admin' => false, 'restricted' => true, 'permissions' => ['outages']]);
+        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
         $user->maps()->attach($mine->id);
+        $outages = new Role(['name' => 'Outages']);
+        $outages->permissions = ['outages'];
+        $outages->save();
+        $user->roles()->attach($outages->id);
         $this->actingAs($user);
 
         $h = $this->histogram('range=24h&group_by=map');
         $this->assertSame(1, $h['buckets'][23]['total']);
         $this->assertSame(['Mine'], array_column($h['groups'], 'label'));
 
-        // And not at all without the outages grant.
-        $user->forceFill(['permissions' => []])->save();
+        // And not at all without the outages role.
+        $user->roles()->detach();
         $this->actingAs($user->fresh());
         $this->getJson('/api/outages/histogram?range=24h')->assertForbidden();
     }

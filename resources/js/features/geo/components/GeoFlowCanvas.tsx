@@ -5,8 +5,8 @@ import { LinkBinderDialog, type PendingLink } from '../../topology/components/Li
 import { MapSwitcher } from '../../maps/components/MapSwitcher';
 import { useMapDevices } from '../../devices/api/getDevices';
 import { useMapLinks } from '../../topology/api/getLinks';
-import { useUpdateDevice } from '../../devices/api/updateDevice';
-import { useIsAdmin } from '../../auth/api/auth';
+import { useSetDeviceLocation } from '../../devices/api/updateDevice';
+import { useCanOnMap, useIsAdmin } from '../../auth/api/auth';
 import { useCreateMapNote, useDeleteMapNote, useMap, useUpdateMapNote } from '../../maps/api/maps';
 import { useMapChannel } from '../../topology/hooks/useMapChannel';
 import { useMapConfig } from '../api/geo';
@@ -21,7 +21,9 @@ function GeoFlowInner() {
     const { data: mapDetail } = useMap(activeMapId);
     const { data: devices } = useMapDevices(activeMapId); // this map's devices only (GitHub #22)
     const { data: links } = useMapLinks(activeMapId);
-    const update = useUpdateDevice();
+    const setLocation = useSetDeviceLocation();
+    // Admins, or an operator whose role lets them move devices on this map (GitHub #122).
+    const canMove = useCanOnMap('devices.location', activeMapId);
     const selectedDeviceId = useSelectedDeviceId();
     useMapChannel();
 
@@ -69,15 +71,15 @@ function GeoFlowInner() {
                 fitKey={activeMapId}
                 selectedDeviceId={selectedDeviceId}
                 onDeviceClick={selectDevice}
-                // Moving a pin is a write, so only an admin gets to drag (the API refuses anyone
-                // else), and not while looking at history.
-                onDevicesMoved={isAdmin && !pb.active ? (moves) => moves.forEach((m) => update.mutate({ id: m.id, latitude: m.lat, longitude: m.lng })) : undefined}
+                // Moving a pin is a write: admins, or a role that allows it on this map (the API checks
+                // each device), and not while looking at history.
+                onDevicesMoved={canMove && !pb.active ? (moves) => moves.forEach((m) => setLocation.mutate({ id: m.id, latitude: m.lat, longitude: m.lng })) : undefined}
                 emptyHint={editable ? 'Use "not pinned" at the bottom left to drop devices on the map, or set a location in the device editor.' : 'Set a location on a device (its editor), then it shows here.'}
                 notes={mapDetail?.map_notes}
                 noteHandlers={noteHandlers}
                 onConnectDevices={editable ? ({ a, b, aHandle, bHandle }) => setPending({ aDeviceId: a, bDeviceId: b, aHandle, bHandle }) : undefined}
                 unplaced={editable ? unplaced : undefined}
-                onPlaceDevice={editable ? (id, latitude, longitude) => update.mutate({ id, latitude, longitude }) : undefined}
+                onPlaceDevice={editable ? (id, latitude, longitude) => setLocation.mutate({ id, latitude, longitude }) : undefined}
                 topLeft={
                     <>
                         <MapSwitcher />

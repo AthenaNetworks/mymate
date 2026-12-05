@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Actions\Devices\BulkUpdateDevices;
 use App\Actions\Devices\CreateDevice;
 use App\Actions\Devices\DeleteDevice;
+use App\Actions\Devices\SetDeviceLocation;
+use App\Actions\Devices\SetDeviceNote;
 use App\Actions\Devices\UpdateDevice;
 use App\Actions\Devices\UpdateDevicePosition;
 use App\Actions\Devices\UpgradePreflight;
@@ -17,6 +19,8 @@ use App\Enums\UpgradeStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Device\BulkUpdateDevicesRequest;
 use App\Http\Requests\Device\StoreDeviceRequest;
+use App\Http\Requests\Device\UpdateDeviceLocationRequest;
+use App\Http\Requests\Device\UpdateDeviceNoteRequest;
 use App\Http\Requests\Device\UpdateDevicePositionRequest;
 use App\Http\Requests\Device\UpdateDeviceRequest;
 use App\Http\Requests\Device\UpgradeDevicesRequest;
@@ -302,6 +306,29 @@ class DeviceController extends Controller
         DeviceGeo::apply([$device], loadAncestors: true);
 
         return (new DeviceResource($device))->additional(['meta' => ['moved' => $moved]])->response();
+    }
+
+    /**
+     * Pin the device at a point on the geo map (GitHub #122). Its own endpoint so the
+     * `devices.location` permission can allow exactly this and nothing else of the device.
+     */
+    public function updateLocation(UpdateDeviceLocationRequest $request, Device $device, SetDeviceLocation $setLocation): DeviceResource
+    {
+        $device = $setLocation($device, (float) $request->validated('latitude'), (float) $request->validated('longitude'), $request->user(), $request->ip());
+        $device->loadMissing('parent', 'site');
+        DeviceGeo::apply([$device], loadAncestors: true);
+
+        return new DeviceResource($device);
+    }
+
+    /** Set or clear the device's note (GitHub #122), allowed by the `devices.note` permission. */
+    public function updateNote(UpdateDeviceNoteRequest $request, Device $device, SetDeviceNote $setNote): DeviceResource
+    {
+        $device = $setNote($device, $request->validated('note'), $request->user(), $request->ip());
+        $device->loadMissing('parent', 'site');
+        DeviceGeo::apply([$device], loadAncestors: true);
+
+        return new DeviceResource($device);
     }
 
     public function updatePosition(UpdateDevicePositionRequest $request, Device $device, UpdateDevicePosition $updatePosition): DeviceResource

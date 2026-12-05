@@ -2,7 +2,7 @@
 
 namespace App\Http\Middleware;
 
-use App\Support\RestrictedPermissions;
+use App\Support\Permissions;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,9 +14,9 @@ use Symfony\Component\HttpFoundation\Response;
  * query device-referencing tables directly and would leak names. Rather than scope each one, this
  * allows a restricted user only the endpoints the map + device inspector need and refuses the rest.
  *
- * Beyond that, features in RestrictedPermissions (the Outages page so far) open up for an operator
- * granted them, directly or through a restricted group; the feature's controller still scopes the
- * rows to their devices.
+ * Beyond that, the read features in App\Support\Permissions (the Outages page so far) open up for
+ * an operator holding them through a role (GitHub #122), directly or through a group; the feature's
+ * controller still scopes the rows to their devices.
  *
  * Runs after auth:sanctum. Admins and ordinary (unrestricted) operators bypass entirely.
  */
@@ -44,8 +44,8 @@ class RestrictedAccess
         $name = (string) ($request->route()?->getName() ?? '');
         $allowed = self::matches($name, self::ALLOWED) && ! self::matches($name, self::DENIED);
         if (! $allowed) {
-            foreach (RestrictedPermissions::ROUTES as $key => $prefixes) {
-                if (self::matches($name, $prefixes) && $user->hasPermission($key)) {
+            foreach (Permissions::readKeys() as $key) {
+                if (self::matches($name, Permissions::routes($key)) && $user->hasPermission($key)) {
                     $allowed = true;
                     break;
                 }

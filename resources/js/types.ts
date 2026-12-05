@@ -4,10 +4,13 @@
 export type PasskeyStage = 'verified' | 'challenge' | 'enrol' | 'none';
 
 /**
- * A feature a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions),
- * granted to them or to a restricted group they're in.
+ * Something a role can grant (App\Support\Permissions, GitHub #122). `outages` is a read a restricted
+ * operator is kept out of until a role gives it; the others are narrow writes (admin-only by default).
  */
-export type RestrictedPermission = 'outages';
+export type Permission = 'outages' | 'devices.location' | 'devices.note';
+
+/** The built-in role an account holds: its access level. */
+export type AccessLevel = 'admin' | 'operator' | 'restricted';
 
 /** The signed-in operator. */
 export interface AuthUser {
@@ -16,7 +19,10 @@ export interface AuthUser {
     email: string;
     is_admin: boolean;
     restricted?: boolean; // GitHub #28: confined to granted maps
-    permissions?: RestrictedPermission[]; // features they may use: all unless restricted, then only those granted
+    level?: AccessLevel;
+    permissions?: Permission[]; // their level's plus their roles'
+    // Where each write they hold applies: null = every device they can see, else map ids (sub-maps included).
+    permission_maps?: Partial<Record<Permission, number[] | null>>;
     can_view_outages?: boolean; // false for a restricted operator without the outages grant
     passkey_required?: boolean; // passkeys mandatory fleet-wide
     has_passkey?: boolean;
@@ -38,7 +44,8 @@ export interface Operator {
     restricted?: boolean;
     map_ids?: number[];
     group_ids?: number[]; // named groups (GitHub #28), admin view only
-    permissions?: RestrictedPermission[]; // features granted while restricted, admin view only
+    level?: AccessLevel; // admin view only
+    role_ids?: number[]; // custom roles held directly (GitHub #122), admin view only
     passkey_exempt?: boolean; // excluded from a mandatory-passkey rule (wallboard/kiosk)
     email?: string;
     created_at?: string;
@@ -59,9 +66,49 @@ export interface OperatorGroup {
     name: string;
     description: string | null;
     restricted: boolean;
-    permissions: RestrictedPermission[]; // features its members get while the group is restricted
+    role_ids: number[]; // custom roles every member holds (GitHub #122)
     map_ids: number[];
     user_ids: number[];
+}
+
+/**
+ * A role (GitHub #122). Built-in ones are the access levels (read-only, held via is_admin/restricted);
+ * custom ones add permissions to the operators and groups they're assigned to. Admin-only.
+ */
+export interface Role {
+    id: number;
+    key: AccessLevel | null; // set on the built-in roles only
+    name: string;
+    description: string | null;
+    built_in: boolean;
+    permissions: Permission[];
+    map_scoped: boolean; // its writes only apply on map_ids (and their sub-maps)
+    map_ids: number[];
+    user_ids: number[];
+    group_ids: number[];
+    user_count: number; // built-in: accounts at that level; custom: operators assigned directly
+}
+
+/** One entry of the Permissions catalogue the roles endpoint returns. */
+export interface PermissionInfo {
+    key: Permission;
+    kind: 'read' | 'write';
+    label: string;
+}
+
+/** A change made through a limited role (GitHub #122). */
+export interface AuditEntry {
+    id: number;
+    user_id: number | null;
+    user_name: string;
+    action: Permission;
+    subject_type: string | null;
+    subject_id: number | null;
+    subject_name: string | null;
+    changes: Record<string, { from: unknown; to: unknown }> | null;
+    role_ids: number[];
+    ip: string | null;
+    created_at: string;
 }
 
 export type PollMethod = 'snmp' | 'routeros' | 'none';
@@ -96,6 +143,8 @@ export interface Device {
     geo_latitude: number | null;
     geo_longitude: number | null;
     geo_inherited: boolean;
+    note?: string | null; // free-text note (GitHub #122)
+    can?: { location: boolean; note: boolean }; // the limited writes the caller may make here (single-device responses only)
     credential_id: number | null;
     ssh_credential_id: number | null; // dedicated SSH cred for backups (separate from poll cred)
     routeros_credential_id: number | null; // optional RouterOS-API cred for OSPF reads on SNMP devices

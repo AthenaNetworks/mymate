@@ -7,6 +7,7 @@ import { useGraphRange } from '../lib/range';
 import { fmtBytes, fmtDuration, fmtValue } from '../lib/format';
 import { openDevicePage, setQuery, showOnMap } from '../lib/location';
 import { HistoryGraph } from './HistoryGraph';
+import { NoteCard } from './NoteCard';
 import { Card, Detail, Empty } from './ui';
 import type { Device } from '../../../types';
 
@@ -221,6 +222,8 @@ export function OverviewTab({ device, summary }: { device: Device; summary: Devi
                     )}
                 </Card>
             </div>
+
+            <NoteCard device={device} />
 
             <Resources device={device} />
 

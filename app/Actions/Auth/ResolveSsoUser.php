@@ -124,7 +124,9 @@ class ResolveSsoUser
             $user->sso_last_login_at = now();
             $user->save();
             if ($isAdmin) {
+                // An admin has everything, so groups and roles would only mislead (as on the form).
                 $user->groups()->detach();
+                $user->roles()->detach();
             } elseif ($created && ($groupIds = $this->settings->defaultGroupIds()) !== []) {
                 $user->groups()->sync($groupIds);
             }

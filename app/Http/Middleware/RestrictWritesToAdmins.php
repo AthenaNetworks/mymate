@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Permissions;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -18,6 +19,10 @@ use Symfony\Component\HttpFoundation\Response;
  * writes a non-admin keeps are changing *their own* password (a self-service action, not
  * a change to the monitored fleet) and the OPERATOR_ACTION_ROUTES below (harmless writes
  * that never touch the fleet's config either).
+ *
+ * Roles (GitHub #122) add narrow writes on top: a route listed under a write permission in
+ * App\Support\Permissions is let through for an operator holding that permission. Its form request
+ * then checks the device is within the role's maps, and the controller records the change.
  */
 class RestrictWritesToAdmins
 {
@@ -46,10 +51,18 @@ class RestrictWritesToAdmins
             && ! $request->user()?->isAdmin()
             && ! $request->routeIs(self::SELF_SERVICE_ROUTES)
             && ! $request->routeIs(self::OPERATOR_ACTION_ROUTES)
+            && ! $this->grantedByRole($request)
         ) {
             abort(403, 'Read-only operator - an administrator must make this change.');
         }
 
         return $next($request);
+    }
+
+    private function grantedByRole(Request $request): bool
+    {
+        $key = Permissions::writeForRoute((string) ($request->route()?->getName() ?? ''));
+
+        return $key !== null && (bool) $request->user()?->hasPermission($key);
     }
 }

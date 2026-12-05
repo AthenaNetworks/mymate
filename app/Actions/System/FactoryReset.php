@@ -31,6 +31,7 @@ class FactoryReset
         'alert_policies',
         'alert_policy_transport',
         'alert_transports',
+        'audit_logs',
         'credentials',
         'device_map_positions',
         'device_metric_samples',

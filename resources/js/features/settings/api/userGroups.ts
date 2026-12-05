@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { OperatorGroup, RestrictedPermission } from '../../../types';
+import type { OperatorGroup } from '../../../types';
+import { rolesKey } from './roles';
 
 const groupsKey = ['user-groups'] as const;
 
@@ -21,17 +22,18 @@ export interface UserGroupInput {
     name: string;
     description?: string | null;
     restricted: boolean;
-    permissions: RestrictedPermission[];
+    role_ids: number[]; // custom roles every member holds (GitHub #122)
     map_ids: number[];
     user_ids: number[];
 }
 
-// Membership shows on both the group and the operator rows, so refresh both after a change.
+// Membership shows on the group and operator rows, and a group's roles on the role rows.
 function useInvalidate() {
     const qc = useQueryClient();
     return () => {
         qc.invalidateQueries({ queryKey: groupsKey });
         qc.invalidateQueries({ queryKey: ['users'] });
+        qc.invalidateQueries({ queryKey: rolesKey });
     };
 }
 

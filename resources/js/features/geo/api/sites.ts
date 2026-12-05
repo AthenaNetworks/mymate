@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { DeviceType } from '../../../types';
 
@@ -51,15 +52,34 @@ export const GEO_REFRESH_DEFAULT = 180;
  * broadcast, such as new or deleted devices and other people's pins and renames.
  */
 export function useGeoDevices(refreshSeconds: number = GEO_REFRESH_DEFAULT) {
+    const qc = useQueryClient();
     return useQuery({
         queryKey: ['geo', 'devices'],
         queryFn: async (): Promise<GeoDevice[]> => {
-            const { data } = await apiClient.get<{ data: GeoDevice[] }>('/geo/devices');
+            const { data } = await apiClient.get<{ data: GeoDevice[]; meta?: { movable?: GeoMovable } }>('/geo/devices');
+            // Kept apart from the device list, which the live channel patches in place.
+            qc.setQueryData(geoMovableKey, data.meta?.movable ?? false);
             return data.data;
         },
         refetchInterval: refreshSeconds > 0 ? refreshSeconds * 1000 : false,
         refetchOnWindowFocus: true,
     });
+}
+
+/** Which pins the caller may drag (GitHub #122): all, none, or these device ids. */
+export type GeoMovable = boolean | number[];
+
+const geoMovableKey = ['geo', 'movable'] as const;
+
+/** The geo feed's movable set, as last read by useGeoDevices (false until then). */
+export function useGeoMovable(): (id: number) => boolean {
+    const { data } = useQuery({ queryKey: geoMovableKey, queryFn: (): GeoMovable => false, enabled: false, staleTime: Infinity });
+    return useMemo(() => {
+        const movable = data ?? false;
+        if (typeof movable === 'boolean') return () => movable;
+        const ids = new Set(movable);
+        return (id: number) => ids.has(id);
+    }, [data]);
 }
 
 /** A site-to-site backhaul link as coordinate pairs (from the OSS backbone topology). */
