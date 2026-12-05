@@ -348,6 +348,11 @@ of commit subjects.
   re-run `config:cache` if you use it). The shipped supervisor config also keeps Reverb on loopback,
   and the nginx configs proxy only the WebSocket path (`/app/`), no longer Reverb's own API. See the
   new checklist in BUILD.md.
+- The agent hub now limits how big a single message from an agent can be
+  (`MYMATE_AGENT_MAX_MESSAGE_MB`, 32 MiB by default). Without a limit one agent could make the hub
+  use memory until the server ran out. Normal results are far smaller; if one agent covers a very
+  large site and the engine log shows it being disconnected with code 1009, raise the limit
+  (#153).
 
 ## [2.2.0] - 2026-11-22
 
