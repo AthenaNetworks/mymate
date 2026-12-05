@@ -18,8 +18,10 @@ of commit subjects.
   shown as a table of subnets (subnet, netmask, network, broadcast, first and last usable address,
   address and host counts). Split any row into two halves and join halves back again; the splits
   show as nested brackets beside the table, and each row can take a note. The plan is kept in the
-  page address, so a link or bookmark reopens it, and it can be downloaded as CSV or copied as a
-  Markdown table. A network typed with host bits set (eg `192.168.1.77/24`) offers to use its
+  page address, so a link or bookmark reopens it (it stays in the part after `#`, which isn't sent
+  to the server, so a long plan with many notes still opens), and it's still there after a look at
+  another tool. It can be downloaded as CSV (a note that starts like a spreadsheet formula is
+  exported as text) or copied as a Markdown table. A network typed with host bits set (eg `192.168.1.77/24`) offers to use its
   network address instead. IPv4 /31s count both addresses as usable (RFC 3021) and a /32 is a
   single host. Splits go up to 32 levels below the starting network and 512 rows. Nothing is
   saved on the server: it is a calculator, not an IPAM tool. Each discovery scan range has a

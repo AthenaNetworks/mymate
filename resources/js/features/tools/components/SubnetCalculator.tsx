@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, type Dispatch, type SetStateAction } from 'react';
 import { ArrowsInLineHorizontal, ArrowCounterClockwise, DownloadSimple, LinkSimple, Copy } from '@phosphor-icons/react';
 import { ToolCard, inputCls, ctrlBtn, th, td } from './shared';
 import { copyText } from '../../../lib/copyText';
@@ -10,10 +10,10 @@ import {
     joinAt,
     parseCidr,
     planCsv,
-    planFromParams,
+    planFromUrl,
     planMarkdown,
     planRows,
-    planToParams,
+    planUrl,
     setNote,
     splitAt,
     splitBlock,
@@ -25,6 +25,22 @@ import {
 
 // The plan is only valid for the network it was made from; typing a different one starts afresh.
 type Plan = { root: string; tree: PlanNode };
+
+/** The calculator's state, held by the Tools page so the plan survives switching to another tool. */
+export type CalcState = { input: string; plan: Plan };
+
+/** The state a link or bookmark opens with. */
+export function calcStateFromUrl(): CalcState {
+    const initial = planFromUrl(window.location.search, window.location.hash);
+    const r = rootOf(initial.input);
+    return { input: initial.input, plan: { root: r ? formatCidr(r) : '', tree: initial.tree } };
+}
+
+/** The address for a calculator state, eg to restore it when its tab is opened again. */
+export function calcUrl({ input, plan }: CalcState): string {
+    const root = rootOf(input);
+    return planUrl(input, root, root && plan.root === formatCidr(root) ? plan.tree : LEAF);
+}
 
 function rootOf(input: string): Net | null {
     const r = input.trim() ? parseCidr(input) : null;
@@ -42,27 +58,18 @@ function download(text: string, filename: string, type: string): void {
     URL.revokeObjectURL(url);
 }
 
-const planUrl = (input: string, root: Net | null, tree: PlanNode): string => {
-    const q = planToParams(input, root, tree);
-    q.set('tab', 'calc');
-    return `/tools?${q.toString()}`;
-};
-
 // Join cells get a slightly stronger tint the deeper they sit, so the nesting reads at a glance.
 const JOIN_TINTS = ['bg-emerald-500/[0.05]', 'bg-emerald-500/[0.08]', 'bg-emerald-500/[0.11]', 'bg-emerald-500/[0.14]'];
 
 /**
  * Visual subnet calculator: start from a network, split rows into halves and join them back,
- * with a note per row. All client-side; the plan rides in the page's query string so a link or
- * a bookmark reopens it (there's no saving - this is a calculator, not IPAM).
+ * with a note per row. All client-side; the plan rides in the page address's fragment so a link
+ * or a bookmark reopens it (there's no saving - this is a calculator, not IPAM).
  */
-export function SubnetCalculator() {
-    const [initial] = useState(() => planFromParams(new URLSearchParams(window.location.search)));
-    const [input, setInput] = useState(initial.input);
-    const [plan, setPlan] = useState<Plan>(() => {
-        const r = rootOf(initial.input);
-        return { root: r ? formatCidr(r) : '', tree: initial.tree };
-    });
+export function SubnetCalculator({ state, onChange }: { state: CalcState; onChange: Dispatch<SetStateAction<CalcState>> }) {
+    const { input, plan } = state;
+    const setInput = (v: string) => onChange((s) => ({ ...s, input: v }));
+    const setPlan = (p: Plan) => onChange((s) => ({ ...s, plan: p }));
 
     const parsed = useMemo(() => (input.trim() ? parseCidr(input) : null), [input]);
     const root = parsed?.ok && !parsed.hostBitsSet ? parsed.net : null;

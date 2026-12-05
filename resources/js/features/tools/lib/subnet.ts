@@ -331,7 +331,7 @@ export function decodeShape(root: Net, s: string): PlanNode | null {
     return tree;
 }
 
-/** Query params for a plan (the caller adds the tab). `input` is kept as typed when it isn't valid. */
+/** Params for a plan (the caller adds the tab). `input` is kept as typed when it isn't valid. */
 export function planToParams(input: string, root: Net | null, tree: PlanNode): URLSearchParams {
     const q = new URLSearchParams();
     if (input.trim() === '') return q;
@@ -344,6 +344,22 @@ export function planToParams(input: string, root: Net | null, tree: PlanNode): U
         });
     }
     return q;
+}
+
+/**
+ * The Tools page address for a plan. The plan goes in the fragment (#net=...&s=...&n=...), which
+ * the browser never sends to the server, so a long plan with many notes can't hit the web
+ * server's request-line limit when the link is opened.
+ */
+export function planUrl(input: string, root: Net | null, tree: PlanNode): string {
+    const q = planToParams(input, root, tree).toString();
+    return `/tools?tab=calc${q ? `#${q}` : ''}`;
+}
+
+/** A plan read from the address: the fragment, or the query string of links made before it moved there. */
+export function planFromUrl(search: string, hash: string): { input: string; tree: PlanNode } {
+    const h = new URLSearchParams(hash.replace(/^#/, ''));
+    return planFromParams(h.has('net') ? h : new URLSearchParams(search));
 }
 
 /** A plan read back from query params; the shape and notes are dropped if they don't fit the network. */
@@ -377,9 +393,14 @@ function exportTable(root: Net, tree: PlanNode): string[][] {
     return [header, ...body];
 }
 
-/** RFC 4180 cell: quoted when it holds a comma, quote or newline. */
+/**
+ * RFC 4180 cell: quoted when it holds a comma, quote or newline. A cell starting with = + - @ tab
+ * or CR gets a leading ' so a spreadsheet shows it as text instead of running it as a formula
+ * (a shared plan's notes are someone else's text).
+ */
 function csvCell(v: string): string {
-    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function planCsv(root: Net, tree: PlanNode): string {
@@ -388,7 +409,8 @@ export function planCsv(root: Net, tree: PlanNode): string {
 
 export function planMarkdown(root: Net, tree: PlanNode): string {
     const [header, ...body] = exportTable(root, tree);
-    const cell = (v: string) => v.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    // Backslashes first, so a note's own \| can't turn the added escape back into a separator.
+    const cell = (v: string) => v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
     const line = (r: string[]) => `| ${r.map(cell).join(' | ')} |`;
     return [line(header), line(header.map(() => '---')), ...body.map(line)].join('\n') + '\n';
 }
