@@ -17,8 +17,17 @@ use App\Services\Import\LibreNms\LibreNmsSource;
  */
 class ImportFromLibreNms
 {
+    /**
+     * Imported credentials are named "LibreNMS SNMP 1", "LibreNMS SNMP 2", ... - never after the
+     * community: a credential's name is stored in clear and shown to every operator.
+     */
+    private const CREDENTIAL_NAME_PREFIX = 'LibreNMS SNMP ';
+
     /** community value -> credential id, filled from existing creds + ones we create this run. */
     private array $communityToCredential = [];
+
+    /** Highest "LibreNMS SNMP n" number in use; null until the first credential is created. */
+    private ?int $lastCredentialNumber = null;
 
     /**
      * @param  array{credential_id?:?int, credential_map?:array<string,int>, import_credentials?:bool, import_maps?:bool, only?:?list<string>, include_disabled?:bool}  $options
@@ -124,11 +133,30 @@ class ImportFromLibreNms
             return $this->communityToCredential[$community];
         }
 
-        $cred = Credential::create(['name' => "LibreNMS: {$community}", 'type' => 'snmp', 'snmp_community' => $community]);
+        $cred = Credential::create(['name' => $this->nextCredentialName(), 'type' => 'snmp', 'snmp_community' => $community]);
         $this->communityToCredential[$community] = $cred->id;
         $summary['credentials']++;
 
         return $cred->id;
+    }
+
+    /**
+     * The next free neutral name. Reuse is decided by the (decrypted) community above, never by
+     * this name, so an operator can rename an imported credential without a re-run duplicating it.
+     */
+    private function nextCredentialName(): string
+    {
+        if ($this->lastCredentialNumber === null) {
+            $this->lastCredentialNumber = 0;
+            foreach (Credential::where('name', 'like', self::CREDENTIAL_NAME_PREFIX.'%')->pluck('name') as $name) {
+                $suffix = substr($name, strlen(self::CREDENTIAL_NAME_PREFIX));
+                if (ctype_digit($suffix)) {
+                    $this->lastCredentialNumber = max($this->lastCredentialNumber, (int) $suffix);
+                }
+            }
+        }
+
+        return self::CREDENTIAL_NAME_PREFIX.(++$this->lastCredentialNumber);
     }
 
     /** Prefer the resolved IP; fall back to the hostname only when it's itself an IP literal. */

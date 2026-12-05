@@ -300,6 +300,11 @@ of commit subjects.
 - Updated the libraries behind passkey sign-in (`web-auth/webauthn-lib`, `web-auth/cose-lib`,
   `spomky-labs/cbor-php`, `spomky-labs/pki-framework`) to versions that fix 40 published advisories,
   mostly crashes or runaway CPU and memory from a crafted passkey response (#ISSUE-deps).
+- The LibreNMS import no longer puts the SNMP community in the name of the credentials it creates,
+  where every operator could read it. They are now named "LibreNMS SNMP 1", "LibreNMS SNMP 2" and so
+  on, and existing credentials still carrying their community as a name are renamed on upgrade. If
+  operators you don't fully trust could see the credentials list, consider changing those
+  communities (#ISSUE-e1).
 
 ## [2.2.0] - 2026-11-22
 
