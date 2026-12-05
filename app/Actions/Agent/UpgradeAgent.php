@@ -32,7 +32,7 @@ class UpgradeAgent
 
         return match (true) {
             $target === null => "This server is a development build, so there's no matching agent release.",
-            ! $agent->supports(Agent::CAP_UPGRADE) => 'This agent can\'t upgrade itself (it\'s an older version, runs in a container, or has no writable state folder). Upgrade it by hand.',
+            ! $agent->supports(Agent::CAP_UPGRADE) => 'This agent can\'t upgrade itself (it\'s an older version, runs in a container, has no writable state folder, or doesn\'t reach this server over https:// with a certificate it checks). Upgrade it by hand.',
             $agent->status !== AgentStatus::Online || $agent->isDown() => 'The agent is offline.',
             ! AgentReleases::validPlatform((string) $agent->platform) => "There's no agent build for {$agent->platform}.",
             $agent->version !== null && version_compare(ltrim($agent->version, 'vV'), ltrim($target, 'v'), '>=') => "It's already on {$agent->version}.",
