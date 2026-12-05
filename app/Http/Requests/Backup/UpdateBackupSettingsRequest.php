@@ -6,8 +6,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Rusted backup-engine connection config. Admin-only (enforced by the
- * `RestrictWritesToAdmins` middleware on the route group). The token + SSH password are
- * write-only (blank/omitted = keep the stored one).
+ * `RestrictWritesToAdmins` middleware on the route group). The token, SSH password and
+ * enable password are write-only (blank/omitted = keep the stored one).
  *
  * The `api_url` is deliberately NOT run through SafeOutboundHost/OutboundHostGuard: unlike
  * an operator-supplied alert webhook, this is trusted admin-only infrastructure that points

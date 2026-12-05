@@ -338,6 +338,9 @@ of commit subjects.
   can't be delivered. A connection error used to log the full request address, which for a webhook
   is the secret itself. If your log has delivery failures in it and isn't tightly held, consider
   replacing those webhook URLs or the bot token (#ISSUE-e2).
+- The enable (privileged-mode) password of the default backup login is now encrypted in the database
+  like the SSH password beside it, never sent back to the browser, and no longer wiped when the
+  backup settings are saved without it. An existing one is encrypted on upgrade (#ISSUE-e6).
 
 ## [2.2.0] - 2026-11-22
 
