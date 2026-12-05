@@ -206,6 +206,12 @@ export function GeoView() {
     // pinless world map.
     const [mapReady, setMapReady] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
+    // Dark tiles (app.css .mm-tiles-dark) are switched on the container directly: Leaflet adds its
+    // own classes to it (leaflet-container, leaflet-touch, ...), and a React className change
+    // would overwrite them all, leaving a blank map until a reload. Keep its className fixed.
+    useEffect(() => {
+        containerRef.current?.classList.toggle('mm-tiles-dark', tilesLook.dark);
+    }, [tilesLook.dark, config?.enabled]);
     const markersRef = useRef<Map<number, L.Marker>>(new Map());
     const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
     const backhaulLayerRef = useRef<L.LayerGroup | null>(null);
@@ -858,7 +864,7 @@ export function GeoView() {
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}
-            <div ref={containerRef} className={`mm-map-backdrop ${tilesLook.dark ? 'mm-tiles-dark' : ''} h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]`} style={{ zIndex: 0 }} />
+            <div ref={containerRef} className="mm-map-backdrop h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
