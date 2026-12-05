@@ -14,6 +14,18 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Roles (#122): named sets of permissions an admin gives to operators and groups, under Settings >
+  Operators. The access levels every account already has (Administrator, Operator, Restricted
+  operator) are the built-in roles, so nothing changes for existing accounts; a custom role only
+  ever adds what it lists. A role can let an operator move devices on the geo map (drag a pin, or
+  Move pin from its menu on a phone) and edit device notes, either everywhere they can see or only
+  on chosen maps (and their sub-maps), and can give a restricted operator the Outages page. Changes
+  made through a role are recorded, and the latest show under Settings > Operators > Changes by
+  roles (the full log is `GET /api/audit-log`, filterable by time for reports). The Operators list
+  shows each operator's roles. Run migrations after upgrading: they add the roles and audit tables
+  and a note column on devices, and move existing Outages grants into an "Outages" role.
+- Devices have a note, shown and edited on the device page's Overview (eg "moved to the site
+  office, rack 2"). `PUT /api/devices/{device}/note` sets it.
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
   wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
   existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and
@@ -89,12 +101,10 @@ of commit subjects.
   with Enter or Space. Run migrations after upgrading: it adds two indexes to outages (by start
   time, and the ones still open, which the menu's count reads every 15 seconds), built without
   locking the table.
-- Restricted operators can be given extra features one at a time, per operator or per group:
-  editing an operator, or a restricted group, under Settings now has a list of what else they may
-  use beyond their maps. The first is Outages, showing only outages for the devices on their
-  maps. Nobody has it until an admin grants it, as before, and the Outages menu item and count are
-  now hidden from those without it (the page used to be listed but fail to load). Run migrations
-  after upgrading: it adds the permissions to operators and groups.
+- Restricted operators can be given the Outages page through a role (see Roles above), showing
+  only outages for the devices on their maps. Nobody has it until an admin grants it, as before,
+  and the Outages menu item and count are now hidden from those without it (the page used to be
+  listed but fail to load).
 - Alert sounds. My Mate can play a sound when a device goes down or comes back, or, if you'd
   rather, when alerts of the types you pick fire and resolve. It plays on every page and in
   wallboard mode. A speaker button next to the wallboard button turns it on or off and mutes it
@@ -195,6 +205,10 @@ of commit subjects.
   only, and not during history playback.
 
 ### Changed
+- An operator's access is picked as a Level on the operator form (Administrator, Operator or
+  Restricted operator) instead of two checkboxes. `GET /api/user` adds `level` and
+  `permission_maps`, and `/api/users` and `/api/user-groups` take and return `role_ids`.
+- Dragging a pin on the geo map saves through the new `PATCH /api/devices/{device}/location`.
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's
   right-click menu (one note or a selection) and from the delete button on the note itself.
 - The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in

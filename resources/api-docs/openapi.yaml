@@ -25,8 +25,13 @@ info:
     - an **admin** key can read and write everything;
     - a **read-only operator** key can read but every write returns `403`;
     - a **map-restricted operator** key only sees the maps and devices it was granted, and of the
-      other features only those an admin has given the operator or one of its restricted groups
-      (the operator's `permissions`; so far just `outages`). Anything else returns `403`.
+      other features only those a role gives the operator (see `permissions` on `GET /user`; so
+      far just `outages`). Anything else returns `403`.
+
+    On top of that level, an admin can give an operator (or a group) **roles**: named sets of
+    permissions. A role can add a read for a restricted operator (`outages`) or a narrow write
+    (`devices.location`, `devices.note`), optionally limited to some maps. Writes made through a
+    role are recorded in the audit log (`GET /audit-log`).
 
     The browser SPA authenticates with a session cookie instead; both hit the same endpoints.
 
@@ -34,7 +39,9 @@ info:
 
     All reads (`GET`) are open to any authenticated operator. Writes (`POST`/`PUT`/`PATCH`/`DELETE`)
     are **admin-only**, except two self-service actions any operator may call: managing their own
-    **API keys** and changing their own **password**. A non-admin write returns:
+    **API keys** and changing their own **password**, and the writes a role grants them
+    (`PATCH /devices/{device}/location`, `PUT /devices/{device}/note`). Any other non-admin write
+    returns:
 
     ```json
     { "message": "Read-only operator - an administrator must make this change." }
@@ -117,6 +124,8 @@ tags:
     description: Personal bearer tokens (self-service).
   - name: Account
     description: Your own operator login.
+  - name: Roles
+    description: Named sets of permissions for operators and groups, and the log of changes made with them. Admin only.
   - name: Settings
     description: Engine, mail and backup-engine configuration.
   - name: RouterOS
@@ -138,7 +147,7 @@ x-tagGroups:
   - name: Configuration
     tags: [Credentials, Settings]
   - name: Access
-    tags: ["API keys", Account]
+    tags: ["API keys", Account, Roles]
   - name: System
     tags: [System]
 
@@ -332,6 +341,59 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeviceEnvelope" }
+  /devices/{device}/location:
+    parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
+    patch:
+      tags: [Devices]
+      summary: Move the device's pin on the geo map
+      description: |
+        Sets the device's own coordinates (a manual pin). Admins, or an operator holding the
+        `devices.location` permission through a role whose maps (if it is limited to some) hold
+        this device. A change made through a role is recorded in the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [latitude, longitude]
+              properties:
+                latitude: { type: number, minimum: -90, maximum: 90 }
+                longitude: { type: number, minimum: -180, maximum: 180 }
+      responses:
+        "200":
+          description: Moved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /devices/{device}/note:
+    parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
+    put:
+      tags: [Devices]
+      summary: Set the device's note
+      description: |
+        Admins, or an operator holding the `devices.note` permission through a role whose maps (if
+        it is limited to some) hold this device. Rate limited (60/min). A change made through a
+        role is recorded in the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, nullable: true, maxLength: 5000, description: null or empty clears it. }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /devices/{device}/interfaces:
     parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
     get:
@@ -1941,6 +2003,14 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/GeoDevice" }
+                  meta:
+                    type: object
+                    properties:
+                      movable:
+                        description: Which pins the caller may drag - `true` all, `false` none, or a list of device ids.
+                        oneOf:
+                          - { type: boolean }
+                          - { type: array, items: { type: integer } }
   /geo/backhauls:
     get:
       tags: [Geo]
@@ -2576,14 +2646,144 @@ paths:
                   email: { type: string }
                   is_admin: { type: boolean }
                   restricted: { type: boolean, description: Confined to granted maps, directly or by a group. }
+                  level:
+                    type: string
+                    enum: [admin, operator, restricted]
+                    description: The built-in role the account holds (its access level).
                   permissions:
                     type: array
                     description: |
-                      Features beyond the maps this operator may use. Every one for an admin or an
-                      unrestricted operator; for a restricted one, those granted to them or to any
-                      restricted group they're in. Admins grant them under Settings > Operators and Groups.
-                    items: { type: string, enum: [outages] }
+                      Permissions this operator holds: their level's (all for an admin, every read
+                      for an operator, none for a restricted operator) plus those of the roles given
+                      to them or their groups. Admins manage roles under Settings > Operators.
+                    items: { type: string, enum: [outages, devices.location, devices.note] }
+                  permission_maps:
+                    type: object
+                    description: |
+                      For each write permission held: `null` when it applies to every device they can
+                      see, else the map ids (sub-maps included) it is limited to.
+                    additionalProperties:
+                      oneOf:
+                        - { type: "null" }
+                        - { type: array, items: { type: integer } }
                   can_view_outages: { type: boolean, description: "Whether `permissions` includes `outages`." }
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List roles
+      description: Admin only. The built-in roles (the access levels, read-only) then the custom ones, with the permission catalogue in `meta`.
+      responses:
+        "200":
+          description: Roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Role" } }
+                  meta:
+                    type: object
+                    properties:
+                      permissions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: { type: string }
+                            kind: { type: string, enum: [read, write] }
+                            label: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Roles]
+      summary: Create a custom role
+      description: Admin only. A role grants exactly the permissions it lists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/Role" } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /roles/{role}:
+    parameters:
+      - { name: role, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Roles]
+      summary: Edit a custom role
+      description: Admin only. Every field optional; the built-in roles return `422`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/Role" } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Roles]
+      summary: Delete a custom role
+      description: Admin only. Its holders lose what it gave them. The built-in roles return `422`.
+      responses:
+        "204": { description: Deleted. }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /audit-log:
+    get:
+      tags: [Roles]
+      summary: Changes made through roles
+      description: Admin only. Newest first. Changes by admins aren't recorded here.
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time }, description: Only entries at or after this time. }
+        - { name: user_id, in: query, schema: { type: integer } }
+        - { name: action, in: query, schema: { type: string, enum: [devices.location, devices.note] } }
+        - { name: subject_type, in: query, schema: { type: string }, description: eg `device`. }
+        - { name: subject_id, in: query, schema: { type: integer } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        user_id: { type: integer, nullable: true, description: null once the operator is deleted; user_name stays. }
+                        user_name: { type: string }
+                        action: { type: string, description: The permission used. }
+                        subject_type: { type: string, nullable: true }
+                        subject_id: { type: integer, nullable: true }
+                        subject_name: { type: string, nullable: true }
+                        changes:
+                          type: object
+                          description: 'Changed fields, eg `{"note": {"from": null, "to": "rack 2"}}`.'
+                        role_ids: { type: array, items: { type: integer } }
+                        ip: { type: string, nullable: true }
+                        created_at: { type: string, format: date-time }
+                  meta:
+                    type: object
+                    properties:
+                      current_page: { type: integer }
+                      last_page: { type: integer }
+                      total: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /account/password:
     put:
       tags: [Account]
@@ -3015,6 +3215,16 @@ components:
         geo_latitude: { type: number, nullable: true }
         geo_longitude: { type: number, nullable: true }
         geo_inherited: { type: boolean }
+        note: { type: string, nullable: true, description: "Free-text note. Set it with `PUT /devices/{device}/note`." }
+        can:
+          type: object
+          description: |
+            The limited writes the caller may make on this device (always true for an admin; else
+            from their roles and those roles' maps). Only on `GET /devices/{device}` and the
+            location / note responses.
+          properties:
+            location: { type: boolean }
+            note: { type: boolean }
         credential_id: { type: integer, nullable: true }
         ssh_credential_id: { type: integer, nullable: true }
         routeros_credential_id: { type: integer, nullable: true }
@@ -3050,6 +3260,30 @@ components:
         poll_error: { type: string, nullable: true, description: "Why the last SNMP / RouterOS API poll failed; null once one works again." }
         neighbor_error: { type: string, nullable: true, description: "Which neighbour / MAC tables (lldp, cdp, fdb, arp) the last discovery couldn't read, and why; null once they all read." }
         discovered_at: { type: string, format: date-time, nullable: true }
+    Role:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { type: string, nullable: true, enum: [admin, operator, restricted, null], description: Set on the built-in roles only. }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        built_in: { type: boolean }
+        permissions: { type: array, items: { type: string } }
+        map_scoped: { type: boolean, description: Its writes only apply on `map_ids` and their sub-maps. }
+        map_ids: { type: array, items: { type: integer } }
+        user_ids: { type: array, items: { type: integer } }
+        group_ids: { type: array, items: { type: integer } }
+        user_count: { type: integer, description: "Built-in: accounts at that level. Custom: operators given it directly." }
+    RoleInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 255 }
+        description: { type: string, nullable: true, maxLength: 255 }
+        permissions: { type: array, items: { type: string, enum: [outages, devices.location, devices.note] } }
+        map_scoped: { type: boolean }
+        map_ids: { type: array, items: { type: integer } }
+        user_ids: { type: array, items: { type: integer }, description: Not administrators. }
+        group_ids: { type: array, items: { type: integer } }
     DeviceEnvelope:
       type: object
       properties:
