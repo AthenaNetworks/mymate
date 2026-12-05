@@ -305,6 +305,12 @@ of commit subjects.
   on, and existing credentials still carrying their community as a name are renamed on upgrade. If
   operators you don't fully trust could see the credentials list, consider changing those
   communities (#ISSUE-e1).
+- An uploaded Dude database and the files extracted from it, which include every device login and
+  SNMP community in plain text, are now removed however the import ends. A failed or timed-out
+  import, or one cancelled while queued, used to leave them on disk for good. A new hourly
+  `mymate:imports:prune` clears anything left behind, including leftovers from older versions. A
+  failed import now shows a short reason on the import screen; the full error is in the server log
+  (#ISSUE-e5).
 
 ## [2.2.0] - 2026-11-22
 

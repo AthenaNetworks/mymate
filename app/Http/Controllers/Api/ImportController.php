@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Import\DeleteImportFiles;
 use App\Enums\ImportStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreImportRequest;
@@ -35,13 +36,22 @@ class ImportController extends Controller
      * flag it and the job stops at its next safe checkpoint (config rolls back; any
      * history already written stays as valid partial data). No-op once terminal.
      */
-    public function cancel(ImportRun $import): ImportRunResource
+    public function cancel(ImportRun $import, DeleteImportFiles $deleteFiles): ImportRunResource
     {
         if (! $import->status->isTerminal()) {
             $import->forceFill(['cancel_requested' => true])->save();
 
-            if ($import->status === ImportStatus::Pending) {
-                $import->forceFill(['status' => ImportStatus::Cancelled, 'finished_at' => now()])->save();
+            // Still queued: cancel it here and now. The update only lands while the row is still
+            // pending, so a job that has just picked the run up keeps it (and its files) and
+            // stops at its first checkpoint instead.
+            $cancelled = ImportRun::whereKey($import->id)
+                ->where('status', ImportStatus::Pending->value)
+                ->update(['status' => ImportStatus::Cancelled->value, 'finished_at' => now()]);
+
+            // The job will find nothing to do, so the upload is removed now rather than waiting
+            // for a worker to get round to it.
+            if ($cancelled === 1) {
+                $deleteFiles($import);
             }
         }
 
