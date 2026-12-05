@@ -43,8 +43,12 @@ server {
     # (a Dude database can be hundreds of MB).
     client_max_body_size 4096m;
 
-    # Reverb WebSocket - the browser connects to wss://<host>/app on the same origin.
-    location /app {
+    # Reverb WebSocket - the browser connects to wss://<host>/app/<key> on the same origin.
+    # The trailing slash matters. The socket is /app/<key>; Reverb's HTTP API (publish events,
+    # list channels and connections) is under /apps/, and a bare `location /app` matched that
+    # too, putting it on the public port. The app publishes to Reverb directly on loopback
+    # (REVERB_HOST=127.0.0.1, REVERB_PORT=8080), so nothing needs the API through here.
+    location /app/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

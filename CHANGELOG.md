@@ -343,6 +343,13 @@ of commit subjects.
   backup settings are saved without it. An existing one is encrypted on upgrade (#ISSUE-e6).
 - One agent sending a malformed message can no longer crash the agent hub and disconnect every other
   agent. The hub now drops only that agent's connection and logs which one it was (#ISSUE-c1hub).
+- An install made from source by copying `.env.example` kept its placeholder Reverb secret, which is
+  public, so someone who could reach the instance could read the live map feed without signing in. A
+  placeholder or empty `REVERB_APP_SECRET` is now replaced by one derived from `APP_KEY`. If yours
+  was a placeholder, restart Reverb, Horizon, the loop and PHP-FPM together after upgrading (and
+  re-run `config:cache` if you use it). The shipped supervisor config also keeps Reverb on loopback,
+  and the nginx configs proxy only the WebSocket path (`/app/`), no longer Reverb's own API. See the
+  new checklist in BUILD.md (#ISSUE-d3).
 
 ## [2.2.0] - 2026-11-22
 
