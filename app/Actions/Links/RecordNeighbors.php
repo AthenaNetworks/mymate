@@ -19,12 +19,13 @@ use Illuminate\Support\Collection;
  *  - Our port: by name first (lldpLocPortId / Desc against ifName, ifAlias), because LLDP's local
  *    port number is not always the ifIndex (Comware). The number is only a last resort. CDP gives
  *    the ifIndex outright.
- *  - The far device: by its LLDP chassis id, then its management address, then its name (whole,
- *    or the first label of an FQDN). The LLDP address is often on another VLAN than the one My
- *    Mate polls, so the chassis id and name matter. An ambiguous name matches nothing.
- *  - The far port: by name, description, a bare number as an ifIndex, or a Cisco-style short name
- *    ("Gi1/0/1" for "GigabitEthernet1/0/1"). No match still suggests the link, with that end open,
- *    like a ping-only device.
+ *  - The far device: by its LLDP chassis id, then its management address within the reporting
+ *    device's poll scope, then its name (whole, or the first label of an FQDN). The LLDP address
+ *    is often on another VLAN than the one My Mate polls, so the chassis id and name matter. An
+ *    ambiguous name matches nothing.
+ *  - The far port: by name, description, or a Cisco-style short name ("Gi1/0/1" for
+ *    "GigabitEthernet1/0/1"), and only then a bare number as an ifIndex. No match still suggests
+ *    the link, with that end open, like a ping-only device.
  *
  * A neighbour that isn't a My Mate device, or a cable an existing link already covers, is skipped.
  * Each LAG member is its own suggestion, since each is its own cable.
@@ -80,7 +81,7 @@ class RecordNeighbors
 
     private function record(Device $device, Neighbor $nb): bool
     {
-        $remote = $this->remoteDevice($nb);
+        $remote = $this->remoteDevice($device, $nb);
         if ($remote === null || $remote->id === $device->id) {
             return false;
         }
@@ -157,8 +158,13 @@ class RecordNeighbors
             });
     }
 
-    /** Looked up per neighbour, so a big fleet isn't loaded for every discovery pass. */
-    private function remoteDevice(Neighbor $nb): ?Device
+    /**
+     * Looked up per neighbour, so a big fleet isn't loaded for every discovery pass. The address
+     * only counts within the reporting device's poll scope: two sites behind two agents can reuse
+     * the same private subnet (#49), so a bare IP match elsewhere is likely another site's device.
+     * A chassis id is globally unique and still matches across scopes.
+     */
+    private function remoteDevice(Device $device, Neighbor $nb): ?Device
     {
         $one = function (callable $where): ?Device {
             $hit = Device::withoutGlobalScopes()->where($where)->limit(2)->get(['id']);
@@ -169,7 +175,7 @@ class RecordNeighbors
         if ($nb->remoteChassis !== null && ($d = $one(fn ($q) => $q->where('lldp_chassis_id', $nb->remoteChassis)))) {
             return $d;
         }
-        if ($nb->remoteIp !== null && ($d = $one(fn ($q) => $q->where('mgmt_ip', $nb->remoteIp)))) {
+        if ($nb->remoteIp !== null && ($d = $one(fn ($q) => $q->inPollScope($device->agent_id)->where('mgmt_ip', $nb->remoteIp)))) {
             return $d;
         }
         if ($nb->remoteName === null) {
@@ -216,6 +222,9 @@ class RecordNeighbors
      */
     private function port(Collection $ifaces, array $names): ?int
     {
+        // Every name is tried as a name before any is tried as a number: LLDP's port id is often
+        // a bare number that isn't the ifIndex (Comware's "29" for the port whose ifIndex is 31,
+        // described as "Ten-GigabitEthernet1/0/29"), so a number only decides when nothing else did.
         foreach ($names as $name) {
             $want = strtolower($name);
             foreach (['name', 'description'] as $field) {
@@ -224,16 +233,15 @@ class RecordNeighbors
                     return $hit->first()->id;
                 }
             }
-            if (ctype_digit($name)) {
-                $hit = $ifaces->firstWhere('if_index', (int) $name);
-                if ($hit !== null) {
-                    return $hit->id;
-                }
-            }
             $short = self::shortName($name);
             $hit = $ifaces->filter(fn (NetworkInterface $i) => $short !== null && self::shortName((string) $i->name) === $short);
             if ($hit->count() === 1) {
                 return $hit->first()->id;
+            }
+        }
+        foreach ($names as $name) {
+            if (ctype_digit($name) && ($hit = $ifaces->firstWhere('if_index', (int) $name)) !== null) {
+                return $hit->id;
             }
         }
 

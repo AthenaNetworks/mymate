@@ -171,10 +171,48 @@ class NeighborReadFailureTest extends TestCase
 
         $t = $this->read($this->snmpDevice());
 
-        // The Q-BRIDGE table already under way is finished, the ARP cache isn't started.
-        $this->assertNotContains(T::ARP_PHYS_ADDRESS, array_column($snmp->walkCalls, 'oid'));
+        // Not even the rest of the Q-BRIDGE table under way: it's dropped whole rather than kept
+        // half-read, and the ARP cache isn't started.
+        $asked = array_column($snmp->walkCalls, 'oid');
+        $this->assertSame(T::QBRIDGE_FDB_PORT, end($asked));
+        $this->assertNotContains(T::QBRIDGE_FDB_STATUS, $asked);
+        $this->assertNotContains(T::BRIDGE_FDB_PORT, $asked);
+        $this->assertNotContains(T::ARP_PHYS_ADDRESS, $asked);
+        $this->assertArrayNotHasKey(T::QBRIDGE_FDB_PORT, $t->walks);
+        $this->assertSame('not read, out of time for this pass', $t->errors['fdb']);
         $this->assertSame('not read, out of time for this pass', $t->errors['arp']);
-        $this->assertArrayHasKey(T::QBRIDGE_FDB_PORT, $t->walks);
+        $this->assertArrayNotHasKey('lldp', $t->errors);
+    }
+
+    public function test_a_table_cut_short_by_the_budget_keeps_last_pass_rows(): void
+    {
+        $sw = $this->snmpDevice();
+        $snmp = $this->snmp();
+        app(RecordNeighbors::class)($sw, $this->read($sw));
+        $this->assertSame(1, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+
+        config(['mymate.neighbors.budget' => 45]);
+        $this->freezeTime();
+        $slow = new class extends FakeSnmpClient
+        {
+            public function walk(string $host, SnmpCredential $cred, string $baseOid, ?int $timeoutUs = null, ?int $retries = null): array
+            {
+                if ($baseOid === T::QBRIDGE_FDB_PORT) {
+                    Carbon::setTestNow(now()->addSeconds(50));
+                }
+
+                return parent::walk($host, $cred, $baseOid, $timeoutUs, $retries);
+            }
+        };
+        $slow->walks = $snmp->walks;
+        $slow->walks[T::QBRIDGE_FDB_PORT] = ['1.0.17.34.51.68.86' => '105']; // a different MAC now
+        $this->app->instance(SnmpClient::class, $slow);
+        app(RecordNeighbors::class)($sw, $this->read($sw));
+
+        // Only the port column was read before time ran out: last pass's rows stay, rather than
+        // a forwarding table without its status column replacing them.
+        $this->assertSame(['00:11:22:33:44:55'], DB::table('fdb_entries')->where('device_id', $sw->id)->pluck('mac')->all());
+        $this->assertStringContainsString('fdb: not read, out of time', (string) $sw->fresh()->neighbor_error);
     }
 
     public function test_a_failed_table_keeps_last_pass_rows_and_the_reason_is_on_the_device_until_it_reads_again(): void
@@ -251,6 +289,41 @@ class NeighborReadFailureTest extends TestCase
         $ingest(['walks' => [T::ARP_PHYS_ADDRESS => ['5.10.0.0.9' => 'hex:001122334455']]]);
         $this->assertNull($sw->fresh()->neighbor_error);
         $this->assertSame(0, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+    }
+
+    public function test_an_agent_that_read_nothing_says_why_in_neighbor_errors_and_the_tables_are_kept(): void
+    {
+        $agent = Agent::factory()->create();
+        $sw = Device::factory()->create(['agent_id' => $agent->id]);
+        $ingest = fn (array $d) => app(IngestAgentResults::class)($agent, ['discovery' => [[
+            'device_id' => $sw->id, 'interfaces' => [['if_index' => 5, 'name' => 'port5']], ...$d,
+        ]]]);
+        $ingest(['neighbors' => ['walks' => [
+            T::QBRIDGE_FDB_PORT => ['1.0.17.34.51.68.85' => '5'],
+            T::ARP_PHYS_ADDRESS => ['5.10.0.0.9' => 'hex:001122334455'],
+        ]]]);
+        $this->assertSame(1, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+
+        // A newer agent: nothing read, so the reasons come outside `neighbors`.
+        $ingest(['neighbor_errors' => ['fdb' => 'request timeout', 'arp' => 'request timeout']]);
+        $this->assertSame('fdb: request timeout; arp: request timeout', $sw->fresh()->neighbor_error);
+        $this->assertSame(1, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+        $this->assertSame(1, DB::table('arp_entries')->where('device_id', $sw->id)->count());
+
+        // An agent from #121 sends the same as an errors-only `neighbors`: still understood.
+        $ingest(['neighbors' => ['errors' => ['fdb' => 'no response', 'arp' => 'no response']]]);
+        $this->assertSame('fdb: no response; arp: no response', $sw->fresh()->neighbor_error);
+        $this->assertSame(1, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+        $this->assertSame(1, DB::table('arp_entries')->where('device_id', $sw->id)->count());
+
+        // An older agent sends neither: nothing changes.
+        $ingest([]);
+        $this->assertSame('fdb: no response; arp: no response', $sw->fresh()->neighbor_error);
+        $this->assertSame(1, DB::table('fdb_entries')->where('device_id', $sw->id)->count());
+
+        // Junk in the new field is ignored.
+        $ingest(['neighbor_errors' => 'nope']);
+        $this->assertSame('fdb: no response; arp: no response', $sw->fresh()->neighbor_error);
     }
 
     public function test_discovery_queues_the_neighbour_read_as_its_own_job(): void

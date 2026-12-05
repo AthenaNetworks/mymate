@@ -29,7 +29,7 @@ func (p *Poller) discoverRouterOS(t proto.RouterOSTarget) *proto.DeviceDiscovery
 	if len(ifaces) == 0 && facts == nil {
 		return nil
 	}
-	return &proto.DeviceDiscovery{DeviceID: t.DeviceID, Interfaces: ifaces, RouterOSFacts: facts, Neighbors: routerOsNeighbors(c)}
+	return withNeighbors(&proto.DeviceDiscovery{DeviceID: t.DeviceID, Interfaces: ifaces, RouterOSFacts: facts}, routerOsNeighbors(c))
 }
 
 func routerOsInterfaces(c *routeros.Client) []proto.DiscoveredIface {

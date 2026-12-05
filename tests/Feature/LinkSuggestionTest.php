@@ -85,6 +85,87 @@ class LinkSuggestionTest extends TestCase
         $this->assertSame(collect([$byChassis->id, $byIp->id])->sort()->values()->all(), $peers);
     }
 
+    public function test_the_far_device_s_address_only_matches_in_the_reporting_device_s_poll_scope(): void
+    {
+        $siteA = Agent::factory()->create();
+        $siteB = Agent::factory()->create();
+        $sw = Device::factory()->create(['name' => 'edge', 'agent_id' => $siteA->id]);
+        $this->iface($sw, 1, 'ether1');
+        // Site B's 10.0.0.2 is the only one: site A's isn't a My Mate device.
+        Device::factory()->create(['name' => 'b-core', 'agent_id' => $siteB->id, 'mgmt_ip' => '10.0.0.2']);
+
+        $this->record($sw, $this->lldp(1, 'ether1', ['name' => 'unknown', 'ip' => '10.0.0.2']));
+        $this->assertSame(0, LinkSuggestion::count());
+
+        // Both sites have one: site A's.
+        $mine = Device::factory()->create(['name' => 'a-core', 'agent_id' => $siteA->id, 'mgmt_ip' => '10.0.0.2']);
+        $this->record($sw, $this->lldp(1, 'ether1', ['name' => 'unknown', 'ip' => '10.0.0.2']));
+        $s = LinkSuggestion::sole();
+        $this->assertSame($mine->id, $s->a_device_id === $sw->id ? $s->b_device_id : $s->a_device_id);
+
+        // Centrally polled devices match each other by address, as before.
+        LinkSuggestion::query()->delete();
+        $router = Device::factory()->create(['name' => 'router']);
+        $this->iface($router, 1, 'ether1');
+        $central = Device::factory()->create(['name' => 'c-core', 'mgmt_ip' => '10.0.0.2']);
+        $this->record($router, $this->lldp(1, 'ether1', ['name' => 'unknown', 'ip' => '10.0.0.2']));
+        $s = LinkSuggestion::sole();
+        $this->assertSame($central->id, $s->a_device_id === $router->id ? $s->b_device_id : $s->a_device_id);
+    }
+
+    public function test_a_chassis_id_still_matches_across_poll_scopes(): void
+    {
+        $sw = Device::factory()->create(['name' => 'edge', 'agent_id' => Agent::factory()->create()->id]);
+        $this->iface($sw, 1, 'ether1');
+        $core = Device::factory()->create(['name' => 'renamed', 'lldp_chassis_id' => 'aa:bb:cc:dd:ee:ff']);
+
+        $this->record($sw, $this->lldp(1, 'ether1', ['chassis' => "\xaa\xbb\xcc\xdd\xee\xff"]));
+
+        $this->assertContains($core->id, [LinkSuggestion::sole()->a_device_id, LinkSuggestion::sole()->b_device_id]);
+    }
+
+    public function test_a_numeric_lldp_port_id_loses_to_the_port_description_on_both_ends(): void
+    {
+        $sw = Device::factory()->create(['name' => 'comware']);
+        $this->iface($sw, 29, 'GigabitEthernet1/0/29'); // what port id "29" as an ifIndex would pick
+        $right = $this->iface($sw, 31, 'Ten-GigabitEthernet1/0/29');
+        $core = Device::factory()->create(['name' => 'core1']);
+        $this->iface($core, 5, 'ether5'); // what far port id "5" as an ifIndex would pick
+        $far = $this->iface($core, 12, 'sfp-sfpplus1');
+
+        $row = '0.29.1';
+        $this->record($sw, new T(walks: [
+            T::LLDP_LOC_PORT_ID => ['29' => '29'],
+            T::LLDP_LOC_PORT_DESC => ['29' => 'Ten-GigabitEthernet1/0/29'],
+            T::LLDP_REM_SYS_NAME => [$row => 'core1'],
+            T::LLDP_REM_PORT_ID_SUBTYPE => [$row => '7'],
+            T::LLDP_REM_PORT_ID => [$row => '5'],
+            T::LLDP_REM_PORT_DESC => [$row => 'sfp-sfpplus1'],
+        ]));
+
+        $s = LinkSuggestion::sole();
+        $this->assertEqualsCanonicalizing([$right->id, $far->id], [$s->a_interface_id, $s->b_interface_id]);
+    }
+
+    public function test_a_numeric_lldp_port_id_is_still_the_ifindex_when_nothing_else_matches(): void
+    {
+        $sw = Device::factory()->create(['name' => 'edge']);
+        $local = $this->iface($sw, 29, 'port29');
+        $core = Device::factory()->create(['name' => 'core1']);
+        $far = $this->iface($core, 5, 'ether5');
+
+        $row = '0.29.1';
+        $this->record($sw, new T(walks: [
+            T::LLDP_LOC_PORT_ID => ['29' => '29'],
+            T::LLDP_REM_SYS_NAME => [$row => 'core1'],
+            T::LLDP_REM_PORT_ID_SUBTYPE => [$row => '7'],
+            T::LLDP_REM_PORT_ID => [$row => '5'],
+        ]));
+
+        $s = LinkSuggestion::sole();
+        $this->assertEqualsCanonicalizing([$local->id, $far->id], [$s->a_interface_id, $s->b_interface_id]);
+    }
+
     public function test_an_unmatched_far_port_still_suggests_the_link_and_the_other_end_completes_it(): void
     {
         $a = Device::factory()->create(['name' => 'alpha']);
