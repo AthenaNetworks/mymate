@@ -885,21 +885,15 @@ export function GeoView() {
                     onPlaceDevice={isAdmin ? startPlacing : undefined}
                     zoomMax={autoZoomMax}
                 />
-                <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
-                <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
                 <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
-            </div>
-
-            {/* Map settings for this browser, bottom right above Leaflet's attribution: the tiles
-                look (Light / Dark / Theme) and Pulse, which is left out when the server has pulses
-                off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). z-30 like the toolbar, so its phone sheet
-                covers the top bar and it stays over the Place devices panel on a short screen. */}
-            <div className="absolute bottom-7 right-3 z-30">
+                {/* Map settings for this browser: the tiles look (Light / Dark / Theme) and Pulse,
+                    which is left out when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
                 <MapTilesControl
                     tiles={tilesLook}
-                    align="right"
                     pulse={pulseMs > 0 ? { on: layers.pulse, onToggle: () => toggleLayer('pulse'), disabled: !layers.sites } : undefined}
                 />
+                <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
+                <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

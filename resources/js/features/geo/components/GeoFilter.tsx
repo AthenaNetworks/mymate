@@ -31,7 +31,9 @@ export const filterActive = (f: GeoFilter): boolean => f.hiddenStatus.length + f
 /**
  * The Geo page's Filter button and its panel: show or hide devices by status and by type. Every
  * option starts on; switching one off hides those devices (clusters re-count, as they only hold
- * what's shown). A popover above the button from `sm` up, a sheet along the bottom on a phone.
+ * what's shown). A round button like Search beside it, green with a count of the options switched
+ * off while a filter is on. A popover above the button from `sm` up, a sheet along the bottom on a
+ * phone.
  */
 export function GeoFilterButton({ devices, filter, onChange, shown }: {
     devices: GeoDevice[];
@@ -77,17 +79,19 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
                 type="button"
                 onClick={() => setOpen((o) => !o)}
                 title="Show or hide devices by status and type"
+                aria-label={active ? `Filter devices (${off} ${off === 1 ? 'option' : 'options'} off)` : 'Filter devices'}
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ring-1 backdrop-blur transition-colors ${
-                    active || open
-                        ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40'
-                        : 'bg-black/50 text-white/55 ring-white/15 hover:bg-black/70 hover:text-white/80'
+                className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface/95 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors ${
+                    active || open ? 'text-emerald-300 ring-emerald-400/45' : 'text-white/75 ring-white/15 hover:text-white'
                 }`}
             >
-                <Funnel weight="bold" className="h-3 w-3" />
-                Filter
-                {active && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-emerald-400 px-1 text-[10px] tracking-normal text-emerald-950">{off}</span>}
+                <Funnel weight="bold" className="h-[18px] w-[18px]" />
+                {active && (
+                    <span aria-hidden="true" className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-emerald-400 px-1 text-[10px] font-bold text-emerald-950 ring-2 ring-surface">
+                        {off}
+                    </span>
+                )}
             </button>
 
             {open && (
