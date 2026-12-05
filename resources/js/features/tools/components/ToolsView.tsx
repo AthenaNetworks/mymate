@@ -4,7 +4,7 @@ import { PingTool } from './PingTool';
 import { TraceTool } from './TraceTool';
 import { SweepTool } from './SweepTool';
 import { PortScanTool } from './PortScanTool';
-import { SubnetCalculator } from './SubnetCalculator';
+import { SubnetCalculator, calcStateFromUrl, calcUrl, type CalcState } from './SubnetCalculator';
 import { BgpLookup } from './BgpLookup';
 import { CommandRunner } from './CommandRunner';
 
@@ -20,14 +20,32 @@ const TABS: { id: TabId; label: string; icon: Icon }[] = [
     { id: 'command', label: 'SSH command', icon: Wrench },
 ];
 
+// The open tab is in the address (?tab=calc), so a link - eg a subnet calculator plan - opens on it.
+function tabFromUrl(): TabId {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    return TABS.find((x) => x.id === t)?.id ?? 'ping';
+}
+
+function selectTab(id: TabId, setTab: (id: TabId) => void, calc: CalcState): void {
+    setTab(id);
+    try {
+        const url = id === 'calc' ? calcUrl(calc) : id === 'ping' ? '/tools' : `/tools?tab=${id}`;
+        window.history.replaceState(window.history.state, '', url);
+    } catch {
+        /* no history API: the tab still switches */
+    }
+}
+
 /**
  * The Tools page: a tab per network utility. Only the active tool is mounted, so switching
  * tabs (or leaving the page) unmounts the previous one - which is exactly what cancels any
  * live run server-side via useToolRunner's unmount cleanup. No stray sweep keeps going once
- * you walk away from it.
+ * you walk away from it. The subnet calculator's plan is kept here, so it's still there when you
+ * come back to its tab (and its address is restored with it).
  */
 export function ToolsView() {
-    const [tab, setTab] = useState<TabId>('ping');
+    const [tab, setTab] = useState<TabId>(tabFromUrl);
+    const [calc, setCalc] = useState<CalcState>(calcStateFromUrl);
 
     return (
         <div className="h-full overflow-y-auto p-6 lg:p-8">
@@ -49,7 +67,7 @@ export function ToolsView() {
                         return (
                             <button
                                 key={t.id}
-                                onClick={() => setTab(t.id)}
+                                onClick={() => t.id !== tab && selectTab(t.id, setTab, calc)}
                                 className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 ${
                                     active ? 'bg-white/[0.06] text-white ring-1 ring-white/10' : 'text-white/50 hover:text-white/80'
                                 }`}
@@ -66,7 +84,7 @@ export function ToolsView() {
                     {tab === 'trace' && <TraceTool />}
                     {tab === 'sweep' && <SweepTool />}
                     {tab === 'portscan' && <PortScanTool />}
-                    {tab === 'calc' && <SubnetCalculator />}
+                    {tab === 'calc' && <SubnetCalculator state={calc} onChange={setCalc} />}
                     {tab === 'bgp' && <BgpLookup />}
                     {tab === 'command' && <CommandRunner />}
                 </div>

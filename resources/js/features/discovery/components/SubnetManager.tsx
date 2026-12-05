@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { Plus, Power, TrashSimple, MagnifyingGlass, CircleNotch, MapPin } from '@phosphor-icons/react';
+import { Plus, Power, TrashSimple, MagnifyingGlass, CircleNotch, MapPin, Calculator } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSubnets } from '../api/getSubnets';
 import { useCreateSubnet } from '../api/createSubnet';
@@ -10,6 +10,7 @@ import { candidateKeys } from '../api/getCandidates';
 import { useAgents } from '../../settings/api/agents';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
+import { navigateTo } from '../../../lib/shellStore';
 import { useMaps } from '../../maps/api/maps';
 import { defaultMapOf, FILLS, mapsInTreeOrder, PLACEMENTS } from '../lib/placement';
 import type { NetworkMap, Subnet, SubnetFill, SubnetPlacement } from '../../../types';
@@ -227,8 +228,17 @@ export function SubnetManager({
                                     )}
                                 </span>
                             </span>
-                            {isAdmin && (
                             <span className="flex shrink-0 items-center gap-0.5">
+                                <button
+                                    // The Tools page's subnet calculator, opened on this range.
+                                    onClick={() => navigateTo(`/tools?tab=calc&net=${encodeURIComponent(s.cidr)}`)}
+                                    title="Open in subnet calculator"
+                                    className="rounded-lg p-1.5 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-emerald-300"
+                                >
+                                    <Calculator weight="light" className="h-4 w-4" />
+                                </button>
+                            {isAdmin && (
+                            <>
                                 <button
                                     onClick={() => startScan(s)}
                                     disabled={isScanning || !s.enabled}
@@ -271,8 +281,9 @@ export function SubnetManager({
                                 >
                                     <TrashSimple weight="light" className="h-4 w-4" />
                                 </button>
-                            </span>
+                            </>
                             )}
+                            </span>
                         </div>
                         {isAdmin && editing === s.id && (
                             <div className="space-y-1.5 px-2.5 pb-2.5">
