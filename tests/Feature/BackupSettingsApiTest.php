@@ -123,7 +123,7 @@ class BackupSettingsApiTest extends TestCase
             'ssh_enable' => 'old-plain-enable', 'api_token' => $token, 'ssh_password' => $password,
         ]]);
 
-        $migration = require database_path('migrations/2026_12_05_000001_encrypt_backup_enable_password.php');
+        $migration = require database_path('migrations/2026_12_06_000050_encrypt_backup_enable_password.php');
         $migration->up();
 
         $row = (string) DB::table('settings')->where('key', 'backup.rusted')->value('value');
@@ -144,7 +144,7 @@ class BackupSettingsApiTest extends TestCase
 
     public function test_the_upgrade_copes_with_no_stored_settings_or_no_enable_password(): void
     {
-        $migration = require database_path('migrations/2026_12_05_000001_encrypt_backup_enable_password.php');
+        $migration = require database_path('migrations/2026_12_06_000050_encrypt_backup_enable_password.php');
         $migration->up(); // no row at all
 
         Setting::create(['key' => 'backup.rusted', 'type' => 'backup', 'value' => ['api_url' => 'http://127.0.0.1:8410', 'ssh_enable' => '']]);

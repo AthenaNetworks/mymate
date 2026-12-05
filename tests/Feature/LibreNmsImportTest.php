@@ -131,7 +131,7 @@ class LibreNmsImportTest extends TestCase
         $undecryptable = $snmp('LibreNMS: lost', 'lost');
         DB::table('credentials')->where('id', $undecryptable->id)->update(['snmp_community' => 'not-an-encrypted-payload']);
 
-        $migration = require database_path('migrations/2026_12_05_000001_rename_librenms_credentials.php');
+        $migration = require database_path('migrations/2026_12_06_000051_rename_librenms_credentials.php');
         $migration->up();
 
         $names = fn (): array => DB::table('credentials')->orderBy('id')->pluck('name', 'id')->all();
