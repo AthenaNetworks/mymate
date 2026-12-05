@@ -289,6 +289,14 @@ of commit subjects.
 - The output of a command run on devices can only be read through the command-run endpoint, which
   checks you're an admin or the operator who started it. The general tool-run endpoint used to
   return it to any signed-in operator who had the run's id (#ISSUE-toolrun).
+- The sign-in rate limit could be side-stepped, and the address in the audit log forged, by sending
+  a made-up `X-Forwarded-For` header. The app now only takes the client address from a proxy it has
+  been told about: `MYMATE_TRUSTED_PROXIES`, which defaults to this box itself (a Cloudflare Tunnel
+  or proxy running on it). **If your reverse proxy runs on another host, or the proxy or
+  `cloudflared` is in a separate container, add its address** with `mymate-ssl reverse-proxy
+  <domain> <proxy-address>` or in `.env`. Until you do, everything keeps working but every operator
+  appears to come from the proxy's address and shares one sign-in limit; the engine log points it
+  out. See deploy/ssl/README.md (#ISSUE-d1).
 
 ## [2.2.0] - 2026-11-22
 

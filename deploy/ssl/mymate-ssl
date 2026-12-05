@@ -6,7 +6,7 @@
 #   mymate-ssl setup                                    # interactive wizard (start here)
 #   mymate-ssl self-signed    [host]                    # 0. built-in cert (secure by default)
 #   mymate-ssl cloudflared    <domain> [tunnel-token]   # 1. Cloudflare Tunnel (preferred)
-#   mymate-ssl reverse-proxy  <domain>                  # 2. behind your own TLS proxy
+#   mymate-ssl reverse-proxy  <domain> [proxy-address]  # 2. behind your own TLS proxy
 #   mymate-ssl letsencrypt    <domain> <email>          # 3. public, Let's Encrypt
 #   mymate-ssl certificate    <domain> <cert> <key>     # 4. public, your own certificate
 #
@@ -15,6 +15,8 @@
 #
 # Methods 1 & 2 terminate TLS upstream: the box stays plain HTTP on :80 and the app
 # detects HTTPS from X-Forwarded-Proto (trusted proxies, set in bootstrap/app.php).
+# The client address (X-Forwarded-For) is only taken from a proxy listed in
+# MYMATE_TRUSTED_PROXIES - loopback by default, so method 2 wants the proxy's address.
 # Methods 0/3/4 terminate TLS in nginx here (nginx-tls.conf.tmpl).
 #
 # Run as root on the appliance. Idempotent - re-run to change method or renew config.
@@ -80,9 +82,13 @@ detect_host() {
 
 # Point the app at the public hostname over https (APP_URL / Sanctum / CORS / secure cookie).
 configure_host_https() {
-    local domain="$1"
+    local domain="$1" proxies="${2:-}"
     c "pointing the app at https://$domain"
-    artisan mymate:configure-host "$domain" --https
+    if [ -n "$proxies" ]; then
+        artisan mymate:configure-host "$domain" --https --trusted-proxies="$proxies"
+    else
+        artisan mymate:configure-host "$domain" --https
+    fi
     restart_engine
 }
 
@@ -183,12 +189,20 @@ cmd_cloudflared() {
 
 # --- method 2: behind your own reverse proxy ----------------------------------
 cmd_reverse_proxy() {
-    local domain="${1:-}"
-    [ -n "$domain" ] || die "usage: mymate-ssl reverse-proxy <domain>"
+    local domain="${1:-}" proxy="${2:-}"
+    [ -n "$domain" ] || die "usage: mymate-ssl reverse-proxy <domain> [proxy-address]"
 
     install_plain_site "$domain"
     reload_nginx
-    configure_host_https "$domain"
+    configure_host_https "$domain" "$proxy"
+
+    if [ -z "$proxy" ]; then
+        warn "No proxy address given. The app only takes the client address (X-Forwarded-For)"
+        echo "     from a proxy it has been told about, and only this box itself is trusted so far."
+        echo "     If your proxy runs on another host, every operator will appear to come from the"
+        echo "     proxy's address (and share one sign-in rate limit) until you re-run:"
+        echo "        mymate-ssl reverse-proxy $domain <proxy-ip-or-cidr>"
+    fi
 
     cat <<EOF
 
@@ -286,7 +300,8 @@ EOF
             cmd_cloudflared "$d" "$t" ;;
         2)  local d; read -rp "   Public hostname your proxy serves (e.g. mon.example.com): " d
             [ -n "$d" ] || die "a hostname is required"
-            cmd_reverse_proxy "$d" ;;
+            local px; read -rp "   Address (or CIDR) of that proxy as this box sees it (blank if it runs on this box): " px
+            cmd_reverse_proxy "$d" "$px" ;;
         3)  local d e
             read -rp "   Public DNS name pointing at this box (e.g. mon.example.com): " d
             read -rp "   Email for Let's Encrypt renewal notices: " e
@@ -312,7 +327,7 @@ mymate-ssl - configure TLS for a My Mate appliance (web UI + the /app Reverb and
   mymate-ssl setup                                    # interactive wizard (start here)
   mymate-ssl self-signed    [host]                    # 0. built-in cert (secure by default)
   mymate-ssl cloudflared    <domain> [tunnel-token]   # 1. Cloudflare Tunnel (preferred)
-  mymate-ssl reverse-proxy  <domain>                  # 2. behind your own TLS proxy
+  mymate-ssl reverse-proxy  <domain> [proxy-address]  # 2. behind your own TLS proxy
   mymate-ssl letsencrypt    <domain> <email>          # 3. public, Let's Encrypt
   mymate-ssl certificate    <domain> <cert> <key>     # 4. public, your own certificate
 

@@ -42,6 +42,10 @@ services:
       # show/hide portals control so everyone gets the default.
       # MYMATE_MAP_PORTALS_DEFAULT: hidden
       # MYMATE_MAP_PORTALS_TOGGLE: "false"
+      # Behind a reverse proxy / cloudflared in ANOTHER container, list the address (or the
+      # compose network's range) it connects from, so the app takes the client address from it
+      # (deploy/ssl/README.md). Not needed when clients reach the published port directly.
+      # MYMATE_TRUSTED_PROXIES: "127.0.0.1,::1,172.18.0.0/16"
     ports:
       # HTTPS on 9443 by default (self-signed cert). Change the host port with MYMATE_HTTPS_PORT.
       - "${MYMATE_HTTPS_PORT:-9443}:443"
