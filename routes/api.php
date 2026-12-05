@@ -70,7 +70,7 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 Route::get('health', HealthController::class)->name('health');
 
 // Public "contact sales" form (sales demo). No auth - an anonymous visitor may submit;
-// rate-limited to deter abuse.
+// rate-limited to deter abuse. The controller 404s unless demo mode is on.
 Route::post('contact', [ContactController::class, 'store'])->middleware('throttle:5,1')->name('contact');
 
 // Public wallboard (GitHub #15): an unguessable per-map share token grants a read-only,

@@ -13,11 +13,17 @@ use Illuminate\Support\Facades\Mail;
  * an anonymous visitor can submit - rate-limited, validated, and best-effort: the lead
  * is always logged (so it's never lost even if mail isn't configured) and an email is
  * attempted to the configured sales address.
+ *
+ * Demo instance only, like the public API docs: a real monitoring instance 404s. Otherwise
+ * anyone who can reach a customer's install could have it send mail through that customer's
+ * mail server (with a Reply-To and body of their choosing) and write to its log.
  */
 class ContactController extends Controller
 {
     public function store(Request $request): JsonResponse
     {
+        abort_unless((bool) config('mymate.demo.enabled'), 404);
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:190'],

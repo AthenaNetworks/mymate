@@ -311,6 +311,9 @@ of commit subjects.
   `mymate:imports:prune` clears anything left behind, including leftovers from older versions. A
   failed import now shows a short reason on the import screen; the full error is in the server log
   (#ISSUE-e5).
+- The "contact sales" form endpoint (`POST /api/contact`) now only exists on a demo instance. On a
+  real install anyone who could reach it could make it send mail through your mail server
+  (#ISSUE-e7).
 
 ## [2.2.0] - 2026-11-22
 
