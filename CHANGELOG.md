@@ -281,6 +281,8 @@ of commit subjects.
   live, and the sign-in one accepted a passkey on its own, with no password and without going
   through SSO, so an operator removed at the identity provider could still get in with a passkey
   enrolled earlier (#ISSUE-a2).
+- The live map feed now needs the passkey step like everything else. A session that had only got as
+  far as the password could still subscribe to live device status, alerts and traffic (#ISSUE-a5).
 
 ## [2.2.0] - 2026-11-22
 

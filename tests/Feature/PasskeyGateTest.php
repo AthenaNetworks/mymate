@@ -135,6 +135,39 @@ class PasskeyGateTest extends TestCase
             ->getJson('/api/devices')->assertOk();
     }
 
+    // --- The live channels sit behind the same gate as the API ----------------------------------
+
+    public function test_a_password_only_session_cannot_authorise_a_live_channel(): void
+    {
+        $this->asTheSpa();
+        $user = User::factory()->admin()->create();
+        $this->withPasskey($user);
+        $join = ['socket_id' => '1234.5678', 'channel_name' => 'private-map'];
+
+        $this->actingAs($user)->postJson('/broadcasting/auth', $join)
+            ->assertStatus(423)->assertJsonPath('code', 'passkey_required');
+
+        // Once the passkey has been tapped the same request is let through to the channel check.
+        $this->actingAs($user)->withSession(PasskeySession::sessionFor($user->id))
+            ->postJson('/broadcasting/auth', $join)->assertOk();
+    }
+
+    public function test_the_live_channels_need_the_passkey_when_it_is_required_fleet_wide(): void
+    {
+        $this->requirePasskeys();
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->postJson('/broadcasting/auth', ['socket_id' => '1234.5678', 'channel_name' => 'private-map'])
+            ->assertStatus(423);
+    }
+
+    public function test_an_operator_without_passkeys_still_joins_the_live_channels(): void
+    {
+        $this->actingAs(User::factory()->admin()->create())
+            ->postJson('/broadcasting/auth', ['socket_id' => '1234.5678', 'channel_name' => 'private-map'])
+            ->assertOk();
+    }
+
     // --- Only My Mate's own passkey endpoints exist ---------------------------------------------
 
     public function test_the_passkey_packages_own_routes_are_not_registered(): void
