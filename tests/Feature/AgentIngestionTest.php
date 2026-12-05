@@ -394,6 +394,31 @@ class AgentIngestionTest extends TestCase
         $this->assertEqualsWithDelta(-32.1, (float) $device->latitude, 0.001);
     }
 
+    public function test_an_agent_cannot_store_an_architecture_that_is_not_a_name(): void
+    {
+        // The architecture an agent passes on is used as part of a package file name when the
+        // device is upgraded, so it goes through the same check as one read by the server.
+        $agent = Agent::factory()->create();
+        $ingest = function (string $architecture) use ($agent): Device {
+            $device = Device::factory()->create(['agent_id' => $agent->id, 'poll_method' => PollMethod::RouterOs, 'arch' => null]);
+            app(IngestAgentResults::class)($agent, ['discovery' => [[
+                'device_id' => $device->id,
+                'interfaces' => [['if_index' => 1, 'name' => 'ether1', 'oper_up' => true]],
+                'routeros_facts' => ['version' => '7.20.8 (stable)', 'model' => 'RB5009', 'architecture' => $architecture],
+            ]]]);
+
+            return $device->refresh();
+        };
+
+        $this->assertSame('arm64', $ingest('arm64')->arch);
+
+        foreach (['../../x', 'a/../../backups/keep', 'arm 64', str_repeat('a', 33)] as $architecture) {
+            $device = $ingest($architecture);
+            $this->assertNull($device->arch, json_encode($architecture));
+            $this->assertSame('RB5009', $device->model, json_encode($architecture)); // the rest of its facts still land
+        }
+    }
+
     public function test_ingest_discovery_ignores_a_device_not_owned_by_the_agent(): void
     {
         $agent = Agent::factory()->create();

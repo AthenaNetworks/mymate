@@ -20,6 +20,9 @@ class RouterosReleases
      */
     public const ARCHES = ['arm', 'arm64', 'mipsbe', 'mmips', 'smips', 'tile', 'ppc', 'x86', 'x86_64', 'e500'];
 
+    /** The longest package name there is room for (routeros_packages.name); real ones are far shorter. */
+    private const MAX_PACKAGE_NAME = 64;
+
     private function base(): string
     {
         return (string) config('mymate.upgrade.download_base', 'https://download.mikrotik.com/routeros');
@@ -118,13 +121,33 @@ class RouterosReleases
         }
     }
 
+    /*
+     * A version, an architecture and a package name are joined into a file name (packageFilename):
+     * on MikroTik's server, in our package cache and on the router. The architecture and the
+     * extra package names are the router's own word, so before any of them gets that far it is
+     * held against exactly what MikroTik uses - not tidied up. "../x" isn't a package name with
+     * something to strip off, it isn't a package name.
+     */
+
+    /** A plain release number: 7.16, 7.15.3, 6.49.10. */
     public static function isValidVersion(string $version): bool
     {
-        return preg_match('/^\d+\.\d+(\.\d+)?$/', $version) === 1;
+        return preg_match('/\A\d+\.\d+(\.\d+)?\z/', $version) === 1;
     }
 
+    /** One of the architectures we can target (ARCHES). */
     public static function isValidArch(string $arch): bool
     {
         return in_array($arch, self::ARCHES, true);
+    }
+
+    /**
+     * A package name the way MikroTik writes them: lowercase words of letters and digits joined
+     * by single hyphens - `routeros`, `wifi-qcom-ac`, `tr069-client`, `iot-bt-extra`.
+     */
+    public static function isValidPackageName(string $name): bool
+    {
+        return strlen($name) <= self::MAX_PACKAGE_NAME
+            && preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/', $name) === 1;
     }
 }

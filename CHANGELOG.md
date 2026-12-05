@@ -376,6 +376,9 @@ of commit subjects.
   address used to let an admin session make the server fetch other internal URLs with the stored
   token and read the reply. An address saved with a query string or a user name in it stops working
   until it is saved again as a plain one (#158).
+- A router's reported architecture and package names are checked before they're used to build
+  package file names for an upgrade. A crafted value could have made an upgrade write or delete a
+  file outside the package cache (still inside the app's private storage) (#159).
 
 ## [2.2.0] - 2026-11-22
 

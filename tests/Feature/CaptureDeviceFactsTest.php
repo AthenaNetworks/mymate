@@ -308,4 +308,34 @@ class CaptureDeviceFactsTest extends TestCase
         $this->assertSame('7.20.7', $device->os_version); // left alone
         $this->assertSame('RB5009UG+S+', $device->model);  // the other facts still land
     }
+
+    public function test_only_a_plain_architecture_name_is_stored(): void
+    {
+        // The architecture is the router's own word, and it later picks the package file for a
+        // targeted upgrade. Something that isn't a name ("../../x") must not be stored as one.
+        $cred = Credential::factory()->create(['type' => 'routeros', 'username' => 'admin', 'password' => 'pw']);
+        $capture = function (string $reported, ?string $stored = null) use ($cred): Device {
+            $device = Device::factory()->create(['poll_method' => PollMethod::RouterOs, 'credential_id' => $cred->id, 'arch' => $stored]);
+            $this->app->instance(RouterOsClient::class, new FakeRouterOsClient(replies: [
+                '/system/resource/print' => [['architecture-name' => $reported, 'uptime' => '5m', 'board-name' => 'RB5009']],
+                '/system/routerboard/print' => [['model' => 'RB5009UG+S+']],
+            ]));
+
+            app(CaptureDeviceFacts::class)($device);
+
+            return $device->refresh();
+        };
+
+        $this->assertSame('arm64', $capture('arm64')->arch);
+        $this->assertSame('x86_64', $capture(' x86_64 ', 'arm')->arch);
+        // One this server has no packages for yet is still a name, and still shown on the device.
+        $this->assertSame('riscv64', $capture('riscv64')->arch);
+
+        foreach (['../../x', 'arm64/..', '/etc', 'arm 64', "arm\n64", '.', '-arm', str_repeat('a', 33)] as $reported) {
+            $device = $capture($reported, 'arm64');
+            $this->assertSame('arm64', $device->arch, json_encode($reported));          // left alone
+            $this->assertSame('RB5009UG+S+', $device->model, json_encode($reported));   // the other facts still land
+        }
+        $this->assertNull($capture('../../x')->arch);
+    }
 }
