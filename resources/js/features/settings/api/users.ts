@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { Operator, RestrictedPermission } from '../../../types';
+import type { Operator } from '../../../types';
 
 const usersKey = ['users'] as const;
 
@@ -25,7 +25,7 @@ export interface UserInput {
     restricted?: boolean;
     map_ids?: number[];
     group_ids?: number[];
-    permissions?: RestrictedPermission[]; // features let into while restricted
+    role_ids?: number[]; // custom roles (GitHub #122)
     passkey_exempt?: boolean;
     disabled?: boolean; // switched off: can't sign in, sessions end, API keys refused
 }

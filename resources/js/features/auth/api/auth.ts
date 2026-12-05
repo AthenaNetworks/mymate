@@ -3,7 +3,7 @@ import { apiClient, authUserKey, fetchCsrfCookie } from '../../../lib/apiClient'
 import { clearClipboards } from '../../../lib/clipboardOwner';
 import { echo } from '../../../lib/echo';
 import { releaseAlertSounds } from '../../../lib/alertSound';
-import type { AuthUser } from '../../../types';
+import type { AuthUser, Permission } from '../../../types';
 
 export interface Credentials {
     email: string;
@@ -41,6 +41,27 @@ export function useCurrentUser() {
 export function useIsAdmin(): boolean {
     const { data: user } = useCurrentUser();
     return user?.is_admin ?? false;
+}
+
+/**
+ * Whether the current operator holds a permission anywhere (GitHub #122): admins hold every one,
+ * operators every read, and roles add the rest. For a write, check the device's own `can` or
+ * useCanOnMap too - a role can be limited to some maps.
+ */
+export function useHasPermission(key: Permission): boolean {
+    const { data: user } = useCurrentUser();
+    return user?.is_admin === true || (user?.permissions ?? []).includes(key);
+}
+
+/** Whether a write the operator holds applies on this map. With no map, only a grant without a map limit counts. */
+export function useCanOnMap(key: Permission, mapId: number | null): boolean {
+    const { data: user } = useCurrentUser();
+    if (!user) return false;
+    if (user.is_admin) return true;
+    const maps = user.permission_maps?.[key];
+    if (maps === undefined) return false;
+    if (maps === null) return true;
+    return mapId !== null && maps.includes(mapId);
 }
 
 export function useLogin() {

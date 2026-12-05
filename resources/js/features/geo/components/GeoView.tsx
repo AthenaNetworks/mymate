@@ -11,10 +11,10 @@ import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { CaretDoubleRight, ListBullets, MagnifyingGlass, MapPin, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
-import { useUpdateDevice } from '../../devices/api/updateDevice';
+import { useSetDeviceLocation } from '../../devices/api/updateDevice';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMapConfig, useGeocode } from '../api/geo';
-import { useBackhauls, useGeoDevices, type GeoDevice } from '../api/sites';
+import { useBackhauls, useGeoDevices, useGeoMovable, type GeoDevice } from '../api/sites';
 import { useMapChannel } from '../../topology/hooks/useMapChannel';
 import { displayName } from '../../../lib/deviceName';
 import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
@@ -183,7 +183,9 @@ export function GeoView() {
     const autoZoomMaxRef = useRef(autoZoomMax);
     autoZoomMaxRef.current = autoZoomMax;
     const { data: backhauls } = useBackhauls();
-    const update = useUpdateDevice();
+    const setLocation = useSetDeviceLocation();
+    // Which pins this operator may move: every one for an admin, else those a role allows (GitHub #122).
+    const canMove = useGeoMovable();
     const geocode = useGeocode();
 
     // Which layers are on (persisted across reloads, shared with the other geo renderers).
@@ -237,7 +239,7 @@ export function GeoView() {
     const visible = useMemo(() => (filterActive(filter) ? placed.filter((d) => passesFilter(d, filter)) : placed), [placed, filter]);
     // The device and cluster menus (right-click a pin or cluster, or long-press one on a phone).
     // The handlers live on the map container, so they read the current pins through a ref.
-    // The pin a long press opened the menu for. An admin's pin is draggable, and the finger can
+    // The pin a long press opened the menu for. A movable pin is draggable, and the finger can
     // shift it a few pixels during the press: that drag is put back rather than saved.
     const pressedDeviceId = useRef<number | null>(null);
     const [menu, setMenu] = useState<{ kind: 'device'; target: GeoMenuTarget } | { kind: 'cluster'; target: GeoClusterTarget } | null>(null);
@@ -351,11 +353,18 @@ export function GeoView() {
         }
     }, [placingId]);
 
-    // Admins: move a placed device's pin as if placing it (pick it, then click or tap the new spot).
-    const movePin = isAdmin ? (d: GeoDevice) => startPlacing({ id: d.id, name: displayName(d) }) : undefined;
+    // Move a placed device's pin as if placing it (pick it, then click or tap the new spot): admins,
+    // and operators whose role lets them move it.
+    const anyMovable = useMemo(() => isAdmin || placed.some((d) => canMove(d.id)), [isAdmin, placed, canMove]);
+    const movePin = anyMovable
+        ? (d: GeoDevice) => {
+            if (canMove(d.id)) startPlacing({ id: d.id, name: displayName(d) });
+            else pushToast({ title: 'You can\'t move this device', tone: 'down' });
+        }
+        : undefined;
 
     const save = (id: number, lat: number, lng: number) =>
-        update.mutate({ id, latitude: Number(lat.toFixed(7)), longitude: Number(lng.toFixed(7)) });
+        setLocation.mutate({ id, latitude: Number(lat.toFixed(7)), longitude: Number(lng.toFixed(7)) });
 
     // Init the Leaflet map once.
     useEffect(() => {
@@ -616,9 +625,9 @@ export function GeoView() {
             let marker = markersRef.current.get(d.id);
             if (!marker) {
                 // On a touch screen pins don't drag: the enlarged touch area would let a finger
-                // resting on one move it by accident. Admins move one there with the menu's Move pin.
+                // resting on one move it by accident. It's moved there with the menu's Move pin instead.
                 const label = displayName(d);
-                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin && !coarsePointer, title: label });
+                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: canMove(d.id) && !coarsePointer, title: label });
                 marker.bindTooltip(textLabel(label), { direction: 'top', offset: [0, -8] });
                 markerLabel.current.set(marker, label);
                 const m = marker;
@@ -650,6 +659,15 @@ export function GeoView() {
                 // Only touch what changed: setIcon swaps the pin's element, and doing that to every
                 // pin on each update would pull it from under a finger mid-press.
                 if (!marker.getLatLng().equals(pos)) marker.setLatLng(pos);
+                // Who may drag it can change when the feed reloads (a role granted or taken away).
+                const drag = canMove(d.id) && !coarsePointer;
+                if (marker.options.draggable !== drag) {
+                    marker.options.draggable = drag;
+                    if (marker.dragging) {
+                        if (drag) marker.dragging.enable();
+                        else marker.dragging.disable();
+                    }
+                }
                 if (restyle.has(d.id)) {
                     marker.setIcon(pinIcon(d.status, d.id));
                     refresh.push(marker);
@@ -688,7 +706,7 @@ export function GeoView() {
             }, 0);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible, isAdmin, mapReady]);
+    }, [visible, canMove, mapReady]);
 
     // A hidden tab starts a catch-up: whatever the next reload finds happened while you were away,
     // so it changes colour without pulsing. It ends once that reload is in, or soon after you're
@@ -1051,7 +1069,23 @@ export function GeoView() {
                 </div>
             )}
 
-            {menu?.kind === 'device' && <GeoDeviceMenu target={menu.target} onClose={closeMenu} onMove={movePin} />}
+            {/* Moving a pin without the placement panel (an operator a role lets move pins). */}
+            {!isAdmin && placing && (
+                <div className="absolute right-3 top-3 z-10 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full bg-surface/95 py-2 pl-3.5 pr-2 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 ring-emerald-400/45 backdrop-blur-xl">
+                    <span className="truncate text-xs font-semibold text-emerald-200">Moving {placing.name} - tap the map to drop it</span>
+                    <button
+                        type="button"
+                        onClick={() => setPlacing(null)}
+                        aria-label="Cancel moving"
+                        title="Cancel"
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/50 hover:bg-white/5 hover:text-white/85"
+                    >
+                        <X weight="bold" className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            )}
+
+            {menu?.kind === 'device' && <GeoDeviceMenu target={menu.target} onClose={closeMenu} onMove={canMove(menu.target.device.id) ? movePin : undefined} />}
             {menu?.kind === 'cluster' && <GeoClusterMenu target={menu.target} onClose={closeMenu} onMove={movePin} />}
         </div>
     );

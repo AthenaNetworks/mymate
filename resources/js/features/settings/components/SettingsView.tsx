@@ -21,11 +21,13 @@ import { GRAPH_PALETTE } from '../../graphs/components/GraphChart';
 import { useFactoryReset } from '../api/factoryReset';
 import { useUsers, useSaveUser, useDeleteUser, useResetPasskeys, type UserInput } from '../api/users';
 import { useUserGroups, useSaveUserGroup, useDeleteUserGroup, type UserGroupInput } from '../api/userGroups';
-import { useMaps } from '../../maps/api/maps';
+import { useRoles } from '../api/roles';
+import { MapChecklist } from './MapChecklist';
+import { AuditLogSection, RoleChips, RolesSection } from './RolesSection';
 import { useCurrentUser, useIsAdmin, useUpdatePassword } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
-import type { AgentUpgrade, Credential, EngineSetting, GraphColorMode, Operator, OperatorGroup, RestrictedPermission } from '../../../types';
+import type { AccessLevel, AgentUpgrade, Credential, EngineSetting, GraphColorMode, Operator, OperatorGroup } from '../../../types';
 import { relativeTime } from '../../../lib/relativeTime';
 import { NAVIGATE_EVENT, MAP_GRID_DEFAULT_COLOR, MAP_GRID_DEFAULT_SIZE, MAP_GRID_MAX, MAP_GRID_MIN, clampGridSize, setMapGrid, setMapGridColor, setMapGridSize, useMapGrid, useMapGridColor, useMapGridSize } from '../../../lib/shellStore';
 
@@ -720,53 +722,32 @@ function generatePassword(length = 16): string {
     return chars.join('');
 }
 
-/** Per-map access picker (GitHub #28), shared by the operator and group forms. */
-function MapChecklist({ value, onChange }: { value: number[]; onChange: (ids: number[]) => void }) {
-    const { data: allMaps } = useMaps();
-    return (
-        <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg bg-black/20 p-2 ring-1 ring-white/10">
-            {(allMaps ?? []).length === 0 && <p className="px-1 text-xs text-white/35">No maps yet.</p>}
-            {(allMaps ?? []).map((m) => {
-                const on = value.includes(m.id);
-                return (
-                    <label key={m.id} className="flex cursor-pointer items-center gap-2 px-1 py-0.5 text-xs text-white/70">
-                        <input
-                            type="checkbox"
-                            checked={on}
-                            onChange={(e) => onChange(e.target.checked ? [...value, m.id] : value.filter((id) => id !== m.id))}
-                            className="h-3.5 w-3.5 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
-                        />
-                        {m.parent_map_id ? '- ' : ''}{m.name}
-                    </label>
-                );
-            })}
-            <p className="px-1 pt-1 text-[10px] text-white/35">Granting a parent map includes its sub-maps.</p>
-        </div>
-    );
-}
-
-/** Features a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions). */
-const RESTRICTED_PERMISSIONS: { key: RestrictedPermission; label: string; hint: string }[] = [
-    { key: 'outages', label: 'Outages', hint: 'the Outages page, for the devices on their maps' },
+/** The built-in roles (GitHub #122): an account's access level, stored as is_admin / restricted. */
+const LEVELS: { level: AccessLevel; label: string; hint: string }[] = [
+    { level: 'admin', label: 'Administrator', hint: 'Everything, including settings and operators' },
+    { level: 'operator', label: 'Operator', hint: 'Sees every map, read-only' },
+    { level: 'restricted', label: 'Restricted operator', hint: 'Sees only the maps below, read-only' },
 ];
 
-function PermissionChecklist({ value, onChange, intro }: { value: RestrictedPermission[]; onChange: (keys: RestrictedPermission[]) => void; intro: string }) {
+function LevelPicker({ value, onChange }: { value: AccessLevel; onChange: (level: AccessLevel) => void }) {
     return (
         <div className="space-y-1 px-1">
-            <p className="text-xs text-white/45">{intro}</p>
-            {RESTRICTED_PERMISSIONS.map((p) => (
-                <label key={p.key} className="flex cursor-pointer items-center gap-2.5 py-0.5 text-sm text-white/70">
-                    <input
-                        type="checkbox"
-                        checked={value.includes(p.key)}
-                        onChange={(e) => onChange(e.target.checked ? [...value, p.key] : value.filter((k) => k !== p.key))}
-                        className="h-4 w-4 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
-                    />
-                    <span>
-                        {p.label} <span className="text-xs text-white/40">- {p.hint}</span>
-                    </span>
-                </label>
-            ))}
+            <p className="text-xs text-white/45">Level</p>
+            <div className="flex flex-wrap gap-1.5">
+                {LEVELS.map((l) => (
+                    <button
+                        key={l.level}
+                        type="button"
+                        onClick={() => onChange(l.level)}
+                        title={l.hint}
+                        className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ring-1 transition ${value === l.level ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30' : 'bg-white/[0.03] text-white/55 ring-white/10 hover:text-white/80'}`}
+                    >
+                        {l.level === 'admin' && <ShieldCheck weight="bold" className="h-3 w-3" />}
+                        {l.label}
+                    </button>
+                ))}
+            </div>
+            <p className="text-[11px] text-white/35">{LEVELS.find((l) => l.level === value)?.hint}</p>
         </div>
     );
 }
@@ -784,7 +765,7 @@ function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void 
         passkey_exempt: initial?.passkey_exempt ?? false,
         map_ids: initial?.map_ids ?? [],
         group_ids: initial?.group_ids ?? [],
-        permissions: initial?.permissions ?? [],
+        role_ids: initial?.role_ids ?? [],
         disabled: initial?.disabled ?? false,
     });
     const { data: me } = useCurrentUser();
@@ -894,17 +875,10 @@ function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void 
                     Administrator or operator comes from their role at the identity provider when they sign in.
                 </p>
             ) : (
-            <label className="flex cursor-pointer items-center gap-2.5 px-1 py-1 text-sm text-white/70">
-                <input
-                    type="checkbox"
-                    checked={form.is_admin}
-                    onChange={(e) => set('is_admin', e.target.checked)}
-                    className="h-4 w-4 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
+                <LevelPicker
+                    value={form.is_admin ? 'admin' : form.restricted ? 'restricted' : 'operator'}
+                    onChange={(level) => setForm((f) => ({ ...f, is_admin: level === 'admin', restricted: level === 'restricted' }))}
                 />
-                <span className="flex items-center gap-1.5">
-                    <ShieldCheck weight="bold" className="h-3.5 w-3.5 text-emerald-300/80" /> Administrator - can manage operator accounts
-                </span>
-            </label>
             )}
             {initial?.sso && (
                 <p className="flex items-start gap-1.5 px-1 text-xs text-white/45">
@@ -916,21 +890,20 @@ function UserForm({ initial, onDone }: { initial?: Operator; onDone: () => void 
             {/* Per-map access (GitHub #28). Only meaningful for non-admins; admins see everything. */}
             {(creatingSsoOnly || !form.is_admin) && (
                 <>
-                    <label className="flex cursor-pointer items-center gap-2.5 px-1 py-1 text-sm text-white/70">
-                        <input
-                            type="checkbox"
-                            checked={form.restricted ?? false}
-                            onChange={(e) => set('restricted', e.target.checked)}
-                            className="h-4 w-4 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
-                        />
-                        <span>Restrict to specific maps - only sees the maps and devices below</span>
-                    </label>
+                    {/* SSO-only: admin comes from the provider, so only the restriction is chosen here. */}
+                    {creatingSsoOnly && (
+                        <label className="flex cursor-pointer items-center gap-2.5 px-1 py-1 text-sm text-white/70">
+                            <input
+                                type="checkbox"
+                                checked={form.restricted ?? false}
+                                onChange={(e) => set('restricted', e.target.checked)}
+                                className="h-4 w-4 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60"
+                            />
+                            <span>Restrict to specific maps - only sees the maps and devices below</span>
+                        </label>
+                    )}
                     {form.restricted && <MapChecklist value={form.map_ids ?? []} onChange={(ids) => set('map_ids', ids)} />}
-                    <PermissionChecklist
-                        value={form.permissions ?? []}
-                        onChange={(keys) => set('permissions', keys)}
-                        intro="While restricted (here or by a group), also let them use"
-                    />
+                    <RoleChips value={form.role_ids ?? []} onChange={(ids) => set('role_ids', ids)} intro="Roles - each adds its permissions on top of their level" />
                     {(groups ?? []).length > 0 && (
                         <div className="space-y-1 px-1">
                             <p className="text-xs text-white/45">Groups - their access applies too, the most restrictive wins</p>
@@ -1035,6 +1008,8 @@ function UsersSection() {
     const isAdmin = me?.is_admin ?? false;
     const { data: groups } = useUserGroups(isAdmin);
     const groupName = new Map((groups ?? []).map((g) => [g.id, g.name]));
+    const { data: roles } = useRoles(isAdmin);
+    const roleName = new Map((roles?.roles ?? []).map((r) => [r.id, r.name]));
     const [adding, setAdding] = useState(false);
     const [editing, setEditing] = useState<number | null>(null);
     const [deleting, setDeleting] = useState<Operator | null>(null);
@@ -1106,6 +1081,12 @@ function UsersSection() {
                                     Disabled
                                 </span>
                             )}
+                            {/* Custom roles (GitHub #122), the level being the Admin / Restricted badge. */}
+                            {(u.role_ids ?? []).map((id) => (
+                                <span key={`r${id}`} title="Role" className="hidden shrink-0 rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200/90 ring-1 ring-violet-400/20 sm:inline">
+                                    {roleName.get(id) ?? 'Role'}
+                                </span>
+                            ))}
                             {(u.group_ids ?? []).map((id) => (
                                 <span key={id} className="hidden shrink-0 rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] text-white/55 ring-1 ring-white/10 sm:inline">
                                     {groupName.get(id) ?? 'Group'}
@@ -1175,7 +1156,7 @@ function GroupForm({ initial, onDone }: { initial?: OperatorGroup; onDone: () =>
         name: initial?.name ?? '',
         description: initial?.description ?? '',
         restricted: initial?.restricted ?? true,
-        permissions: initial?.permissions ?? [],
+        role_ids: initial?.role_ids ?? [],
         map_ids: initial?.map_ids ?? [],
         user_ids: initial?.user_ids ?? [],
     });
@@ -1221,9 +1202,7 @@ function GroupForm({ initial, onDone }: { initial?: OperatorGroup; onDone: () =>
                 ))}
             </div>
             {form.restricted && <MapChecklist value={form.map_ids} onChange={(ids) => set('map_ids', ids)} />}
-            {form.restricted && (
-                <PermissionChecklist value={form.permissions} onChange={(keys) => set('permissions', keys)} intro="Also let members use" />
-            )}
+            <RoleChips value={form.role_ids} onChange={(ids) => set('role_ids', ids)} intro="Roles every member gets" />
             <div className="space-y-1 px-1">
                 <p className="text-xs text-white/45">Members</p>
                 {candidates.length === 0 && <p className="text-xs text-white/35">No non-admin operators yet.</p>}
@@ -2520,6 +2499,8 @@ const TABS: Tab[] = [
             <div className="space-y-6">
                 <UsersSection />
                 {isAdmin && <GroupsSection />}
+                {isAdmin && <RolesSection />}
+                {isAdmin && <AuditLogSection />}
             </div>
         ),
     },

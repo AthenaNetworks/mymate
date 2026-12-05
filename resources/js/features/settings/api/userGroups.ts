@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { OperatorGroup, RestrictedPermission } from '../../../types';
+import type { OperatorGroup } from '../../../types';
 
 const groupsKey = ['user-groups'] as const;
 
@@ -21,7 +21,7 @@ export interface UserGroupInput {
     name: string;
     description?: string | null;
     restricted: boolean;
-    permissions: RestrictedPermission[];
+    role_ids: number[]; // custom roles every member holds (GitHub #122)
     map_ids: number[];
     user_ids: number[];
 }
