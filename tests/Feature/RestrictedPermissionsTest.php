@@ -63,6 +63,7 @@ class RestrictedPermissionsTest extends TestCase
 
         $this->getJson('/api/outages')->assertForbidden();
         $this->getJson('/api/outages/histogram?range=24h')->assertForbidden();
+        $this->getJson('/api/outages/count')->assertForbidden();
         $this->getJson('/api/user')->assertOk()
             ->assertJsonPath('can_view_outages', false)
             ->assertJsonPath('permissions', []);
@@ -75,8 +76,11 @@ class RestrictedPermissionsTest extends TestCase
 
         $this->getJson('/api/outages')->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.device_id', $myDevice->id);
+            ->assertJsonPath('data.0.device_id', $myDevice->id)
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.open', 1);
         $this->getJson('/api/outages/histogram?range=24h')->assertOk();
+        $this->getJson('/api/outages/count')->assertOk()->assertJsonPath('data.open', 1);
         $this->getJson('/api/user')->assertOk()
             ->assertJsonPath('can_view_outages', true)
             ->assertJsonPath('permissions', ['outages']);
@@ -92,6 +96,7 @@ class RestrictedPermissionsTest extends TestCase
         $this->getJson('/api/outages')->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.device_id', $myDevice->id);
+        $this->getJson('/api/outages/count')->assertOk()->assertJsonPath('data.open', 1);
         $this->getJson('/api/user')->assertOk()->assertJsonPath('can_view_outages', true);
     }
 
@@ -111,6 +116,7 @@ class RestrictedPermissionsTest extends TestCase
 
         $this->actingAs(User::factory()->create(['is_admin' => false]));
         $this->getJson('/api/outages')->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson('/api/outages/count')->assertOk()->assertJsonPath('data.open', 2);
         $this->getJson('/api/user')->assertOk()
             ->assertJsonPath('can_view_outages', true)
             ->assertJsonPath('permissions', ['outages']);

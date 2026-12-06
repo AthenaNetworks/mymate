@@ -268,6 +268,24 @@ class OutageHistogramTest extends TestCase
         $this->assertSame(1, $this->histogram('range=24h&state=open')['buckets'][23]['total']);
     }
 
+    public function test_the_histogram_and_the_list_totals_follow_the_search(): void
+    {
+        $this->actingAsUser();
+        $printer = Device::factory()->create(['name' => 'cp2-printer']);
+        $router = Device::factory()->create(['name' => 'core-rtr']);
+        $this->down($printer, '2026-11-17 18:10:00');
+        $this->down($printer, '2026-11-17 17:10:00');
+        $this->down($router, '2026-11-17 18:10:00');
+
+        $h = $this->histogram('range=24h&q=printer');
+        $this->assertSame(2, array_sum(array_column($h['buckets'], 'total'))); // the whole range, every page of it
+        $this->assertSame(1, $h['buckets'][23]['total']);
+
+        $this->getJson('/api/outages?range=24h&tz=UTC&q=printer&per_page=1')->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 2);
+    }
+
     public function test_a_restricted_operator_only_counts_what_they_can_see(): void
     {
         $mine = Map::factory()->create(['name' => 'Mine']);

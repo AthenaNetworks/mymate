@@ -14,6 +14,11 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- The Outages page has a search box: part of a device's name, alias or IP address, the cause, or
+  the name of a map the device is on. It works with the other filters, and the histogram follows
+  it. Clear empties it.
+- `GET /api/outages/count`: how many outages are still open, for the nav badge (same access as
+  the Outages page).
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
   wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
   existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and
@@ -195,6 +200,11 @@ of commit subjects.
   only, and not during history playback.
 
 ### Changed
+- The Outages page is no longer capped at 500 rows: it shows the first 100 and "Show more" loads
+  the next, with the number left and a total for the filters (and how many are still down) above
+  the list. Outages still down are listed first, then the rest newest first. The nav badge reads
+  its own count, so it's right past 500 open outages too. `GET /api/outages` is now paged by
+  cursor (`per_page`, default 100, up to 500; `cursor` from `meta.next_cursor`) and takes `q`.
 - Deleting a note on the map now asks first, the way deleting a device does - from the note's
   right-click menu (one note or a selection) and from the delete button on the note itself.
 - The Geo page's unplaced devices list shows each device's status, and clicking a cluster zooms in

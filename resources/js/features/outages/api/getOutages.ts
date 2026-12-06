@@ -1,9 +1,10 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { DeviceType, Outage, OutageHistogram, OutageRange } from '../../../types';
 
 export type OutageQuery = {
     state?: 'open' | 'closed';
+    q?: string; // search: device name, alias or IP, the cause, or a map it's on
     mapId?: number; // only devices on this map...
     submaps?: boolean; // ...and its sub-maps (default true)
     deviceTypes?: DeviceType[]; // any of these types (empty/absent = every type)
@@ -24,6 +25,7 @@ const viewerTz = (): string => {
 function filterParams(q: OutageQuery): Record<string, string | number | string[]> {
     const params: Record<string, string | number | string[]> = {};
     if (q.state) params.state = q.state;
+    if (q.q) params.q = q.q;
     if (q.mapId !== undefined) {
         params.map_id = q.mapId;
         params.submaps = q.submaps === false ? 0 : 1;
@@ -41,28 +43,60 @@ export const outageKeys = {
     all: ['outages'] as const,
     list: (q: OutageQuery) => ['outages', 'list', filterParams(q), q.window ?? null] as const,
     histogram: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'histogram', filterParams(q), groupBy] as const,
+    count: () => ['outages', 'count'] as const,
 };
 
-async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
-    const params = filterParams(q);
+/** Rows per page of the list. */
+export const OUTAGE_PAGE_SIZE = 100;
+
+export interface OutagePage {
+    data: Outage[];
+    meta: {
+        per_page: number;
+        next_cursor: string | null;
+        total?: number; // the first page only: everything the filters match...
+        open?: number; // ...and how many of those are still down
+    };
+}
+
+async function fetchOutagePage(q: OutageQuery, cursor: string | null): Promise<OutagePage> {
+    const params: Record<string, string | number | string[]> = { ...filterParams(q), per_page: OUTAGE_PAGE_SIZE };
     if (q.window) {
         params.from = q.window.from;
         params.to = q.window.to;
     }
-    const { data } = await apiClient.get<{ data: Outage[] }>('/outages', { params });
-    return data.data;
+    if (cursor !== null) params.cursor = cursor;
+    const { data } = await apiClient.get<OutagePage>('/outages', { params });
+    return data;
 }
 
-/** The outage timeline, optionally filtered. Polls so it stays fresh as devices go down/recover
- *  (outages aren't pushed over the socket). */
-export function useOutages(state?: 'open' | 'closed', filter: Omit<OutageQuery, 'state'> = {}, enabled = true) {
-    const q: OutageQuery = { state, ...filter };
+/** The outage timeline, still-down first then newest, a page at a time ("Show more" adds the
+ *  next). Polls so it stays fresh as devices go down/recover (outages aren't pushed over the
+ *  socket; a status flip invalidates it early, see useMapChannel). A refetch re-reads the pages
+ *  already loaded, each after the one before it. */
+export function useOutagePages(filter: OutageQuery, enabled = true) {
+    return useInfiniteQuery({
+        queryKey: outageKeys.list(filter),
+        queryFn: ({ pageParam }) => fetchOutagePage(filter, pageParam),
+        initialPageParam: null as string | null,
+        getNextPageParam: (last) => last.meta.next_cursor ?? undefined,
+        refetchInterval: 15000,
+        enabled,
+        placeholderData: keepPreviousData, // switching a filter keeps the old rows up until the new ones land
+    });
+}
+
+/** How many outages are still open (the nav badge). Its own small endpoint, so the badge doesn't
+ *  depend on the list; polled, and refreshed early by a status flip like the list. */
+export function useOpenOutageCount(enabled = true) {
     return useQuery({
-        queryKey: outageKeys.list(q),
-        queryFn: () => fetchOutages(q),
+        queryKey: outageKeys.count(),
+        queryFn: async () => {
+            const { data } = await apiClient.get<{ data: { open: number } }>('/outages/count');
+            return data.data.open;
+        },
         refetchInterval: 15000,
         enabled, // off for an operator the Outages page isn't open to (it would only 403)
-        placeholderData: keepPreviousData, // switching a filter keeps the old rows up until the new ones land
     });
 }
 

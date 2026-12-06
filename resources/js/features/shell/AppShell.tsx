@@ -16,7 +16,7 @@ import { DiscoveryView } from '../discovery/components/DiscoveryView';
 import { GraphsView } from '../graphs/components/GraphsView';
 import { ToolsView } from '../tools/components/ToolsView';
 import { OutagesView } from '../outages/components/OutagesView';
-import { useOutages } from '../outages/api/getOutages';
+import { useOpenOutageCount } from '../outages/api/getOutages';
 import { useFiringAlerts } from '../alerts/api/alertEvents';
 import { useCurrentUser } from '../auth/api/auth';
 import { SettingsView } from '../settings/components/SettingsView';
@@ -43,7 +43,7 @@ export function AppShell() {
     // Restricted operators only get the Outages page when they, or a restricted group they're in,
     // have been given it (Settings > Operators / Groups); otherwise there's no page, menu item or count.
     const canViewOutages = me?.can_view_outages !== false;
-    const openOutages = useOutages('open', {}, me !== undefined && canViewOutages);
+    const openOutages = useOpenOutageCount(me !== undefined && canViewOutages);
     const firingAlerts = useFiringAlerts(me !== undefined && me !== null && !me.restricted);
     useMapRoute(); // the open map in the URL (/maps/{id}-{slug}), so it can be bookmarked
     // Alert sounds play on every page, wallboard mode included (only shared wallboard links,
@@ -151,7 +151,7 @@ export function AppShell() {
             <TopBar />
 
             <div className="flex min-h-0 flex-1">
-                <NavRail outageCount={openOutages.data?.length ?? 0} alertCount={firingAlerts.data?.length ?? 0} />
+                <NavRail outageCount={openOutages.data ?? 0} alertCount={firingAlerts.data?.length ?? 0} />
                 {mainView}
                 {view === 'map' && <DeviceInspector />}
             </div>

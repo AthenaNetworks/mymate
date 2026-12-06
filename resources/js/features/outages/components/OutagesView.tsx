@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { GearSix, Warning } from '@phosphor-icons/react';
-import { useOutageHistogram, useOutages } from '../api/getOutages';
+import { GearSix, MagnifyingGlass, Warning } from '@phosphor-icons/react';
+import { useOutageHistogram, useOutagePages } from '../api/getOutages';
+import { useDebounced } from '../../devices/api/getDevices';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -151,30 +152,39 @@ export function OutagesView() {
     const [colourBy, setColourBy] = useState<OutageColourBy>(saved.colourBy);
     const [collapsed, setCollapsed] = useState(saved.histogramCollapsed);
     const [bar, setBar] = useState<{ start: string; end: string } | null>(null);
+    // Searched on the server, like the other filters, so it covers every page and the chart.
+    const [query, setQuery] = useState(saved.query);
+    const q = useDebounced(query.trim());
     const { data: maps } = useMaps();
     const mapOptions = mapsInTreeOrder(maps ?? []);
     const hasSubmaps = mapId !== null && (maps ?? []).some((m) => m.parent_map_id === mapId);
 
     const state = filter === 'all' ? undefined : filter;
     const shared = {
+        ...(q !== '' ? { q } : {}),
         ...(mapId !== null ? { mapId, submaps } : {}),
         deviceTypes,
         minDuration,
         range,
     };
-    const { data: outages, isLoading } = useOutages(state, { ...shared, window: bar ? { from: bar.start, to: bar.end } : undefined });
+    // Paged on the server (GitHub #118): the first page, then "Show more" adds the next. Which
+    // pages are loaded belongs to this visit, like the bar; a filter change starts from the top.
+    const list = useOutagePages({ state, ...shared, window: bar ? { from: bar.start, to: bar.end } : undefined });
+    const outages = list.data?.pages.flatMap((p) => p.data);
+    const totals = list.data?.pages[0]?.meta;
+    const isLoading = list.isLoading;
     const histogram = useOutageHistogram({ state, ...shared }, colourBy, !collapsed);
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, histogramCollapsed: collapsed }),
-        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, collapsed],
+        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, histogramCollapsed: collapsed, query }),
+        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, collapsed, query],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
 
     // A narrowed-to bar belongs to the chart it was picked from: any filter change redraws the
     // chart, so it lets the bar go rather than leave the list on a slice that's moved.
-    const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range]);
+    const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range, q]);
     useEffect(() => setBar(null), [filterKey]);
 
     const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
@@ -195,11 +205,11 @@ export function OutagesView() {
 
     // Clear: back to the Clear defaults - the user's own (settings gear), else My Mate's (last 24
     // hours, any map, any type, short outages shown, all outages) - like the Devices page's Clear.
-    // The histogram's colour and collapse are layout, not filters, so they stay. Only offered
-    // while something differs from those defaults.
+    // The histogram's colour and collapse are layout, not filters, so they stay; the search is
+    // emptied. Only offered while something differs from those defaults.
     const current: OutageFilters = { state: filter, mapId, submaps, deviceTypes, minDuration, range };
     const defaults = settings.clearDefaults;
-    const filtersActive = !sameFilters(current, defaults) || bar !== null;
+    const filtersActive = !sameFilters(current, defaults) || bar !== null || query.trim() !== '';
     const clearFilters = () => {
         setRange(defaults.range);
         setMapId(defaults.mapId);
@@ -208,6 +218,7 @@ export function OutagesView() {
         setMinDuration(defaults.minDuration);
         setFilter(defaults.state);
         setBar(null);
+        setQuery('');
     };
 
     // The list's columns, in the chosen order (Device is always among them).
@@ -357,6 +368,7 @@ export function OutagesView() {
     const mapName = mapId !== null ? maps?.find((m) => m.id === mapId)?.name : undefined;
     const typeNames = DEVICE_TYPE_OPTIONS.filter((o) => deviceTypes.includes(o.value)).map((o) => o.label.toLowerCase());
     const emptyNote = [
+        q !== '' ? `matching "${q}"` : null,
         filter !== 'all' ? (filter === 'open' ? 'ongoing' : 'resolved') : null,
         bar ? `started ${windowLabel(bar)}` : rangeLabel.toLowerCase(),
         mapName ? `on ${mapName}${hasSubmaps && submaps ? ' or its sub-maps' : ''}` : null,
@@ -376,10 +388,22 @@ export function OutagesView() {
                         </span>
                         <div>
                             <h1 className="text-base font-bold tracking-tight text-white">Outages</h1>
-                            <p className="text-xs text-white/40">Device down-events with durations, newest first</p>
+                            <p className="text-xs text-white/40">Device down-events with durations: still down first, then newest</p>
                         </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-full sm:w-52">
+                            <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
+                            <input
+                                type="search"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                maxLength={200}
+                                placeholder="Search device, IP, map..."
+                                aria-label="Search outages by device name, IP address, cause or map"
+                                className="w-full rounded-lg bg-white/[0.04] py-1.5 pl-8 pr-3 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40 placeholder:text-white/30"
+                            />
+                        </div>
                         <select value={range} onChange={(e) => setRange(e.target.value as OutageRange)} aria-label="Time range" className={selectCls}>
                             {OUTAGE_RANGES.map((r) => (
                                 <option key={r.value} value={r.value}>
@@ -482,8 +506,14 @@ export function OutagesView() {
                     onPickGroup={pickGroup}
                 />
 
-                {(bar || (outages && outages.length >= 500)) && (
+                {(bar || (totals?.total ?? 0) > 0) && (
                     <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-white/50">
+                        {totals?.total !== undefined && totals.total > 0 && (
+                            <span className="tabular-nums">
+                                {totals.total.toLocaleString()} {totals.total === 1 ? 'outage' : 'outages'}
+                                {totals.open ? `, ${totals.open.toLocaleString()} still down` : ''}
+                            </span>
+                        )}
                         {bar && (
                             <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
                                 Started {windowLabel(bar)}
@@ -492,7 +522,6 @@ export function OutagesView() {
                                 </button>
                             </span>
                         )}
-                        {outages && outages.length >= 500 && <span>Showing 500: everything still down, then the newest - narrow the range or filters to see the rest.</span>}
                     </div>
                 )}
 
@@ -553,6 +582,17 @@ export function OutagesView() {
                             </tbody>
                         </table>
                     </div>
+                )}
+                {outages && outages.length > 0 && list.hasNextPage && (
+                    <button
+                        onClick={() => list.fetchNextPage()}
+                        disabled={list.isFetchingNextPage}
+                        className="mt-3 w-full rounded-xl px-3 py-2 text-xs text-white/50 ring-1 ring-white/[0.06] hover:bg-white/[0.04] hover:text-white/80 disabled:opacity-50"
+                    >
+                        {list.isFetchingNextPage
+                            ? 'Loading...'
+                            : `Show more (${Math.max(0, (totals?.total ?? outages.length) - outages.length).toLocaleString()} left)`}
+                    </button>
                 )}
             </div>
             {menu}

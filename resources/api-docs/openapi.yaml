@@ -2240,8 +2240,11 @@ paths:
       tags: [Outages]
       summary: Outage timeline
       description: |
-        Up to 500 outages. Ongoing ones are kept first, so a busy range can't push a device that's
-        still down off the list; the rows come back newest first. Every filter applies before the cap.
+        One page of outages: the ones still down first, then the resolved ones, each newest first.
+        Paged by cursor: pass the previous page's `meta.next_cursor` as `cursor` for the next page
+        (`null` on the last one). Outages opening or closing between requests don't make a page skip
+        or repeat rows. The first page (no `cursor`) also carries `meta.total` (every outage the
+        filters match) and `meta.open` (how many of those are still down).
 
         With `range`, outages that started in that range (read on the viewer's clock `tz`) plus any
         still ongoing. With `from` + `to` instead, only outages that started in that window (one
@@ -2256,12 +2259,20 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/OutageSearch"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
         - $ref: "#/components/parameters/OutageMinDuration"
         - $ref: "#/components/parameters/OutageRange"
         - $ref: "#/components/parameters/OutageTz"
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          description: The previous page's `meta.next_cursor`. Opaque; leave out for the first page.
+          schema: { type: string, maxLength: 200 }
         - name: from
           in: query
           description: Start of a window (with `to`); outages that started at or after it. Takes the place of `range`.
@@ -2279,8 +2290,35 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Outage" } }
+                  meta:
+                    type: object
+                    properties:
+                      per_page: { type: integer }
+                      next_cursor: { type: string, nullable: true, description: "The next page's `cursor`; null on the last page." }
+                      total: { type: integer, description: First page only. Every outage the filters match. }
+                      open: { type: integer, description: First page only. How many of those are still down. }
         "403": { description: A restricted operator without the `outages` permission. }
-        "422": { description: An unknown range, device type or other invalid filter. }
+        "422": { description: An unknown range, device type or other invalid filter, or a cursor this server didn't hand out. }
+  /outages/count:
+    get:
+      tags: [Outages]
+      summary: How many outages are still open
+      description: |
+        The number of outages still open (devices still down), however long ago they started: the
+        nav badge. Same access rule as `GET /outages`; a restricted operator counts only their devices.
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      open: { type: integer }
+        "403": { description: A restricted operator without the `outages` permission. }
   /outages/histogram:
     get:
       tags: [Outages]
@@ -2305,6 +2343,7 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/OutageSearch"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
@@ -2889,6 +2928,11 @@ components:
       in: query
       description: End of the window (ISO 8601). Defaults to now.
       schema: { type: string, format: date-time }
+    OutageSearch:
+      name: q
+      in: query
+      description: Search (any case, part of a word) the device's name, alias and IP address, the cause, and the names of the maps the device is on that this operator can see.
+      schema: { type: string, maxLength: 200 }
     OutageMapId:
       name: map_id
       in: query
