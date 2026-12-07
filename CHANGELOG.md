@@ -13,6 +13,13 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- The map can be driven from the keyboard, as the geographic view already could: `+` (or `=`)
+  zooms in, `-` zooms out, `0` fits the map to the window, and the arrow keys pan while nothing
+  is selected (with cards selected, the arrows still move them). The keys work while the map (or
+  nothing else) has focus, never while typing in a box, and Ctrl/Cmd with `+`/`-` still zooms the browser.
+  The zoom buttons' tooltips name their keys.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
