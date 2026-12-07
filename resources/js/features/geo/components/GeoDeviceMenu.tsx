@@ -9,6 +9,7 @@ import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
 import type { NetworkMap } from '../../../types';
 import type { GeoDevice } from '../api/sites';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /**
  * Where the device menu opened: the pin's device, the point in the Geo view it opened at (px from
@@ -302,11 +303,7 @@ export function DeviceSheetBody({ device, onClose, onMove }: { device: GeoDevice
 
 /** Close on Esc while a menu is open. */
 export function useEscape(onClose: () => void) {
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 }
 
 /** Desktop backdrop: a click or right-click outside the menu closes it. */

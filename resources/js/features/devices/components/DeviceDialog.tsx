@@ -12,6 +12,7 @@ import { Toggle } from '../../../components/Toggle';
 import { UseSnmpLocationButton } from './UseSnmpLocationButton';
 import { DeviceIconPicker } from './DeviceIconPicker';
 import type { Device, DeviceType, PollMethod } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 // Small field label so an operator knows what each input is (placeholders vanish once filled).
 const fieldLabel = 'block px-1 text-[11px] font-medium text-white/55';
@@ -76,6 +77,7 @@ export function DeviceDialog({
     onClose: () => void;
     onCreated?: (device: Device, placeOnMap: boolean) => void;
 }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     const create = useCreateDevice();
     const update = useUpdateDevice();

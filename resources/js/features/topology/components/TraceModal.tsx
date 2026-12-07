@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowClockwise, CircleNotch, Path, Stop, WarningCircle, X } from '@phosphor-icons/react';
 import { stopTrace, useStartTrace, useTraceRun, type TraceHop, type TraceRun } from '../api/deviceTrace';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const DEFAULT_ROUNDS = 60;
 const ROUND_CHOICES = [20, 60, 120];
@@ -217,14 +218,7 @@ export function TraceModal({
         [deviceId],
     );
 
-    // Esc closes, matching the app's other dialogs.
-    useEffect(() => {
-        function onKey(e: KeyboardEvent): void {
-            if (e.key === 'Escape') onClose();
-        }
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     const target = run?.target ?? targetIp;
     const total = run?.rounds_total ?? rounds;

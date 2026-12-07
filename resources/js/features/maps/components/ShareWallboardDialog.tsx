@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { X, ShareNetwork, Copy, Check, Trash, Plus, LinkSimple } from '@phosphor-icons/react';
 import { useMapShares, useCreateMapShare, useUpdateMapShare, useDeleteMapShare, type MapShareLink, type MapShareView } from '../api/shares';
 import { pushToast } from '../../../lib/toast';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /**
  * Manage a map's public wallboard links (GitHub #15): mint an unguessable no-login link, copy it,
@@ -23,11 +24,7 @@ export function ShareWallboardDialog({ mapId, mapName, geoMode = false, onClose 
     // What a new link shows (GitHub #37). A map in geo mode most likely wants its geo view shared.
     const [newView, setNewView] = useState<MapShareView>(geoMode ? 'geo' : 'logical');
 
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     async function copy(share: MapShareLink) {
         try {

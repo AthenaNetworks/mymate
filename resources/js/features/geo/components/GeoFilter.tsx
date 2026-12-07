@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Funnel } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import type { DeviceType } from '../../../types';
 import type { GeoDevice } from '../api/sites';
 import { NO_FILTER, type GeoFilter } from './geoLayers';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const STATUSES: { value: GeoDevice['status']; label: string; dot: string }[] = [
     { value: 'up', label: 'Up', dot: 'bg-emerald-400' },
@@ -43,12 +44,7 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
     const active = filterActive(filter);
     const off = filter.hiddenStatus.length + filter.hiddenTypes.length;
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscapeToClose(() => setOpen(false), open);
 
     // Counts are of every placed device, whatever the filter, so a hidden option still says how
     // many it would bring back.

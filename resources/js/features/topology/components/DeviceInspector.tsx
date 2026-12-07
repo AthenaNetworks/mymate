@@ -57,6 +57,7 @@ import { formatMbps, formatRate } from '../../../lib/formatRate';
 import { usePlaybackOverrides } from '../../geo/hooks/usePlaybackOverrides';
 import { PlaybackInspectorBanner } from '../../geo/components/PlaybackBar';
 import { UPGRADE_IN_PROGRESS, type Device, type DeviceStatus, type DeviceType, type Link, type NetworkInterface, type PollMethod } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const pollLabel: Record<string, string> = { snmp: 'SNMP v2c', routeros: 'RouterOS API', none: 'Ping only' };
 
@@ -506,6 +507,7 @@ const DEVICE_TYPES: { value: DeviceType; label: string }[] = [
 /** The device-type badge, click to reclassify (RTR/SW/AP/SRV/NET/DEV). */
 function ClassificationPicker({ device }: { device: Device }) {
     const [open, setOpen] = useState(false);
+    useEscapeToClose(() => setOpen(false), open);
     const update = useUpdateDevice();
 
     function pick(value: DeviceType): void {

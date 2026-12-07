@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, MagnifyingGlass, TreeStructure, X } from '@phosphor-icons/react';
 import { useUpdateDevice } from '../../devices/api/updateDevice';
@@ -6,6 +6,7 @@ import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
 import { useIsAdmin } from '../../auth/api/auth';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /**
  * Pick the upstream device a device hangs off (GitHub #45) - opened from the map's node menu
@@ -30,14 +31,7 @@ export function SetParentDialog({ device, onClose }: { device: Device; onClose: 
     const candidates = data?.data ?? [];
     const more = (data?.meta.total ?? 0) > RESULTS;
 
-    // Escape closes, regardless of focus - the backdrop click handles the rest.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     if (!isAdmin) return null;
 

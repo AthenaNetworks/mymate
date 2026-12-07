@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { MagnifyingGlass, MapTrifold, X } from '@phosphor-icons/react';
 import { useAddDevicesToMap, useMaps } from '../../maps/api/maps';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /**
  * Node menu > Add to another map: put the right-clicked device - or every selected one - on a
@@ -28,14 +29,7 @@ export function AddToMapDialog({
     const add = useAddDevicesToMap();
     const [q, setQ] = useState('');
 
-    // Escape closes it, like the other dialogs.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     // Full path per map ("Site A / Building 2"), so two child maps with the same name are told apart.
     const paths = useMemo(() => {

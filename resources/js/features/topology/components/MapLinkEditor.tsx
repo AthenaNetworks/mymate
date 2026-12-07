@@ -4,6 +4,7 @@ import { useUpdateMapLink } from '../../maps/api/maps';
 import { useIsAdmin } from '../../auth/api/auth';
 import { MediaTypePicker } from './MediaTypePicker';
 import type { LinkMediaType, MapLink } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const field =
     'w-full rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none ' +
@@ -11,6 +12,7 @@ const field =
 
 /** Edit a manual overview link's medium + label (GitHub #9). */
 export function MapLinkEditor({ mapId, link, onClose }: { mapId: number; link: MapLink; onClose: () => void }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     const update = useUpdateMapLink();
     const [media, setMedia] = useState<LinkMediaType | null>(link.media_type);

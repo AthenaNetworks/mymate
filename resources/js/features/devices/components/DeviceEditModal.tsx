@@ -9,6 +9,7 @@ import { DevicePicker, type PickedDevice } from '../../../components/DevicePicke
 import { useGeocode, useMapConfig } from '../../geo/api/geo';
 import { pushToast } from '../../../lib/toast';
 import type { Device, DeviceType, PollMethod } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const DEVICE_TYPES: { value: DeviceType; label: string }[] = [
     { value: 'unknown', label: 'Auto-detect type' },
@@ -28,6 +29,7 @@ const label = 'block text-[11px] font-medium uppercase tracking-wide text-white/
 /** Full device edit form in a modal - every field in one place, incl. the monitored
  *  (enable/disable) toggle that pauses/resumes throughput + metrics polling. */
 export function DeviceEditModal({ device, onClose }: { device: Device; onClose: () => void }) {
+    useEscapeToClose(onClose);
     const update = useUpdateDevice();
     const { data: credentials } = useCredentials();
 

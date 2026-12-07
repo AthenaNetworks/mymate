@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useOspfCostSize, setOspfCostSize, useOspfCostColor, setOspfCostColor, type OspfCostSize } from '../../../lib/shellStore';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 // Size + colour for the OSPF cost badges on links (GitHub #22). Per-browser prefs, so each
 // operator can tune the cost labels for their own planning view. Only rendered when the active
@@ -18,6 +19,7 @@ export function OspfCostControl() {
     const size = useOspfCostSize();
     const color = useOspfCostColor();
     const [open, setOpen] = useState(false);
+    useEscapeToClose(() => setOpen(false), open);
 
     return (
         <div className="relative">

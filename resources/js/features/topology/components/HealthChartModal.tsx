@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Heartbeat, X } from '@phosphor-icons/react';
 import { useDeviceMetricSamples } from '../api/getDeviceMetricSamples';
@@ -6,6 +6,7 @@ import { useDevicePingSamples } from '../api/getDevicePingSamples';
 import { parseUtc } from '../../../lib/parseUtc';
 import { svgPoint, svgXInParent } from '../../../lib/svgPoint';
 import { HEALTH_METRICS, healthPoints, type HealthMetric } from '../lib/healthMetrics';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const WINDOWS = [
     ['1h', 3600],
@@ -40,14 +41,7 @@ export function HealthChartModal({ deviceId, deviceName, onClose }: { deviceId: 
     const metrics = metricsQ.data ?? [];
     const ping = pingQ.data ?? [];
 
-    // Esc closes, matching the app's other dialogs.
-    useEffect(() => {
-        function onKey(e: KeyboardEvent): void {
-            if (e.key === 'Escape') onClose();
-        }
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     // Only metrics with at least one sample in this window are offered.
     const available = useMemo(

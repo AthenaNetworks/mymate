@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowSquareOut, CaretRight, ClipboardText, Copy, CopySimple, EyeSlash, Eraser, LinkBreak, MapTrifold, PencilSimple, TrashSimple, TreeStructure } from '@phosphor-icons/react';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
 import { ATTRIBUTE_LABEL, attributeOf, type DeviceAttributeClip, type DeviceAttributeKind } from '../../../lib/deviceAttributeClipboard';
 import { keyHint } from '../lib/shortcuts';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /** A key hint at the right of a menu item, as the other map menus show them. */
 const Hint = ({ k }: { k: string }) => <span className="shrink-0 text-[10px] text-white/35">{k}</span>;
@@ -121,14 +122,7 @@ export function MapNodeMenu({
         });
     }, [x, y]);
 
-    // Escape closes, regardless of focus (the click-away overlay handles the rest).
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     const item =
         'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-200 ease-fluid hover:bg-white/10';

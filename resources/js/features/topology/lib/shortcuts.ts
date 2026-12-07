@@ -83,7 +83,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
     edit: { keys: ['E'], label: 'Edit the selection' },
     remove: { keys: [BACKSPACE], label: 'Remove selected devices from this map (notes and links are deleted)' },
     delete: { keys: [DELETE], label: 'Delete the selection (devices everywhere)' },
-    deselect: { keys: ['Esc'], label: 'Clear the selection' },
+    deselect: { keys: ['Esc'], label: 'Close the open dialog or menu, else clear the selection' },
     copy: { keys: [modShortcut('C')], label: 'Copy selected notes', diagramOnly: true },
     paste: { keys: [modShortcut('V')], label: 'Paste notes', diagramOnly: true },
     duplicate: { keys: [modShortcut('D')], label: 'Duplicate selected notes', diagramOnly: true },

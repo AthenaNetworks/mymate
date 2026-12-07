@@ -8,6 +8,7 @@ import { useIsAdmin } from '../../auth/api/auth';
 import { MediaTypePicker } from './MediaTypePicker';
 import { DevicePicker } from '../../../components/DevicePicker';
 import type { Device, LinkMediaType, NetworkInterface } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 export type PendingLink = { aDeviceId: number; bDeviceId: number; aHandle?: string | null; bHandle?: string | null };
 
@@ -40,6 +41,7 @@ export function EndPicker({
     const ifs = useDeviceInterfaces(device?.id ?? null);
     const discover = useDiscoverDevice();
     const [open, setOpen] = useState(false);
+    useEscapeToClose(() => setOpen(false), open);
     // Ping-only devices have no interfaces by design - the link binds to the device only.
     const pingOnly = device?.poll_method === 'none';
     const empty = !pingOnly && !ifs.isLoading && (ifs.data?.length ?? 0) === 0;
@@ -156,6 +158,7 @@ function PeerPicker({ excludeId, value, onChange }: { excludeId: number; value: 
  *  far end from any device - including one on a different map. Same create endpoint as the
  *  drag binder; only the far-end selection differs. */
 export function AddLinkDialog({ aDevice, onClose }: { aDevice: Device; onClose: () => void }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     const [bDev, setBDev] = useState<Device | null>(null);
     const [aIf, setAIf] = useState('');
@@ -260,6 +263,7 @@ export function LinkBinderDialog({
     devices: Device[];
     onClose: () => void;
 }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     const aDev = devices.find((d) => d.id === pending.aDeviceId);
     const bDev = devices.find((d) => d.id === pending.bDeviceId);
