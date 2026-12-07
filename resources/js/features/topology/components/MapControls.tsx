@@ -13,7 +13,7 @@ export function MapControls() {
     const high = useContrast() === 'high';
     const fitPad = high ? 0.08 : 0.3;
     const zoomPct = useStore((st) => Math.round(st.transform[2] * 100));
-    useMapKeyboardNav(fitPad); // + / - / 0 / arrows, the keyboard twin of these buttons
+    useMapKeyboardNav(() => fitView({ duration: 400, padding: fitPad })); // + / - / 0 / arrows, the keyboard twin of these buttons
     const btn = 'grid h-8 w-8 place-items-center text-white/55 transition-colors duration-200 ease-fluid hover:bg-white/5 hover:text-white active:scale-95';
 
     return (

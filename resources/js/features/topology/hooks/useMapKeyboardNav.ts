@@ -31,9 +31,10 @@ function panDelta(key: string, step = PAN_STEP): { dx: number; dy: number } | nu
  * while nothing is selected (with cards or links selected, arrows are left to React Flow,
  * which moves selected cards). Only acts while focus is on the canvas or on nothing, never
  * while typing, and never with Ctrl / Cmd / Alt held, so browser zoom keeps working.
+ * `fit` is whatever the Fit to view button does.
  */
-export function useMapKeyboardNav(fitPad: number) {
-    const { zoomIn, zoomOut, fitView, getViewport, setViewport, getNodes, getEdges } = useReactFlow();
+export function useMapKeyboardNav(fit: () => void) {
+    const { zoomIn, zoomOut, getViewport, setViewport, getNodes, getEdges } = useReactFlow();
     const store = useStoreApi();
 
     // Read through a ref so the listener is attached once, not per render.
@@ -52,7 +53,7 @@ export function useMapKeyboardNav(fitPad: number) {
             zoomOut({ duration: 200 });
         } else if (e.key === '0') {
             e.preventDefault();
-            fitView({ duration: 400, padding: fitPad });
+            fit();
         } else {
             const d = panDelta(e.key);
             if (!d) return;
