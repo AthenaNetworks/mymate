@@ -3,6 +3,7 @@ import { CaretRight, GearSix } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { navigateTo } from '../../../lib/shellStore';
 import type { MapTilesMode } from '../../../lib/mapTiles';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const OPTIONS: { id: MapTilesMode; label: string }[] = [
     { id: 'light', label: 'Light' },
@@ -37,16 +38,10 @@ export function MapTilesControl({
         const onDown = (e: PointerEvent) => {
             if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
         };
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') setOpen(false);
-        };
         document.addEventListener('pointerdown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('pointerdown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
+        return () => document.removeEventListener('pointerdown', onDown);
     }, [open]);
+    useEscapeToClose(() => setOpen(false), open);
 
     return (
         <div ref={wrap} className="relative">
