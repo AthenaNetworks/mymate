@@ -15,7 +15,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowSquareOut, ArrowsOutCardinal, ClockCounterClockwise, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -45,6 +45,10 @@ import { shortcut, useNoteClipboard } from '../hooks/useNoteClipboard';
 import { SetParentDialog } from './SetParentDialog';
 import { DeleteDeviceDialog } from './DeleteDeviceDialog';
 import { MapControls } from './MapControls';
+import { DeleteSelectionDialog, type DeletePlan } from './DeleteSelectionDialog';
+import { keyHint, useMapKeys } from '../lib/shortcuts';
+import { isUncovered } from '../lib/keyboard';
+import { linksTouching, openDevice, openMap, readSelection, soleItem } from '../lib/mapSelection';
 import { MapBackground } from './MapBackground';
 import { OspfCostControl } from './OspfCostControl';
 import { GridArrangeDialog, type GridArrangeChoice } from './GridArrangeDialog';
@@ -215,7 +219,7 @@ export function MapCanvas() {
             },
         );
     };
-    const { fitView, screenToFlowPosition } = useReactFlow();
+    const { fitView, screenToFlowPosition, getNodes, getEdges } = useReactFlow();
     const theme = useTheme();
     const highContrast = useContrast() === 'high';
     // Dot grid (toolbar toggle; size + colour in Settings > Theme). The size is the snap grid too.
@@ -249,6 +253,12 @@ export function MapCanvas() {
     const [deviceDialog, setDeviceDialog] = useState<{ defaults?: DeviceDialogDefaults; near?: { x: number; y: number } } | null>(null);
     const [pending, setPending] = useState<PendingLink | null>(null);
     const [historyLinkId, setHistoryLinkId] = useState<number | null>(null);
+    // Which tab the link dialog opens on: a click or O shows the history, E (or Edit link) the editor.
+    const [historyTab, setHistoryTab] = useState<'history' | 'edit'>('history');
+    const openLink = useCallback((id: number, tab: 'history' | 'edit' = 'history') => {
+        setHistoryTab(tab);
+        setHistoryLinkId(id);
+    }, []);
     // Pointer over a device link (its wire or its label) -> the ports-on-each-end hover card.
     const [linkHover, setLinkHover] = useState<LinkHover | null>(null);
     useEffect(() => setLinkHover(null), [activeMapId]); // a link can be on more than one map
@@ -283,6 +293,12 @@ export function MapCanvas() {
     const [parentForId, setParentForId] = useState<number | null>(null); // parent picker
     const [deleteDeviceId, setDeleteDeviceId] = useState<number | null>(null); // delete confirmation
     const [bulkEditIds, setBulkEditIds] = useState<number[] | null>(null); // bulk edit of a multi-selection
+    const [editDeviceId, setEditDeviceId] = useState<number | null>(null); // E / Edit device... on one device
+    // Backspace / Delete on a selection, or Delete N devices from the menu: one confirmation for all of it.
+    const [deletePlan, setDeletePlan] = useState<DeletePlan | null>(null);
+    // Right-click a link (device link or a drawn link between child maps), or a child-map card.
+    const [linkMenu, setLinkMenu] = useState<{ kind: 'link' | 'maplink'; id: number; x: number; y: number } | null>(null);
+    const [childMenu, setChildMenu] = useState<{ mapId: number; x: number; y: number } | null>(null);
     // Node menu > Add to another map: the devices (with where they sit here) + the header label.
     const [addToOtherMap, setAddToOtherMap] = useState<{ devices: { deviceId: number; x: number; y: number }[]; title: string } | null>(null);
     // Arrange in grid (Tidy menu): the settings dialog, then "click where it goes" on the map.
@@ -1015,6 +1031,105 @@ export function MapCanvas() {
         [setNodes, fitView],
     );
 
+    // Backspace / Delete (and the menus' multi-device delete): which confirmation to show. One
+    // thing of a kind that already has its own dialog gets that one (a device delete counts its
+    // links and children; a link names its two ends); anything else gets one dialog for the lot.
+    // Links selected next to the selected devices were swept up by a box selection, so they join
+    // the "attached" links, which only go when the dialog's box is ticked.
+    const planDelete = useCallback(
+        (mode: 'remove' | 'delete', deviceIds: number[], noteIds: number[] = [], linkIds: number[] = [], mapLinkIds: number[] = []) => {
+            if (activeMapId === null) return;
+            const touching = linksTouching(getEdges(), deviceIds);
+            const own = linkIds.filter((id) => !touching.includes(id));
+            if (deviceIds.length === 0 && own.length === 0 && mapLinkIds.length === 0) {
+                if (noteIds.length > 0) setConfirmDeleteNoteIds(noteIds);
+                return;
+            }
+            const only = (n: number) => deviceIds.length + noteIds.length + own.length + mapLinkIds.length === n;
+            if (mode === 'delete' && deviceIds.length === 1 && only(1)) return setDeleteDeviceId(deviceIds[0]);
+            if (own.length === 1 && only(1)) return setDeleteLinkId(own[0]);
+            if (mapLinkIds.length === 1 && only(1)) return setDeleteMapLinkId(mapLinkIds[0]);
+            setDeletePlan({
+                mapId: activeMapId,
+                mode,
+                devices: deviceIds.map((id) => ({ id, name: (devices ?? []).find((d) => d.id === id)?.name ?? `device ${id}` })),
+                notes: noteIds,
+                links: own,
+                mapLinks: mapLinkIds,
+                attachedLinks: touching,
+            });
+        },
+        [activeMapId, getEdges, devices],
+    );
+
+    // The selection keys (lib/shortcuts): O opens (Shift+O in a new tab), E edits, Backspace takes
+    // devices off this map, Delete deletes them everywhere (notes and links are deleted by either,
+    // always after a confirmation), Esc clears the selection. Only while the canvas is in view
+    // (not under a dialog or menu) and not while placing a grid. A key the user may not use - a
+    // write for a non-admin, or during playback - does nothing.
+    useMapKeys((e) => {
+        const key = e.key;
+        if (!['o', 'O', 'e', 'Backspace', 'Delete', 'Escape'].includes(key)) return false;
+        if (gridPlace || !isUncovered(canvasEl)) return false;
+        const nds = getNodes();
+        const eds = getEdges();
+        const sel = readSelection(nds, eds);
+
+        if (key === 'Escape') {
+            if (!nds.some((n) => n.selected) && !eds.some((x) => x.selected) && selectedDeviceId === null) return false;
+            setNodes((all) => all.map((n) => (n.selected ? { ...n, selected: false } : n)));
+            setEdges((all) => all.map((x) => (x.selected ? { ...x, selected: false } : x)));
+            selectDevice(null);
+            setInspectorOpen(false);
+            return true;
+        }
+
+        if (key === 'Backspace' || key === 'Delete') {
+            if (!canDrag) return false;
+            const anything = sel.devices.length + sel.notes.length + sel.links.length + sel.mapLinks.length > 0;
+            if (!anything) return false;
+            planDelete(key === 'Delete' ? 'delete' : 'remove', sel.devices, sel.notes, sel.links, sel.mapLinks);
+            return true;
+        }
+
+        if (key === 'o' || key === 'O') {
+            const one = soleItem(sel);
+            if (!one) return false;
+            if (one.kind === 'devices') {
+                openDevice(one.id, e.shiftKey);
+            } else if (one.kind === 'portals') {
+                const il = interMapLinks.find((x) => x.id === one.id);
+                if (il?.remote_map_id == null) return false;
+                openMap(il.remote_map_id, il.remote_map_name ?? undefined, e.shiftKey);
+            } else if (one.kind === 'childMaps') {
+                openMap(one.id, childMaps.find((c) => c.id === one.id)?.name, e.shiftKey);
+            } else if (one.kind === 'links') {
+                openLink(one.id);
+            } else {
+                return false;
+            }
+            return true;
+        }
+
+        // E: edit. Everything editable is a write.
+        if (!canDrag) return false;
+        const total = Object.values(sel).reduce((n, ids) => n + ids.length, 0);
+        if (sel.devices.length >= 2 && sel.devices.length === total) {
+            setBulkEditIds(sel.devices);
+            return true;
+        }
+        const one = soleItem(sel);
+        if (!one) return false;
+        if (one.kind === 'devices') setEditDeviceId(one.id);
+        else if (one.kind === 'notes') {
+            const id = noteNodeId(one.id);
+            setNodes((all) => all.map((x) => (x.id === id ? { ...x, data: { ...x.data, editRequest: Date.now() } } : x)));
+        } else if (one.kind === 'links') openLink(one.id, 'edit');
+        else if (one.kind === 'mapLinks') setEditMapLinkId(one.id);
+        else return false;
+        return true;
+    });
+
     // "Show on map" from another page (Outages, Devices, a device's page): once this map's cards
     // are on screen and measured, frame the requested one the same way the search box does.
     // The request is dropped once handled, when this map turns out not to hold the device, or when
@@ -1076,8 +1191,10 @@ export function MapCanvas() {
                 nodesDraggable={canDrag && !gridPlace}
                 nodesConnectable={canDrag && !gridPlace}
                 elementsSelectable={!gridPlace}
-                // The cards being arranged are still selected: Backspace mustn't delete them mid-placement.
-                deleteKeyCode={gridPlace ? null : 'Backspace'}
+                // React Flow's own delete key is off: it removed a card only from the screen and
+                // deleted every link on it for good, with no confirmation. Backspace and Delete go
+                // through the map's shortcuts (planDelete) and always ask first.
+                deleteKeyCode={null}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onNodeDragStop={(_, node, dragged) => {
@@ -1136,10 +1253,6 @@ export function MapCanvas() {
                         updateMapLink.mutate({ mapId: activeMapId, mapLinkId: id, a_handle: conn.sourceHandle ?? null, b_handle: conn.targetHandle ?? null });
                     }
                 }}
-                onEdgesDelete={(deleted) => isAdmin && deleted.forEach((e) => {
-                    if (e.type === 'util') deleteLink.mutate(Number(e.id));
-                    else if (e.type === 'mapLink' && activeMapId !== null) deleteMapLink.mutate({ mapId: activeMapId, mapLinkId: Number(String(e.id).replace('maplink:', '')) });
-                })}
                 // Hovering a device link's wire shows its hover card (the label reports its own hover).
                 // Not while placing a grid: the card would sit over the spot being picked.
                 onEdgeMouseEnter={(e, edge) => !gridPlace && edge.type === 'util' && setLinkHover({ linkId: Number(edge.id), x: e.clientX, y: e.clientY })}
@@ -1154,8 +1267,24 @@ export function MapCanvas() {
                         void placeGridAt(e.clientX, e.clientY);
                         return;
                     }
-                    if (edge.type === 'util') setHistoryLinkId(Number(edge.id));
+                    if (edge.type === 'util') openLink(Number(edge.id));
                     else if (edge.type === 'mapLink') setEditMapLinkId(Number(String(edge.id).replace('maplink:', '')));
+                }}
+                // Right-click a link: Open (history), Edit, Delete. A drawn link between child maps
+                // has no history, and every item on it is a write, so only an admin gets that menu.
+                onEdgeContextMenu={(e, edge) => {
+                    if (gridPlace) {
+                        e.preventDefault();
+                        return;
+                    }
+                    setLinkHover(null);
+                    if (edge.type === 'util') {
+                        e.preventDefault();
+                        setLinkMenu({ kind: 'link', id: Number(edge.id), x: e.clientX, y: e.clientY });
+                    } else if (edge.type === 'mapLink' && canDrag) {
+                        e.preventDefault();
+                        setLinkMenu({ kind: 'maplink', id: Number(String(edge.id).replace('maplink:', '')), x: e.clientX, y: e.clientY });
+                    }
                 }}
                 onNodeClick={(e, node) => {
                     if (gridPlace) {
@@ -1167,21 +1296,30 @@ export function MapCanvas() {
                         setInspectorOpen(true); // surface the inspector sheet on phones/tablets
                     }
                 }}
-                // Right-click a device card -> manage it in place (GitHub #45): parent, remove
-                // from this map, delete. Selecting it first makes the menu's target unambiguous
-                // (focus ring + the inspector follows along). Admin-only, like every write here.
-                // Notes get their own menu below; other node types keep the browser's own menu.
+                // Right-click a device card -> open its page (everyone) or, for an admin, edit and
+                // manage it in place (GitHub #45): parent, remove from this map, delete. Selecting
+                // it first makes the menu's target unambiguous (focus ring + the inspector follows
+                // along). Portals, child maps and notes get their own menus; images keep the
+                // browser's own menu.
                 onNodeContextMenu={(e, node) => {
                     if (gridPlace) {
                         e.preventDefault(); // placing a grid: no menus until it's placed or cancelled
                         return;
                     }
-                    // An inter-map portal: go to its map, or reset a saved position so it follows
-                    // its device again. Admin-only (it's a position change), and not during playback.
+                    // An inter-map portal: go to its map (everyone), or reset a saved position so it
+                    // follows its device again (admin, not during playback). Nothing to offer when its
+                    // far end is on no map and the user can't move it.
                     if (node.type === 'portal') {
-                        if (!canDrag) return;
+                        const il = interMapLinks.find((x) => `portal:${x.id}` === node.id);
+                        if (!il || (il.remote_map_id == null && !canDrag)) return;
                         e.preventDefault();
-                        setPortalMenu({ linkId: Number(node.id.replace('portal:', '')), x: e.clientX, y: e.clientY });
+                        setPortalMenu({ linkId: il.id, x: e.clientX, y: e.clientY });
+                        return;
+                    }
+                    // A child map on an overview: go to it, or (admin) take it off this overview.
+                    if (node.type === 'childmap') {
+                        e.preventDefault();
+                        setChildMenu({ mapId: childMapId(node.id), x: e.clientX, y: e.clientY });
                         return;
                     }
                     // Text being edited in a note, or a link in one: the browser's own menu, for
@@ -1199,7 +1337,8 @@ export function MapCanvas() {
                         setNoteMenu({ ids, x: e.clientX, y: e.clientY });
                         return;
                     }
-                    if (!isAdmin || node.type !== 'device') return;
+                    // A device: everyone gets Open; the rest of the menu is admin-only (see below).
+                    if (node.type !== 'device') return;
                     e.preventDefault();
                     selectDevice(Number(node.id));
                     // Right-clicking a card inside a multi-selection keeps the selection and offers
@@ -1218,7 +1357,6 @@ export function MapCanvas() {
                     }
                     const devs = selected.filter((n) => n.type === 'device');
                     if (devs.length > 0) {
-                        if (!isAdmin) return;
                         e.preventDefault();
                         const under = document
                             .elementsFromPoint(e.clientX, e.clientY)
@@ -1702,7 +1840,7 @@ export function MapCanvas() {
                             x={portalMenu.x}
                             y={portalMenu.y}
                             onOpenMap={il.remote_map_id != null ? () => setActiveMap(il.remote_map_id) : null}
-                            onReset={() => resetPortal.mutate({ mapId, linkId: il.id })}
+                            onReset={canDrag ? () => resetPortal.mutate({ mapId, linkId: il.id }) : undefined}
                             onClose={() => setPortalMenu(null)}
                         />
                     );
@@ -1717,23 +1855,34 @@ export function MapCanvas() {
                             x={nodeMenu.x}
                             y={nodeMenu.y}
                             onThisMap={memberSet.has(d.id)}
-                            onSetParent={() => setParentForId(d.id)}
-                            onClearParent={() =>
-                                updateDevice.mutate(
-                                    { id: d.id, parent_device_id: null },
-                                    { onError: () => pushToast({ title: 'Couldn\'t clear the parent', tone: 'down' }) },
-                                )
+                            onOpen={(newTab) => openDevice(d.id, newTab)}
+                            // Everything below Open is a write: an admin's, and not during playback.
+                            onEdit={canDrag ? () => setEditDeviceId(d.id) : undefined}
+                            onSetParent={isAdmin ? () => setParentForId(d.id) : undefined}
+                            onClearParent={
+                                isAdmin
+                                    ? () =>
+                                          updateDevice.mutate(
+                                              { id: d.id, parent_device_id: null },
+                                              { onError: () => pushToast({ title: 'Couldn\'t clear the parent', tone: 'down' }) },
+                                          )
+                                    : undefined
                             }
-                            onRemoveFromMap={() => {
-                                if (activeMapId === null) return;
-                                // A whole selection loses its layout here, so that one asks first; one device goes straight off.
-                                if (nodeMenu.selectionIds) setRemoveIds(nodeMenu.selectionIds);
-                                else removeFromMap.mutate({ mapId: activeMapId, deviceId: d.id });
-                            }}
-                            onDelete={() => setDeleteDeviceId(d.id)}
+                            onRemoveFromMap={
+                                isAdmin
+                                    ? () => {
+                                          if (activeMapId === null) return;
+                                          // A whole selection loses its layout here, so that one asks first; one device goes straight off.
+                                          if (nodeMenu.selectionIds) setRemoveIds(nodeMenu.selectionIds);
+                                          else removeFromMap.mutate({ mapId: activeMapId, deviceId: d.id });
+                                      }
+                                    : undefined
+                            }
+                            // A multi-selection deletes all of them, through the one dialog for a selection.
+                            onDelete={isAdmin ? () => (nodeMenu.selectionIds ? planDelete('delete', nodeMenu.selectionIds) : setDeleteDeviceId(d.id)) : undefined}
                             onClose={() => setNodeMenu(null)}
                             selectionCount={nodeMenu.selectionIds?.length ?? 0}
-                            onBulkEdit={() => nodeMenu.selectionIds && setBulkEditIds(nodeMenu.selectionIds)}
+                            onBulkEdit={canDrag ? () => nodeMenu.selectionIds && setBulkEditIds(nodeMenu.selectionIds) : undefined}
                             // Copy / paste / clone are writes (or lead to one): admin only, and not
                             // while looking at the past in history playback.
                             onCopyAttribute={
@@ -1779,6 +1928,83 @@ export function MapCanvas() {
 
             {/* Edit every selected device card at once - from the node menu on a multi-selection. */}
             {bulkEditIds !== null && <BulkEditDevicesDialog deviceIds={bulkEditIds} onClose={() => setBulkEditIds(null)} />}
+            {/* E or Edit device... on one device: the same editor as the inspector's "Edit device options". */}
+            {editDeviceId !== null && devices?.some((d) => d.id === editDeviceId) && (
+                <DeviceDialog mode="edit" device={devices.find((d) => d.id === editDeviceId)!} onClose={() => setEditDeviceId(null)} />
+            )}
+            {/* Backspace / Delete on a selection: one confirmation counting each kind. */}
+            {deletePlan !== null && <DeleteSelectionDialog plan={deletePlan} onClose={() => setDeletePlan(null)} />}
+
+            {/* Right-click a link: a device link opens its history or editor, or is deleted; a drawn
+                link between child maps can be edited or deleted. Looked up live, so a link that has
+                just gone closes the menu. */}
+            {linkMenu !== null &&
+                (() => {
+                    if (linkMenu.kind === 'link') {
+                        const l = (links ?? []).find((x) => x.id === linkMenu.id);
+                        if (!l) return null;
+                        const name = (id: number) => (devices ?? []).find((d) => d.id === id)?.name ?? 'device';
+                        return (
+                            <CanvasMenu
+                                x={linkMenu.x}
+                                y={linkMenu.y}
+                                heading={`${name(l.a_device_id)} ⟷ ${name(l.b_device_id)}`}
+                                subheading="Link"
+                                onClose={() => setLinkMenu(null)}
+                                items={[
+                                    { key: 'open', label: 'Link history', icon: <ClockCounterClockwise weight="light" className="h-4 w-4 text-sky-300" />, shortcut: keyHint('open'), onSelect: () => openLink(l.id) },
+                                    ...(canDrag
+                                        ? [
+                                              { key: 'edit', label: 'Edit link...', icon: <PencilSimple weight="light" className="h-4 w-4 text-amber-300" />, shortcut: keyHint('edit'), onSelect: () => openLink(l.id, 'edit') },
+                                              'divider' as const,
+                                              { key: 'delete', label: 'Delete link...', icon: <TrashSimple weight="light" className="h-4 w-4" />, danger: true, shortcut: keyHint('delete'), onSelect: () => setDeleteLinkId(l.id) },
+                                          ]
+                                        : []),
+                                ]}
+                            />
+                        );
+                    }
+                    const ml = mapLinks.find((x) => x.id === linkMenu.id);
+                    if (!ml) return null;
+                    return (
+                        <CanvasMenu
+                            x={linkMenu.x}
+                            y={linkMenu.y}
+                            heading={ml.label || 'Link between maps'}
+                            onClose={() => setLinkMenu(null)}
+                            items={[
+                                { key: 'edit', label: 'Edit link...', icon: <PencilSimple weight="light" className="h-4 w-4 text-amber-300" />, shortcut: keyHint('edit'), onSelect: () => setEditMapLinkId(ml.id) },
+                                'divider',
+                                { key: 'delete', label: 'Delete link...', icon: <TrashSimple weight="light" className="h-4 w-4" />, danger: true, shortcut: keyHint('delete'), onSelect: () => setDeleteMapLinkId(ml.id) },
+                            ]}
+                        />
+                    );
+                })()}
+
+            {/* Right-click a child map on an overview: go to it, or (admin) take it off this overview. */}
+            {childMenu !== null &&
+                (() => {
+                    const c = childMaps.find((x) => x.id === childMenu.mapId);
+                    if (!c) return null;
+                    return (
+                        <CanvasMenu
+                            x={childMenu.x}
+                            y={childMenu.y}
+                            heading={c.name}
+                            subheading={c.device_count === 1 ? '1 device' : `${c.device_count} devices`}
+                            onClose={() => setChildMenu(null)}
+                            items={[
+                                { key: 'open', label: `Go to ${c.name}`, icon: <ArrowSquareOut weight="light" className="h-4 w-4 text-indigo-300" />, shortcut: keyHint('open'), onSelect: () => openMap(c.id, c.name) },
+                                ...(isAdmin
+                                    ? [
+                                          'divider' as const,
+                                          { key: 'detach', label: 'Remove from this overview...', icon: <LinkBreak weight="light" className="h-4 w-4" />, danger: true, onSelect: () => setDetachChildId(c.id) },
+                                      ]
+                                    : []),
+                            ]}
+                        />
+                    );
+                })()}
             {/* Right-click a note (or several selected): copy, duplicate, delete. */}
             {noteMenu !== null &&
                 (() => {
@@ -1800,6 +2026,7 @@ export function MapCanvas() {
                                           key: 'edit',
                                           label: 'Edit',
                                           icon: <PencilSimple weight="light" className="h-4 w-4 text-amber-300" />,
+                                          shortcut: keyHint('edit'),
                                           title: 'Edit the text (or double-click the note)',
                                           onSelect: () => {
                                               const id = noteNodeId(noteMenu.ids[0]);
@@ -1808,7 +2035,7 @@ export function MapCanvas() {
                                       }]
                                     : []),
                                 'divider',
-                                { key: 'delete', label: n === 1 ? 'Delete note' : `Delete ${n} notes`, icon: <TrashSimple weight="light" className="h-4 w-4" />, danger: true, onSelect: () => setConfirmDeleteNoteIds(noteMenu.ids) },
+                                { key: 'delete', label: n === 1 ? 'Delete note' : `Delete ${n} notes`, icon: <TrashSimple weight="light" className="h-4 w-4" />, danger: true, shortcut: keyHint('delete'), onSelect: () => setConfirmDeleteNoteIds(noteMenu.ids) },
                             ]}
                         />
                     );
@@ -1969,7 +2196,7 @@ export function MapCanvas() {
             )}
 
             {/* Hover a device link -> the two devices, the port on each end, and the load each way. */}
-            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && !gridPlace && (() => {
+            {linkHover && !historyLinkId && !nodeMenu && !noteMenu && !paneMenu && !linkMenu && !gridPlace && (() => {
                 const link = links?.find((l) => l.id === linkHover.linkId);
                 if (!link) return null;
                 const dev = (id: number) => devices?.find((d) => d.id === id);
@@ -1979,7 +2206,13 @@ export function MapCanvas() {
 
             {/* Single-click an edge -> history + an Edit tab to re-bind either end. */}
             {historyLinkId !== null && devices && links?.some((l) => l.id === historyLinkId) && (
-                <LinkHistoryDialog link={links.find((l) => l.id === historyLinkId)!} devices={devices} onClose={() => setHistoryLinkId(null)} />
+                <LinkHistoryDialog
+                    key={`${historyLinkId}-${historyTab}`}
+                    link={links.find((l) => l.id === historyLinkId)!}
+                    devices={devices}
+                    defaultTab={historyTab}
+                    onClose={() => setHistoryLinkId(null)}
+                />
             )}
 
             {/* ✕ on an edge -> confirm, then remove the link. */}

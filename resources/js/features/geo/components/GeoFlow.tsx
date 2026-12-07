@@ -1,5 +1,5 @@
 import { displayName } from '../../../lib/deviceName';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { ReactFlow, useReactFlow, useNodesState, useEdgesState, type Connection, type Node, type Edge } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { MapPin, Note } from '@phosphor-icons/react';
@@ -58,6 +58,12 @@ type Props = {
     onConnectDevices?: (c: { a: number; b: number; aHandle: string | null; bHandle: string | null }) => void; // draw a link
     unplaced?: Device[]; // the map's devices with no position yet, offered for pinning
     onPlaceDevice?: (id: number, lat: number, lng: number) => void;
+    /** Right-click a device or label (the caller's menus); left out on the public wallboard. */
+    onNodeMenu?: (e: ReactMouseEvent, node: Node) => void;
+    /** Right-click a link. */
+    onEdgeMenu?: (e: ReactMouseEvent, edge: Edge) => void;
+    /** Put a label into editing (E, or Edit in its menu); `at` makes each request new. */
+    noteEditRequest?: { noteId: number; at: number } | null;
 };
 
 /**
@@ -73,6 +79,7 @@ type Props = {
 export function GeoFlow({
     devices, links, memberIds, tileUrl, attribution, fitKey, selectedDeviceId = null,
     onDeviceClick, onDevicesMoved, emptyHint, topLeft, notes, noteHandlers, onConnectDevices, unplaced, onPlaceDevice,
+    onNodeMenu, onEdgeMenu, noteEditRequest,
 }: Props) {
     const { fitView, screenToFlowPosition } = useReactFlow();
     const wrapRef = useRef<HTMLDivElement>(null);
@@ -216,6 +223,13 @@ export function GeoFlow({
         setEdges(bundleParallel(built));
     }, [intraLinks, nodeIdOfDevice, statusById, setEdges, layers.links, layers.bandwidth, layers.ospf, clickable]);
 
+    // E / Edit on a label: the note node watches `editRequest`, as on the diagram.
+    useEffect(() => {
+        if (!noteEditRequest) return;
+        const id = `${NOTE_PREFIX}${noteEditRequest.noteId}`;
+        setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, editRequest: noteEditRequest.at } } : n)));
+    }, [noteEditRequest, setNodes]);
+
     // Selection highlight follows the inspector.
     useEffect(() => {
         setNodes((nds) => nds.map((n) => (n.type === 'device' ? { ...n, selected: Number(n.id) === selectedDeviceId } : n)));
@@ -250,7 +264,12 @@ export function GeoFlow({
                     onConnectDevices({ a, b, aHandle: c.sourceHandle ?? null, bHandle: c.targetHandle ?? null });
                 }}
                 elementsSelectable={clickable}
+                // React Flow's own delete key is off: it only took cards off the screen. The caller's
+                // Backspace / Delete shortcuts ask first and do it for real.
+                deleteKeyCode={null}
                 onNodeClick={(_, node) => node.type === 'device' && onDeviceClick?.(Number(node.id))}
+                onNodeContextMenu={onNodeMenu}
+                onEdgeContextMenu={onEdgeMenu}
                 onNodeDragStop={(_, node, dragged) => {
                     if (!onDevicesMoved) return;
                     // A multi-select drag moves several nodes; save each of them, not just the one

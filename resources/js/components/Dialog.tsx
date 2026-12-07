@@ -53,7 +53,7 @@ export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNod
     );
 }
 
-const cancelBtn = 'rounded-full px-4 py-2 text-sm font-medium text-white/60 transition-colors duration-300 ease-fluid hover:text-white/90';
+export const cancelBtn = 'rounded-full px-4 py-2 text-sm font-medium text-white/60 transition-colors duration-300 ease-fluid hover:text-white/90';
 
 /** Text-input dialog - replaces `window.prompt`. */
 export function PromptDialog({

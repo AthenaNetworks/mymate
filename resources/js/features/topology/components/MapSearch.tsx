@@ -1,9 +1,10 @@
 import { displayName } from '../../../lib/deviceName';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
-import { isMapShortcut, isUncovered } from '../lib/keyboard';
+import { isUncovered } from '../lib/keyboard';
+import { useMapKeys } from '../lib/shortcuts';
 
 /**
  * Find-a-device box for the map toolbar. React Flow has no built-in search - this filters
@@ -28,23 +29,21 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
     const mobileTriggerRef = useRef<HTMLButtonElement>(null);
 
     // `/` focuses the search. Whichever control this breakpoint shows (the other is display:
-    // none), and only if it isn't under a dialog. preventDefault keeps the `/` out of the box
+    // none), and only if it isn't under a dialog. Consuming the key keeps the `/` out of the box
     // and stops Firefox's quick find.
-    useEffect(() => {
-        const onSlash = (e: globalThis.KeyboardEvent) => {
-            if (e.key !== '/' || !isMapShortcut(e)) return;
-            if (isUncovered(inputRef.current)) {
-                e.preventDefault();
-                inputRef.current?.focus();
-                inputRef.current?.select();
-            } else if (isUncovered(mobileTriggerRef.current)) {
-                e.preventDefault();
-                setMobileOpen(true);
-            }
-        };
-        window.addEventListener('keydown', onSlash);
-        return () => window.removeEventListener('keydown', onSlash);
-    }, []);
+    useMapKeys((e) => {
+        if (e.key !== '/') return false;
+        if (isUncovered(inputRef.current)) {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+            return true;
+        }
+        if (isUncovered(mobileTriggerRef.current)) {
+            setMobileOpen(true);
+            return true;
+        }
+        return false;
+    });
 
     const query = q.trim().toLowerCase();
     const matches = useMemo(

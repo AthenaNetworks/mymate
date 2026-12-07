@@ -21,6 +21,24 @@ of commit subjects.
   The keys work while the map, its toolbar or nothing has focus, never while typing in a box or
   with a dialog open, and Ctrl/Cmd with `+`/`-` still zooms the browser. The search box and the
   zoom and map buttons show their keys.
+- Open and Edit for whatever is selected on the map, from the keyboard and from right-click
+  menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
+  map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link
+  or drawn map link. The menus gain the same items with their keys: devices (Open for every
+  operator; editing and the rest stay admin-only), links (new: history, edit, delete), child maps
+  on an overview (new: go to, remove from the overview) and portals (Go to for every operator).
+  `Backspace` takes the selected devices off the map and `Delete` deletes them everywhere; notes
+  and links are deleted by either. Every one asks first, in one dialog that counts each kind, and
+  the links attached to devices taken off the map stay unless "Also delete" is ticked. `Esc`
+  clears the selection, and `?` lists every shortcut. All of it works in geographic mode, which
+  gains right-click menus for devices, labels and links.
+
+### Fixed
+- `Backspace` on the map no longer deletes things without asking. With a device selected it took
+  the card off the screen only (it came back on reload) but deleted every link on that device
+  for good, including links to devices on other maps; with links selected (a click selects one, a
+  box selection takes every link on the boxed cards) it deleted them. Now it always asks first,
+  and keeps links unless told otherwise. In geographic mode it only hid cards until a reload.
 
 ## [2.3.0] - 2026-12-10
 

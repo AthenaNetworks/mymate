@@ -32,3 +32,10 @@ export function isUncovered(el: Element | null | undefined): boolean {
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return hit !== null && (hit === el || el.contains(hit));
 }
+
+const PLATFORM =
+    typeof navigator === 'undefined' ? '' : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent);
+export const IS_MAC = /mac|iphone|ipad/i.test(PLATFORM);
+
+/** A Ctrl/Cmd shortcut label for a menu, e.g. "⌘C" on a Mac, "Ctrl+C" elsewhere. */
+export const modShortcut = (key: string) => (IS_MAC ? `⌘${key}` : `Ctrl+${key}`);

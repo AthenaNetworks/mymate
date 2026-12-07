@@ -4,7 +4,7 @@ import { copyNotesToClipboard, getMapClipboard, toClipboardNotes, useMapClipboar
 import { pushToast } from '../../../lib/toast';
 import { useCreateMapNotes, useDeleteMapNote } from '../../maps/api/maps';
 import type { MapNote } from '../../../types';
-import { isTyping } from '../lib/keyboard';
+import { isTyping, modShortcut } from '../lib/keyboard';
 
 type XY = { x: number; y: number };
 
@@ -18,11 +18,8 @@ const DUPLICATE_OFFSET = 24;
 
 // navigator.platform is deprecated: use User-Agent Client Hints where the browser has them
 // (Chromium), else the user agent string.
-const PLATFORM =
-    typeof navigator === 'undefined' ? '' : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent);
-const IS_MAC = /mac|iphone|ipad/i.test(PLATFORM);
 /** Shortcut label for a menu, e.g. "⌘C" on a Mac, "Ctrl+C" elsewhere. */
-export const shortcut = (key: string) => (IS_MAC ? `⌘${key}` : `Ctrl+${key}`);
+export const shortcut = modShortcut;
 
 const plural = (n: number) => (n === 1 ? 'note' : `${n} notes`);
 

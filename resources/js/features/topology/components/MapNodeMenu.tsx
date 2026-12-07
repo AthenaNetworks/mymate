@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CaretRight, ClipboardText, Copy, CopySimple, EyeSlash, Eraser, LinkBreak, MapTrifold, PencilSimple, TrashSimple, TreeStructure } from '@phosphor-icons/react';
+import { ArrowSquareOut, CaretRight, ClipboardText, Copy, CopySimple, EyeSlash, Eraser, LinkBreak, MapTrifold, PencilSimple, TrashSimple, TreeStructure } from '@phosphor-icons/react';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
 import { ATTRIBUTE_LABEL, attributeOf, type DeviceAttributeClip, type DeviceAttributeKind } from '../../../lib/deviceAttributeClipboard';
+import { keyHint } from '../lib/shortcuts';
+
+/** A key hint at the right of a menu item, as the other map menus show them. */
+const Hint = ({ k }: { k: string }) => <span className="shrink-0 text-[10px] text-white/35">{k}</span>;
 
 const COPY_ITEMS: { kind: DeviceAttributeKind; label: string; title: string }[] = [
     { kind: 'icon', label: 'Copy icon', title: 'The icon and its colour (or the automatic icon)' },
@@ -38,7 +42,9 @@ const MARGIN = 8; // keep the menu clear of the viewport edges
  * going to the Devices page. Both live here now, with the reversible action and the destructive
  * one clearly separated - delete goes through a confirmation that counts what it takes with it.
  *
- * Admin-only: every item is a write, and non-admin operators are read-only app-wide (FR-38).
+ * Open device page (O; Shift, Ctrl or Cmd for a new tab) is for everyone. Edit (E) and every
+ * other item is a write, so the caller leaves those handlers out for a non-admin (read-only
+ * app-wide, FR-38) and the items aren't shown.
  *
  * Copy attribute: put this device's icon, location, poll method or parent on the attribute
  * clipboard; Paste then applies it to the right-clicked device, or to every selected one, until
@@ -55,6 +61,8 @@ export function MapNodeMenu({
     x,
     y,
     onThisMap,
+    onOpen,
+    onEdit,
     onSetParent,
     onClearParent,
     onRemoveFromMap,
@@ -73,10 +81,14 @@ export function MapNodeMenu({
     x: number;
     y: number;
     onThisMap: boolean;
-    onSetParent: () => void;
-    onClearParent: () => void;
-    onRemoveFromMap: () => void;
-    onDelete: () => void;
+    /** Open the device page; `newTab` with Shift / Ctrl / Cmd held. */
+    onOpen?: (newTab: boolean) => void;
+    /** Edit this device (one device; a multi-selection gets onBulkEdit instead). */
+    onEdit?: () => void;
+    onSetParent?: () => void;
+    onClearParent?: () => void;
+    onRemoveFromMap?: () => void;
+    onDelete?: () => void;
     onClose: () => void;
     /** How many device cards are selected along with this one; 2+ offers the bulk edit. */
     selectionCount?: number;
@@ -145,12 +157,41 @@ export function MapNodeMenu({
                     {device.parent_name ? `Under ${device.parent_name}` : 'No parent'}
                 </p>
 
-                {selectionCount >= 2 && onBulkEdit && (
+                {(onOpen || (selectionCount < 2 && onEdit) || (selectionCount >= 2 && onBulkEdit)) && (
                     <>
-                        <button onClick={run(onBulkEdit)} title="Change the same settings on every selected device" className={`${item} text-white/75`}>
-                            <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
-                            <span className="flex-1">Edit {selectionCount} selected devices...</span>
-                        </button>
+                        {onOpen && (
+                            <button
+                                onClick={(e) => {
+                                    onClose();
+                                    onOpen(e.shiftKey || e.ctrlKey || e.metaKey);
+                                }}
+                                onAuxClick={(e) => {
+                                    if (e.button !== 1) return; // middle-click: a new tab, as for a link
+                                    onClose();
+                                    onOpen(true);
+                                }}
+                                title="The full device page: graphs, ports, events (Shift+O or a Ctrl-click for a new tab)"
+                                className={`${item} text-white/75`}
+                            >
+                                <ArrowSquareOut weight="light" className="h-4 w-4 shrink-0 text-sky-300" />
+                                <span className="flex-1">Open device page</span>
+                                <Hint k={keyHint('open')} />
+                            </button>
+                        )}
+                        {selectionCount < 2 && onEdit && (
+                            <button onClick={run(onEdit)} className={`${item} text-white/75`}>
+                                <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-amber-300" />
+                                <span className="flex-1">Edit device...</span>
+                                <Hint k={keyHint('edit')} />
+                            </button>
+                        )}
+                        {selectionCount >= 2 && onBulkEdit && (
+                            <button onClick={run(onBulkEdit)} title="Change the same settings on every selected device" className={`${item} text-white/75`}>
+                                <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
+                                <span className="flex-1">Edit {selectionCount} selected devices...</span>
+                                <Hint k={keyHint('edit')} />
+                            </button>
+                        )}
                         <div className="my-1 h-px bg-white/10" />
                     </>
                 )}
@@ -236,18 +277,21 @@ export function MapNodeMenu({
                     );
                 })()}
 
-                <button onClick={run(onSetParent)} className={`${item} text-white/75`}>
-                    <TreeStructure weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
-                    <span className="flex-1">{device.parent_device_id === null ? 'Set parent...' : 'Change parent...'}</span>
-                </button>
-                {device.parent_device_id !== null && (
-                    <button onClick={run(onClearParent)} className={`${item} text-white/75`}>
-                        <LinkBreak weight="light" className="h-4 w-4 shrink-0 text-white/40" />
-                        <span className="flex-1">Clear parent</span>
-                    </button>
+                {onSetParent && (
+                    <>
+                        <button onClick={run(onSetParent)} className={`${item} text-white/75`}>
+                            <TreeStructure weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
+                            <span className="flex-1">{device.parent_device_id === null ? 'Set parent...' : 'Change parent...'}</span>
+                        </button>
+                        {device.parent_device_id !== null && onClearParent && (
+                            <button onClick={run(onClearParent)} className={`${item} text-white/75`}>
+                                <LinkBreak weight="light" className="h-4 w-4 shrink-0 text-white/40" />
+                                <span className="flex-1">Clear parent</span>
+                            </button>
+                        )}
+                        <div className="my-1 h-px bg-white/10" />
+                    </>
                 )}
-
-                <div className="my-1 h-px bg-white/10" />
 
                 {onAddToMap && (
                     <button
@@ -259,7 +303,7 @@ export function MapNodeMenu({
                         <span className="flex-1">{selectionCount >= 2 ? `Add ${selectionCount} devices to another map...` : 'Add to another map...'}</span>
                     </button>
                 )}
-                {onThisMap && (
+                {onThisMap && onRemoveFromMap && (
                     <button
                         onClick={run(onRemoveFromMap)}
                         title="Takes it off this map only - it stays monitored, and keeps its links and history"
@@ -267,16 +311,20 @@ export function MapNodeMenu({
                     >
                         <EyeSlash weight="light" className="h-4 w-4 shrink-0 text-white/40" />
                         <span className="flex-1">{selectionCount >= 2 ? `Remove ${selectionCount} devices from this map...` : 'Remove from this map'}</span>
+                        <Hint k={keyHint('remove')} />
                     </button>
                 )}
-                <button
-                    onClick={run(onDelete)}
-                    title="Deletes the device everywhere - monitoring, links and history included"
-                    className={`${item} text-rose-300/90 hover:bg-rose-500/10`}
-                >
-                    <TrashSimple weight="light" className="h-4 w-4 shrink-0" />
-                    <span className="flex-1">Delete device...</span>
-                </button>
+                {onDelete && (
+                    <button
+                        onClick={run(onDelete)}
+                        title="Deletes the device everywhere - monitoring, links and history included"
+                        className={`${item} text-rose-300/90 hover:bg-rose-500/10`}
+                    >
+                        <TrashSimple weight="light" className="h-4 w-4 shrink-0" />
+                        <span className="flex-1">{selectionCount >= 2 ? `Delete ${selectionCount} devices...` : 'Delete device...'}</span>
+                        <Hint k={keyHint('delete')} />
+                    </button>
+                )}
             </div>
         </>,
         document.body,

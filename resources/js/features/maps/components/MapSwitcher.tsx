@@ -9,7 +9,8 @@ import { PromptDialog, ConfirmDialog } from '../../../components/Dialog';
 import { ShareWallboardDialog } from './ShareWallboardDialog';
 import { setBackgroundEditorOpen } from '../api/background';
 import type { NetworkMap } from '../../../types';
-import { isMapShortcut, isUncovered } from '../../topology/lib/keyboard';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { useMapKeys } from '../../topology/lib/shortcuts';
 
 type MapDialog = { mode: 'create' } | { mode: 'rename'; id: number; current: string } | { mode: 'delete'; id: number; name: string };
 
@@ -55,15 +56,11 @@ export function MapSwitcher() {
     // focuses itself, so a map name can be typed straight away. Not while the button is covered
     // (a dialog, or the list itself, is open).
     const buttonRef = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
-        const onM = (e: KeyboardEvent) => {
-            if (e.key.toLowerCase() !== 'm' || e.repeat || !isMapShortcut(e) || !isUncovered(buttonRef.current)) return;
-            e.preventDefault();
-            setOpen(true);
-        };
-        window.addEventListener('keydown', onM);
-        return () => window.removeEventListener('keydown', onM);
-    }, []);
+    useMapKeys((e) => {
+        if (e.key.toLowerCase() !== 'm' || e.repeat || !isUncovered(buttonRef.current)) return false;
+        setOpen(true);
+        return true;
+    });
     // The list sizes to its longest map name (CSS `w-max`), but can't run past the right
     // edge of the viewport: measure the room right of the panel's left edge on open/resize.
     const panelRef = useRef<HTMLDivElement>(null);
