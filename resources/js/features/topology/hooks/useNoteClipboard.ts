@@ -4,6 +4,7 @@ import { copyNotesToClipboard, getMapClipboard, toClipboardNotes, useMapClipboar
 import { pushToast } from '../../../lib/toast';
 import { useCreateMapNotes, useDeleteMapNote } from '../../maps/api/maps';
 import type { MapNote } from '../../../types';
+import { isTyping } from '../lib/keyboard';
 
 type XY = { x: number; y: number };
 
@@ -24,11 +25,6 @@ const IS_MAC = /mac|iphone|ipad/i.test(PLATFORM);
 export const shortcut = (key: string) => (IS_MAC ? `⌘${key}` : `Ctrl+${key}`);
 
 const plural = (n: number) => (n === 1 ? 'note' : `${n} notes`);
-
-function isTyping(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
-    return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
-}
 
 /**
  * Copy / paste / duplicate / delete for map notes, from the right-click menus and the keyboard

@@ -230,7 +230,7 @@ export function GeoFlow({
     }, [nodes, fitKey, fitView]);
 
     return (
-        <div ref={wrapRef} className="relative h-full">
+        <div ref={wrapRef} data-map-keys className="relative h-full">
             {tileUrl && <GeoTileLayer baseZoom={baseZoom} tileUrl={tileUrl} />}
             <ReactFlow
                 nodes={nodes}

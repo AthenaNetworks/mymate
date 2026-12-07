@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Panel, useReactFlow, useStore } from '@xyflow/react';
 import { Plus, Minus, CornersOut } from '@phosphor-icons/react';
 import { useContrast } from '../../../lib/theme';
@@ -13,12 +14,13 @@ export function MapControls() {
     const high = useContrast() === 'high';
     const fitPad = high ? 0.08 : 0.3;
     const zoomPct = useStore((st) => Math.round(st.transform[2] * 100));
-    useMapKeyboardNav(() => fitView({ duration: 400, padding: fitPad })); // + / - / 0 / arrows, the keyboard twin of these buttons
+    const pillRef = useRef<HTMLDivElement>(null);
+    useMapKeyboardNav(() => fitView({ duration: 400, padding: fitPad }), pillRef); // + / - / 0 / arrows, the keyboard twin of these buttons
     const btn = 'grid h-8 w-8 place-items-center text-white/55 transition-colors duration-200 ease-fluid hover:bg-white/5 hover:text-white active:scale-95';
 
     return (
         <Panel position={high ? 'top-left' : 'bottom-left'} className="!m-4">
-            <div className="mm-zoom flex flex-col overflow-hidden rounded-full bg-surface/80 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.7)] ring-1 ring-white/10 backdrop-blur-xl">
+            <div ref={pillRef} className="mm-zoom flex flex-col overflow-hidden rounded-full bg-surface/80 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.7)] ring-1 ring-white/10 backdrop-blur-xl">
                 <button onClick={() => zoomIn({ duration: 200 })} title="Zoom in (+)" className={btn}>
                     <Plus weight="bold" className="h-4 w-4" />
                 </button>

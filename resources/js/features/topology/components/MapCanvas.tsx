@@ -1047,6 +1047,7 @@ export function MapCanvas() {
             {/* The canvas fills what is left under the toolbar strip. React Flow ignores a user `position`/`height` on its own root, hence the wrapper. */}
             <div
                 ref={setCanvasEl}
+                data-map-keys
                 onPointerMove={noteClip.trackPointer}
                 className={`absolute inset-x-0 bottom-0 ${gridPlace ? 'mm-placing' : ''}`}
                 style={{ top: toolbarH }}
@@ -1334,7 +1335,7 @@ export function MapCanvas() {
                 overlapping when they don\'t both fit (e.g. the search pill expanded on focus).
                 Two independently `absolute`-positioned corners used to paint over each other
                 here since neither knew the other\'s width. */}
-            <div ref={setToolbarEl} className="mm-toolbar absolute inset-x-0 top-0 z-10 flex flex-col items-start gap-2.5 border-b border-white/10 bg-surface px-4 py-3.5">
+            <div ref={setToolbarEl} data-map-keys className="mm-toolbar absolute inset-x-0 top-0 z-10 flex flex-col items-start gap-2.5 border-b border-white/10 bg-surface px-4 py-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                     {/* Below lg: one overflow button holding every map tool, at the start of the first
                         row (the tools row below is hidden then), so the toolbar takes one row fewer. */}

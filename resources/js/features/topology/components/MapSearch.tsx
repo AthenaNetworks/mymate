@@ -1,8 +1,9 @@
 import { displayName } from '../../../lib/deviceName';
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
+import { isMapShortcut, isUncovered } from '../lib/keyboard';
 
 /**
  * Find-a-device box for the map toolbar. React Flow has no built-in search - this filters
@@ -13,6 +14,9 @@ import type { Device } from '../../../types';
  * next to the map switcher) and a small icon trigger that opens a full-width overlay sheet
  * (below `sm`) - an always-expanded input there would collide with the edge-style/Tidy
  * layout controls pinned to the top-right on a narrow screen.
+ *
+ * `/` jumps to it from anywhere on the map (lib/keyboard rules): focuses the inline box, or on a
+ * narrow screen opens the sheet.
  */
 export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: (deviceId: number) => void }) {
     const [q, setQ] = useState('');
@@ -21,6 +25,26 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
     const [highlight, setHighlight] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
     const mobileInputRef = useRef<HTMLInputElement>(null);
+    const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+
+    // `/` focuses the search. Whichever control this breakpoint shows (the other is display:
+    // none), and only if it isn't under a dialog. preventDefault keeps the `/` out of the box
+    // and stops Firefox's quick find.
+    useEffect(() => {
+        const onSlash = (e: globalThis.KeyboardEvent) => {
+            if (e.key !== '/' || !isMapShortcut(e)) return;
+            if (isUncovered(inputRef.current)) {
+                e.preventDefault();
+                inputRef.current?.focus();
+                inputRef.current?.select();
+            } else if (isUncovered(mobileTriggerRef.current)) {
+                e.preventDefault();
+                setMobileOpen(true);
+            }
+        };
+        window.addEventListener('keydown', onSlash);
+        return () => window.removeEventListener('keydown', onSlash);
+    }, []);
 
     const query = q.trim().toLowerCase();
     const matches = useMemo(
@@ -92,7 +116,7 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
                         }}
                         onFocus={() => setOpen(true)}
                         onKeyDown={onKeyDown}
-                        placeholder="Find a device..."
+                        placeholder="Find a device... (/)"
                         className="w-32 bg-transparent text-[11px] text-white placeholder:text-white/30 outline-none transition-[width] duration-200 focus:w-48"
                     />
                     {q && (
@@ -122,8 +146,9 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
             {/* Icon-only trigger - below sm, opens a full-width overlay sheet instead of an
                 inline input, so it never fights the edge-style/Tidy layout controls for room. */}
             <button
+                ref={mobileTriggerRef}
                 onClick={() => setMobileOpen(true)}
-                title="Find a device"
+                title="Find a device (/)"
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface/80 text-white/55 ring-1 ring-white/10 backdrop-blur-xl transition-colors duration-200 hover:text-white sm:hidden"
             >
                 <MagnifyingGlass weight="bold" className="h-4 w-4" />

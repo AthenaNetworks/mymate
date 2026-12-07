@@ -16,9 +16,11 @@ of commit subjects.
 ### Added
 - The map can be driven from the keyboard, as the geographic view already could: `+` (or `=`)
   zooms in, `-` zooms out, `0` fits the map to the window, and the arrow keys pan while nothing
-  is selected (with cards selected, the arrows still move them). The keys work while the map (or
-  nothing else) has focus, never while typing in a box, and Ctrl/Cmd with `+`/`-` still zooms the browser.
-  The zoom buttons' tooltips name their keys.
+  is selected (with cards selected, the arrows still move them). `/` jumps to the Find a device
+  search, and `m` opens the map list with its search ready to type in (also in geographic mode).
+  The keys work while the map, its toolbar or nothing has focus, never while typing in a box or
+  with a dialog open, and Ctrl/Cmd with `+`/`-` still zooms the browser. The search box and the
+  zoom and map buttons show their keys.
 
 ## [2.3.0] - 2026-12-10
 
