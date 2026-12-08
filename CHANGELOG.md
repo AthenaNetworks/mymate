@@ -27,6 +27,8 @@ of commit subjects.
   or drawn map link. The menus gain the same items with their keys: devices (Open for every
   operator; editing and the rest stay admin-only), links (new: history, edit, delete), child maps
   on an overview (new: go to, remove from the overview) and portals (Go to for every operator).
+  The device menu groups Open, Edit and New device from this, then copied attributes with the
+  parent, then the map items, with Delete on its own at the bottom.
   `Backspace` takes the selected devices off the map and `Delete` deletes them everywhere; notes
   and links are deleted by either. Every one asks first, in one dialog that counts each kind, and
   the links attached to devices taken off the map stay unless "Also delete" is ticked. `Esc`

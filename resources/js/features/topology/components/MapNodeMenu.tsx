@@ -151,43 +151,38 @@ export function MapNodeMenu({
                     {device.parent_name ? `Under ${device.parent_name}` : 'No parent'}
                 </p>
 
-                {(onOpen || (selectionCount < 2 && onEdit) || (selectionCount >= 2 && onBulkEdit)) && (
-                    <>
-                        {onOpen && (
-                            <button
-                                onClick={(e) => {
-                                    onClose();
-                                    onOpen(e.shiftKey || e.ctrlKey || e.metaKey);
-                                }}
-                                onAuxClick={(e) => {
-                                    if (e.button !== 1) return; // middle-click: a new tab, as for a link
-                                    onClose();
-                                    onOpen(true);
-                                }}
-                                title="The full device page: graphs, ports, events (Shift+O or a Ctrl-click for a new tab)"
-                                className={`${item} text-white/75`}
-                            >
-                                <ArrowSquareOut weight="light" className="h-4 w-4 shrink-0 text-sky-300" />
-                                <span className="flex-1">Open device page</span>
-                                <Hint k={keyHint('open')} />
-                            </button>
-                        )}
-                        {selectionCount < 2 && onEdit && (
-                            <button onClick={run(onEdit)} className={`${item} text-white/75`}>
-                                <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-amber-300" />
-                                <span className="flex-1">Edit device...</span>
-                                <Hint k={keyHint('edit')} />
-                            </button>
-                        )}
-                        {selectionCount >= 2 && onBulkEdit && (
-                            <button onClick={run(onBulkEdit)} title="Change the same settings on every selected device" className={`${item} text-white/75`}>
-                                <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
-                                <span className="flex-1">Edit {selectionCount} selected devices...</span>
-                                <Hint k={keyHint('edit')} />
-                            </button>
-                        )}
-                        <div className="my-1 h-px bg-white/10" />
-                    </>
+                {onOpen && (
+                    <button
+                        onClick={(e) => {
+                            onClose();
+                            onOpen(e.shiftKey || e.ctrlKey || e.metaKey);
+                        }}
+                        onAuxClick={(e) => {
+                            if (e.button !== 1) return; // middle-click: a new tab, as for a link
+                            onClose();
+                            onOpen(true);
+                        }}
+                        title="The full device page: graphs, ports, events (Shift+O or a Ctrl-click for a new tab)"
+                        className={`${item} text-white/75`}
+                    >
+                        <ArrowSquareOut weight="light" className="h-4 w-4 shrink-0 text-sky-300" />
+                        <span className="flex-1">Open device page</span>
+                        <Hint k={keyHint('open')} />
+                    </button>
+                )}
+                {selectionCount < 2 && onEdit && (
+                    <button onClick={run(onEdit)} className={`${item} text-white/75`}>
+                        <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-amber-300" />
+                        <span className="flex-1">Edit device...</span>
+                        <Hint k={keyHint('edit')} />
+                    </button>
+                )}
+                {selectionCount >= 2 && onBulkEdit && (
+                    <button onClick={run(onBulkEdit)} title="Change the same settings on every selected device" className={`${item} text-white/75`}>
+                        <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
+                        <span className="flex-1">Edit {selectionCount} selected devices...</span>
+                        <Hint k={keyHint('edit')} />
+                    </button>
                 )}
 
                 {onCloneDevice && (
@@ -266,13 +261,14 @@ export function MapNodeMenu({
                                     </span>
                                 </button>
                             )}
-                            <div className="my-1 h-px bg-white/10" />
                         </>
                     );
                 })()}
 
                 {onSetParent && (
                     <>
+                        {/* Nothing above drew a line (history playback leaves out Clone and Copy). */}
+                        {!onCloneDevice && !onCopyAttribute && <div className="my-1 h-px bg-white/10" />}
                         <button onClick={run(onSetParent)} className={`${item} text-white/75`}>
                             <TreeStructure weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
                             <span className="flex-1">{device.parent_device_id === null ? 'Set parent...' : 'Change parent...'}</span>
@@ -309,15 +305,18 @@ export function MapNodeMenu({
                     </button>
                 )}
                 {onDelete && (
-                    <button
-                        onClick={run(onDelete)}
-                        title="Deletes the device everywhere - monitoring, links and history included"
-                        className={`${item} text-rose-300/90 hover:bg-rose-500/10`}
-                    >
-                        <TrashSimple weight="light" className="h-4 w-4 shrink-0" />
-                        <span className="flex-1">{selectionCount >= 2 ? `Delete ${selectionCount} devices...` : 'Delete device...'}</span>
-                        <Hint k={keyHint('delete')} />
-                    </button>
+                    <>
+                        <div className="my-1 h-px bg-white/10" />
+                        <button
+                            onClick={run(onDelete)}
+                            title="Deletes the device everywhere - monitoring, links and history included"
+                            className={`${item} text-rose-300/90 hover:bg-rose-500/10`}
+                        >
+                            <TrashSimple weight="light" className="h-4 w-4 shrink-0" />
+                            <span className="flex-1">{selectionCount >= 2 ? `Delete ${selectionCount} devices...` : 'Delete device...'}</span>
+                            <Hint k={keyHint('delete')} />
+                        </button>
+                    </>
                 )}
             </div>
         </>,
