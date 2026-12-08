@@ -188,6 +188,7 @@ export function MapNodeMenu({
 
                 {ip && (
                     <>
+                        <div className="my-1 h-px bg-white/10" />
                         <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/35">Tools</p>
                         <div className="grid grid-cols-3 gap-1 px-1 pb-1">
                             {linkOut(winboxUrl(ip), 'Winbox', <AppWindow weight="light" className="h-3.5 w-3.5" />, `Open ${ip} in Winbox`)}
@@ -224,7 +225,6 @@ export function MapNodeMenu({
                                     <PencilSimple weight="light" className="h-4 w-4 shrink-0 text-emerald-300" />
                                     <span className="flex-1">Edit {selectionCount} selected devices...</span>
                                 </button>
-                                <div className="my-1 h-px bg-white/10" />
                             </>
                         )}
 
@@ -304,7 +304,6 @@ export function MapNodeMenu({
                                             </span>
                                         </button>
                                     )}
-                                    <div className="my-1 h-px bg-white/10" />
                                 </>
                             );
                         })()}
@@ -342,6 +341,7 @@ export function MapNodeMenu({
                                 <span className="flex-1">{selectionCount >= 2 ? `Remove ${selectionCount} devices from this map...` : 'Remove from this map'}</span>
                             </button>
                         )}
+                        <div className="my-1 h-px bg-white/10" />
                         <button
                             onClick={run(onDelete)}
                             title="Deletes the device everywhere - monitoring, links and history included"

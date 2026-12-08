@@ -17,7 +17,9 @@ of commit subjects.
 - Right-clicking a device on the map shows a Tools section when it has an IP address: Winbox,
   SSH, Trace and Upgrade (the same as the buttons in the device panel), plus HTTP and HTTPS,
   which open the device's web page in a new tab. Every operator gets the tools. Upgrade, and the
-  parent, remove and delete items, stay admin-only as before. SSH, HTTP and HTTPS links to an
+  parent, remove and delete items, stay admin-only as before. The Tools sit at the top of the menu,
+  and the rest is grouped: editing and New device from this, then copied attributes with the
+  parent, then the map items, with Delete on its own at the bottom. SSH, HTTP and HTTPS links to an
   IPv6 address now put it in brackets, so they work, and the device panel's SSH button gets the
   same fix.
 
