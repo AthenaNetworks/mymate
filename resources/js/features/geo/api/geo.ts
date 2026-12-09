@@ -6,6 +6,9 @@ export interface MapConfig {
     tile_url: string;
     attribution: string;
     geocoder_enabled: boolean;
+    /** The default look of the tiles for everyone (MYMATE_MAP_TILES / Settings > Geo map). Older
+     *  servers don't send it; lib/mapTiles treats that as `auto`. */
+    tiles?: 'auto' | 'light' | 'dark';
     /** The Geo page's backup refresh of its device feed (seconds); 0 = off. Not sent to shared wallboards. */
     geo_refresh_seconds?: number;
     /** How long a status pulse lasts on the Geo page (ms, 300-6000); 0 = pulses off for everyone. */

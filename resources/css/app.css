@@ -1179,6 +1179,39 @@ label,
     animation: scanbar 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* Dark map tiles: the basemap (OpenStreetMap by default) is drawn light, so it's inverted and
+   hue-rotated back - land goes dark while water, parks and roads keep roughly their colours. Only
+   the tile layer is filtered (.mm-map-tiles: the Geo page's Leaflet tile layer and GeoTileLayer
+   behind geographic mode and wallboards); pins, links, labels and controls keep their real status
+   colours. Whether a map's tiles are dark is decided in lib/mapTiles.ts (the server's default,
+   MYMATE_MAP_TILES or Settings > Geo map, then this browser's own choice), which puts
+   .mm-tiles-dark on the map or the tile layer. Tune the look with the variables, eg live in the
+   browser's dev tools on :root.
+
+   --map-tiles-backdrop is what shows behind the Geo page's tiles while they load (eg zooming out).
+   It's OpenStreetMap's land colour after the filter, so a gap reads as land rather than a flash.
+   Leaflet's own stylesheet sets #ddd there, which flashed light grey. */
+:root {
+    --map-tiles-brightness: 0.95;
+    --map-tiles-contrast: 0.9;
+    --map-tiles-saturate: 0.8;
+    --map-tiles-backdrop: #1c1a16;
+}
+:root[data-contrast='high'] {
+    --map-tiles-brightness: 0.85;
+    --map-tiles-contrast: 1.25;
+    --map-tiles-saturate: 0.5;
+    --map-tiles-backdrop: #000000;
+}
+.mm-tiles-dark .mm-map-tiles,
+.mm-map-tiles.mm-tiles-dark {
+    filter: invert(1) hue-rotate(180deg) brightness(var(--map-tiles-brightness)) contrast(var(--map-tiles-contrast))
+        saturate(var(--map-tiles-saturate));
+}
+.leaflet-container.mm-map-backdrop.mm-tiles-dark {
+    background: var(--map-tiles-backdrop);
+}
+
 /* Geo map: a pin or cluster bubble pulses when one of its devices goes down (red) or recovers
    (green) live. Drawn as its own short-lived ring on top (GeoView), so a redraw of the pin can't
    cut it off and it never takes a click. --c is the colour, --grow how far the ring spreads,

@@ -26,6 +26,8 @@ import { isUncovered } from '../../topology/lib/keyboard';
 import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
 import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 import { GoToLocation } from './GoToLocation';
+import { MapTilesControl } from './MapTilesControl';
+import { useMapTiles } from '../../../lib/mapTiles';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
@@ -179,6 +181,7 @@ function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
 export function GeoView() {
     const isAdmin = useIsAdmin();
     const { data: config } = useMapConfig();
+    const tilesLook = useMapTiles(config?.tiles);
     // Status changes arrive live; the feed is re-read only as a backup (Settings > Geo map).
     useMapChannel();
     const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
@@ -207,6 +210,12 @@ export function GeoView() {
     // pinless world map.
     const [mapReady, setMapReady] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
+    // Dark tiles (app.css .mm-tiles-dark) are switched on the container directly: Leaflet adds its
+    // own classes to it (leaflet-container, leaflet-touch, ...), and a React className change
+    // would overwrite them all, leaving a blank map until a reload. Keep its className fixed.
+    useEffect(() => {
+        containerRef.current?.classList.toggle('mm-tiles-dark', tilesLook.dark);
+    }, [tilesLook.dark, config?.enabled]);
     const markersRef = useRef<Map<number, L.Marker>>(new Map());
     const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
     const backhaulLayerRef = useRef<L.LayerGroup | null>(null);
@@ -395,7 +404,8 @@ export function GeoView() {
         // keyboard handler by the same pill's keys: Leaflet's only listened once the map had been
         // clicked, and tripled its steps with Shift (so `+`, Shift+`=` on most layouts, zoomed 3 levels).
         const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false, keyboard: false });
-        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
+        // mm-map-tiles: inverted when the container has mm-tiles-dark (app.css); Leaflet puts it on the layer's container.
+        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19, className: 'mm-map-tiles' }).addTo(map);
         mapRef.current = map;
         // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
         const pulsePane = map.createPane('geoPulse');
@@ -889,7 +899,7 @@ export function GeoView() {
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}
-            <div ref={containerRef} className="h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
+            <div ref={containerRef} className="mm-map-backdrop h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
@@ -910,11 +920,15 @@ export function GeoView() {
                     onPlaceDevice={isAdmin ? startPlacing : undefined}
                     zoomMax={autoZoomMax}
                 />
+                <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
+                {/* Map settings for this browser: the tiles look (Light / Dark / Theme) and Pulse,
+                    which is left out when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
+                <MapTilesControl
+                    tiles={tilesLook}
+                    pulse={pulseMs > 0 ? { on: layers.pulse, onToggle: () => toggleLayer('pulse'), disabled: !layers.sites } : undefined}
+                />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
-                <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
-                {/* Hidden when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
-                {pulseMs > 0 && <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />}
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}

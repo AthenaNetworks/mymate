@@ -68,6 +68,9 @@ export function useWallMapConfig(enabled: boolean) {
         },
         enabled,
         staleTime: Infinity,
+        // Re-read now and then, so a wallboard left up picks up an admin's change to the default
+        // map tiles look without a reload.
+        refetchInterval: 10 * 60_000,
     });
 }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\SiteLink;
 use App\Support\DeviceGeo;
+use App\Support\MapTilesSettings;
 use App\Support\Settings;
 use App\Support\SiteLinkLiveness;
 use App\Support\Visibility;
@@ -22,7 +23,7 @@ use Illuminate\Support\Facades\Http;
 class GeoController extends Controller
 {
     /** Tile URL + attribution for the Leaflet overlay; geo is disabled when tile_url is empty. */
-    public function config(Settings $settings): JsonResponse
+    public function config(Settings $settings, MapTilesSettings $tiles): JsonResponse
     {
         $tileUrl = (string) config('mymate.map.tile_url', '');
 
@@ -30,6 +31,8 @@ class GeoController extends Controller
             'enabled' => $tileUrl !== '',
             'tile_url' => $tileUrl,
             'attribution' => (string) config('mymate.map.tile_attribution', ''),
+            // The default look of the tiles (auto / light / dark); a browser may pick its own.
+            'tiles' => $tiles->current(),
             'geocoder_enabled' => (string) config('mymate.map.geocoder_url', '') !== '',
             // The Geo page's backup refresh of its device feed, in seconds; 0 = off (live updates only).
             'geo_refresh_seconds' => $settings->getInt('geomap.refresh_interval', 180),
