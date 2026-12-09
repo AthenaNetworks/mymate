@@ -52,6 +52,7 @@ export type KeyId =
     | 'panGeo'
     | 'search'
     | 'goTo'
+    | 'devicesSearch'
     | 'maps'
     | 'filter'
     | 'settings'
@@ -75,8 +76,8 @@ export type KeyId =
     | 'navGo'
     | 'navClose';
 
-/** Where a key works: the /map diagram, /map's geographic mode, the /geo page, or any other page. */
-export type MapView = 'diagram' | 'geoMode' | 'geoPage' | 'page';
+/** Where a key works: the /map diagram, /map's geographic mode, the /geo page, the Devices page, or any other page. */
+export type MapView = 'diagram' | 'geoMode' | 'geoPage' | 'devicesPage' | 'page';
 
 type KeyDef = {
     keys: string[]; // as shown, one chip each
@@ -89,7 +90,7 @@ const DIAGRAM: MapView[] = ['diagram'];
 const MAP_PAGE: MapView[] = ['diagram', 'geoMode']; // /map, in either mode
 const ZOOMABLE: MapView[] = ['diagram', 'geoPage']; // geographic mode has no zoom keys yet
 const GEO_PAGE: MapView[] = ['geoPage'];
-const EVERYWHERE: MapView[] = ['diagram', 'geoMode', 'geoPage', 'page']; // every page (lib/appKeys)
+const EVERYWHERE: MapView[] = ['diagram', 'geoMode', 'geoPage', 'devicesPage', 'page']; // every page (lib/appKeys)
 
 const BACKSPACE = IS_MAC ? '⌫' : 'Backspace';
 const DELETE = IS_MAC ? 'Fn+⌫' : 'Del';
@@ -102,6 +103,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
     panGeo: { keys: ['←', '↑', '→', '↓'], label: 'Pan', views: GEO_PAGE },
     search: { keys: ['/'], label: 'Find a device', views: DIAGRAM },
     goTo: { keys: ['/'], label: 'Go to a place, coordinates or device', views: GEO_PAGE },
+    devicesSearch: { keys: ['/'], label: 'Search the device list (Esc leaves it)', views: ['devicesPage'] },
     maps: { keys: ['M'], label: 'Switch map', views: MAP_PAGE },
     filter: { keys: ['F'], label: 'Filter devices by status and type', views: GEO_PAGE },
     settings: { keys: ['S'], label: 'Map settings (tiles, and pulses on the Geo page)', views: ['geoMode', 'geoPage'] },
@@ -130,7 +132,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
 export const KEY_GROUPS: { title: string; ids: KeyId[] }[] = [
     { title: 'Go to', ids: ['navOpen', 'navMove', 'navEnds', 'navLetter', 'navGo', 'navClose'] },
     { title: 'Move around', ids: ['zoomIn', 'zoomOut', 'fit', 'pan', 'panGeo'] },
-    { title: 'Find', ids: ['search', 'goTo', 'maps', 'filter'] },
+    { title: 'Find', ids: ['search', 'goTo', 'devicesSearch', 'maps', 'filter'] },
     { title: 'Selection', ids: ['open', 'openTab', 'edit', 'remove', 'delete', 'deselect'] },
     { title: 'View', ids: ['panel', 'placePanel', 'settings', 'close'] },
     { title: 'Notes', ids: ['copy', 'paste', 'duplicate'] },

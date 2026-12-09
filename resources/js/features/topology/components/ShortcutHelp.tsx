@@ -8,17 +8,19 @@ import { useIsAdmin } from '../../auth/api/auth';
 /**
  * `?`: every keyboard shortcut, from the same table the menus take their key hints from
  * (lib/shortcuts), listing only the keys that work in this view: the /map diagram, its geographic
- * mode, the /geo page, or (`page`, mounted by AppShell) any other page.
+ * mode, the /geo page, or (mounted by AppShell) the Devices page or any other page.
  *
  * `?` is an app-wide key (lib/appKeys), so it also works with focus in the menu or a side panel.
  */
 export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
+    // Mounted by AppShell off the map pages ('page', or 'devicesPage' on Devices).
+    const offMap = view === 'page' || view === 'devicesPage';
     const [open, setOpen] = useState(false);
     const isAdmin = useIsAdmin();
     useAppKey((e) => {
         // Not over another dialog: the map (its first `data-map-keys` element), or off the map
         // pages the top bar, must be in view.
-        const probe = document.querySelector(view === 'page' ? '.mm-header' : '[data-map-keys]');
+        const probe = document.querySelector(offMap ? '.mm-header' : '[data-map-keys]');
         if (e.key !== '?' || open || !isUncovered(probe)) return false;
         setOpen(true);
         return true;
@@ -53,7 +55,7 @@ export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
                 })}
             </div>
             <p className="mt-4 text-[11px] text-white/35">
-                {view === 'page' ? 'Keys work anywhere on the page, not while typing or with a dialog open.' : 'Map keys work while the map has focus; Go to and ? work anywhere. None work while typing or with a dialog open.'}
+                {offMap ? 'Keys work anywhere on the page, not while typing or with a dialog open.' : 'Map keys work while the map has focus; Go to and ? work anywhere. None work while typing or with a dialog open.'}
             </p>
         </ModalShell>
     );

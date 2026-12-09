@@ -36,6 +36,8 @@ of commit subjects.
   `Esc` leaves the menu and puts the cursor back where it was. `?` now lists the shortcuts on
   every page, with the menu keys in a new Go to group. The menu button shows its key, and `Esc`
   closes the menu however it was opened.
+- On the Devices page, `/` puts the cursor in the search box (as on the Map page) and `Esc` takes
+  it out again, keeping the text. The box shows its key, and `?` lists it.
 - Open and Edit for whatever is selected on the map, from the keyboard and from right-click
   menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
   map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link

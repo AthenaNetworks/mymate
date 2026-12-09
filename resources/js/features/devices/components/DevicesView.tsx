@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TrashSimple, ArrowRight, ListDashes, DownloadSimple, PencilSimple, Pause, Play, MagnifyingGlass, MapTrifold, CaretLeft, CaretRight, Scroll } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDeviceStats, useDeviceVersions, type DeviceListParams } from '../api/getDevices';
 import { useDeleteDevice } from '../api/deleteDevice';
@@ -26,6 +26,7 @@ import { showOnMap } from '../../device-page/lib/location';
 import { apiClient } from '../../../lib/apiClient';
 import { displayName } from '../../../lib/deviceName';
 import { useQueryClient } from '@tanstack/react-query';
+import { isUncovered, useAppKey } from '../../../lib/appKeys';
 
 type PendingUpgrade = { ids: number[]; willUpgrade: UpgradePlanRow[]; skipped: UpgradePlanRow[] };
 
@@ -73,6 +74,15 @@ export function DevicesView() {
     // had (listPrefs) so opening a device and coming back, or reloading, keeps the same list.
     const [saved] = useState(() => loadListPrefs(SORTS.map((s) => s.value), DEVICE_TYPES));
     const [query, setQuery] = useState(saved.query);
+    const searchRef = useRef<HTMLInputElement>(null);
+    // `/` puts the cursor in the search, as on the map (not while typing, nor under a dialog).
+    // Consuming the key keeps the `/` out of the box and stops Firefox's quick find.
+    useAppKey((e) => {
+        if (e.key !== '/' || !isUncovered(searchRef.current)) return false;
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return true;
+    });
     const [statusFilter, setStatusFilter] = useState(saved.status);
     const [typeFilter, setTypeFilter] = useState(saved.type);
     const [monitoredFilter, setMonitoredFilter] = useState(saved.monitored);
@@ -356,9 +366,14 @@ export function DevicesView() {
                                 <div className="relative min-w-[10rem] flex-1">
                                     <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                                     <input
+                                        ref={searchRef}
                                         value={query}
                                         onChange={(e) => setQuery(e.target.value)}
-                                        placeholder="Search name, IP, model..."
+                                        // Esc leaves the box, keeping the text (and the filtered list).
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') e.currentTarget.blur();
+                                        }}
+                                        placeholder="Search name, IP, model... (/)"
                                         className="w-full rounded-lg bg-white/[0.04] py-1.5 pl-8 pr-3 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40 placeholder:text-white/30"
                                     />
                                 </div>

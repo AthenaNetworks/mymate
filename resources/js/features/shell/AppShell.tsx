@@ -99,7 +99,7 @@ export function AppShell() {
             {view === 'settings' && <SettingsView />}
             {view === 'import' && <ImportView />}
             {/* `?` off the map pages (the map and Geo pages mount their own, listing their keys). */}
-            {view !== 'map' && view !== 'geo' && <ShortcutHelp view="page" />}
+            {view !== 'map' && view !== 'geo' && <ShortcutHelp view={view === 'devices' ? 'devicesPage' : 'page'} />}
         </main>
     );
 
