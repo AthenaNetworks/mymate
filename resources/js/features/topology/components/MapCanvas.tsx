@@ -38,6 +38,8 @@ import { MapBreadcrumb } from '../../maps/components/MapBreadcrumb';
 import { MapSearch } from './MapSearch';
 import { MapNodeMenu, type NodeMenuState } from './MapNodeMenu';
 import { BulkEditDevicesDialog } from '../../devices/components/BulkEditDevicesDialog';
+import { TraceModal } from './TraceModal';
+import { useUpgradeDevices } from '../../devices/api/upgradeDevices';
 import { AddToMapDialog } from './AddToMapDialog';
 import { MapPortalMenu, type PortalMenuState } from './MapPortalMenu';
 import { CanvasMenu } from './CanvasMenu';
@@ -286,7 +288,7 @@ export function MapCanvas() {
         window.addEventListener('resize', measure);
         return () => window.removeEventListener('resize', measure);
     }, [toolsMenu]);
-    // Right-click device management (GitHub #45): the node menu, and the two dialogs it opens.
+    // Right-click device management (GitHub #45): the node menu, and the dialogs it opens.
     const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null);
     const [portalMenu, setPortalMenu] = useState<PortalMenuState | null>(null); // right-click an inter-map portal
     const resetPortal = useResetPortalPosition();
@@ -299,6 +301,9 @@ export function MapCanvas() {
     // Right-click a link (device link or a drawn link between child maps), or a child-map card.
     const [linkMenu, setLinkMenu] = useState<{ kind: 'link' | 'maplink'; id: number; x: number; y: number } | null>(null);
     const [childMenu, setChildMenu] = useState<{ mapId: number; x: number; y: number } | null>(null);
+    const [traceDeviceId, setTraceDeviceId] = useState<number | null>(null); // node menu > Trace
+    const [upgradeDeviceId, setUpgradeDeviceId] = useState<number | null>(null); // node menu > Upgrade (confirm)
+    const upgrade = useUpgradeDevices();
     // Node menu > Add to another map: the devices (with where they sit here) + the header label.
     const [addToOtherMap, setAddToOtherMap] = useState<{ devices: { deviceId: number; x: number; y: number }[]; title: string } | null>(null);
     // Arrange in grid (Tidy menu): the settings dialog, then "click where it goes" on the map.
@@ -1296,11 +1301,11 @@ export function MapCanvas() {
                         setInspectorOpen(true); // surface the inspector sheet on phones/tablets
                     }
                 }}
-                // Right-click a device card -> open its page (everyone) or, for an admin, edit and
-                // manage it in place (GitHub #45): parent, remove from this map, delete. Selecting
-                // it first makes the menu's target unambiguous (focus ring + the inspector follows
-                // along). Portals, child maps and notes get their own menus; images keep the
-                // browser's own menu.
+                // Right-click a device card -> open its page (everyone), its tools (Winbox, SSH, HTTP/S,
+                // trace, upgrade) when it has an IP and, for an admin, edit and manage it in place
+                // (GitHub #45): parent, remove from this map, delete. Selecting it first makes the
+                // menu's target unambiguous (focus ring + the inspector follows along). Portals,
+                // child maps and notes get their own menus; images keep the browser's own menu.
                 onNodeContextMenu={(e, node) => {
                     if (gridPlace) {
                         e.preventDefault(); // placing a grid: no menus until it's placed or cancelled
@@ -1854,7 +1859,10 @@ export function MapCanvas() {
                             device={d}
                             x={nodeMenu.x}
                             y={nodeMenu.y}
+                            isAdmin={isAdmin}
                             onThisMap={memberSet.has(d.id)}
+                            onTrace={() => setTraceDeviceId(d.id)}
+                            onUpgrade={() => setUpgradeDeviceId(d.id)}
                             onOpen={(newTab) => openDevice(d.id, newTab)}
                             // Everything below Open is a write: an admin's, and not during playback.
                             onEdit={canDrag ? () => setEditDeviceId(d.id) : undefined}
@@ -2173,6 +2181,46 @@ export function MapCanvas() {
             {deleteDeviceId !== null && devices?.some((d) => d.id === deleteDeviceId) && (
                 <DeleteDeviceDialog device={devices.find((d) => d.id === deleteDeviceId)!} onClose={() => setDeleteDeviceId(null)} />
             )}
+
+            {/* Node menu > Trace: the inspector's live MTR to the device's mgmt IP. The run stops
+                when this closes. */}
+            {traceDeviceId !== null &&
+                (() => {
+                    const d = devices?.find((x) => x.id === traceDeviceId);
+                    if (!d?.mgmt_ip) return null;
+                    return <TraceModal deviceId={d.id} deviceName={d.name} targetIp={d.mgmt_ip} onClose={() => setTraceDeviceId(null)} />;
+                })()}
+
+            {/* Node menu > Upgrade: same confirmation and job as the inspector's button. */}
+            {upgradeDeviceId !== null &&
+                (() => {
+                    const d = devices?.find((x) => x.id === upgradeDeviceId);
+                    if (!d) return null;
+                    return (
+                        <ConfirmDialog
+                            title="Upgrade RouterOS"
+                            message={
+                                <>
+                                    Upgrade <span className="font-semibold text-white/85">{d.name}</span>? It downloads the latest RouterOS and reboots the
+                                    device.
+                                </>
+                            }
+                            confirmLabel="Upgrade"
+                            busy={upgrade.isPending}
+                            onConfirm={() =>
+                                upgrade.mutate(
+                                    { deviceIds: [d.id] },
+                                    {
+                                        onSuccess: () => pushToast({ title: `${d.name}: upgrade queued`, detail: 'Downloading + rebooting', tone: 'info' }),
+                                        onError: () => pushToast({ title: `${d.name}: couldn't queue upgrade`, tone: 'down' }),
+                                        onSettled: () => setUpgradeDeviceId(null),
+                                    },
+                                )
+                            }
+                            onClose={() => setUpgradeDeviceId(null)}
+                        />
+                    );
+                })()}
 
             {/* Add a device (or a generic internet object) straight onto this map: create it, then
                 drop it at the current viewport centre and select it. The dialog creates with

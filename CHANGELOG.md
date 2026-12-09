@@ -27,8 +27,6 @@ of commit subjects.
   or drawn map link. The menus gain the same items with their keys: devices (Open for every
   operator; editing and the rest stay admin-only), links (new: history, edit, delete), child maps
   on an overview (new: go to, remove from the overview) and portals (Go to for every operator).
-  The device menu groups Open, Edit and New device from this, then copied attributes with the
-  parent, then the map items, with Delete on its own at the bottom.
   `Backspace` takes the selected devices off the map and `Delete` deletes them everywhere; notes
   and links are deleted by either. Every one asks first, in one dialog that counts each kind, and
   the links attached to devices taken off the map stay unless "Also delete" is ticked. `Esc`
@@ -38,6 +36,14 @@ of commit subjects.
   link and drawn map link editors, the add-child-map and link history dialogs and the traffic
   chart, which ignored it. Only the top one closes, so a list open inside a dialog closes first
   and the dialog on the next press, and closing one no longer also clears the map's selection.
+- Right-clicking a device on the map shows a Tools section when it has an IP address: Winbox,
+  SSH, Trace and Upgrade (the same as the buttons in the device panel), plus HTTP and HTTPS,
+  which open the device's web page in a new tab. Every operator gets the tools. Upgrade, and the
+  parent, remove and delete items, stay admin-only as before. The Tools sit at the top of the menu,
+  and the rest is grouped: Open, Edit and New device from this, then copied attributes with the
+  parent, then the map items, with Delete on its own at the bottom. SSH, HTTP and HTTPS links to an
+  IPv6 address now put it in brackets, so they work, and the device panel's SSH button gets the
+  same fix.
 
 ### Fixed
 - `Backspace` on the map no longer deletes things without asking. With a device selected it took
