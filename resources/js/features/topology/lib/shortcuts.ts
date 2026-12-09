@@ -54,6 +54,7 @@ export type KeyId =
     | 'goTo'
     | 'maps'
     | 'filter'
+    | 'settings'
     | 'open'
     | 'openTab'
     | 'edit'
@@ -97,6 +98,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
     goTo: { keys: ['/'], label: 'Go to a place, coordinates or device', views: GEO_PAGE },
     maps: { keys: ['M'], label: 'Switch map', views: MAP_PAGE },
     filter: { keys: ['F'], label: 'Filter devices by status and type', views: GEO_PAGE },
+    settings: { keys: ['S'], label: 'Map settings (tiles, and pulses on the Geo page)', views: ['geoMode', 'geoPage'] },
     open: { keys: ['O'], label: 'Open the selected device, map or link', views: MAP_PAGE },
     openTab: { keys: ['Shift+O'], label: 'Open it in a new tab', views: MAP_PAGE },
     edit: { keys: ['E'], label: 'Edit the selection', views: MAP_PAGE },
@@ -116,7 +118,7 @@ export const KEY_GROUPS: { title: string; ids: KeyId[] }[] = [
     { title: 'Move around', ids: ['zoomIn', 'zoomOut', 'fit', 'pan', 'panGeo'] },
     { title: 'Find', ids: ['search', 'goTo', 'maps', 'filter'] },
     { title: 'Selection', ids: ['open', 'openTab', 'edit', 'remove', 'delete', 'deselect'] },
-    { title: 'View', ids: ['panel', 'placePanel', 'close'] },
+    { title: 'View', ids: ['panel', 'placePanel', 'settings', 'close'] },
     { title: 'Notes', ids: ['copy', 'paste', 'duplicate'] },
     { title: 'Help', ids: ['help'] },
 ];

@@ -4,6 +4,8 @@ import { useIsAdmin } from '../../auth/api/auth';
 import { navigateTo } from '../../../lib/shellStore';
 import type { MapTilesMode } from '../../../lib/mapTiles';
 import { useEscapeToClose } from '../../../lib/useEscapeToClose';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
 
 const OPTIONS: { id: MapTilesMode; label: string }[] = [
     { id: 'light', label: 'Light' },
@@ -43,14 +45,25 @@ export function MapTilesControl({
     }, [open]);
     useEscapeToClose(() => setOpen(false), open);
 
+    // `S` opens the panel, as the gear does, on the Geo page and in geographic mode (wherever this
+    // button is). It only opens: Esc or a click closes it. Not while typing, and not with a
+    // dialog over the button.
+    const gear = useRef<HTMLButtonElement>(null);
+    useMapKeys((e) => {
+        if ((e.key !== 's' && e.key !== 'S') || open || e.repeat || !isUncovered(gear.current)) return false;
+        setOpen(true);
+        return true;
+    });
+
     return (
         <div ref={wrap} className="relative">
             <button
+                ref={gear}
                 type="button"
                 onClick={() => setOpen((o) => !o)}
                 aria-expanded={open}
                 aria-label="Map settings"
-                title="Map settings"
+                title={`Map settings (${keyHint('settings')})`}
                 className={`grid h-9 w-9 place-items-center rounded-full bg-surface/95 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors ${
                     open ? 'text-emerald-300 ring-emerald-400/45' : 'text-white/75 ring-white/15 hover:text-white'
                 }`}
