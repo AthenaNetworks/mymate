@@ -21,6 +21,7 @@ import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
+import { ShortcutHelp } from '../../topology/components/ShortcutHelp';
 import { GoToLocation } from './GoToLocation';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
@@ -361,8 +362,10 @@ export function GeoView() {
     useEffect(() => {
         const el = containerRef.current;
         if (!config?.enabled || !el || mapRef.current) return;
-        // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill).
-        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
+        // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill), and its
+        // keyboard handler by the same pill's keys: Leaflet's only listened once the map had been
+        // clicked, and tripled its steps with Shift (so `+`, Shift+`=` on most layouts, zoomed 3 levels).
+        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false, keyboard: false });
         L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
         mapRef.current = map;
         // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
@@ -850,7 +853,10 @@ export function GeoView() {
     }
 
     return (
-        <div className="relative flex h-full">
+        // data-map-keys: the map shortcuts work while focus is anywhere on this page (a toolbar
+        // button just clicked, say), as well as on nothing; never in its search boxes.
+        <div data-map-keys className="relative flex h-full">
+            <ShortcutHelp view="geoPage" />
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}

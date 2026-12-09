@@ -7,7 +7,7 @@ import { useMapKeys } from '../lib/shortcuts';
 const PAN_STEP = 80;
 
 /** Which way the view moves for an arrow key: the map content shifts opposite to where you look. */
-function panDelta(key: string, step = PAN_STEP): { dx: number; dy: number } | null {
+export function panDelta(key: string, step = PAN_STEP): { dx: number; dy: number } | null {
     switch (key) {
         case 'ArrowLeft':
             return { dx: step, dy: 0 };
@@ -22,8 +22,13 @@ function panDelta(key: string, step = PAN_STEP): { dx: number; dy: number } | nu
     }
 }
 
+/** The zoom / fit keys, shared with /geo (GeoZoomControls). */
+export const ZOOM_IN_KEYS = ['+', '='];
+export const ZOOM_OUT_KEYS = ['-', '_'];
+export const FIT_KEY = '0';
+
 /**
- * Keyboard navigation for the map canvas, like Leaflet's on /geo:
+ * Keyboard navigation for the map canvas, the same keys as /geo's (GeoZoomControls):
  * `+` / `=` zoom in, `-` / `_` zoom out, `0` fits the map to the view, and the arrow keys pan
  * while nothing is selected (with cards or links selected, arrows are left to React Flow,
  * which moves selected cards). Registered with the map's shortcut listener (lib/shortcuts), so
@@ -35,14 +40,14 @@ export function useMapKeyboardNav(fit: () => void, controls: RefObject<HTMLEleme
     const { zoomIn, zoomOut, getViewport, setViewport, getNodes, getEdges } = useReactFlow();
 
     useMapKeys((e) => {
-        if (!['+', '=', '-', '_', '0'].includes(e.key) && panDelta(e.key) === null) return false;
+        if (![...ZOOM_IN_KEYS, ...ZOOM_OUT_KEYS, FIT_KEY].includes(e.key) && panDelta(e.key) === null) return false;
         if (!isUncovered(controls.current)) return false;
 
-        if (e.key === '+' || e.key === '=') {
+        if (ZOOM_IN_KEYS.includes(e.key)) {
             zoomIn({ duration: 200 });
-        } else if (e.key === '-' || e.key === '_') {
+        } else if (ZOOM_OUT_KEYS.includes(e.key)) {
             zoomOut({ duration: 200 });
-        } else if (e.key === '0') {
+        } else if (e.key === FIT_KEY) {
             fit();
         } else {
             const d = panDelta(e.key)!;

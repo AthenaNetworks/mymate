@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Keyboard } from '@phosphor-icons/react';
 import { ModalShell } from '../../../components/Dialog';
-import { KEYS, KEY_GROUPS, useMapKeys } from '../lib/shortcuts';
+import { KEYS, KEY_GROUPS, useMapKeys, type MapView } from '../lib/shortcuts';
 import { isUncovered } from '../lib/keyboard';
 
 /**
  * `?` on the map view: every keyboard shortcut, from the same table the menus take their key
- * hints from (lib/shortcuts). In geographic mode the diagram-only keys are left out.
+ * hints from (lib/shortcuts), listing only the keys that work in this view: the /map diagram, its
+ * geographic mode, or the /geo page.
  */
-export function ShortcutHelp({ geo = false }: { geo?: boolean }) {
+export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
     const [open, setOpen] = useState(false);
     useMapKeys((e) => {
         // Not over another dialog: the map (its first `data-map-keys` element) must be in view.
@@ -22,7 +23,7 @@ export function ShortcutHelp({ geo = false }: { geo?: boolean }) {
         <ModalShell icon={<Keyboard weight="light" className="h-5 w-5" />} title="Keyboard shortcuts" onClose={() => setOpen(false)}>
             <div className="space-y-4">
                 {KEY_GROUPS.map((g) => {
-                    const ids = g.ids.filter((id) => !(geo && KEYS[id].diagramOnly));
+                    const ids = g.ids.filter((id) => KEYS[id].views.includes(view));
                     if (ids.length === 0) return null;
                     return (
                         <section key={g.title}>

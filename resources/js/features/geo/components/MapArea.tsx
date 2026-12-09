@@ -19,7 +19,7 @@ export function MapArea() {
         return (
             <>
                 <GeoFlowCanvas />
-                <ShortcutHelp geo />
+                <ShortcutHelp view="geoMode" />
             </>
         );
     }

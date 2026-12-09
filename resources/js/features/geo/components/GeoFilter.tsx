@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Funnel } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import type { DeviceType } from '../../../types';
 import type { GeoDevice } from '../api/sites';
 import { NO_FILTER, type GeoFilter } from './geoLayers';
 import { useEscapeToClose } from '../../../lib/useEscapeToClose';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
 
 const STATUSES: { value: GeoDevice['status']; label: string; dot: string }[] = [
     { value: 'up', label: 'Up', dot: 'bg-emerald-400' },
@@ -46,6 +48,15 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
 
     useEscapeToClose(() => setOpen(false), open);
 
+    // `F` opens the filter, as the button does. It only opens: Esc (or a click) closes it. Not
+    // while typing, and not with a dialog over the button.
+    const button = useRef<HTMLButtonElement>(null);
+    useMapKeys((e) => {
+        if ((e.key !== 'f' && e.key !== 'F') || open || !isUncovered(button.current)) return false;
+        setOpen(true);
+        return true;
+    });
+
     // Counts are of every placed device, whatever the filter, so a hidden option still says how
     // many it would bring back.
     const counts = useMemo(() => {
@@ -70,9 +81,10 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
     return (
         <>
             <button
+                ref={button}
                 type="button"
                 onClick={() => setOpen((o) => !o)}
-                title="Show or hide devices by status and type"
+                title={`Show or hide devices by status and type (${keyHint('filter')})`}
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ring-1 backdrop-blur transition-colors ${

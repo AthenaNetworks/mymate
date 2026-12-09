@@ -21,6 +21,11 @@ of commit subjects.
   The keys work while the map, its toolbar or nothing has focus, never while typing in a box or
   with a dialog open, and Ctrl/Cmd with `+`/`-` still zooms the browser. The search box and the
   zoom and map buttons show their keys.
+- The Geo page's keys work as soon as it opens, with no need to click the map first: `+` and `-`
+  zoom one level (Shift no longer makes `+` jump three), `0` fits the map like the Fit to view
+  button, the arrow keys pan, `F` opens the Filter, and `?` lists the page's shortcuts (including
+  `/` for Go to location). Like the Map page's, they wait while typing in a box or with a dialog
+  open, and Esc closes the Filter. The zoom, fit and Filter buttons show their keys.
 - Open and Edit for whatever is selected on the map, from the keyboard and from right-click
   menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
   map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link
