@@ -38,13 +38,19 @@ of commit subjects.
   chart, which ignored it. Only the top one closes, so a list open inside a dialog closes first
   and the dialog on the next press, and closing one no longer also clears the map's selection.
 - Right-clicking a device on the map shows a Tools section when it has an IP address: Winbox,
-  SSH, Trace and Upgrade (the same as the buttons in the device panel), plus HTTP and HTTPS,
-  which open the device's web page in a new tab. Every operator gets the tools. Upgrade, and the
+  SSH, Trace, HTTP, HTTPS and Upgrade, the same as the buttons in the device panel. HTTP and
+  HTTPS open the device's web page in a new tab. Every operator gets the tools. Upgrade, and the
   parent, remove and delete items, stay admin-only as before. The Tools sit at the top of the menu,
   and the rest is grouped: Open, Edit and New device from this, then copied attributes with the
   parent, then the map items, with Delete on its own at the bottom. SSH, HTTP and HTTPS links to an
   IPv6 address now put it in brackets, so they work, and the device panel's SSH button gets the
   same fix.
+
+### Changed
+- The device panel and the device page replace the Web button with HTTP and HTTPS, the same pair
+  as the map's right-click menu, each opening the device's web page in a new tab. In the device
+  panel they follow Winbox, SSH and Trace, in the menu's order. The device page's SSH link to an
+  IPv6 address now puts it in brackets, so it works.
 
 ### Fixed
 - `Backspace` on the map no longer deletes things without asking. With a device selected it took

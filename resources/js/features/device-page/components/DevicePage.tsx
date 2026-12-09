@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Globe, MapPin, Terminal } from '@phosphor-icons/react';
-import { webUrl } from '../../../lib/webUrl';
+import { ArrowLeft, Globe, LockSimple, MapPin, Terminal } from '@phosphor-icons/react';
+import { httpUrl, httpsUrl, sshUrl, winboxUrl } from '../../../lib/deviceLinks';
 import { navigateTo, setView } from '../../../lib/shellStore';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -111,15 +111,19 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                         <div className="flex flex-wrap gap-2">
                             {device.mgmt_ip && (
                                 <>
-                                    <a href={`winbox://${device.mgmt_ip}`} className={actionBtn}>
+                                    {/* Shared with the side panel and the map's right-click menu (lib/deviceLinks). */}
+                                    <a href={winboxUrl(device.mgmt_ip)} className={actionBtn}>
                                         Winbox
                                     </a>
-                                    <a href={`ssh://${device.mgmt_ip}`} className={actionBtn}>
+                                    <a href={sshUrl(device.mgmt_ip)} className={actionBtn}>
                                         <Terminal weight="light" className="h-3.5 w-3.5" /> SSH
                                     </a>
                                     {/* The device's own web UI (SwOS, RouterOS WebFig, most switches and APs) in a new tab. */}
-                                    <a href={webUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title="Open the device's web interface" className={actionBtn}>
-                                        <Globe weight="light" className="h-3.5 w-3.5" /> Web
+                                    <a href={httpUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                                        <Globe weight="light" className="h-3.5 w-3.5" /> HTTP
+                                    </a>
+                                    <a href={httpsUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpsUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                                        <LockSimple weight="light" className="h-3.5 w-3.5" /> HTTPS
                                     </a>
                                 </>
                             )}

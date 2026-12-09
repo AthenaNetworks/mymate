@@ -1,7 +1,6 @@
 import { displayName } from '../../../lib/deviceName';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowsOut, CaretDoubleLeft, CaretDoubleRight, CaretDown, CaretLeft, CaretRight, ChartLine, Check, CircleNotch, Globe, LinkSimple, MagnifyingGlass, Path, PencilSimple, Stack, Terminal, Trash, X } from '@phosphor-icons/react';
-import { webUrl } from '../../../lib/webUrl';
+import { ArrowsOut, CaretDoubleLeft, CaretDoubleRight, CaretDown, CaretLeft, CaretRight, ChartLine, Check, CircleNotch, Globe, LinkSimple, LockSimple, MagnifyingGlass, Path, PencilSimple, Stack, Terminal, Trash, X } from '@phosphor-icons/react';
 import {
     useSelectedDeviceId,
     selectDevice,
@@ -55,7 +54,7 @@ import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../nodes/DeviceGlyph';
 import { UpgradeStatusBadge } from '../../../components/UpgradeStatusBadge';
 import { relativeTime } from '../../../lib/relativeTime';
-import { sshUrl, winboxUrl } from '../../../lib/deviceLinks';
+import { httpUrl, httpsUrl, sshUrl, winboxUrl } from '../../../lib/deviceLinks';
 import { formatMbps, formatRate } from '../../../lib/formatRate';
 import { usePlaybackOverrides } from '../../geo/hooks/usePlaybackOverrides';
 import { PlaybackInspectorBanner } from '../../geo/components/PlaybackBar';
@@ -817,10 +816,6 @@ export function DeviceInspector() {
                         <a href={sshUrl(device.mgmt_ip)} className={actionBtn}>
                             <Terminal weight="light" className="h-3.5 w-3.5" /> SSH
                         </a>
-                        {/* The device's own web UI (SwOS, RouterOS WebFig, most switches and APs) in a new tab. */}
-                        <a href={webUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title="Open the device's web interface" className={actionBtn}>
-                            <Globe weight="light" className="h-3.5 w-3.5" /> Web
-                        </a>
                     </>
                 )}
                 {/* Path trace from the MyMate server to this device - read-only, so every operator
@@ -833,6 +828,18 @@ export function DeviceInspector() {
                     >
                         <Path weight="light" className="h-3.5 w-3.5" /> Trace
                     </button>
+                )}
+                {/* The device's own web UI (SwOS, RouterOS WebFig, most switches and APs) in a new tab,
+                    over HTTP or HTTPS - the same pair as the map's right-click menu, in its order. */}
+                {device.mgmt_ip && (
+                    <>
+                        <a href={httpUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                            <Globe weight="light" className="h-3.5 w-3.5" /> HTTP
+                        </a>
+                        <a href={httpsUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpsUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                            <LockSimple weight="light" className="h-3.5 w-3.5" /> HTTPS
+                        </a>
+                    </>
                 )}
                 {isAdmin && (
                     <button
