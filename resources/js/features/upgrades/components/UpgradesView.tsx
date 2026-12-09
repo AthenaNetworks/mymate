@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowCircleUp, ArrowUp, ArrowDown, ArrowRight, CaretLeft, Check, LinkSimple, Trash, Archive, DownloadSimple, MagnifyingGlass } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds, useInfiniteDeviceList } from '../../devices/api/getDevices';
 import { useUpgradePreflight, useUpgradeDevices, type UpgradePlanRow, type UpgradeSource } from '../../devices/api/upgradeDevices';
@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../../../components/Dialog';
 import { selectDevice, setView } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
 import { UPGRADE_IN_PROGRESS, type Device } from '../../../types';
+import { isUncovered, useAppKey } from '../../../lib/appKeys';
 
 /**
  * Rolling upgrades: pick RouterOS devices, let the preflight order them
@@ -196,6 +197,16 @@ function SelectStep({
     onPlan: () => void;
     planning: boolean;
 }) {
+    const searchRef = useRef<HTMLInputElement>(null);
+    // `/` puts the cursor in the search, as on the map and the Devices page (not while typing,
+    // nor under a dialog). Consuming the key keeps the `/` out of the box.
+    useAppKey((e) => {
+        if (e.key !== '/' || !isUncovered(searchRef.current)) return false;
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return true;
+    });
+
     return (
         <>
             <div className="flex items-center justify-between">
@@ -211,9 +222,14 @@ function SelectStep({
             <div className="relative">
                 <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                 <input
+                    ref={searchRef}
                     value={search}
                     onChange={(e) => onSearch(e.target.value)}
-                    placeholder="Search name, IP, model..."
+                    // Esc leaves the box, keeping the text (and the filtered list).
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') e.currentTarget.blur();
+                    }}
+                    placeholder="Search name, IP, model... (/)"
                     className="w-full rounded-lg bg-white/[0.04] py-1.5 pl-8 pr-3 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40 placeholder:text-white/30"
                 />
             </div>

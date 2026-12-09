@@ -8,13 +8,13 @@ import { useIsAdmin } from '../../auth/api/auth';
 /**
  * `?`: every keyboard shortcut, from the same table the menus take their key hints from
  * (lib/shortcuts), listing only the keys that work in this view: the /map diagram, its geographic
- * mode, the /geo page, or (mounted by AppShell) the Devices page or any other page.
+ * mode, the /geo page, or (mounted by AppShell) the Devices or Upgrades page or any other page.
  *
  * `?` is an app-wide key (lib/appKeys), so it also works with focus in the menu or a side panel.
  */
 export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
-    // Mounted by AppShell off the map pages ('page', or 'devicesPage' on Devices).
-    const offMap = view === 'page' || view === 'devicesPage';
+    // Mounted by AppShell off the map pages ('page', or the Devices / Upgrades page's own view).
+    const offMap = view === 'page' || view === 'devicesPage' || view === 'upgradesPage';
     const [open, setOpen] = useState(false);
     const isAdmin = useIsAdmin();
     useAppKey((e) => {
