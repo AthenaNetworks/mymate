@@ -3,6 +3,7 @@ import { Keyboard } from '@phosphor-icons/react';
 import { ModalShell } from '../../../components/Dialog';
 import { KEYS, KEY_GROUPS, useMapKeys, type MapView } from '../lib/shortcuts';
 import { isUncovered } from '../lib/keyboard';
+import { useIsAdmin } from '../../auth/api/auth';
 
 /**
  * `?` on the map view: every keyboard shortcut, from the same table the menus take their key
@@ -11,6 +12,7 @@ import { isUncovered } from '../lib/keyboard';
  */
 export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
     const [open, setOpen] = useState(false);
+    const isAdmin = useIsAdmin();
     useMapKeys((e) => {
         // Not over another dialog: the map (its first `data-map-keys` element) must be in view.
         if (e.key !== '?' || open || !isUncovered(document.querySelector('[data-map-keys]'))) return false;
@@ -23,7 +25,7 @@ export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
         <ModalShell icon={<Keyboard weight="light" className="h-5 w-5" />} title="Keyboard shortcuts" onClose={() => setOpen(false)}>
             <div className="space-y-4">
                 {KEY_GROUPS.map((g) => {
-                    const ids = g.ids.filter((id) => KEYS[id].views.includes(view));
+                    const ids = g.ids.filter((id) => KEYS[id].views.includes(view) && (isAdmin || !KEYS[id].adminOnly));
                     if (ids.length === 0) return null;
                     return (
                         <section key={g.title}>

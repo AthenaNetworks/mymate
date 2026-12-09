@@ -62,6 +62,7 @@ export type KeyId =
     | 'deselect'
     | 'close'
     | 'panel'
+    | 'placePanel'
     | 'copy'
     | 'paste'
     | 'duplicate'
@@ -74,6 +75,7 @@ type KeyDef = {
     keys: string[]; // as shown, one chip each
     label: string;
     views: MapView[]; // where the key works; the ? overlay lists only these
+    adminOnly?: boolean; // left out of the ? overlay for other operators (the key does nothing for them)
 };
 
 const DIAGRAM: MapView[] = ['diagram'];
@@ -103,6 +105,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
     deselect: { keys: ['Esc'], label: 'Close the open dialog or menu, else clear the selection', views: MAP_PAGE },
     close: { keys: ['Esc'], label: 'Close the open panel or menu', views: GEO_PAGE },
     panel: { keys: ['I'], label: 'Show or hide the side panel (device or map tools)', views: MAP_PAGE },
+    placePanel: { keys: ['I'], label: 'Show or hide Place devices', views: GEO_PAGE, adminOnly: true },
     copy: { keys: [modShortcut('C')], label: 'Copy selected notes', views: DIAGRAM },
     paste: { keys: [modShortcut('V')], label: 'Paste notes', views: DIAGRAM },
     duplicate: { keys: [modShortcut('D')], label: 'Duplicate selected notes', views: DIAGRAM },
@@ -113,7 +116,7 @@ export const KEY_GROUPS: { title: string; ids: KeyId[] }[] = [
     { title: 'Move around', ids: ['zoomIn', 'zoomOut', 'fit', 'pan', 'panGeo'] },
     { title: 'Find', ids: ['search', 'goTo', 'maps', 'filter'] },
     { title: 'Selection', ids: ['open', 'openTab', 'edit', 'remove', 'delete', 'deselect'] },
-    { title: 'View', ids: ['panel', 'close'] },
+    { title: 'View', ids: ['panel', 'placePanel', 'close'] },
     { title: 'Notes', ids: ['copy', 'paste', 'duplicate'] },
     { title: 'Help', ids: ['help'] },
 ];

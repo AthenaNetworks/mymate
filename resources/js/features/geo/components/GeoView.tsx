@@ -22,6 +22,8 @@ import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
 import { ShortcutHelp } from '../../topology/components/ShortcutHelp';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
 import { GoToLocation } from './GoToLocation';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
@@ -229,6 +231,15 @@ export function GeoView() {
         }
         setPlacing(d);
     };
+    // `I` opens or closes Place devices (admins; nobody else has the panel), the same as its
+    // collapse and list buttons, so it's remembered and cancels a reopen after placing. Not while
+    // typing, and not with a dialog or the Filter sheet over the map.
+    useMapKeys((e) => {
+        if ((e.key !== 'i' && e.key !== 'I') || e.repeat || !isAdmin) return false;
+        if (!isUncovered(containerRef.current)) return false;
+        setPanel(!panelCollapsed);
+        return true;
+    });
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
     // Filter by status and type (remembered per browser). Only the devices that pass get pins,
@@ -896,7 +907,7 @@ export function GeoView() {
                     type="button"
                     onClick={() => setPanel(false)}
                     aria-label={placing ? `Placing ${placing.name} - show Place devices` : `Show Place devices (${unplacedTotal} unplaced)`}
-                    title={placing ? `Placing ${placing.name} - tap the map to drop it` : 'Place devices'}
+                    title={placing ? `Placing ${placing.name} - tap the map to drop it (${keyHint('placePanel')} shows the list)` : `Place devices (${keyHint('placePanel')})`}
                     className={`absolute right-3 top-3 z-10 flex h-11 items-center justify-center gap-2 rounded-full bg-surface/95 text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors hover:text-white ${
                         placing ? 'max-w-[calc(100vw-1.5rem)] pl-3 pr-3.5 ring-emerald-400/45' : 'w-11 ring-white/15'
                     }`}
@@ -931,7 +942,7 @@ export function GeoView() {
                             type="button"
                             onClick={() => setPanel(true)}
                             aria-label="Collapse Place devices"
-                            title="Collapse"
+                            title={`Collapse (${keyHint('placePanel')})`}
                             className="-my-1.5 -mr-1.5 grid h-9 w-9 place-items-center rounded-lg text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80"
                         >
                             <CaretDoubleRight weight="bold" className="h-4 w-4" />
