@@ -61,6 +61,17 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
     };
 
     const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        // Esc leaves the box (and closes the dropdown or the narrow-screen sheet) whatever is
+        // typed, so the map's keys work again straight away. The text stays: `/` brings it back
+        // selected, ready to retype. Checked before the matches test, which used to swallow it
+        // with the box empty or nothing matching.
+        if (e.key === 'Escape') {
+            setOpen(false);
+            setMobileOpen(false);
+            inputRef.current?.blur();
+            mobileInputRef.current?.blur();
+            return;
+        }
         if (matches.length === 0) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -71,11 +82,6 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
         } else if (e.key === 'Enter') {
             e.preventDefault();
             pick(matches[highlight]);
-        } else if (e.key === 'Escape') {
-            setOpen(false);
-            setMobileOpen(false);
-            inputRef.current?.blur();
-            mobileInputRef.current?.blur();
         }
     };
 
