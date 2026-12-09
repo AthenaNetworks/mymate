@@ -6,6 +6,7 @@ import { flashPlacedDevice, setMapToolsSearch, useMapToolsSearch } from '../lib/
 import { useIsAdmin } from '../../auth/api/auth';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
+import { keyHint } from '../lib/shortcuts';
 
 const RESULTS = 100;
 
@@ -47,7 +48,7 @@ export function MapDevicePalette() {
                 {/* Desktop only: below lg the panel is a slide-over sheet with its own close. */}
                 <button
                     onClick={() => setMapToolsCollapsed(true)}
-                    title="Collapse device panel"
+                    title={`Collapse device panel (${keyHint('panel')})`}
                     className="absolute right-0 top-0 hidden rounded-lg p-1.5 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80 lg:block"
                 >
                     <CaretDoubleRight weight="bold" className="h-4 w-4" />
@@ -75,7 +76,7 @@ export function MapDevicePalette() {
                     {/* Desktop only: below lg the panel is a slide-over sheet with its own close. */}
                     <button
                         onClick={() => setMapToolsCollapsed(true)}
-                        title="Collapse map tools"
+                        title={`Collapse map tools (${keyHint('panel')})`}
                         className="ml-auto hidden rounded-lg p-1.5 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80 lg:block"
                     >
                         <CaretDoubleRight weight="bold" className="h-4 w-4" />

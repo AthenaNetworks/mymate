@@ -48,6 +48,8 @@ import { useDeviceSamples } from '../api/getDeviceSamples';
 import { useIsAdmin } from '../../auth/api/auth';
 import { InterfaceChart } from './InterfaceChart';
 import { linkColor } from '../lib/linkColor';
+import { keyHint, useMapKeys } from '../lib/shortcuts';
+import { isUncovered } from '../lib/keyboard';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../nodes/DeviceGlyph';
@@ -443,6 +445,9 @@ function InterfacesList({
  * `rail` describes that folded rail: what it says and what expanding it does. The map tools
  * and the device inspector each fold independently (separate persisted flags).
  */
+/** Tailwind's `lg` breakpoint: at and above it the panel is a column, below it a slide-over sheet. */
+const LG = '(min-width: 1024px)';
+
 type InspectorRail = { title: string; onExpand: () => void; content: ReactNode };
 
 function InspectorShell({
@@ -646,6 +651,25 @@ export function DeviceInspector() {
     const totalBps = ifaces.reduce((sum, i) => sum + (i.bps_in ?? 0) + (i.bps_out ?? 0), 0);
     const { data: samples, isLoading: samplesLoading } = useDeviceSamples(id ?? null, 3600);
 
+    // `I` shows or hides this panel, whichever mode it's in: the same as its collapse / expand
+    // buttons on a wide screen (device panel or map tools, each its own remembered flag), and
+    // the slide-over sheet's open / close below lg. Not over a dialog: the map must be in view.
+    useMapKeys((e) => {
+        if (e.key !== 'i' && e.key !== 'I') return false;
+        if (e.repeat || !isUncovered(document.querySelector('[data-map-keys]'))) return false;
+        if (!window.matchMedia(LG).matches) {
+            setInspectorOpen(!inspectorOpen);
+            return true;
+        }
+        if (device) {
+            setDeviceInspectorCollapsed(!deviceInspectorCollapsed);
+            return true;
+        }
+        if (stats?.total === 0) return false; // "No devices yet" doesn't fold
+        setMapToolsCollapsed(!mapToolsCollapsed);
+        return true;
+    });
+
     if (!device) {
         return (
             <InspectorShell
@@ -653,7 +677,7 @@ export function DeviceInspector() {
                 // Non-admins see a placeholder rather than map tools; it folds away the same way.
                 collapsed={mapToolsCollapsed && stats?.total !== 0}
                 rail={{
-                    title: isAdmin ? 'Show map tools' : 'Show device panel',
+                    title: `${isAdmin ? 'Show map tools' : 'Show device panel'} (${keyHint('panel')})`,
                     onExpand: () => setMapToolsCollapsed(false),
                     content: (
                         <>
@@ -740,7 +764,7 @@ export function DeviceInspector() {
             open={inspectorOpen}
             collapsed={deviceInspectorCollapsed}
             rail={{
-                title: `Show device - ${displayName(device)}`,
+                title: `Show device - ${displayName(device)} (${keyHint('panel')})`,
                 onExpand: () => setDeviceInspectorCollapsed(false),
                 content: (
                     <>
@@ -775,7 +799,7 @@ export function DeviceInspector() {
                     {/* Desktop only: below lg the panel is a slide-over sheet with its own close. */}
                     <button
                         onClick={() => setDeviceInspectorCollapsed(true)}
-                        title="Collapse device panel"
+                        title={`Collapse device panel (${keyHint('panel')})`}
                         className="hidden rounded-lg p-1.5 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80 lg:block"
                     >
                         <CaretDoubleRight weight="bold" className="h-4 w-4" />

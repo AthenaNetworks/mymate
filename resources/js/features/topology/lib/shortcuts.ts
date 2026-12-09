@@ -57,6 +57,7 @@ export type KeyId =
     | 'remove'
     | 'delete'
     | 'deselect'
+    | 'panel'
     | 'copy'
     | 'paste'
     | 'duplicate'
@@ -84,6 +85,7 @@ export const KEYS: Record<KeyId, KeyDef> = {
     remove: { keys: [BACKSPACE], label: 'Remove selected devices from this map (notes and links are deleted)' },
     delete: { keys: [DELETE], label: 'Delete the selection (devices everywhere)' },
     deselect: { keys: ['Esc'], label: 'Close the open dialog or menu, else clear the selection' },
+    panel: { keys: ['I'], label: 'Show or hide the side panel (device or map tools)' },
     copy: { keys: [modShortcut('C')], label: 'Copy selected notes', diagramOnly: true },
     paste: { keys: [modShortcut('V')], label: 'Paste notes', diagramOnly: true },
     duplicate: { keys: [modShortcut('D')], label: 'Duplicate selected notes', diagramOnly: true },
@@ -94,6 +96,7 @@ export const KEY_GROUPS: { title: string; ids: KeyId[] }[] = [
     { title: 'Move around', ids: ['zoomIn', 'zoomOut', 'fit', 'pan'] },
     { title: 'Find', ids: ['search', 'maps'] },
     { title: 'Selection', ids: ['open', 'openTab', 'edit', 'remove', 'delete', 'deselect'] },
+    { title: 'View', ids: ['panel'] },
     { title: 'Notes', ids: ['copy', 'paste', 'duplicate'] },
     { title: 'Help', ids: ['help'] },
 ];

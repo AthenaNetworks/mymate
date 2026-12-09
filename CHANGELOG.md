@@ -30,8 +30,9 @@ of commit subjects.
   `Backspace` takes the selected devices off the map and `Delete` deletes them everywhere; notes
   and links are deleted by either. Every one asks first, in one dialog that counts each kind, and
   the links attached to devices taken off the map stay unless "Also delete" is ticked. `Esc`
-  clears the selection, and `?` lists every shortcut. All of it works in geographic mode, which
-  gains right-click menus for devices, labels and links.
+  clears the selection, `I` shows or hides the side panel (the device panel or the map tools, or
+  the slide-over panel on a narrow screen), and `?` lists every shortcut. All of it works in
+  geographic mode, which gains right-click menus for devices, labels and links.
 - `Esc` closes every dialog, menu and drop-down on the map, including the device, bulk device,
   link and drawn map link editors, the add-child-map and link history dialogs and the traffic
   chart, which ignored it. Only the top one closes, so a list open inside a dialog closes first
