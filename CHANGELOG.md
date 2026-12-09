@@ -23,9 +23,12 @@ of commit subjects.
   zoom and map buttons show their keys.
 - The Geo page's keys work as soon as it opens, with no need to click the map first: `+` and `-`
   zoom one level (Shift no longer makes `+` jump three), `0` fits the map like the Fit to view
-  button, the arrow keys pan, `F` opens the Filter, `I` opens or closes Place devices (admins),
-  and `?` lists the page's shortcuts (including `/` for Go to location). Like the Map page's, they wait while typing in a box or with a dialog
-  open, and Esc closes the Filter. The zoom, fit, Filter and Place devices buttons show their keys.
+  button, the arrow keys pan, `F` opens the Filter, `I` opens Place devices (admins) with the
+  cursor in its search, and `?` lists the page's shortcuts (including `/` for Go to location).
+  Like the Map page's, they wait while typing in a box or with a dialog open. Esc closes the
+  Filter, and closes Place devices and clears its search, wherever the cursor is; Go to location
+  still clears its box first, then closes. The zoom, fit, Filter and Place devices buttons show
+  their keys.
 - Open and Edit for whatever is selected on the map, from the keyboard and from right-click
   menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
   map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link

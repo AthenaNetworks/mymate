@@ -24,6 +24,7 @@ import { GeoZoomControls } from './GeoZoomControls';
 import { ShortcutHelp } from '../../topology/components/ShortcutHelp';
 import { isUncovered } from '../../topology/lib/keyboard';
 import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 import { GoToLocation } from './GoToLocation';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
@@ -232,14 +233,24 @@ export function GeoView() {
         setPlacing(d);
     };
     // `I` opens or closes Place devices (admins; nobody else has the panel), the same as its
-    // collapse and list buttons, so it's remembered and cancels a reopen after placing. Not while
-    // typing, and not with a dialog or the Filter sheet over the map.
+    // collapse and list buttons, so it's remembered and cancels a reopen after placing. Opening
+    // puts focus in its search (the effect below), so from there it's Esc that closes it, `i`
+    // being typed. Not while typing, and not with a dialog or the Filter sheet over the map.
+    const searchInput = useRef<HTMLInputElement>(null);
+    const focusSearchOnOpen = useRef(false);
     useMapKeys((e) => {
         if ((e.key !== 'i' && e.key !== 'I') || e.repeat || !isAdmin) return false;
         if (!isUncovered(containerRef.current)) return false;
+        focusSearchOnOpen.current = panelCollapsed;
         setPanel(!panelCollapsed);
         return true;
     });
+    useEffect(() => {
+        if (panelCollapsed || !focusSearchOnOpen.current) return;
+        focusSearchOnOpen.current = false;
+        // Not there while a device is being placed: the address box then has autoFocus instead.
+        searchInput.current?.focus();
+    }, [panelCollapsed]);
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
     // Filter by status and type (remembered per browser). Only the devices that pass get pins,
@@ -339,6 +350,13 @@ export function GeoView() {
     // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
     // filtering what's loaded: that way it also finds devices past the first page.
     const [search, setSearch] = useState('');
+    // Esc closes Place devices wherever focus is, and empties its search, through the shared
+    // overlay stack, so anything opened on top of it (the Filter, Go to location, a device menu)
+    // closes first. Remembered, like the collapse button.
+    useEscapeToClose(() => {
+        setSearch('');
+        setPanel(true);
+    }, isAdmin && !panelCollapsed);
     const query = useDebounced(search.trim());
     const searching = query !== '';
     const { data: unplacedPage, isPlaceholderData: listStale } = useDeviceList(
@@ -973,19 +991,16 @@ export function GeoView() {
                     ) : (
                         <>
                             {/* Search: kept while a device is placed, so a run of similar names
-                                (ap-floor3-...) is quick. Esc clears it, then collapses the panel. */}
+                                (ap-floor3-...) is quick. Esc closes the panel and clears it (above). */}
                             <div className="relative mt-2">
                                 <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
                                 <input
+                                    ref={searchInput}
                                     type="search"
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Escape') {
-                                            e.preventDefault();
-                                            if (search !== '') setSearch('');
-                                            else setPanel(true);
-                                        } else if (e.key === 'Enter') {
+                                        if (e.key === 'Enter') {
                                             e.preventDefault();
                                             if (searching && resultsCurrent && unplaced[0]) startPlacing(unplaced[0]);
                                         }

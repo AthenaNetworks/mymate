@@ -8,6 +8,7 @@ import { useDebounced, useDeviceList } from '../../devices/api/getDevices';
 import { displayName } from '../../../lib/deviceName';
 import type { Device } from '../../../types';
 import type { GeoDevice } from '../api/sites';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const RECENT_KEY = 'mymate.geo.gotoRecent';
 const RECENT_MAX = 4;
@@ -96,6 +97,15 @@ export function GoToLocation({
     const [recent, setRecent] = useState<string[]>(loadRecent);
     const wrap = useRef<HTMLDivElement>(null);
     const input = useRef<HTMLInputElement>(null);
+    // Esc clears the box, then closes the search. Through the shared overlay stack (not the box's
+    // own keydown), which runs first and would otherwise hand Esc to an older overlay underneath,
+    // such as the Place devices panel.
+    useEscapeToClose(() => {
+        if (text !== '') {
+            setText('');
+            setMessage(null);
+        } else setOpen(false);
+    }, open);
     const list = useRef<HTMLDivElement>(null);
     const marker = useRef<L.Marker | null>(null);
 
@@ -311,12 +321,6 @@ export function GoToLocation({
                                         const rowH = (box?.querySelector('[data-k]') as HTMLElement | null)?.offsetHeight ?? 40;
                                         const page = Math.max(1, Math.floor((box?.clientHeight ?? 0) / rowH) - 1);
                                         setHl(e.key === 'PageDown' ? Math.min(items.length - 1, active + page) : Math.max(0, active - page));
-                                    } else if (e.key === 'Escape') {
-                                        e.preventDefault();
-                                        if (text !== '') {
-                                            setText('');
-                                            setMessage(null);
-                                        } else setOpen(false);
                                     }
                                 }}
                                 placeholder={geocoderEnabled ? 'Device, address or lat, lon' : 'Device or lat, lon'}
