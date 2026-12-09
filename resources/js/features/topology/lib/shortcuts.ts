@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { IS_MAC, isMapShortcut, modShortcut } from './keyboard';
 
 /**
- * The map view's single-key shortcuts: one `keydown` listener for all of them, and one table that
+ * The map view's single-key shortcuts (and, in the table, the app-wide G and ?, see lib/appKeys): one `keydown` listener for all of them, and one table that
  * says what each key does, read by the `?` overlay (ShortcutHelp) and by the key hints in menus.
  *
  * A component registers a handler with `useMapKeys`. The listener applies the shared rules first
@@ -67,10 +67,16 @@ export type KeyId =
     | 'copy'
     | 'paste'
     | 'duplicate'
-    | 'help';
+    | 'help'
+    | 'navOpen'
+    | 'navMove'
+    | 'navEnds'
+    | 'navLetter'
+    | 'navGo'
+    | 'navClose';
 
-/** The three map views: the /map diagram, /map's geographic mode, and the /geo page. */
-export type MapView = 'diagram' | 'geoMode' | 'geoPage';
+/** Where a key works: the /map diagram, /map's geographic mode, the /geo page, or any other page. */
+export type MapView = 'diagram' | 'geoMode' | 'geoPage' | 'page';
 
 type KeyDef = {
     keys: string[]; // as shown, one chip each
@@ -83,7 +89,7 @@ const DIAGRAM: MapView[] = ['diagram'];
 const MAP_PAGE: MapView[] = ['diagram', 'geoMode']; // /map, in either mode
 const ZOOMABLE: MapView[] = ['diagram', 'geoPage']; // geographic mode has no zoom keys yet
 const GEO_PAGE: MapView[] = ['geoPage'];
-const EVERYWHERE: MapView[] = ['diagram', 'geoMode', 'geoPage'];
+const EVERYWHERE: MapView[] = ['diagram', 'geoMode', 'geoPage', 'page']; // every page (lib/appKeys)
 
 const BACKSPACE = IS_MAC ? '⌫' : 'Backspace';
 const DELETE = IS_MAC ? 'Fn+⌫' : 'Del';
@@ -112,9 +118,17 @@ export const KEYS: Record<KeyId, KeyDef> = {
     paste: { keys: [modShortcut('V')], label: 'Paste notes', views: DIAGRAM },
     duplicate: { keys: [modShortcut('D')], label: 'Duplicate selected notes', views: DIAGRAM },
     help: { keys: ['?'], label: 'Show these shortcuts', views: EVERYWHERE },
+    // The left menu (NavRail), on every page.
+    navOpen: { keys: ['G'], label: 'Open the menu, or move into it', views: EVERYWHERE },
+    navMove: { keys: ['↑', '↓'], label: 'Next or previous page in the menu', views: EVERYWHERE },
+    navEnds: { keys: ['Home', 'End'], label: 'First or last page in the menu', views: EVERYWHERE },
+    navLetter: { keys: ['A–Z'], label: 'Next page in the menu starting with that letter', views: EVERYWHERE },
+    navGo: { keys: ['Enter'], label: 'Open the page', views: EVERYWHERE },
+    navClose: { keys: ['Esc'], label: 'Leave the menu, back to where you were', views: EVERYWHERE },
 };
 
 export const KEY_GROUPS: { title: string; ids: KeyId[] }[] = [
+    { title: 'Go to', ids: ['navOpen', 'navMove', 'navEnds', 'navLetter', 'navGo', 'navClose'] },
     { title: 'Move around', ids: ['zoomIn', 'zoomOut', 'fit', 'pan', 'panGeo'] },
     { title: 'Find', ids: ['search', 'goTo', 'maps', 'filter'] },
     { title: 'Selection', ids: ['open', 'openTab', 'edit', 'remove', 'delete', 'deselect'] },

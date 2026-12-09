@@ -3,6 +3,9 @@ import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollap
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
 import { useCurrentUser } from '../auth/api/auth';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { isUncovered, useAppKey } from '../../lib/appKeys';
+import { useEscapeToClose } from '../../lib/useEscapeToClose';
 
 const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'map', label: 'Map', icon: MapTrifold },
@@ -25,6 +28,72 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
 export function viewLabel(view: View): string {
     const id = view === 'device' ? 'devices' : view;
     return ITEMS.find((it) => it.id === id)?.label ?? '';
+}
+
+/*
+ * Keyboard (G, app-wide; see lib/appKeys and the "Go to" keys in topology/lib/shortcuts):
+ * - G moves focus into the menu, onto the current page's item. A fixed column just takes focus;
+ *   a drawer (narrow screen, or the column folded away) opens first.
+ * - In the menu: Up / Down (wrapping), Home / End, a letter jumps to the next item starting with
+ *   it, Enter or Space opens the page (a button click) and leaves the menu.
+ * - Esc leaves the menu (closing the drawer) and puts focus back where it was before G.
+ */
+
+// Where focus was before G, so Esc can put it back.
+let returnFocus: HTMLElement | null = null;
+
+function rememberFocus() {
+    const el = document.activeElement;
+    returnFocus = el instanceof HTMLElement && el !== document.body ? el : null;
+}
+
+/** Leave the menu: focus goes back to where it was before G, else to nothing (so the map keys work). */
+function leaveNav() {
+    const el = returnFocus;
+    returnFocus = null;
+    if (el && el.isConnected) el.focus({ preventScroll: true });
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Focus the current page's item in `nav` (or its first item). */
+function focusCurrentItem(nav: HTMLElement | null) {
+    const item = nav?.querySelector<HTMLElement>('[data-nav-item][data-active]') ?? nav?.querySelector<HTMLElement>('[data-nav-item]');
+    item?.focus();
+}
+
+/** Arrow keys, Home / End, letters and Esc while focus is on a menu item. */
+function onMenuKeyDown(e: ReactKeyboardEvent<HTMLUListElement>) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-nav-item]'));
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    const n = items.length;
+    let next = -1;
+    if (e.key === 'ArrowDown') next = (i + 1) % n;
+    else if (e.key === 'ArrowUp') next = (i - 1 + n) % n;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = n - 1;
+    else if (e.key === 'Escape') {
+        // The column only: an open drawer gets Esc first, through useEscapeToClose.
+        e.preventDefault();
+        leaveNav();
+        return;
+    } else if (e.key.length === 1 && /\p{L}/u.test(e.key)) {
+        // The next item after this one whose name starts with the letter, so D cycles
+        // Dashboard, Devices, Discovery.
+        const ch = e.key.toLocaleLowerCase();
+        for (let k = 1; k <= n; k++) {
+            const j = (i + k) % n;
+            if (items[j].dataset.label?.toLocaleLowerCase().startsWith(ch)) {
+                next = j;
+                break;
+            }
+        }
+        e.preventDefault(); // a letter never falls through to the page's own keys
+    }
+    if (next < 0) return;
+    e.preventDefault();
+    items[next].focus();
 }
 
 /** The nav body - shared by the desktop rail and the mobile drawer so the two stay
@@ -57,19 +126,28 @@ function NavContent({ outageCount, alertCount, collapsible = false }: { outageCo
                 )}
             </div>
 
-            <ul className="space-y-0.5">
+            <ul className="space-y-0.5" data-nav-menu onKeyDown={onMenuKeyDown}>
                 {items.map((it) => {
                     const active = view === it.id || (view === 'device' && it.id === 'devices');
                     const Icon = it.icon;
                     return (
                         <li key={it.id}>
                             <button
-                                onClick={() => {
+                                onClick={(e) => {
                                     setView(it.id);
                                     setNavOpen(false);
+                                    // Opened from the keyboard (Enter / Space): leave the menu, so the
+                                    // new page's keys work straight away.
+                                    if (e.detail === 0) {
+                                        returnFocus = null;
+                                        e.currentTarget.blur();
+                                    }
                                 }}
+                                data-nav-item
+                                data-label={it.label}
                                 data-active={active || undefined}
-                                className={`mm-nav group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm transition-all duration-300 ease-fluid ${
+                                aria-current={active ? 'page' : undefined}
+                                className={`mm-nav group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm transition-all duration-300 ease-fluid focus-visible:bg-emerald-400/10 focus-visible:text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-400 ${
                                     active
                                         ? 'bg-white/[0.06] text-white ring-1 ring-white/10'
                                         : 'text-white/55 hover:bg-white/[0.03] hover:text-white/85'
@@ -117,11 +195,49 @@ export function NavRail({ outageCount = 0, alertCount = 0 }: { outageCount?: num
     const navOpen = useNavOpen();
     // Folded away by the user: the drawer + hamburger then serve wide screens too.
     const collapsed = useNavCollapsed();
+    const columnRef = useRef<HTMLElement>(null);
+    const drawerRef = useRef<HTMLElement>(null);
+    // Bumped by G when it opens the drawer: focus its current item once it's rendered (not inert).
+    const [focusDrawer, setFocusDrawer] = useState(0);
+
+    useEffect(() => {
+        if (focusDrawer && navOpen) focusCurrentItem(drawerRef.current);
+    }, [focusDrawer, navOpen]);
+
+    // Esc closes the drawer, however it was opened.
+    useEscapeToClose(() => {
+        setNavOpen(false);
+        leaveNav();
+    }, navOpen);
+
+    useAppKey((e) => {
+        if (e.key !== 'g' && e.key !== 'G') return false;
+        // Already in the menu: G is a letter there (Geo map, Graphs), handled by onMenuKeyDown.
+        if (e.target instanceof Element && e.target.closest('[data-nav-menu]')) return false;
+        if (isUncovered(columnRef.current)) {
+            rememberFocus();
+            focusCurrentItem(columnRef.current);
+            return true;
+        }
+        if (navOpen && isUncovered(drawerRef.current)) {
+            // Opened with the mouse, focus still on the page.
+            rememberFocus();
+            focusCurrentItem(drawerRef.current);
+            return true;
+        }
+        if (!navOpen && isUncovered(document.querySelector('[data-nav-toggle]'))) {
+            rememberFocus();
+            setNavOpen(true);
+            setFocusDrawer((n) => n + 1);
+            return true;
+        }
+        return false;
+    });
 
     return (
         <>
             {/* Desktop / large screens: a static column in the shell row. */}
-            <nav className={`mm-navrail z-10 hidden min-h-0 w-52 shrink-0 flex-col gap-6 overflow-y-auto border-r border-white/10 bg-white/[0.02] p-3 backdrop-blur-2xl ${collapsed ? '' : 'lg:flex'}`}>
+            <nav ref={columnRef} className={`mm-navrail z-10 hidden min-h-0 w-52 shrink-0 flex-col gap-6 overflow-y-auto border-r border-white/10 bg-white/[0.02] p-3 backdrop-blur-2xl ${collapsed ? '' : 'lg:flex'}`}>
                 <NavContent outageCount={outageCount} alertCount={alertCount} collapsible />
             </nav>
 
@@ -130,6 +246,7 @@ export function NavRail({ outageCount = 0, alertCount = 0 }: { outageCount?: num
             <div
                 className={`fixed inset-0 z-40 ${collapsed ? '' : 'lg:hidden'} ${navOpen ? '' : 'pointer-events-none'}`}
                 aria-hidden={!navOpen}
+                inert={!navOpen}
             >
                 <div
                     className={`absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-300 ease-fluid ${
@@ -138,6 +255,7 @@ export function NavRail({ outageCount = 0, alertCount = 0 }: { outageCount?: num
                     onClick={() => setNavOpen(false)}
                 />
                 <nav
+                    ref={drawerRef}
                     className={`absolute inset-y-0 left-0 flex w-64 max-w-[80vw] flex-col gap-6 border-r border-white/10 bg-surface/95 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] backdrop-blur-2xl transition-transform duration-300 ease-fluid ${
                         navOpen ? 'translate-x-0' : '-translate-x-full'
                     }`}

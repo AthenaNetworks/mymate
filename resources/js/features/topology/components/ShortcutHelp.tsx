@@ -1,21 +1,25 @@
 import { useState } from 'react';
 import { Keyboard } from '@phosphor-icons/react';
 import { ModalShell } from '../../../components/Dialog';
-import { KEYS, KEY_GROUPS, useMapKeys, type MapView } from '../lib/shortcuts';
-import { isUncovered } from '../lib/keyboard';
+import { KEYS, KEY_GROUPS, type MapView } from '../lib/shortcuts';
+import { isUncovered, useAppKey } from '../../../lib/appKeys';
 import { useIsAdmin } from '../../auth/api/auth';
 
 /**
- * `?` on the map view: every keyboard shortcut, from the same table the menus take their key
- * hints from (lib/shortcuts), listing only the keys that work in this view: the /map diagram, its
- * geographic mode, or the /geo page.
+ * `?`: every keyboard shortcut, from the same table the menus take their key hints from
+ * (lib/shortcuts), listing only the keys that work in this view: the /map diagram, its geographic
+ * mode, the /geo page, or (`page`, mounted by AppShell) any other page.
+ *
+ * `?` is an app-wide key (lib/appKeys), so it also works with focus in the menu or a side panel.
  */
 export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
     const [open, setOpen] = useState(false);
     const isAdmin = useIsAdmin();
-    useMapKeys((e) => {
-        // Not over another dialog: the map (its first `data-map-keys` element) must be in view.
-        if (e.key !== '?' || open || !isUncovered(document.querySelector('[data-map-keys]'))) return false;
+    useAppKey((e) => {
+        // Not over another dialog: the map (its first `data-map-keys` element), or off the map
+        // pages the top bar, must be in view.
+        const probe = document.querySelector(view === 'page' ? '.mm-header' : '[data-map-keys]');
+        if (e.key !== '?' || open || !isUncovered(probe)) return false;
         setOpen(true);
         return true;
     });
@@ -48,7 +52,9 @@ export function ShortcutHelp({ view = 'diagram' }: { view?: MapView }) {
                     );
                 })}
             </div>
-            <p className="mt-4 text-[11px] text-white/35">Keys work while the map has focus, not while typing or with a dialog open.</p>
+            <p className="mt-4 text-[11px] text-white/35">
+                {view === 'page' ? 'Keys work anywhere on the page, not while typing or with a dialog open.' : 'Map keys work while the map has focus; Go to and ? work anywhere. None work while typing or with a dialog open.'}
+            </p>
         </ModalShell>
     );
 }

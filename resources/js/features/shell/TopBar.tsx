@@ -49,7 +49,9 @@ export function TopBar() {
                 menu has been collapsed. */}
             <button
                 onClick={() => setNavOpen(true)}
-                title="Menu"
+                title="Menu (G)"
+                aria-label="Menu"
+                data-nav-toggle
                 className={`-ml-1 rounded-lg p-2 text-white/55 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white active:scale-95 ${navCollapsed ? '' : 'lg:hidden'}`}
             >
                 <List weight="bold" className="h-5 w-5" />

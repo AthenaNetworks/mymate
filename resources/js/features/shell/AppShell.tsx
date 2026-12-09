@@ -26,6 +26,7 @@ import { UpgradesView } from '../upgrades/components/UpgradesView';
 import { BackupsView } from '../backups/components/BackupsView';
 import { ImportView } from '../import/components/ImportView';
 import { useMapRoute } from '../maps/lib/useMapRoute';
+import { ShortcutHelp } from '../topology/components/ShortcutHelp';
 
 /**
  * The NOC console shell: a full-width top bar over a row of [nav rail | active
@@ -97,6 +98,8 @@ export function AppShell() {
             {view === 'backups' && <BackupsView />}
             {view === 'settings' && <SettingsView />}
             {view === 'import' && <ImportView />}
+            {/* `?` off the map pages (the map and Geo pages mount their own, listing their keys). */}
+            {view !== 'map' && view !== 'geo' && <ShortcutHelp view="page" />}
         </main>
     );
 

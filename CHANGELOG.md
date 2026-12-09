@@ -29,6 +29,13 @@ of commit subjects.
   Filter and Map settings, and closes Place devices and clears its search, wherever the cursor
   is; Go to location still clears its box first, then closes. The zoom, fit, Filter, Map settings
   and Place devices buttons show their keys.
+- `G` moves to the left menu from the keyboard, on every page: it opens the menu (or, when it's
+  showing as a column, moves the cursor into it) on the page you're on. In the menu, the arrow
+  keys move up and down, `Home` and `End` jump to the first and last page, a letter jumps to the
+  next page starting with it (`D`: Dashboard, Devices, Discovery), `Enter` opens the page, and
+  `Esc` leaves the menu and puts the cursor back where it was. `?` now lists the shortcuts on
+  every page, with the menu keys in a new Go to group. The menu button shows its key, and `Esc`
+  closes the menu however it was opened.
 - Open and Edit for whatever is selected on the map, from the keyboard and from right-click
   menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
   map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link
