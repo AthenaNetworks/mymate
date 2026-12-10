@@ -15,6 +15,7 @@ import { PortsTab } from './PortsTab';
 import { PortPage } from './PortPage';
 import { EventsTab } from './EventsTab';
 import { SyslogList } from '../../syslog/components/SyslogList';
+import { DeviceSyslogSetup } from '../../syslog/components/DeviceSyslogSetup';
 import { ConfigTab } from './ConfigTab';
 import { actionBtn } from './ui';
 import type { DeviceStatus } from '../../../types';
@@ -171,7 +172,10 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                 ) : tab === 'events' ? (
                     <EventsTab device={device} />
                 ) : tab === 'syslog' ? (
-                    <SyslogList key={device.id} deviceId={device.id} />
+                    <div key={device.id}>
+                        <DeviceSyslogSetup device={device} />
+                        <SyslogList deviceId={device.id} />
+                    </div>
                 ) : (
                     <ConfigTab device={device} />
                 )}

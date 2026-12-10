@@ -150,3 +150,54 @@ export function useAssignSender() {
         onSuccess: () => void qc.invalidateQueries({ queryKey: syslogKeys.all }),
     });
 }
+
+export type SyslogSetupSettings = {
+    advertise_address: string | null;
+    advertise_port: number;
+    auto_setup: boolean;
+};
+
+export type SyslogSetupResult = {
+    queued: number[];
+    skipped: { id: number; name: string; reason: string }[];
+};
+
+const settingsKey = ['syslog', 'settings'] as const;
+
+/** Automatic setup settings (FR-43): where devices send syslog, and whether to set up new ones. */
+export function useSyslogSetupSettings() {
+    return useQuery({
+        queryKey: settingsKey,
+        queryFn: async () => (await apiClient.get<SyslogSetupSettings>('/syslog/settings')).data,
+    });
+}
+
+export function useSaveSyslogSetupSettings() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async (v: SyslogSetupSettings) => (await apiClient.put<SyslogSetupSettings>('/syslog/settings', v)).data,
+        onSuccess: (data) => qc.setQueryData(settingsKey, data),
+    });
+}
+
+/**
+ * Push (enable) or remove (disable) syslog config on MikroTik devices over the RouterOS API.
+ * The server queues one job per device and says which it skipped and why.
+ */
+export function useSyslogSetup() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ deviceIds, action }: { deviceIds: number[]; action: 'enable' | 'disable' }) =>
+            (await apiClient.post<SyslogSetupResult>('/syslog/setup', { device_ids: deviceIds, action })).data,
+        onSuccess: () => void qc.invalidateQueries({ queryKey: ['devices'] }),
+    });
+}
+
+/** When the device's newest stored message arrived, for "configured but nothing arriving". */
+export function useLatestSyslogAt(deviceId: number) {
+    return useQuery({
+        queryKey: ['syslog', 'latest', deviceId],
+        queryFn: async () => (await apiClient.get<Page>('/syslog', { params: { device_id: deviceId, limit: 1 } })).data.data[0]?.received_at ?? null,
+        refetchInterval: 30000,
+    });
+}

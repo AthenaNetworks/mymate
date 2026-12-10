@@ -8,7 +8,8 @@ use Throwable;
 /**
  * In-memory RouterOsConnection - returns canned replies keyed by command.
  * Set `$replies['/interface/print'] = [[...], ...]` to script a device. A reply that is a
- * Throwable is thrown instead of returned, so a test can simulate one command failing.
+ * Throwable is thrown instead of returned, so a test can simulate one command failing. A reply
+ * that is a Closure is called with the params, for a reply that depends on what was sent.
  */
 class FakeRouterOsConnection implements RouterOsConnection
 {
@@ -27,6 +28,9 @@ class FakeRouterOsConnection implements RouterOsConnection
         $reply = $this->replies[$command] ?? [];
         if ($reply instanceof Throwable) {
             throw $reply;
+        }
+        if ($reply instanceof \Closure) {
+            return $reply($params);
         }
 
         return $reply;

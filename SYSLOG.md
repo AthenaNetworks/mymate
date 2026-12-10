@@ -5,9 +5,9 @@ and their messages show up on the **Syslog** page and on each device's **Syslog*
 else needs to be installed: there is no rsyslog or syslog-ng to configure.
 
 **Adding a device doesn't make it send syslog.** Polling is My Mate reaching out to a device; syslog
-is the device pushing its own logs, so each device needs its logging pointed at My Mate once (see
-[Sending from MikroTik RouterOS](#sending-from-mikrotik-routeros) below). Doing that automatically for
-MikroTik devices over the RouterOS API is planned.
+is the device pushing its own logs, so each device needs its logging pointed at My Mate once. For
+MikroTik devices My Mate can do that itself ([automatic setup](#automatic-setup-for-mikrotik-devices));
+anything else is set up by hand ([RouterOS](#sending-from-mikrotik-routeros), [Linux](#sending-from-linux-rsyslog)).
 
 ## How it works
 
@@ -56,6 +56,35 @@ Remember to allow UDP/TCP 514 (or 5514) through any firewall in front of the hos
 | `MYMATE_SYSLOG_MAX_RATE` | `2000` | Messages per second to accept; the excess is dropped and counted |
 
 The daemon reads these at start, so restart it after changing one.
+
+## Automatic setup for MikroTik devices
+
+My Mate can point a MikroTik's logging at itself over the RouterOS API:
+
+1. On the Syslog page's **Setup** tab, enter the **address devices send to**: an IP of this
+   server that the routers can reach (its LAN, VPN or public address). My Mate can't work out
+   which one that is. Leave the port at 514 unless you've changed it.
+2. Then either:
+   - press **Enable syslog** on a device's **Syslog** tab,
+   - select devices on the **Devices** page and press **Enable syslog**, or
+   - tick **Set up syslog on new RouterOS devices** so every RouterOS device is set up as it's
+     added (by hand or approved from discovery).
+
+It adds one logging action named `mymate` and logging rules for the info, warning, error and
+critical topics. Running it again updates that action instead of adding another, and **Disable**
+removes only those, never your own logging. `src-address` is set to the device's management IP
+when that IP is on the router; behind NAT it's left out, and you assign the sender to the device on
+the Senders tab instead.
+
+It needs:
+- a **RouterOS API login** on the device (its poll credential, or its separate RouterOS
+  credential) in a group with the **write** policy,
+- the **API port** (8728, or 8729 for API-SSL) reachable from the My Mate server,
+- the device polled by the server itself: devices behind a **remote agent** are skipped.
+
+The device's Syslog tab shows the result: what was set, or why it couldn't be (API unreachable,
+read-only login, and so on), and when its last message arrived. Anything that can't be set up
+automatically uses the commands below.
 
 ## Sending from MikroTik RouterOS
 

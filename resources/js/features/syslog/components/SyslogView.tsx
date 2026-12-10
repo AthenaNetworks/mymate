@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Scroll } from '@phosphor-icons/react';
 import { useCurrentUser } from '../../auth/api/auth';
 import { DevicePicker } from '../../../components/DevicePicker';
 import { relativeTime } from '../../../lib/relativeTime';
 import { pushToast } from '../../../lib/toast';
 import { openDevicePage } from '../../device-page/lib/location';
-import { useAssignSender, useSyslogSenders, useSyslogStatus, type SyslogFilters, type SyslogSender } from '../api/syslog';
+import { useAssignSender, useSaveSyslogSetupSettings, useSyslogSenders, useSyslogSetupSettings, useSyslogStatus, type SyslogFilters, type SyslogSender } from '../api/syslog';
 import { SyslogList } from './SyslogList';
 
 type Tab = 'messages' | 'senders' | 'setup';
@@ -282,6 +282,82 @@ function SetupPanel() {
                     These send to port 514. The Docker image and the .deb/LXC appliance take 514 for you; on a manual install, point devices at {s.port} or redirect 514 to it (see SYSLOG.md).
                 </p>
             </section>
+
+            <AutoSetupCard />
         </div>
+    );
+}
+
+/**
+ * Automatic setup for MikroTik devices (FR-43): the address routers send to, its port, and
+ * whether new RouterOS devices are set up as they're added. Admins edit; others read.
+ */
+function AutoSetupCard() {
+    const { data: me } = useCurrentUser();
+    const isAdmin = me?.is_admin === true;
+    const { data } = useSyslogSetupSettings();
+    const save = useSaveSyslogSetupSettings();
+    const [address, setAddress] = useState('');
+    const [port, setPort] = useState('514');
+    const [auto, setAuto] = useState(false);
+
+    useEffect(() => {
+        if (!data) return;
+        setAddress(data.advertise_address ?? '');
+        setPort(String(data.advertise_port));
+        setAuto(data.auto_setup);
+    }, [data]);
+
+    const field = 'rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-sm text-white ring-1 ring-white/10 outline-none transition placeholder:text-white/30 focus:ring-emerald-400/40 disabled:opacity-60';
+    const dirty = data !== undefined && ((data.advertise_address ?? '') !== address.trim() || String(data.advertise_port) !== port || data.auto_setup !== auto);
+
+    const submit = () =>
+        save.mutate(
+            { advertise_address: address.trim() || null, advertise_port: Number(port) || 514, auto_setup: auto },
+            {
+                onSuccess: () => pushToast({ title: 'Syslog setup settings saved', tone: 'info' }),
+                onError: (e: unknown) => {
+                    const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                    pushToast({ title: "Couldn't save", detail: msg, tone: 'down' });
+                },
+            },
+        );
+
+    return (
+        <section className="rounded-2xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06] lg:col-span-2">
+            <h2 className="mb-1 text-sm font-semibold text-white">Automatic setup for MikroTik devices</h2>
+            <p className="mb-3 text-xs text-white/45">
+                My Mate can point a MikroTik's logging here itself, over the RouterOS API: from a device's Syslog tab, for a selection on the Devices page, or for every
+                RouterOS device as it's added. It needs the device's RouterOS API login (one that can write config) and its API port reachable from this server. Devices
+                polled through a remote agent, and non-MikroTik gear, still use the commands above.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs text-white/55">
+                    <span className="mb-1 block">Address devices send to</span>
+                    <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. 10.178.0.49" disabled={!isAdmin} className={`${field} w-48 font-mono`} />
+                </label>
+                <label className="text-xs text-white/55">
+                    <span className="mb-1 block">Port</span>
+                    <input value={port} onChange={(e) => setPort(e.target.value.replace(/[^0-9]/g, ''))} disabled={!isAdmin} className={`${field} w-20 font-mono`} />
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 pb-2 text-xs text-white/70">
+                    <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} disabled={!isAdmin} className="accent-emerald-400" />
+                    Set up syslog on new RouterOS devices as they're added
+                </label>
+                {isAdmin && (
+                    <button
+                        onClick={submit}
+                        disabled={!dirty || save.isPending}
+                        className="mb-0.5 rounded-full bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 ring-1 ring-emerald-400/25 transition hover:bg-emerald-500/25 disabled:opacity-40"
+                    >
+                        {save.isPending ? 'Saving…' : 'Save'}
+                    </button>
+                )}
+            </div>
+            <p className="mt-2 text-xs text-white/35">
+                Use an IP address the routers can reach (this server's address on their network, or its VPN address). My Mate can't tell which of its addresses that
+                is. With no address set, automatic setup is off.
+            </p>
+        </section>
     );
 }

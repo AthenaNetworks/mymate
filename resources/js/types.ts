@@ -122,6 +122,10 @@ export interface Device {
     upgrade_status: UpgradeStatus | null;
     upgrade_message: string | null;
     upgrade_at: string | null;
+    // Automatic syslog setup (FR-43). Older servers leave these out.
+    syslog_setup_status?: 'pending' | 'configured' | 'failed' | null;
+    syslog_setup_message?: string | null;
+    syslog_setup_at?: string | null;
     up_to_date: boolean;
     // Interface-discovery visibility.
     discovery_error: string | null;

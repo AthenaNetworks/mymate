@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Syslog\QueueSyslogSetup;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\SyslogSource;
 use App\Services\Syslog\SourceResolver;
 use App\Services\Syslog\SyslogReceiver;
 use App\Support\Settings;
+use App\Support\SyslogSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -206,6 +208,46 @@ class SyslogController extends Controller
             'sources' => SyslogSource::count(),
             'unmatched_sources' => $this->unmatchedSourceCount(),
         ]);
+    }
+
+    /** Automatic setup settings (FR-43): the address devices send to, its port, setup on add. */
+    public function settings(SyslogSettings $settings): JsonResponse
+    {
+        return response()->json($settings->get());
+    }
+
+    public function updateSettings(Request $request, SyslogSettings $settings): JsonResponse
+    {
+        $v = $request->validate([
+            // RouterOS's remote= takes an address, not a name.
+            'advertise_address' => ['present', 'nullable', 'ip'],
+            'advertise_port' => ['required', 'integer', 'between:1,65535'],
+            'auto_setup' => ['required', 'boolean'],
+        ]);
+        $values = [
+            'advertise_address' => $v['advertise_address'] !== null ? SourceResolver::normalise($v['advertise_address']) : null,
+            'advertise_port' => (int) $v['advertise_port'],
+            'auto_setup' => (bool) $v['auto_setup'],
+        ];
+        $settings->save($values);
+
+        return response()->json($values);
+    }
+
+    /**
+     * Set up (or remove) syslog on MikroTik devices over the RouterOS API (FR-43). Queues a job
+     * per eligible device and answers which were queued and why the rest weren't.
+     */
+    public function setup(Request $request, QueueSyslogSetup $queue): JsonResponse
+    {
+        $v = $request->validate([
+            'device_ids' => ['required', 'array', 'min:1', 'max:1000'],
+            'device_ids.*' => ['integer', 'distinct'],
+            'action' => ['required', Rule::in(['enable', 'disable'])],
+        ]);
+        $devices = Device::query()->whereIn('id', $v['device_ids'])->with(['credential', 'routerosCredential'])->get();
+
+        return response()->json($queue($devices, $v['action'] === 'enable'), 202);
     }
 
     private function unmatchedSourceCount(): int

@@ -2,12 +2,15 @@
 
 namespace App\Actions\Devices;
 
+use App\Actions\Syslog\QueueSyslogSetup;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 
 class CreateDevice
 {
+    public function __construct(private QueueSyslogSetup $syslogSetup) {}
+
     /**
      * @param  array<string, mixed>  $data  device attributes, plus an optional `place_on_map`
      *                                      flag (default true) that is consumed here, not stored
@@ -29,6 +32,10 @@ class CreateDevice
                 ['x' => $device->map_x, 'y' => $device->map_y],
             );
         }
+
+        // Automatic syslog setup on add (FR-43), when the operator turned it on. Queued after
+        // the surrounding transaction commits, so a rolled-back add never touches the router.
+        $this->syslogSetup->onCreated($device);
 
         return $device;
     }

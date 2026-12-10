@@ -51,6 +51,7 @@ class Device extends Model
         'device_type' => DeviceType::class,
         'upgrade_status' => UpgradeStatus::class,
         'last_change' => 'datetime',
+        'syslog_setup_at' => 'datetime',
         'map_x' => 'float',
         'map_y' => 'float',
         'latitude' => 'float',
