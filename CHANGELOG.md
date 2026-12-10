@@ -13,6 +13,8 @@ of commit subjects.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-10
+
 ### Added
 - Syslog. My Mate now receives syslog itself, with no rsyslog or syslog-ng to set up: a new
   `mymate:syslog` service listens on UDP and TCP (RFC 3164 and RFC 5424). Each message is matched
@@ -1795,7 +1797,8 @@ MikroTik's The Dude:
 - Remote agents for out-of-band networks. Ships as a `.deb`, a Proxmox LXC
   template and a Docker image.
 
-[Unreleased]: https://github.com/AthenaNetworks/mymate/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/AthenaNetworks/mymate/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/AthenaNetworks/mymate/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/AthenaNetworks/mymate/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/AthenaNetworks/mymate/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/AthenaNetworks/mymate/compare/v2.0.0...v2.1.0
