@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Actions\Syslog\QueueSyslogSetup;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Syslog\TestSyslogRuleRequest;
 use App\Models\Device;
 use App\Models\SyslogSource;
 use App\Services\Syslog\SourceResolver;
 use App\Services\Syslog\SyslogReceiver;
+use App\Services\Syslog\SyslogRule;
+use App\Services\Syslog\SyslogRuleMatcher;
 use App\Support\Settings;
 use App\Support\SyslogSettings;
 use Illuminate\Http\JsonResponse;
@@ -31,6 +34,9 @@ class SyslogController extends Controller
     private const DEFAULT_LIMIT = 200;
 
     private const MAX_LIMIT = 500;
+
+    /** How many of the latest messages Test pattern tries a rule on. */
+    public const TEST_SCAN = 5000;
 
     /** Time presets the page offers; null means no time limit (paging by id still applies). */
     public const RANGES = ['15m' => 900, '1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800, '30d' => 2592000];
@@ -109,21 +115,67 @@ class SyslogController extends Controller
         }
 
         return response()->json([
-            'data' => $rows->map(fn (object $r): array => [
-                'id' => (int) $r->id,
-                'received_at' => Carbon::parse($r->received_at, 'UTC')->toIso8601ZuluString('millisecond'),
-                'source_ip' => $r->source_ip,
-                'device_id' => $r->device_id !== null ? (int) $r->device_id : null,
-                'device_name' => $r->device_name,
-                'facility' => (int) $r->facility,
-                'severity' => (int) $r->severity,
-                'hostname' => $r->hostname,
-                'program' => $r->program,
-                'message' => $r->message,
-            ])->all(),
+            'data' => $rows->map(fn (object $r): array => self::row($r))->all(),
             // Full page => there may be more ("Load older").
             'has_more' => $rows->count() === $limit,
         ]);
+    }
+
+    /**
+     * Try a syslog alert rule (FR-42) on the most recent stored messages, for the policy form's
+     * Test pattern: how many of them it matches and the newest few. Runs the same matcher as the
+     * receiver, under the same backtrack limit.
+     */
+    public function testRule(TestSyslogRuleRequest $request): JsonResponse
+    {
+        $rule = SyslogRule::fromParams(0, $request->validated());
+        abort_if($rule === null, 422, 'That pattern is not usable.');
+
+        $rows = DB::table('syslog_messages as m')
+            ->leftJoin('devices as d', 'd.id', '=', 'm.device_id')
+            ->select(['m.id', 'm.received_at', 'm.source_ip', 'm.device_id', 'd.name as device_name',
+                'm.facility', 'm.severity', 'm.hostname', 'm.program', 'm.message'])
+            ->orderByDesc('m.id')->limit(self::TEST_SCAN)->get();
+
+        $matcher = new SyslogRuleMatcher;
+        $matcher->setRules([$rule]);
+        $matched = 0;
+        $examples = [];
+        foreach ($rows as $r) {
+            $hit = $matcher->match([[
+                'received_at' => Carbon::parse($r->received_at, 'UTC'),
+                'source_ip' => $r->source_ip,
+                'device_id' => $r->device_id !== null ? (int) $r->device_id : null,
+                'severity' => (int) $r->severity,
+                'program' => $r->program,
+                'message' => $r->message,
+            ]]);
+            if ($hit !== []) {
+                $matched++;
+                if (count($examples) < 5) {
+                    $examples[] = self::row($r);
+                }
+            }
+        }
+
+        return response()->json(['data' => ['scanned' => $rows->count(), 'matched' => $matched, 'examples' => $examples]]);
+    }
+
+    /** @return array<string, mixed> one message as the API returns it */
+    private static function row(object $r): array
+    {
+        return [
+            'id' => (int) $r->id,
+            'received_at' => Carbon::parse($r->received_at, 'UTC')->toIso8601ZuluString('millisecond'),
+            'source_ip' => $r->source_ip,
+            'device_id' => $r->device_id !== null ? (int) $r->device_id : null,
+            'device_name' => $r->device_name,
+            'facility' => (int) $r->facility,
+            'severity' => (int) $r->severity,
+            'hostname' => $r->hostname,
+            'program' => $r->program,
+            'message' => $r->message,
+        ];
     }
 
     /** Everyone who has sent us syslog, most recent first, with the device it's matched to. */

@@ -10,6 +10,7 @@ use Illuminate\Validation\Rule;
 class StoreAlertPolicyRequest extends FormRequest
 {
     use ValidatesInterfaceTargeting;
+    use ValidatesSyslogRule;
 
     public function authorize(): bool
     {
@@ -39,6 +40,8 @@ class StoreAlertPolicyRequest extends FormRequest
             'params.optical' => ['nullable', Rule::in(['rx', 'tx'])],
             'params.bound' => ['nullable', Rule::in(['below', 'above'])],
             'params.dbm' => ['nullable', 'numeric', 'between:-60,30'],
+            // syslog_match (FR-42): the pattern and its filters.
+            ...$this->syslogRuleRules(),
             // Targeting - limit the policy to a device subset. null/all = fleet-wide.
             // Targeting, in either scope shape (shared with the other scoped features).
             ...ScopeRules::rules(),

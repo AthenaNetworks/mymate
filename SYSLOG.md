@@ -86,6 +86,33 @@ The device's Syslog tab shows the result: what was set, or why it couldn't be (A
 read-only login, and so on), and when its last message arrived. Anything that can't be set up
 automatically uses the commands below.
 
+## Alerting on syslog messages
+
+A syslog rule is an ordinary alert policy (Alerts → Policies → Add) with the condition **Syslog
+message matches**, so it is scoped, delivered, silenced by maintenance windows and shown in the
+alert history like any other alert.
+
+- **Pattern.** *Contains text* (case-insensitive) or a *regular expression* (PCRE, written
+  without delimiters, case-insensitive), e.g. `login failure`, `(ospf|bgp).*(down|lost)`,
+  `duplicate (ip|mac)`. **Test pattern** runs it over the latest 5000 stored messages and shows
+  what it would have caught.
+- **Severity.** The rule only looks at messages at this severity *or worse* (e.g. *warning*
+  matches warning, error, critical, alert and emergency).
+- **Program** (optional). Only messages whose program contains this, e.g. `account` for
+  RouterOS login messages (topics `system,error,account`).
+- **Matches before alerting.** E.g. 5 to catch a password-guessing run but not one mistyped
+  password. Default 1.
+- **Quiet period** (default 10 min). Matches from the same device less than this far apart count
+  as one burst, which sends **one** alert, however many lines arrive. The alert resolves once the
+  device has been quiet for this long. Recovery notifications are off for syslog rules unless you
+  turn them on.
+
+A rule scoped to devices (types, maps, chosen devices) only sees messages matched to those
+devices. Messages from unmatched senders only reach rules that apply to all devices; they alert
+per sender IP. Matching happens in the receiver as each batch is stored, so a rule takes effect
+within about 10 seconds of saving, and a slow regular expression fails to match rather than
+holding up the receiver.
+
 ## Sending from MikroTik RouterOS
 
 The Syslog page's **Setup** panel shows this with your server's address filled in. Set

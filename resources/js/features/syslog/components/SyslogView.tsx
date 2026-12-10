@@ -284,6 +284,15 @@ function SetupPanel() {
             </section>
 
             <AutoSetupCard />
+
+            <section className="rounded-2xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
+                <h2 className="mb-1 text-sm font-semibold text-white">Alert on messages</h2>
+                <p className="text-xs text-white/45">
+                    To be notified when a message arrives (failed logins, a neighbour going down, a duplicate address), add a
+                    policy under Alerts with the condition <span className="text-white/70">Syslog message matches</span>. It is
+                    scoped and delivered like any other alert, and a burst of matching lines sends one alert.
+                </p>
+            </section>
         </div>
     );
 }

@@ -429,6 +429,8 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('syslog/settings', [SyslogController::class, 'settings'])->name('syslog.settings.show');
     Route::put('syslog/settings', [SyslogController::class, 'updateSettings'])->name('syslog.settings.update');
     Route::post('syslog/setup', [SyslogController::class, 'setup'])->middleware('throttle:30,1')->name('syslog.setup');
+    // Syslog alert rules (FR-42): try a pattern on recent messages before saving the policy.
+    Route::post('syslog/rule-test', [SyslogController::class, 'testRule'])->middleware('throttle:30,1')->name('syslog.rule-test');
 
     // MikroTik "The Dude" import (FR-Dude): upload a dude.db, then poll the run for
     // live stage/percent/ETA; cancel stops it cleanly.

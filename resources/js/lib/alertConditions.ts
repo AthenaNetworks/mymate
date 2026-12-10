@@ -15,6 +15,7 @@ export const ALERT_CONDITIONS: { value: AlertConditionType; label: string }[] = 
     { value: 'upgrade_failed', label: 'Upgrade failed' },
     { value: 'backup_failed', label: 'Config backup failed' },
     { value: 'poll_failed', label: 'Polling failing (SNMP / API) while up' },
+    { value: 'syslog_match', label: 'Syslog message matches' },
     { value: 'probe_down', label: 'Service probe down (HTTP / TCP)' },
     { value: 'probe_slow', label: 'Service probe slow (high response time)' },
     { value: 'agent_down', label: 'Remote agent offline' },

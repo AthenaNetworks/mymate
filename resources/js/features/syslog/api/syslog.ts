@@ -193,6 +193,20 @@ export function useSyslogSetup() {
     });
 }
 
+export interface SyslogRuleTestResult {
+    scanned: number;
+    matched: number;
+    examples: SyslogMessage[];
+}
+
+/** Try a syslog alert rule (FR-42) on the latest stored messages before saving the policy. */
+export function useTestSyslogRule() {
+    return useMutation({
+        mutationFn: async (rule: { pattern: string; match?: 'text' | 'regex'; severity?: number; program?: string }) =>
+            (await apiClient.post<{ data: SyslogRuleTestResult }>('/syslog/rule-test', rule)).data.data,
+    });
+}
+
 /** When the device's newest stored message arrived, for "configured but nothing arriving". */
 export function useLatestSyslogAt(deviceId: number) {
     return useQuery({

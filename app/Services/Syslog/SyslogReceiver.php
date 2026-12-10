@@ -2,6 +2,7 @@
 
 namespace App\Services\Syslog;
 
+use App\Actions\Syslog\RecordSyslogHits;
 use App\Actions\Syslog\StoreSyslogBatch;
 use App\Events\SyslogReceived;
 use App\Support\EngineLog;
@@ -18,6 +19,10 @@ use Illuminate\Support\Facades\DB;
  * messages a second (the excess is dropped and counted), and publishes its health to the cache
  * for the Setup panel. A database error drops that batch and reconnects; it never kills the
  * daemon, since syslog is best effort by nature.
+ *
+ * After each stored batch it matches the messages against the syslog alert rules (FR-42) and
+ * records the hits for the alert evaluator. The rules are reloaded every 10 seconds; a failure
+ * there is logged and never affects receiving.
  */
 class SyslogReceiver
 {
@@ -73,9 +78,12 @@ class SyslogReceiver
         private StoreSyslogBatch $store,
         private array $listen,
         private int $maxRate,
+        private ?SyslogRuleMatcher $rules = null,
+        private ?RecordSyslogHits $recordHits = null,
     ) {
         $this->startedAt = now()->toIso8601String();
         $this->reloadResolver();
+        $this->reloadRules();
     }
 
     /** One message off the wire. Returns false when it was dropped by the rate cap. */
@@ -126,6 +134,7 @@ class SyslogReceiver
         }
 
         $this->stored += $result['stored'];
+        $this->matchRules($batch);
         if ($result['latest_id'] !== null) {
             $this->pendingLatestId = $result['latest_id'];
             $this->pendingCount += $result['stored'];
@@ -154,6 +163,7 @@ class SyslogReceiver
         if ($now - $this->lastStatus >= self::STATUS_EVERY) {
             $this->lastStatus = $now;
             $this->publishStatus();
+            $this->reloadRules();
             // An assignment changed on the Senders tab: pick it up now, not on the next minute.
             if (Cache::get(SourceResolver::VERSION_KEY) !== $this->resolverVersion) {
                 $this->reloadResolver($now);
@@ -189,6 +199,47 @@ class SyslogReceiver
     public function counters(): array
     {
         return ['received' => $this->received, 'stored' => $this->stored, 'dropped' => $this->dropped, 'buffered' => count($this->buffer)];
+    }
+
+    /**
+     * Match a stored batch against the syslog alert rules and record the hits. Messages from
+     * unmatched senders are skipped when they aren't kept (store_unmatched off).
+     *
+     * @param  list<array{received_at:Carbon, source_ip:string, facility:int, severity:int, hostname:?string, program:?string, message:string}>  $batch
+     */
+    private function matchRules(array $batch): void
+    {
+        if ($this->rules === null || $this->recordHits === null || ! $this->rules->hasRules()) {
+            return;
+        }
+        $keepUnmatched = (bool) config('mymate.syslog.store_unmatched', true);
+
+        try {
+            $messages = [];
+            foreach ($batch as $msg) {
+                $deviceId = $this->resolver->resolve($msg['source_ip']);
+                if ($deviceId === null && ! $keepUnmatched) {
+                    continue;
+                }
+                $messages[] = $msg + ['device_id' => $deviceId];
+            }
+            ($this->recordHits)($this->rules->match($messages));
+        } catch (\Throwable $e) {
+            EngineLog::warning('syslog rule matching failed', ['error' => $e->getMessage()]);
+        }
+    }
+
+    private function reloadRules(): void
+    {
+        if ($this->rules === null) {
+            return;
+        }
+        try {
+            $this->rules->load();
+        } catch (\Throwable $e) {
+            // Keep the rules we had; the next reload tries again.
+            EngineLog::warning('syslog rule reload failed', ['error' => $e->getMessage()]);
+        }
     }
 
     private function reloadResolver(?float $now = null): void

@@ -2,10 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Actions\Syslog\RecordSyslogHits;
 use App\Actions\Syslog\StoreSyslogBatch;
 use App\Services\Syslog\SourceResolver;
 use App\Services\Syslog\SyslogParser;
 use App\Services\Syslog\SyslogReceiver;
+use App\Services\Syslog\SyslogRuleMatcher;
 use App\Services\Syslog\TcpFramer;
 use App\Support\EngineLog;
 use Illuminate\Console\Command;
@@ -49,6 +51,8 @@ class SyslogCommand extends Command
             app(StoreSyslogBatch::class),
             ['host' => $host, 'port' => $port, 'tcp' => $tcp],
             max(1, (int) config('mymate.syslog.max_rate', 2000)),
+            new SyslogRuleMatcher,
+            app(RecordSyslogHits::class),
         );
         $loop = Loop::get();
 

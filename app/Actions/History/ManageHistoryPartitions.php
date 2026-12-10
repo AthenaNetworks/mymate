@@ -65,6 +65,10 @@ class ManageHistoryPartitions
             }
             $dropped += $this->dropPartitionsBefore(self::SYSLOG_TABLE, 'day', $syslogCutoff);
         }
+        // Syslog alert rule bursts (FR-42) long over: nothing reads a row this old.
+        if (Schema::hasTable('syslog_alert_hits')) {
+            DB::table('syslog_alert_hits')->where('last_match_at', '<', now()->subDays(7))->delete();
+        }
 
         return ['created' => $created, 'dropped' => $dropped];
     }

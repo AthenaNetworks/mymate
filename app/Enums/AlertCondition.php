@@ -21,6 +21,7 @@ enum AlertCondition: string
     case AgentDown = 'agent_down';         // a remote agent stopped heart-beating (its devices go dark)
     case OpticalPower = 'optical_power';   // an SFP's optical Rx/Tx power is below/above a dBm threshold
     case PollFailed = 'poll_failed';       // SNMP / API polling stopped working while the device answers ping
+    case SyslogMatch = 'syslog_match';     // a received syslog message matched a rule (FR-42)
 
     public function label(): string
     {
@@ -38,6 +39,7 @@ enum AlertCondition: string
             self::AgentDown => 'Remote agent offline',
             self::OpticalPower => 'Fibre optical power (SFP Rx / Tx)',
             self::PollFailed => 'Polling failing (SNMP / API) while up',
+            self::SyslogMatch => 'Syslog message matches',
         };
     }
 }

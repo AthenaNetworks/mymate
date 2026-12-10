@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../../../components/Dialog';
 import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
 import { InterfaceFilterEditor, interfaceFilterSummary } from './InterfaceFilterEditor';
+import { SyslogRuleFields, syslogRuleSummary } from './SyslogRuleFields';
 import { useAlertPolicies, useSaveAlertPolicy, useDeleteAlertPolicy, type AlertPolicyInput } from '../api/alertPolicies';
 import {
     useMaintenanceWindows,
@@ -23,7 +24,7 @@ import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
@@ -124,6 +125,14 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             metric: initial?.params?.metric ?? 'cpu',
             target: initial?.params?.target ?? 'links',
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
+            // syslog_match (FR-42)
+            pattern: initial?.params?.pattern,
+            match: initial?.params?.match,
+            severity: initial?.params?.severity,
+            program: initial?.params?.program,
+            min_count: initial?.params?.min_count,
+            quiet_minutes: initial?.params?.quiet_minutes,
+            notify_recovery: initial?.params?.notify_recovery,
         },
         scope: initial?.scope ?? { type: 'all' },
         overrides_fleet_wide: initial?.overrides_fleet_wide ?? null,
@@ -164,12 +173,15 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             {SCOPED_CONDITIONS.includes(form.condition) && (
                 <ScopeEditor scope={form.scope ?? { type: 'all' }} onChange={(s) => set('scope', s)} />
             )}
-            {SCOPED_CONDITIONS.includes(form.condition) && !isFleetWide(form.scope) && (
+            {SCOPED_CONDITIONS.includes(form.condition) && form.condition !== 'syslog_match' && !isFleetWide(form.scope) && (
                 <FleetWideOverrideField
                     value={form.overrides_fleet_wide ?? null}
                     scope={form.scope}
                     onChange={(v) => set('overrides_fleet_wide', v)}
                 />
+            )}
+            {form.condition === 'syslog_match' && (
+                <SyslogRuleFields params={form.params ?? {}} onChange={(params) => set('params', params)} />
             )}
             {form.condition === 'device_down' && (
                 <>
@@ -432,7 +444,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                 </button>
                 <button
                     onClick={submit}
-                    disabled={save.isPending || form.name === ''}
+                    disabled={save.isPending || form.name === '' || (form.condition === 'syslog_match' && !form.params?.pattern?.trim())}
                     className="rounded-full bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-40"
                 >
                     {save.isPending ? 'Saving...' : 'Save'}
@@ -613,6 +625,8 @@ function policyTriggers(p: AlertPolicy): string[] {
         case 'probe_slow':
             out.push(`Slower than ${t.threshold ?? 1000} ms`);
             break;
+        case 'syslog_match':
+            return syslogRuleSummary(t);
     }
     if (p.condition === 'interface_down' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
         const ports = interfaceFilterSummary(t.interfaces);

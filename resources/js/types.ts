@@ -495,7 +495,8 @@ export type AlertConditionType =
     | 'probe_slow'
     | 'agent_down'
     | 'optical_power'
-    | 'poll_failed';
+    | 'poll_failed'
+    | 'syslog_match';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -701,6 +702,14 @@ export interface AlertPolicyParams {
     optical?: 'rx' | 'tx';
     bound?: 'below' | 'above';
     dbm?: number;
+    // syslog_match (FR-42): what to look for, and the burst settings.
+    pattern?: string;
+    match?: 'text' | 'regex';
+    severity?: number; // 0-7: this severity or worse
+    program?: string;
+    min_count?: number;
+    quiet_minutes?: number;
+    notify_recovery?: boolean;
 }
 
 export interface AlertPolicy {

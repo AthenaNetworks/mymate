@@ -31,6 +31,13 @@ of commit subjects.
   re-applies without duplicating, and Disable removes only what it added. Each device's Syslog tab
   shows the result, or why it couldn't (API port unreachable, read-only login, behind an agent),
   and when its last message arrived. Needs an API login that can write config.
+- Syslog alert rules. A new alert condition, **Syslog message matches**, alerts when a message
+  contains some text or matches a regular expression, optionally limited by severity ("warning and
+  worse") and program, e.g. failed logins, OSPF/BGP neighbours going down or duplicate addresses.
+  It uses your existing policies, scopes, maintenance windows and transports. A burst of matching
+  lines from one device sends one alert, and you can require several matches before it fires
+  (e.g. 5 failed logins). **Test pattern** shows what a rule would have caught in recent messages.
+  See [SYSLOG.md](SYSLOG.md#alerting-on-syslog-messages).
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
   wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
   existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and

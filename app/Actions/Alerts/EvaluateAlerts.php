@@ -15,11 +15,14 @@ use App\Models\Device;
 use App\Models\DiscoveryCandidate;
 use App\Models\Link;
 use App\Models\NetworkInterface;
+use App\Services\Syslog\SyslogRule;
 use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Evaluate every enabled alert policy. For each policy we compute
@@ -105,6 +108,11 @@ class EvaluateAlerts
         if ($policy->condition === AlertCondition::LowThroughput) {
             return $cond.':'.self::throughputTarget($policy);
         }
+        // Syslog rules with different patterns are different alerts, so they never take devices
+        // over from each other: each is a bucket of its own.
+        if ($policy->condition === AlertCondition::SyslogMatch) {
+            return $cond.':'.$policy->id;
+        }
 
         return $cond;
     }
@@ -133,6 +141,12 @@ class EvaluateAlerts
         // the original behaviour.
         $durationMin = max(0, (int) ($policy->params['duration_minutes'] ?? 0));
         $notifyRecovery = (bool) ($policy->params['notify_recovery'] ?? true);
+        if ($policy->condition === AlertCondition::SyslogMatch) {
+            // A syslog rule has its own burst settings (min_count, quiet_minutes) instead of the
+            // sustained gate, and a log line going quiet isn't news unless asked for.
+            $durationMin = 0;
+            $notifyRecovery = (bool) ($policy->params['notify_recovery'] ?? false);
+        }
 
         // Open events: `pending` = breaching but not yet sustained; `firing` = notified and
         // still (or recently) active; `resolving` = condition cleared, waiting out the
@@ -269,6 +283,7 @@ class EvaluateAlerts
             AlertCondition::AgentDown => $this->downAgents(),
             AlertCondition::OpticalPower => $this->opticalPower($policy->params ?? [], $scope),
             AlertCondition::PollFailed => $this->failedPolls($scope),
+            AlertCondition::SyslogMatch => $this->syslogMatches($policy, $scope),
         };
     }
 
@@ -404,6 +419,47 @@ class EvaluateAlerts
     }
 
     /**
+     * Syslog rule bursts that are live (FR-42): a subject whose latest match is within the rule's
+     * quiet period and whose burst has reached min_count. The receiver keeps the hit rows
+     * (RecordSyslogHits); this only reads them. Device-scoped rules see only devices in scope;
+     * unmatched senders (no device) only reach fleet-wide rules, keyed by sender IP.
+     *
+     * @param  array<int>|null  $scope
+     * @return array<string, string>
+     */
+    private function syslogMatches(AlertPolicy $policy, ?array $scope): array
+    {
+        $params = $policy->params ?? [];
+        $query = DB::table('syslog_alert_hits as h')
+            ->leftJoin('devices as d', 'd.id', '=', 'h.device_id')
+            ->where('h.alert_policy_id', $policy->id)
+            ->where('h.last_match_at', '>=', now()->subMinutes(SyslogRule::quietMinutes($params)))
+            ->where('h.match_count', '>=', SyslogRule::minCount($params))
+            ->select(['h.device_id', 'h.source_ip', 'h.match_count', 'h.last_message', 'd.name', 'd.mgmt_ip']);
+        if ($scope !== null) {
+            $query->whereNotNull('h.device_id');
+            $this->scopeQuery($query, 'h.device_id', $scope);
+        }
+
+        $active = [];
+        foreach ($query->get() as $hit) {
+            $line = mb_strimwidth(preg_replace('/\s+/', ' ', (string) $hit->last_message) ?? '', 0, 300, '...');
+            $count = (int) $hit->match_count;
+            $tail = $count > 1 ? " ({$count} matching messages)" : '';
+            if ($hit->device_id !== null) {
+                $key = "device:{$hit->device_id}:syslog";
+                $who = self::label($hit->name, $hit->mgmt_ip);
+            } else {
+                $key = "syslog-sender:{$hit->source_ip}";
+                $who = "unmatched sender {$hit->source_ip}";
+            }
+            $active[$key] = "Syslog \"{$policy->name}\" on {$who}: {$line}{$tail}";
+        }
+
+        return $active;
+    }
+
+    /**
      * Limit a query to the policy's scope (null = fleet-wide, no limit). The ids are inlined as
      * integers rather than bound one parameter each, so a scope of many thousands of devices
      * can't run into Postgres's 65535 bound-parameter limit; and an "every device except" scope
@@ -411,7 +467,7 @@ class EvaluateAlerts
      *
      * @param  array<int>|null  $scope
      */
-    private function scopeQuery(Builder $query, string $column, ?array $scope): void
+    private function scopeQuery(Builder|QueryBuilder $query, string $column, ?array $scope): void
     {
         if ($scope === null) {
             return;
