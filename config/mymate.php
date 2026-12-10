@@ -567,6 +567,21 @@ return [
         ],
     ],
 
+    // Syslog receiver (FR-41, see SYSLOG.md). The `mymate:syslog` daemon reads these at start.
+    // 5514 so it never needs root; Docker publishes 514 to it, the .deb unit binds 514 itself.
+    'syslog' => [
+        'host' => env('MYMATE_SYSLOG_HOST', '0.0.0.0'),
+        'port' => (int) env('MYMATE_SYSLOG_PORT', 5514),
+        'tcp' => (bool) env('MYMATE_SYSLOG_TCP', true),
+        // Keep messages from senders that aren't a device (shown as unmatched, assignable).
+        'store_unmatched' => (bool) env('MYMATE_SYSLOG_STORE_UNMATCHED', true),
+        // Messages per second accepted; past it they're dropped and counted, so a flood can't
+        // swamp Postgres.
+        'max_rate' => (int) env('MYMATE_SYSLOG_MAX_RATE', 2000),
+        // Days kept. Operator-editable in Settings (syslog.retention_days); this is the default.
+        'retention_days' => (int) env('MYMATE_SYSLOG_RETENTION_DAYS', 30),
+    ],
+
     // Command runs are template-only unless an administrator explicitly enables the
     // compatibility escape hatch in configuration. Arbitrary commands are disabled by default.
     'command' => [

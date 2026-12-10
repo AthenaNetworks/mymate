@@ -53,6 +53,9 @@ services:
       # - "${MYMATE_HTTP_PORT:-9080}:80"
       # MikroTik CMR controller: devices in controller-managed mode connect here (TLS).
       - "${MYMATE_CMR_PORT:-54321}:54321"
+      # Syslog (SYSLOG.md): devices send to the host's 514, the receiver listens on 5514.
+      - "${MYMATE_SYSLOG_PUBLISH_PORT:-514}:5514/udp"
+      - "${MYMATE_SYSLOG_PUBLISH_PORT:-514}:5514/tcp"
     # fping needs raw ICMP. NET_RAW is in Docker's default set already; the sysctl covers
     # hosts that hand out unprivileged ping sockets instead.
     cap_add:

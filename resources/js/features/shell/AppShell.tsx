@@ -16,6 +16,7 @@ import { DiscoveryView } from '../discovery/components/DiscoveryView';
 import { GraphsView } from '../graphs/components/GraphsView';
 import { ToolsView } from '../tools/components/ToolsView';
 import { OutagesView } from '../outages/components/OutagesView';
+import { SyslogView } from '../syslog/components/SyslogView';
 import { useOutages } from '../outages/api/getOutages';
 import { useFiringAlerts } from '../alerts/api/alertEvents';
 import { useCurrentUser } from '../auth/api/auth';
@@ -71,6 +72,7 @@ export function AppShell() {
     // A bookmarked /outages (or the grant taken away meanwhile) lands on the map instead.
     useEffect(() => {
         if (view === 'outages' && me && !canViewOutages) setView('map');
+        if (view === 'syslog' && me?.restricted) setView('map');
     }, [view, me, canViewOutages]);
 
     const exitWallboard = () => {
@@ -89,6 +91,7 @@ export function AppShell() {
             {view === 'graphs' && <GraphsView />}
             {view === 'tools' && <ToolsView />}
             {view === 'outages' && canViewOutages && <OutagesView />}
+            {view === 'syslog' && me && !me.restricted && <SyslogView />}
             {view === 'alerts' && <AlertsView />}
             {view === 'upgrades' && <UpgradesView />}
             {view === 'backups' && <BackupsView />}

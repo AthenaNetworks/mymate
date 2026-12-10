@@ -51,7 +51,7 @@ class ServiceUserTest extends TestCase
         unset($users['nginx'], $users['php-fpm']);
 
         $this->assertEqualsCanonicalizing(
-            ['rusted', 'cmr', 'reverb', 'horizon', 'loop', 'scheduler', 'agent-hub'],
+            ['rusted', 'cmr', 'reverb', 'horizon', 'loop', 'scheduler', 'agent-hub', 'syslog'],
             array_keys($users),
         );
         foreach ($users as $program => $user) {

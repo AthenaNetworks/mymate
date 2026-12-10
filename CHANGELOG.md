@@ -14,6 +14,23 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Syslog. My Mate now receives syslog itself, with no rsyslog or syslog-ng to set up: a new
+  `mymate:syslog` service listens on UDP and TCP (RFC 3164 and RFC 5424). Each message is matched
+  to a device by its management IP, or by a sender you assign to a device. Messages from unknown
+  senders are kept and marked unmatched, so you can see who is sending. A new Syslog page filters
+  by device, severity, facility, program, text and time and updates live. Its Senders tab lists
+  every sender, and its Setup panel shows the receiver's status and a ready-to-paste RouterOS
+  snippet. Each device page gets a Syslog tab. Messages are kept 30 days by default (Settings →
+  Engine). Docker publishes port 514 and the .deb/LXC service binds it directly; a manual install
+  listens on 5514. See [SYSLOG.md](SYSLOG.md). **Upgrading:** a manual (supervisor) install needs
+  the new `mymate-syslog` program from `deploy/supervisor/mymate.conf` added.
+- Automatic syslog setup for MikroTik devices. Give My Mate the address routers should send to
+  (Syslog → Setup) and it points a router's logging at itself over the RouterOS API: from the
+  device's Syslog tab, for a selection on the Devices page, or for every RouterOS device as it's
+  added (opt-in). It adds one `mymate` logging action plus info/warning/error/critical rules,
+  re-applies without duplicating, and Disable removes only what it added. Each device's Syslog tab
+  shows the result, or why it couldn't (API port unreachable, read-only login, behind an agent),
+  and when its last message arrived. Needs an API login that can write config.
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
   wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
   existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and

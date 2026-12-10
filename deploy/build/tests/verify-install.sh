@@ -23,7 +23,7 @@ sleep 8
 
 echo "-- systemd services active --"
 for svc in postgresql redis-server "php${PHPV}-fpm" nginx \
-           mymate-loop mymate-reverb mymate-horizon mymate-scheduler mymate-agent-hub; do
+           mymate-loop mymate-reverb mymate-horizon mymate-scheduler mymate-agent-hub mymate-syslog; do
     if systemctl is-active --quiet "$svc"; then
         pass "$svc active"
     else

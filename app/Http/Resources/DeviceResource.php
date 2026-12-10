@@ -71,6 +71,10 @@ class DeviceResource extends JsonResource
             'up_to_date' => $this->os_version !== null
                 && $this->latest_version !== null
                 && $this->os_version === $this->latest_version,
+            // Automatic syslog setup (FR-43): pending / configured / failed, or null.
+            'syslog_setup_status' => $this->syslog_setup_status,
+            'syslog_setup_message' => $this->syslog_setup_message,
+            'syslog_setup_at' => $this->syslog_setup_at,
             // Interface-discovery visibility.
             'discovery_error' => $this->discovery_error,
             'discovered_at' => $this->discovered_at,

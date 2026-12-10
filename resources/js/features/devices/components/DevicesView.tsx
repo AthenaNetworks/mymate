@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TrashSimple, ArrowRight, ListDashes, DownloadSimple, PencilSimple, Pause, Play, MagnifyingGlass, MapTrifold, CaretLeft, CaretRight } from '@phosphor-icons/react';
+import { TrashSimple, ArrowRight, ListDashes, DownloadSimple, PencilSimple, Pause, Play, MagnifyingGlass, MapTrifold, CaretLeft, CaretRight, Scroll } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDeviceStats, useDeviceVersions, type DeviceListParams } from '../api/getDevices';
 import { useDeleteDevice } from '../api/deleteDevice';
 import { useUnplaceDevice } from '../api/unplaceDevice';
@@ -17,6 +17,7 @@ import { UpgradeStatusBadge } from '../../../components/UpgradeStatusBadge';
 import { openDevicePage } from '../../device-page/lib/location';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
+import { useSyslogSetup } from '../../syslog/api/syslog';
 import type { Device } from '../../../types';
 import { mapsInTreeOrder } from '../../maps/lib/mapTree';
 import { useShowOnMap } from '../../maps/lib/useShowOnMap';
@@ -185,6 +186,36 @@ export function DevicesView() {
         pushToast({ title: `Removed ${ids.length} device${ids.length > 1 ? 's' : ''} from all maps`, tone: 'info' });
     }
 
+    // Point the selected MikroTiks' logging at My Mate (FR-43). The server skips devices it can't
+    // set up and says why; the outcome per device then shows on its Syslog tab.
+    const syslogSetup = useSyslogSetup();
+    function enableSyslogSelected() {
+        const ids = [...selected];
+        syslogSetup.mutate(
+            { deviceIds: ids, action: 'enable' },
+            {
+                onSuccess: (r) => {
+                    const skipped = r.skipped.length;
+                    pushToast(
+                        {
+                            title: `Syslog setup queued on ${r.queued.length} device${r.queued.length === 1 ? '' : 's'}`,
+                            detail:
+                                skipped > 0
+                                    ? `${skipped} skipped: ${r.skipped
+                                          .slice(0, 3)
+                                          .map((s) => `${s.name} (${s.reason})`)
+                                          .join('; ')}${skipped > 3 ? '; …' : ''}`
+                                    : 'Each device shows the result on its Syslog tab.',
+                            tone: r.queued.length > 0 ? 'info' : 'down',
+                        },
+                        12000,
+                    );
+                },
+                onError: () => pushToast({ title: "Couldn't queue syslog setup", tone: 'down' }),
+            },
+        );
+    }
+
     function toggle(id: number) {
         setSelected((prev) => {
             const next = new Set(prev);
@@ -289,6 +320,15 @@ export function DevicesView() {
                                         >
                                             <DownloadSimple weight="bold" className="h-3.5 w-3.5" />
                                             {preflight.isPending ? 'Checking...' : upgrade.isPending ? 'Queuing...' : `Upgrade ${selected.size}`}
+                                        </button>
+                                        <button
+                                            onClick={enableSyslogSelected}
+                                            disabled={syslogSetup.isPending}
+                                            title="Point the selected MikroTiks' logging at My Mate over the RouterOS API"
+                                            className="flex items-center gap-1.5 rounded-full bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 ring-1 ring-sky-400/25 transition-all duration-300 ease-fluid hover:bg-sky-500/25 active:scale-[0.98] disabled:opacity-50"
+                                        >
+                                            <Scroll weight="bold" className="h-3.5 w-3.5" />
+                                            {syslogSetup.isPending ? 'Queuing...' : 'Enable syslog'}
                                         </button>
                                         <button
                                             onClick={() => setConfirmBulkUnplace(true)}

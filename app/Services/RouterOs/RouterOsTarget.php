@@ -49,4 +49,30 @@ final readonly class RouterOsTarget
             ssl: $port === 8729,
         );
     }
+
+    /**
+     * For changing a device's config over the API (FR-43): the poll credential when it's a
+     * RouterOS one, else the device's separate RouterOS credential (an SNMP-polled MikroTik keeps
+     * its API login there). Null when it has neither.
+     */
+    public static function forConfig(Device $device): ?self
+    {
+        $device->loadMissing(['credential', 'routerosCredential']);
+        foreach ([$device->credential, $device->routerosCredential] as $credential) {
+            if ($credential !== null && $credential->type === PollMethod::RouterOs->value && $credential->username) {
+                $port = $credential->api_port ?: 8728;
+
+                return new self(
+                    host: (string) $device->mgmt_ip,
+                    port: $port,
+                    username: (string) $credential->username,
+                    password: (string) $credential->password,
+                    timeout: max(1, (int) config('mymate.routeros.timeout', 3)),
+                    ssl: $port === 8729,
+                );
+            }
+        }
+
+        return null;
+    }
 }

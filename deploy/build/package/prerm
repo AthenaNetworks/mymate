@@ -5,12 +5,12 @@ set -e
 
 case "$1" in
 remove|upgrade|deconfigure)
-    for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub; do
+    for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub mymate-syslog; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
     done
     # On full removal, also disable them (postrm purges the units' state).
     if [ "$1" = "remove" ]; then
-        for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub; do
+        for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub mymate-syslog; do
             systemctl disable "$svc" >/dev/null 2>&1 || true
         done
     fi

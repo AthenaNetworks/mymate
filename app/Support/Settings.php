@@ -27,6 +27,7 @@ class Settings
         // has to outlive a day or two of the rollup job being down.
         'history.rollup_5m_days' => ['min' => 2, 'max' => 365, 'label' => '5-minute rollup retention (days)'],
         'history.rollup_1h_days' => ['min' => 1, 'max' => 3650, 'label' => 'Hourly rollup retention (days)'],
+        'syslog.retention_days' => ['min' => 1, 'max' => 365, 'label' => 'Syslog retention (days)'],
         // The Geo page's backup refresh (read by the browser through /api/map-config). 0 is
         // allowed outside the range and means off: live updates still carry status.
         'geomap.refresh_interval' => [

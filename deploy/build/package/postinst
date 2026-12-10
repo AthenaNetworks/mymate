@@ -196,7 +196,7 @@ ICMPERR
     # Restart after the migration so workers/loop pick up the new code against the new schema.
     # horizon's unit stops via `horizon:terminate`, so in-flight jobs finish before restart.
     systemctl daemon-reload || true
-    for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub; do
+    for svc in mymate-horizon mymate-reverb mymate-loop mymate-scheduler mymate-agent-hub mymate-syslog; do
         systemctl enable "$svc" >/dev/null 2>&1 || true
         systemctl restart "$svc" >/dev/null 2>&1 || true
     done
