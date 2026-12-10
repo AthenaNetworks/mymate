@@ -8,13 +8,18 @@ use App\Jobs\Tools\RunPortScanJob;
 use App\Jobs\Tools\RunSweepJob;
 use App\Jobs\Tools\RunToolTraceJob;
 use App\Services\Tools\BgpToolsClient;
+use App\Services\Tools\DnsLookup;
+use App\Services\Tools\NtpCheck;
 use App\Services\Tools\ServiceNames;
 use App\Services\Tools\Targets;
 use App\Services\Tools\ToolRun;
+use App\Services\Tools\WhoisException;
+use App\Services\Tools\WhoisLookup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -119,6 +124,45 @@ class ToolsController extends Controller
         }
 
         return response()->json($result);
+    }
+
+    /**
+     * DNS lookup (FR-44): a name (or an IP, as PTR) on this server's resolver or one named by IP.
+     * Synchronous: a few seconds at most, each query bounded by mymate.tools.dns.timeout.
+     */
+    public function dns(Request $request, DnsLookup $dns): JsonResponse
+    {
+        $v = $request->validate([
+            'name' => ['required', 'string', 'max:253', function (string $attr, mixed $value, \Closure $fail): void {
+                // Names can hold underscores (_sip._tcp, _dmarc), which a host name can't.
+                $plain = str_replace('_', 'a', (string) $value);
+                if (! Targets::isHost($plain)) {
+                    $fail('Enter a domain name or IP address.');
+                }
+            }],
+            'type' => ['sometimes', Rule::in([...DnsLookup::TYPES, 'ALL'])],
+            'server' => ['nullable', 'ip'],
+        ]);
+
+        return response()->json($dns->lookup(trim($v['name']), $v['type'] ?? 'A', $v['server'] ?? null));
+    }
+
+    /** WHOIS / RDAP lookup (FR-44) for a domain, IP, prefix or ASN. Cached 15 minutes. */
+    public function whois(Request $request, WhoisLookup $whois): JsonResponse
+    {
+        $v = $request->validate(['query' => ['required', 'string', 'max:255']]);
+
+        try {
+            return response()->json($whois->lookup($v['query']));
+        } catch (WhoisException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    /** NTP check (FR-44): three SNTP samples from a time server. A host that doesn't answer is a 200 with answered=false. */
+    public function ntp(Request $request, NtpCheck $ntp): JsonResponse
+    {
+        return response()->json($ntp->check($this->validTarget($request)));
     }
 
     /**

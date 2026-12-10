@@ -291,6 +291,10 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         Route::post('sweep', 'startSweep')->middleware('throttle:30,1')->name('tools.sweep.start');
         Route::post('portscan', 'startPortScan')->middleware('throttle:30,1')->name('tools.portscan.start');
         Route::post('bgp', 'bgp')->middleware('throttle:60,1')->name('tools.bgp');
+        // FR-44: quick synchronous lookups, like bgp.
+        Route::post('dns', 'dns')->middleware('throttle:30,1')->name('tools.dns');
+        Route::post('whois', 'whois')->middleware('throttle:30,1')->name('tools.whois');
+        Route::post('ntp', 'ntp')->middleware('throttle:30,1')->name('tools.ntp');
         Route::get('runs/{runId}', 'show')->name('tools.show');
         Route::delete('runs/{runId}', 'stop')->name('tools.stop');
     });

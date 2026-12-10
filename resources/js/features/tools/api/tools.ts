@@ -209,3 +209,93 @@ export function useBgpLookup() {
         },
     });
 }
+
+// ---- DNS lookup, WHOIS / RDAP, NTP check (FR-44: synchronous, like bgp) ----
+
+export const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SOA', 'SRV', 'CAA', 'PTR'] as const;
+export type DnsType = (typeof DNS_TYPES)[number] | 'ALL';
+
+export interface DnsRecord {
+    name: string;
+    type: string;
+    ttl: number;
+    data: string;
+}
+
+export interface DnsQueryResult {
+    type: string;
+    ok: boolean;
+    error?: string;
+    rcode?: string;
+    flags?: { aa: boolean; ra: boolean; ad: boolean; tc: boolean };
+    tcp?: boolean;
+    answers?: DnsRecord[];
+    authority?: DnsRecord[];
+    time_ms: number;
+}
+
+export interface DnsResult {
+    name: string;
+    server: string;
+    queries: DnsQueryResult[];
+}
+
+export function useDnsLookup() {
+    return useMutation({
+        mutationFn: async (v: { name: string; type: DnsType; server?: string }): Promise<DnsResult> =>
+            (await apiClient.post<DnsResult>('/tools/dns', v)).data,
+    });
+}
+
+export interface WhoisResult {
+    query: string;
+    kind: 'domain' | 'ip' | 'asn';
+    source: 'rdap' | 'whois';
+    server: string;
+    summary: Record<string, string | string[] | boolean>;
+    raw: string;
+}
+
+export function useWhoisLookup() {
+    return useMutation({
+        mutationFn: async (query: string): Promise<WhoisResult> => (await apiClient.post<WhoisResult>('/tools/whois', { query })).data,
+    });
+}
+
+export interface NtpSample {
+    version: number;
+    stratum: number;
+    leap: string;
+    reference: string;
+    poll_s: number;
+    precision_s: number;
+    root_delay_ms: number;
+    root_dispersion_ms: number;
+    reference_time: string | null;
+    server_time: string | null;
+    offset_ms: number;
+    delay_ms: number;
+    kiss: { code: string; meaning: string } | null;
+}
+
+export interface NtpResult {
+    host: string;
+    address: string | null;
+    answered: boolean;
+    samples: NtpSample[];
+    best: NtpSample | null;
+    error: string | null;
+}
+
+export function useNtpCheck() {
+    return useMutation({
+        mutationFn: async (target: string): Promise<NtpResult> => (await apiClient.post<NtpResult>('/tools/ntp', { target })).data,
+    });
+}
+
+/** The API's message for a failed lookup (422 / validation), or a fallback. */
+export function lookupError(error: unknown, fallback: string): string {
+    const data = (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } })?.response?.data;
+    const first = data?.errors ? Object.values(data.errors)[0]?.[0] : undefined;
+    return first ?? data?.message ?? fallback;
+}

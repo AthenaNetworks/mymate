@@ -38,6 +38,13 @@ of commit subjects.
   lines from one device sends one alert, and you can require several matches before it fires
   (e.g. 5 failed logins). **Test pattern** shows what a rule would have caught in recent messages.
   See [SYSLOG.md](SYSLOG.md#alerting-on-syslog-messages).
+- Three new tools on the Tools page. **DNS** looks a name up (or an IP, as a reverse lookup) on
+  this server's resolver or one you name, e.g. a customer's, with TTLs, the response code and
+  flags, and an "All" option for the common record types. **WHOIS** looks up a domain, IP, prefix or
+  ASN over RDAP (registrar, expiry, name servers, abuse contact, raw record), falling back to
+  classic WHOIS for domains whose registry has no RDAP. **NTP** queries a time server and shows its
+  stratum, reference, offset from this server's clock and round-trip time, or plainly that it
+  didn't answer.
 - Map notes can link to more places. `tel:` numbers work everywhere, including the public
   wallboard. Notes can also open `vnc://`, `sftp://` and `scp://` sessions (alongside the
   existing `ssh://`), AnyDesk (`anydesk:`), TeamViewer (`teamviewer10:`, `tvcontrol1:`) and

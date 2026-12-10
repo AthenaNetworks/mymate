@@ -87,6 +87,18 @@ return [
             // the same IP/ASN rarely changes AS within an hour.
             'cache_minutes' => (int) env('MYMATE_TOOLS_BGP_CACHE_MINUTES', 60),
         ],
+        // DNS lookup (FR-44): seconds to wait for each answer from the resolver.
+        'dns' => [
+            'timeout' => (float) env('MYMATE_TOOLS_DNS_TIMEOUT', 3),
+        ],
+        // WHOIS / RDAP lookup (FR-44): seconds to wait for IANA, a registry or a WHOIS server.
+        'whois' => [
+            'timeout' => (int) env('MYMATE_TOOLS_WHOIS_TIMEOUT', 8),
+        ],
+        // NTP check (FR-44): seconds to wait for each of the 3 samples.
+        'ntp' => [
+            'timeout' => (float) env('MYMATE_TOOLS_NTP_TIMEOUT', 2),
+        ],
     ],
 
     // Interface throughput loop. intervals in seconds.
