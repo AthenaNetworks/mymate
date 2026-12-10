@@ -3,6 +3,8 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
 import { StatusDot } from '../../../components/StatusDot';
 import type { Device } from '../../../types';
+import { isUncovered } from '../lib/keyboard';
+import { useMapKeys } from '../lib/shortcuts';
 
 /**
  * Find-a-device box for the map toolbar. React Flow has no built-in search - this filters
@@ -13,6 +15,9 @@ import type { Device } from '../../../types';
  * next to the map switcher) and a small icon trigger that opens a full-width overlay sheet
  * (below `sm`) - an always-expanded input there would collide with the edge-style/Tidy
  * layout controls pinned to the top-right on a narrow screen.
+ *
+ * `/` jumps to it from anywhere on the map (lib/keyboard rules): focuses the inline box, or on a
+ * narrow screen opens the sheet.
  */
 export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: (deviceId: number) => void }) {
     const [q, setQ] = useState('');
@@ -21,6 +26,24 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
     const [highlight, setHighlight] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
     const mobileInputRef = useRef<HTMLInputElement>(null);
+    const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+
+    // `/` focuses the search. Whichever control this breakpoint shows (the other is display:
+    // none), and only if it isn't under a dialog. Consuming the key keeps the `/` out of the box
+    // and stops Firefox's quick find.
+    useMapKeys((e) => {
+        if (e.key !== '/') return false;
+        if (isUncovered(inputRef.current)) {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+            return true;
+        }
+        if (isUncovered(mobileTriggerRef.current)) {
+            setMobileOpen(true);
+            return true;
+        }
+        return false;
+    });
 
     const query = q.trim().toLowerCase();
     const matches = useMemo(
@@ -38,6 +61,17 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
     };
 
     const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        // Esc leaves the box (and closes the dropdown or the narrow-screen sheet) whatever is
+        // typed, so the map's keys work again straight away. The text stays: `/` brings it back
+        // selected, ready to retype. Checked before the matches test, which used to swallow it
+        // with the box empty or nothing matching.
+        if (e.key === 'Escape') {
+            setOpen(false);
+            setMobileOpen(false);
+            inputRef.current?.blur();
+            mobileInputRef.current?.blur();
+            return;
+        }
         if (matches.length === 0) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -48,11 +82,6 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
         } else if (e.key === 'Enter') {
             e.preventDefault();
             pick(matches[highlight]);
-        } else if (e.key === 'Escape') {
-            setOpen(false);
-            setMobileOpen(false);
-            inputRef.current?.blur();
-            mobileInputRef.current?.blur();
         }
     };
 
@@ -92,7 +121,7 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
                         }}
                         onFocus={() => setOpen(true)}
                         onKeyDown={onKeyDown}
-                        placeholder="Find a device..."
+                        placeholder="Find a device... (/)"
                         className="w-32 bg-transparent text-[11px] text-white placeholder:text-white/30 outline-none transition-[width] duration-200 focus:w-48"
                     />
                     {q && (
@@ -122,8 +151,9 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
             {/* Icon-only trigger - below sm, opens a full-width overlay sheet instead of an
                 inline input, so it never fights the edge-style/Tidy layout controls for room. */}
             <button
+                ref={mobileTriggerRef}
                 onClick={() => setMobileOpen(true)}
-                title="Find a device"
+                title="Find a device (/)"
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface/80 text-white/55 ring-1 ring-white/10 backdrop-blur-xl transition-colors duration-200 hover:text-white sm:hidden"
             >
                 <MagnifyingGlass weight="bold" className="h-4 w-4" />

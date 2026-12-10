@@ -251,6 +251,10 @@ return [
         'tile_url' => env('MYMATE_MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
         // Attribution the provider requires (shown on the map).
         'tile_attribution' => env('MYMATE_MAP_TILE_ATTRIBUTION', '(c) OpenStreetMap contributors'),
+        // How the tiles look by default: `auto` darkens them in the dark theme, `light` and `dark`
+        // fix them. Only the default: an admin can change it in Settings > Geo map, and each
+        // browser can pick its own from the map's settings button (MapTilesSettings).
+        'tiles' => env('MYMATE_MAP_TILES', 'auto'),
         // Space-separated hosts allowed in the CSP img-src so the browser can fetch tiles.
         'tile_csp_hosts' => env('MYMATE_MAP_TILE_CSP_HOSTS', 'https://*.tile.openstreetmap.org https://tile.openstreetmap.org'),
         // Address -> lat/lng geocoder, proxied server-side (fixed trusted host, like the
@@ -287,7 +291,7 @@ return [
         'refresh_interval' => (int) env('MYMATE_GEOMAP_REFRESH_INTERVAL', 180),
         // How long a pin or cluster pulses when a device goes down or recovers live, in ms. Kept
         // to 300-6000 (anything outside is pulled to the nearest end); 0 turns pulses off for
-        // everyone. Each browser's Pulse button can still turn them off for that browser.
+        // everyone. Each browser can still turn them off for itself (Pulse, in the Geo page's map settings).
         'alert_pulse_ms' => (int) env('MYMATE_GEOMAP_ALERT_PULSE_MS', 2100),
         // The closest the map zooms by itself: picking a device from search, clicking a cluster,
         // going to coordinates. Devices still grouped at this zoom are fanned out instead of

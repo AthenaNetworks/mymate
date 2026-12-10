@@ -10,6 +10,7 @@ import { DevicePicker, type PickedDevice } from '../../../components/DevicePicke
 import { DeviceIconPicker } from './DeviceIconPicker';
 import { pushToast } from '../../../lib/toast';
 import type { Device, DeviceType, PollMethod } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const KEEP = 'keep';
 type Keep = typeof KEEP;
@@ -41,6 +42,7 @@ const MAX_ERRORS_SHOWN = 12;
  * the change, nothing is saved and each problem is listed here by device.
  */
 export function BulkEditDevicesDialog({ deviceIds, onClose, onSaved }: { deviceIds: number[]; onClose: () => void; onSaved?: () => void }) {
+    useEscapeToClose(onClose);
     const bulk = useBulkUpdateDevices();
     const { data: devices } = useDevicesByIds(deviceIds, 'full');
     const { data: credentials } = useCredentials();

@@ -9,6 +9,7 @@ import { fetchDeviceSamples, deviceSampleKeys } from '../api/getDeviceSamples';
 import { fetchInterfaceSamples, sampleKeys } from '../api/getInterfaceSamples';
 import { formatRate } from '../../../lib/formatRate';
 import type { InterfaceSample } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const WINDOWS = [
     ['1h', 3600],
@@ -48,6 +49,7 @@ export function ChartModal({
     hasSpeed?: boolean;
     onClose: () => void;
 }) {
+    useEscapeToClose(onClose);
     const [windowSec, setWindowSec] = useState<number>(86400);
     const [selected, setSelected] = useState<Set<SourceKey>>(new Set(['total']));
     const [hover, setHover] = useState<number | null>(null); // hovered bucket index

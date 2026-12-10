@@ -118,6 +118,7 @@ worth knowing about:
 | `MYMATE_NEIGHBORS_BUDGET` | `45` | Seconds after which a device's neighbour and MAC read starts no more walks |
 | `MYMATE_LOG_LEVEL` | `info` | Set to `debug` for per tick heartbeats |
 | `MYMATE_MAP_PORTALS_DEFAULT` | `shown` | `hidden` (or `false`) opens maps without their inter-map portals, for anyone who hasn't chosen with the toolbar toggle (remembered per browser) |
+| `MYMATE_MAP_TILES` | `auto` | How Geo map tiles look by default: `auto` darkens them in the dark theme, `light` or `dark` fixes them. Admins can change it in Settings > Geo map, and each browser can pick its own from the map's settings button |
 | `MYMATE_MAP_PORTALS_TOGGLE` | `true` | `false` removes the map toolbar's show/hide portals toggle, so everyone gets the default (any remembered choice is ignored) |
 
 The device secrets the seeder reads (`MYMATE_DEVICE_USER`, `MYMATE_DEVICE_PASS`,

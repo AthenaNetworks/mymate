@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from '@phosphor-icons/react';
+import { useEscapeToClose } from '../lib/useEscapeToClose';
 
 /**
  * App dialog primitives - a styled replacement for the browser\'s `window.prompt` /
@@ -9,14 +10,8 @@ import { X } from '@phosphor-icons/react';
  * both dismiss; Enter submits the prompt.
  */
 export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNode; title: string; onClose: () => void; children: ReactNode }) {
-    // Escape closes, regardless of focus.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    // Escape closes, regardless of focus (only the topmost overlay - see useEscapeToClose).
+    useEscapeToClose(onClose);
 
     // Portal to <body>: the device inspector pane is a transform/backdrop-filter ancestor, which
     // would otherwise become the containing block for this `fixed` overlay and squeeze the dialog
@@ -53,7 +48,7 @@ export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNod
     );
 }
 
-const cancelBtn = 'rounded-full px-4 py-2 text-sm font-medium text-white/60 transition-colors duration-300 ease-fluid hover:text-white/90';
+export const cancelBtn = 'rounded-full px-4 py-2 text-sm font-medium text-white/60 transition-colors duration-300 ease-fluid hover:text-white/90';
 
 /** Text-input dialog - replaces `window.prompt`. */
 export function PromptDialog({

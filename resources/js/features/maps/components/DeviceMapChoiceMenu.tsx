@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MapTrifold } from '@phosphor-icons/react';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 export type MapChoice = { id: number; name: string };
 
@@ -34,13 +35,7 @@ export function DeviceMapChoiceMenu({
         });
     }, [x, y]);
 
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    useEscapeToClose(onClose);
 
     return createPortal(
         <>

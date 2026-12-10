@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { MapTrifold, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { useMaps, useAddChildMap } from '../../maps/api/maps';
 import { useIsAdmin } from '../../auth/api/auth';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 /**
  * Place an existing map as a node on the current canvas (GitHub #9) - the building block of a
  * top-level overview map. Excludes the canvas itself and any map already placed here.
  */
 export function AddChildMapDialog({ mapId, onClose }: { mapId: number; onClose: () => void }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     const { data: maps } = useMaps();
     const add = useAddChildMap();

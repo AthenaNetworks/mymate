@@ -21,7 +21,13 @@ import { GeoClusterMenu, type GeoClusterTarget } from './GeoClusterMenu';
 import { GeoDeviceMenu, type GeoMenuTarget } from './GeoDeviceMenu';
 import { GeoFilterBar, GeoFilterButton, filterActive, passesFilter } from './GeoFilter';
 import { GeoZoomControls } from './GeoZoomControls';
+import { ShortcutHelp } from '../../topology/components/ShortcutHelp';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 import { GoToLocation } from './GoToLocation';
+import { MapTilesControl } from './MapTilesControl';
+import { useMapTiles } from '../../../lib/mapTiles';
 import { textLabel } from '../lib/textLabel';
 import { LayerToggle, NO_FILTER, loadGeoFilter, loadLayerPrefs, loadPlacePanelCollapsed, persistGeoFilter, persistLayerPrefs, persistPlacePanelCollapsed, type GeoFilter, type LayerPrefs } from './geoLayers';
 import { pushToast } from '../../../lib/toast';
@@ -175,6 +181,7 @@ function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
 export function GeoView() {
     const isAdmin = useIsAdmin();
     const { data: config } = useMapConfig();
+    const tilesLook = useMapTiles(config?.tiles);
     // Status changes arrive live; the feed is re-read only as a backup (Settings > Geo map).
     useMapChannel();
     const { data: geoDevices, isFetching: geoFetching } = useGeoDevices(config?.geo_refresh_seconds);
@@ -203,6 +210,12 @@ export function GeoView() {
     // pinless world map.
     const [mapReady, setMapReady] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
+    // Dark tiles (app.css .mm-tiles-dark) are switched on the container directly: Leaflet adds its
+    // own classes to it (leaflet-container, leaflet-touch, ...), and a React className change
+    // would overwrite them all, leaving a blank map until a reload. Keep its className fixed.
+    useEffect(() => {
+        containerRef.current?.classList.toggle('mm-tiles-dark', tilesLook.dark);
+    }, [tilesLook.dark, config?.enabled]);
     const markersRef = useRef<Map<number, L.Marker>>(new Map());
     const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
     const backhaulLayerRef = useRef<L.LayerGroup | null>(null);
@@ -228,6 +241,25 @@ export function GeoView() {
         }
         setPlacing(d);
     };
+    // `I` opens or closes Place devices (admins; nobody else has the panel), the same as its
+    // collapse and list buttons, so it's remembered and cancels a reopen after placing. Opening
+    // puts focus in its search (the effect below), so from there it's Esc that closes it, `i`
+    // being typed. Not while typing, and not with a dialog or the Filter sheet over the map.
+    const searchInput = useRef<HTMLInputElement>(null);
+    const focusSearchOnOpen = useRef(false);
+    useMapKeys((e) => {
+        if ((e.key !== 'i' && e.key !== 'I') || e.repeat || !isAdmin) return false;
+        if (!isUncovered(containerRef.current)) return false;
+        focusSearchOnOpen.current = panelCollapsed;
+        setPanel(!panelCollapsed);
+        return true;
+    });
+    useEffect(() => {
+        if (panelCollapsed || !focusSearchOnOpen.current) return;
+        focusSearchOnOpen.current = false;
+        // Not there while a device is being placed: the address box then has autoFocus instead.
+        searchInput.current?.focus();
+    }, [panelCollapsed]);
 
     const placed = useMemo(() => geoDevices ?? [], [geoDevices]);
     // Filter by status and type (remembered per browser). Only the devices that pass get pins,
@@ -327,6 +359,13 @@ export function GeoView() {
     // The list is one page, so a search goes to the server (name, IP, vendor, model) rather than
     // filtering what's loaded: that way it also finds devices past the first page.
     const [search, setSearch] = useState('');
+    // Esc closes Place devices wherever focus is, and empties its search, through the shared
+    // overlay stack, so anything opened on top of it (the Filter, Go to location, a device menu)
+    // closes first. Remembered, like the collapse button.
+    useEscapeToClose(() => {
+        setSearch('');
+        setPanel(true);
+    }, isAdmin && !panelCollapsed);
     const query = useDebounced(search.trim());
     const searching = query !== '';
     const { data: unplacedPage, isPlaceholderData: listStale } = useDeviceList(
@@ -361,9 +400,12 @@ export function GeoView() {
     useEffect(() => {
         const el = containerRef.current;
         if (!config?.enabled || !el || mapRef.current) return;
-        // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill).
-        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false });
-        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map);
+        // Leaflet's own +/- are replaced by GeoZoomControls (the Map page's zoom / fit pill), and its
+        // keyboard handler by the same pill's keys: Leaflet's only listened once the map had been
+        // clicked, and tripled its steps with Shift (so `+`, Shift+`=` on most layouts, zoomed 3 levels).
+        const map = L.map(el, { center: [20, 0], zoom: 2, worldCopyJump: true, zoomControl: false, keyboard: false });
+        // mm-map-tiles: inverted when the container has mm-tiles-dark (app.css); Leaflet puts it on the layer's container.
+        L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19, className: 'mm-map-tiles' }).addTo(map);
         mapRef.current = map;
         // Status pulses sit above the pins (markerPane is 600) and never take a click or a touch.
         const pulsePane = map.createPane('geoPulse');
@@ -850,11 +892,14 @@ export function GeoView() {
     }
 
     return (
-        <div className="relative flex h-full">
+        // data-map-keys: the map shortcuts work while focus is anywhere on this page (a toolbar
+        // button just clicked, say), as well as on nothing; never in its search boxes.
+        <div data-map-keys className="relative flex h-full">
+            <ShortcutHelp view="geoPage" />
             {/* No text selection or callout on the map: a long press beside a pin would otherwise
                 start iOS's text selection (on the attribution, the only text there), which
                 cancels the press before the device menu opens. */}
-            <div ref={containerRef} className="h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
+            <div ref={containerRef} className="mm-map-backdrop h-full flex-1 select-none bg-surface [-webkit-touch-callout:none]" style={{ zIndex: 0 }} />
 
             <GeoZoomControls map={mapReady ? mapRef.current : null} fitted={fitted} onFit={() => fitAll(true)} />
             {filterActive(filter) && placed.length > 0 && <GeoFilterBar shown={visible.length} total={placed.length} onClear={() => setFilter(NO_FILTER)} />}
@@ -875,11 +920,15 @@ export function GeoView() {
                     onPlaceDevice={isAdmin ? startPlacing : undefined}
                     zoomMax={autoZoomMax}
                 />
+                <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
+                {/* Map settings for this browser: the tiles look (Light / Dark / Theme) and Pulse,
+                    which is left out when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
+                <MapTilesControl
+                    tiles={tilesLook}
+                    pulse={pulseMs > 0 ? { on: layers.pulse, onToggle: () => toggleLayer('pulse'), disabled: !layers.sites } : undefined}
+                />
                 <LayerToggle label="Devices" on={layers.sites} onClick={() => toggleLayer('sites')} title="Show device markers" />
                 <LayerToggle label="Backhauls" on={layers.backhauls} onClick={() => toggleLayer('backhauls')} title="Show site-to-site backhaul lines" />
-                <GeoFilterButton devices={placed} filter={filter} onChange={setFilter} shown={visible.length} />
-                {/* Hidden when the server has pulses off (MYMATE_GEOMAP_ALERT_PULSE_MS=0). */}
-                {pulseMs > 0 && <LayerToggle label="Pulse" on={layers.pulse} onClick={() => toggleLayer('pulse')} title="Pulse a pin or cluster when a device goes down (red) or recovers (green)" />}
             </div>
 
             {/* Placement panel (admin) - place devices that have no coordinates yet. */}
@@ -890,7 +939,7 @@ export function GeoView() {
                     type="button"
                     onClick={() => setPanel(false)}
                     aria-label={placing ? `Placing ${placing.name} - show Place devices` : `Show Place devices (${unplacedTotal} unplaced)`}
-                    title={placing ? `Placing ${placing.name} - tap the map to drop it` : 'Place devices'}
+                    title={placing ? `Placing ${placing.name} - tap the map to drop it (${keyHint('placePanel')} shows the list)` : `Place devices (${keyHint('placePanel')})`}
                     className={`absolute right-3 top-3 z-10 flex h-11 items-center justify-center gap-2 rounded-full bg-surface/95 text-white/80 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors hover:text-white ${
                         placing ? 'max-w-[calc(100vw-1.5rem)] pl-3 pr-3.5 ring-emerald-400/45' : 'w-11 ring-white/15'
                     }`}
@@ -925,7 +974,7 @@ export function GeoView() {
                             type="button"
                             onClick={() => setPanel(true)}
                             aria-label="Collapse Place devices"
-                            title="Collapse"
+                            title={`Collapse (${keyHint('placePanel')})`}
                             className="-my-1.5 -mr-1.5 grid h-9 w-9 place-items-center rounded-lg text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80"
                         >
                             <CaretDoubleRight weight="bold" className="h-4 w-4" />
@@ -956,19 +1005,16 @@ export function GeoView() {
                     ) : (
                         <>
                             {/* Search: kept while a device is placed, so a run of similar names
-                                (ap-floor3-...) is quick. Esc clears it, then collapses the panel. */}
+                                (ap-floor3-...) is quick. Esc closes the panel and clears it (above). */}
                             <div className="relative mt-2">
                                 <MagnifyingGlass weight="bold" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
                                 <input
+                                    ref={searchInput}
                                     type="search"
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Escape') {
-                                            e.preventDefault();
-                                            if (search !== '') setSearch('');
-                                            else setPanel(true);
-                                        } else if (e.key === 'Enter') {
+                                        if (e.key === 'Enter') {
                                             e.preventDefault();
                                             if (searching && resultsCurrent && unplaced[0]) startPlacing(unplaced[0]);
                                         }

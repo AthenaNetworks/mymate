@@ -12,6 +12,7 @@ use App\Models\MapNote;
 use App\Models\MapShare;
 use App\Support\DeviceGeo;
 use App\Support\MapDetail;
+use App\Support\MapTilesSettings;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -85,7 +86,7 @@ class PublicWallController extends Controller
      * browser already gets, since the browser fetches the tiles itself. A logical-only share
      * never gets it: nothing geographic leaves through a link that wasn't made for it.
      */
-    public function mapConfig(string $token): JsonResponse
+    public function mapConfig(string $token, MapTilesSettings $tiles): JsonResponse
     {
         $share = $this->share($token);
         abort_unless($share->showsGeo(), 404);
@@ -96,6 +97,8 @@ class PublicWallController extends Controller
             'enabled' => $tileUrl !== '',
             'tile_url' => $tileUrl,
             'attribution' => (string) config('mymate.map.tile_attribution', ''),
+            // The admin's default look for the tiles; the wallboard has no control of its own.
+            'tiles' => $tiles->current(),
             // No address search on a public page - that's a write-side tool and a proxied third party.
             'geocoder_enabled' => false,
         ]])->header('Cache-Control', 'no-store');

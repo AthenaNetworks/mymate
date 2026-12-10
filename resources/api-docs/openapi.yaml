@@ -1723,6 +1723,10 @@ paths:
                       enabled: { type: boolean }
                       tile_url: { type: string }
                       attribution: { type: string }
+                      tiles:
+                        type: string
+                        enum: [auto, light, dark]
+                        description: "The default look of the tiles for everyone (Settings > Geo map, over MYMATE_MAP_TILES): auto darkens them in the dark theme. A browser may pick its own on the map."
                       geocoder_enabled: { type: boolean }
                       geo_refresh_seconds:
                         type: integer
@@ -2663,6 +2667,43 @@ paths:
         "200":
           description: Effective settings.
         "422": { $ref: "#/components/responses/ValidationError" }
+  /settings/map-tiles:
+    get:
+      tags: [Settings]
+      summary: Get the default Geo map tiles look
+      description: Admin only.
+      responses:
+        "200":
+          description: The current default, the environment default (MYMATE_MAP_TILES) and whether an admin has overridden it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/MapTilesSetting" }
+    put:
+      tags: [Settings]
+      summary: Set the default Geo map tiles look
+      description: Admin only. Applies to everyone and every wallboard; a null `tiles` goes back to the environment default.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tiles]
+              properties:
+                tiles: { type: string, enum: [auto, light, dark], nullable: true }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/MapTilesSetting" }
+        "422": { description: Not auto, light, dark or null. }
   /settings/mail:
     get:
       tags: [Settings]
@@ -2940,6 +2981,13 @@ components:
           schema: { $ref: "#/components/schemas/ValidationError" }
 
   schemas:
+    MapTilesSetting:
+      type: object
+      required: [tiles, environment_default, overridden]
+      properties:
+        tiles: { type: string, enum: [auto, light, dark], description: What everyone gets. }
+        environment_default: { type: string, enum: [auto, light, dark], description: MYMATE_MAP_TILES. }
+        overridden: { type: boolean, description: True when an admin's choice replaces the environment default. }
     CommandTemplateWrite:
       type: object
       required: [name, command, timeout]

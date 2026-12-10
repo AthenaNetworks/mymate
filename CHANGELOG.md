@@ -13,6 +13,86 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- The map can be driven from the keyboard, as the geographic view already could: `+` (or `=`)
+  zooms in, `-` zooms out, `0` fits the map to the window, and the arrow keys pan while nothing
+  is selected (with cards selected, the arrows still move them). `/` jumps to the Find a device
+  search (Esc leaves it again, even when it's empty or nothing matches), and `m` opens the map list with its search ready to type in (also in geographic mode).
+  The keys work while the map, its toolbar or nothing has focus, never while typing in a box or
+  with a dialog open, and Ctrl/Cmd with `+`/`-` still zooms the browser. The search box and the
+  zoom and map buttons show their keys.
+- The Geo page's keys work as soon as it opens, with no need to click the map first: `+` and `-`
+  zoom one level (Shift no longer makes `+` jump three), `0` fits the map like the Fit to view
+  button, the arrow keys pan, `F` opens the Filter, `S` opens Map settings (also in geographic
+  mode on the Map page), `I` opens Place devices (admins) with the cursor in its search, and `?` lists the page's shortcuts (including `/` for Go to location).
+  Like the Map page's, they wait while typing in a box or with a dialog open. Esc closes the
+  Filter and Map settings, and closes Place devices and clears its search, wherever the cursor
+  is; Go to location still clears its box first, then closes. The zoom, fit, Filter, Map settings
+  and Place devices buttons show their keys.
+- `G` moves to the left menu from the keyboard, on every page: it opens the menu (or, when it's
+  showing as a column, moves the cursor into it) on the page you're on. In the menu, the arrow
+  keys move up and down, `Home` and `End` jump to the first and last page, a letter jumps to the
+  next page starting with it (`D`: Dashboard, Devices, Discovery), `Enter` opens the page, and
+  `Esc` leaves the menu and puts the cursor back where it was. `?` now lists the shortcuts on
+  every page, with the menu keys in a new Go to group. The menu button shows its key, and `Esc`
+  closes the menu however it was opened.
+- On the Devices and Upgrades pages, `/` puts the cursor in the search box (as on the Map page)
+  and `Esc` takes it out again, keeping the text. The box shows its key, and `?` lists it.
+- Open and Edit for whatever is selected on the map, from the keyboard and from right-click
+  menus. `O` opens the selected device's page (`Shift+O` in a new tab), a portal's or child map's
+  map, or a link's history; `E` edits the selected device (several: the bulk editor), note, link
+  or drawn map link. The menus gain the same items with their keys: devices (Open for every
+  operator; editing and the rest stay admin-only), links (new: history, edit, delete), child maps
+  on an overview (new: go to, remove from the overview) and portals (Go to for every operator).
+  `Backspace` takes the selected devices off the map and `Delete` deletes them everywhere; notes
+  and links are deleted by either. Every one asks first, in one dialog that counts each kind, and
+  the links attached to devices taken off the map stay unless "Also delete" is ticked. `Esc`
+  clears the selection, `I` shows or hides the side panel (the device panel or the map tools, or
+  the slide-over panel on a narrow screen), and `?` lists every shortcut. All of it works in
+  geographic mode, which gains right-click menus for devices, labels and links.
+- `Esc` closes every dialog, menu and drop-down on the map, including the device, bulk device,
+  link and drawn map link editors, the add-child-map and link history dialogs and the traffic
+  chart, which ignored it. Only the top one closes, so a list open inside a dialog closes first
+  and the dialog on the next press, and closing one no longer also clears the map's selection.
+- Right-clicking a device on the map shows a Tools section when it has an IP address: Winbox,
+  SSH, Trace, HTTP, HTTPS and Upgrade, the same as the buttons in the device panel. HTTP and
+  HTTPS open the device's web page in a new tab. Every operator gets the tools. Upgrade, and the
+  parent, remove and delete items, stay admin-only as before. The Tools sit at the top of the menu,
+  and the rest is grouped: Open, Edit and New device from this, then copied attributes with the
+  parent, then the map items, with Delete on its own at the bottom. SSH, HTTP and HTTPS links to an
+  IPv6 address now put it in brackets, so they work, and the device panel's SSH button gets the
+  same fix.
+- Map tiles go dark in the dark theme, on the Geo page, in geographic mode and on wallboards. The
+  basemap is inverted with its colours turned back, so land is dark while water, parks and roads
+  keep roughly their colours; pins, links and labels keep their real status colours. High contrast
+  gets darker, crisper tiles, and zooming out on the Geo page no longer flashes light grey while
+  tiles load.
+- Map tiles can be set to Light, Dark or Theme (follow the theme). `MYMATE_MAP_TILES` (`auto`,
+  `light` or `dark`; default `auto`) sets the default, and an admin can change it for everyone in
+  Settings › Geo map. Each browser can pick its own from a new Map settings (gear) button on the
+  Geo page and in geographic mode, with Reset to go back. Public wallboards always use
+  the default. On the Geo page the Pulse switch moves into the same panel, out of the toolbar.
+- The Geo page gets a set of everyday tools: search for a device, an address or coordinates
+  (bottom-left, or press /); a device menu on right-click or long press (open its page, show it on a
+  map, copy its management address, view it on external maps, and for admins move its pin, the way
+  to move one on a touch screen, where pins no longer drag); a cluster menu listing the devices in a
+  cluster; a Filter by device status and type, with Down only and Routers only shortcuts that
+  combine; the Map page's zoom pill with Fit to view; and a Place devices panel that collapses and
+  can be searched.
+
+### Changed
+- The device panel and the device page replace the Web button with HTTP and HTTPS, the same pair
+  as the map's right-click menu, each opening the device's web page in a new tab. In the device
+  panel they follow Winbox, SSH and Trace, in the menu's order. The device page's SSH link to an
+  IPv6 address now puts it in brackets, so it works.
+
+### Fixed
+- `Backspace` on the map no longer deletes things without asking. With a device selected it took
+  the card off the screen only (it came back on reload) but deleted every link on that device
+  for good, including links to devices on other maps; with links selected (a click selects one, a
+  box selection takes every link on the boxed cards) it deleted them. Now it always asks first,
+  and keeps links unless told otherwise. In geographic mode it only hid cards until a reload.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

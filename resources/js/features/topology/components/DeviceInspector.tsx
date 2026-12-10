@@ -1,7 +1,6 @@
 import { displayName } from '../../../lib/deviceName';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowsOut, CaretDoubleLeft, CaretDoubleRight, CaretDown, CaretLeft, CaretRight, ChartLine, Check, CircleNotch, Globe, LinkSimple, MagnifyingGlass, Path, PencilSimple, Stack, Terminal, Trash, X } from '@phosphor-icons/react';
-import { webUrl } from '../../../lib/webUrl';
+import { ArrowsOut, CaretDoubleLeft, CaretDoubleRight, CaretDown, CaretLeft, CaretRight, ChartLine, Check, CircleNotch, Globe, LinkSimple, LockSimple, MagnifyingGlass, Path, PencilSimple, Stack, Terminal, Trash, X } from '@phosphor-icons/react';
 import {
     useSelectedDeviceId,
     selectDevice,
@@ -48,15 +47,19 @@ import { useDeviceSamples } from '../api/getDeviceSamples';
 import { useIsAdmin } from '../../auth/api/auth';
 import { InterfaceChart } from './InterfaceChart';
 import { linkColor } from '../lib/linkColor';
+import { keyHint, useMapKeys } from '../lib/shortcuts';
+import { isUncovered } from '../lib/keyboard';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../nodes/DeviceGlyph';
 import { UpgradeStatusBadge } from '../../../components/UpgradeStatusBadge';
 import { relativeTime } from '../../../lib/relativeTime';
+import { httpUrl, httpsUrl, sshUrl, winboxUrl } from '../../../lib/deviceLinks';
 import { formatMbps, formatRate } from '../../../lib/formatRate';
 import { usePlaybackOverrides } from '../../geo/hooks/usePlaybackOverrides';
 import { PlaybackInspectorBanner } from '../../geo/components/PlaybackBar';
 import { UPGRADE_IN_PROGRESS, type Device, type DeviceStatus, type DeviceType, type Link, type NetworkInterface, type PollMethod } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const pollLabel: Record<string, string> = { snmp: 'SNMP v2c', routeros: 'RouterOS API', none: 'Ping only' };
 
@@ -441,6 +444,9 @@ function InterfacesList({
  * `rail` describes that folded rail: what it says and what expanding it does. The map tools
  * and the device inspector each fold independently (separate persisted flags).
  */
+/** Tailwind's `lg` breakpoint: at and above it the panel is a column, below it a slide-over sheet. */
+const LG = '(min-width: 1024px)';
+
 type InspectorRail = { title: string; onExpand: () => void; content: ReactNode };
 
 function InspectorShell({
@@ -506,6 +512,7 @@ const DEVICE_TYPES: { value: DeviceType; label: string }[] = [
 /** The device-type badge, click to reclassify (RTR/SW/AP/SRV/NET/DEV). */
 function ClassificationPicker({ device }: { device: Device }) {
     const [open, setOpen] = useState(false);
+    useEscapeToClose(() => setOpen(false), open);
     const update = useUpdateDevice();
 
     function pick(value: DeviceType): void {
@@ -643,6 +650,25 @@ export function DeviceInspector() {
     const totalBps = ifaces.reduce((sum, i) => sum + (i.bps_in ?? 0) + (i.bps_out ?? 0), 0);
     const { data: samples, isLoading: samplesLoading } = useDeviceSamples(id ?? null, 3600);
 
+    // `I` shows or hides this panel, whichever mode it's in: the same as its collapse / expand
+    // buttons on a wide screen (device panel or map tools, each its own remembered flag), and
+    // the slide-over sheet's open / close below lg. Not over a dialog: the map must be in view.
+    useMapKeys((e) => {
+        if (e.key !== 'i' && e.key !== 'I') return false;
+        if (e.repeat || !isUncovered(document.querySelector('[data-map-keys]'))) return false;
+        if (!window.matchMedia(LG).matches) {
+            setInspectorOpen(!inspectorOpen);
+            return true;
+        }
+        if (device) {
+            setDeviceInspectorCollapsed(!deviceInspectorCollapsed);
+            return true;
+        }
+        if (stats?.total === 0) return false; // "No devices yet" doesn't fold
+        setMapToolsCollapsed(!mapToolsCollapsed);
+        return true;
+    });
+
     if (!device) {
         return (
             <InspectorShell
@@ -650,7 +676,7 @@ export function DeviceInspector() {
                 // Non-admins see a placeholder rather than map tools; it folds away the same way.
                 collapsed={mapToolsCollapsed && stats?.total !== 0}
                 rail={{
-                    title: isAdmin ? 'Show map tools' : 'Show device panel',
+                    title: `${isAdmin ? 'Show map tools' : 'Show device panel'} (${keyHint('panel')})`,
                     onExpand: () => setMapToolsCollapsed(false),
                     content: (
                         <>
@@ -737,7 +763,7 @@ export function DeviceInspector() {
             open={inspectorOpen}
             collapsed={deviceInspectorCollapsed}
             rail={{
-                title: `Show device - ${displayName(device)}`,
+                title: `Show device - ${displayName(device)} (${keyHint('panel')})`,
                 onExpand: () => setDeviceInspectorCollapsed(false),
                 content: (
                     <>
@@ -772,7 +798,7 @@ export function DeviceInspector() {
                     {/* Desktop only: below lg the panel is a slide-over sheet with its own close. */}
                     <button
                         onClick={() => setDeviceInspectorCollapsed(true)}
-                        title="Collapse device panel"
+                        title={`Collapse device panel (${keyHint('panel')})`}
                         className="hidden rounded-lg p-1.5 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80 lg:block"
                     >
                         <CaretDoubleRight weight="bold" className="h-4 w-4" />
@@ -784,15 +810,11 @@ export function DeviceInspector() {
                 {/* Only offered when there's an address to open - a static object (no IP) has none. */}
                 {device.mgmt_ip && (
                     <>
-                        <a href={`winbox://${device.mgmt_ip}`} className={actionBtn}>
+                        <a href={winboxUrl(device.mgmt_ip)} className={actionBtn}>
                             Winbox
                         </a>
-                        <a href={`ssh://${device.mgmt_ip}`} className={actionBtn}>
+                        <a href={sshUrl(device.mgmt_ip)} className={actionBtn}>
                             <Terminal weight="light" className="h-3.5 w-3.5" /> SSH
-                        </a>
-                        {/* The device's own web UI (SwOS, RouterOS WebFig, most switches and APs) in a new tab. */}
-                        <a href={webUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title="Open the device's web interface" className={actionBtn}>
-                            <Globe weight="light" className="h-3.5 w-3.5" /> Web
                         </a>
                     </>
                 )}
@@ -806,6 +828,18 @@ export function DeviceInspector() {
                     >
                         <Path weight="light" className="h-3.5 w-3.5" /> Trace
                     </button>
+                )}
+                {/* The device's own web UI (SwOS, RouterOS WebFig, most switches and APs) in a new tab,
+                    over HTTP or HTTPS - the same pair as the map's right-click menu, in its order. */}
+                {device.mgmt_ip && (
+                    <>
+                        <a href={httpUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                            <Globe weight="light" className="h-3.5 w-3.5" /> HTTP
+                        </a>
+                        <a href={httpsUrl(device.mgmt_ip)} target="_blank" rel="noopener noreferrer" title={`Open ${httpsUrl(device.mgmt_ip)} in a new tab`} className={actionBtn}>
+                            <LockSimple weight="light" className="h-3.5 w-3.5" /> HTTPS
+                        </a>
+                    </>
                 )}
                 {isAdmin && (
                     <button

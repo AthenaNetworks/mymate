@@ -1,6 +1,7 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import { MapCanvas } from '../../topology/components/MapCanvas';
 import { GeoFlowCanvas } from './GeoFlowCanvas';
+import { ShortcutHelp } from '../../topology/components/ShortcutHelp';
 import { useMap } from '../../maps/api/maps';
 import { useActiveMapId } from '../../../lib/shellStore';
 
@@ -13,12 +14,19 @@ export function MapArea() {
     const activeMapId = useActiveMapId();
     const { data: mapDetail } = useMap(activeMapId);
 
+    // `?` lists the keyboard shortcuts, in both modes (geographic mode leaves out the diagram-only keys).
     if (mapDetail?.leaflet_enabled) {
-        return <GeoFlowCanvas />;
+        return (
+            <>
+                <GeoFlowCanvas />
+                <ShortcutHelp view="geoMode" />
+            </>
+        );
     }
     return (
         <ReactFlowProvider>
             <MapCanvas />
+            <ShortcutHelp />
         </ReactFlowProvider>
     );
 }

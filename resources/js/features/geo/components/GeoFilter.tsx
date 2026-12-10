@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Funnel } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import type { DeviceType } from '../../../types';
 import type { GeoDevice } from '../api/sites';
 import { NO_FILTER, type GeoFilter } from './geoLayers';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
+import { isUncovered } from '../../topology/lib/keyboard';
+import { keyHint, useMapKeys } from '../../topology/lib/shortcuts';
 
 const STATUSES: { value: GeoDevice['status']; label: string; dot: string }[] = [
     { value: 'up', label: 'Up', dot: 'bg-emerald-400' },
@@ -28,10 +31,18 @@ export function passesFilter(d: GeoDevice, f: GeoFilter): boolean {
 
 export const filterActive = (f: GeoFilter): boolean => f.hiddenStatus.length + f.hiddenTypes.length > 0;
 
+// The two shortcuts. Each sets only its own section, so they combine (down routers).
+const DOWN_ONLY: GeoDevice['status'][] = STATUSES.map((s) => s.value).filter((v) => v !== 'down');
+const ROUTERS_ONLY: DeviceType[] = TYPES.map((t) => t.value).filter((v) => v !== 'router');
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v) => b.includes(v));
+
 /**
  * The Geo page's Filter button and its panel: show or hide devices by status and by type. Every
  * option starts on; switching one off hides those devices (clusters re-count, as they only hold
- * what's shown). A popover above the button from `sm` up, a sheet along the bottom on a phone.
+ * what's shown). Down only and Routers only are shortcuts for their own section, and undo it when
+ * tapped again. A round button like Search beside it, green with a dot while a filter is on (the
+ * "N of M shown" bar gives the numbers). A popover above the button from `sm` up, a sheet along
+ * the bottom on a phone.
  */
 export function GeoFilterButton({ devices, filter, onChange, shown }: {
     devices: GeoDevice[];
@@ -41,14 +52,21 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
 }) {
     const [open, setOpen] = useState(false);
     const active = filterActive(filter);
-    const off = filter.hiddenStatus.length + filter.hiddenTypes.length;
+    const statusOn = filter.hiddenStatus.length > 0;
+    const typeOn = filter.hiddenTypes.length > 0;
+    const downOnly = sameSet(filter.hiddenStatus, DOWN_ONLY);
+    const routersOnly = sameSet(filter.hiddenTypes, ROUTERS_ONLY);
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscapeToClose(() => setOpen(false), open);
+
+    // `F` opens the filter, as the button does. It only opens: Esc (or a click) closes it. Not
+    // while typing, and not with a dialog over the button.
+    const button = useRef<HTMLButtonElement>(null);
+    useMapKeys((e) => {
+        if ((e.key !== 'f' && e.key !== 'F') || open || !isUncovered(button.current)) return false;
+        setOpen(true);
+        return true;
+    });
 
     // Counts are of every placed device, whatever the filter, so a hidden option still says how
     // many it would bring back.
@@ -66,6 +84,13 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
         const list = filter[key];
         onChange({ ...filter, [key]: list.includes(value) ? list.filter((v) => v !== value) : [...list, value] });
     };
+    // A section shortcut: plain text, a tinted pill while it's what the section shows.
+    const shortcut = (on: boolean, tone: 'rose' | 'emerald') =>
+        `h-8 rounded-md px-1.5 text-[13px] transition-colors sm:h-auto sm:py-0.5 sm:text-[11px] ${
+            tone === 'rose'
+                ? on ? 'bg-rose-500/20 font-semibold text-rose-200 ring-1 ring-rose-400/40' : 'text-rose-300 hover:text-rose-200'
+                : on ? 'bg-emerald-500/20 font-semibold text-emerald-200 ring-1 ring-emerald-400/40' : 'text-emerald-300 hover:text-emerald-200'
+        }`;
     const chip = (on: boolean) =>
         `flex h-11 items-center gap-2 rounded-xl px-2.5 text-[13px] font-medium ring-1 transition-colors sm:h-[34px] sm:rounded-lg sm:text-xs ${
             on ? 'bg-white/[0.08] text-white ring-white/20 hover:bg-white/[0.11]' : 'text-white/40 line-through ring-white/[0.08] hover:text-white/60'
@@ -74,20 +99,19 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
     return (
         <>
             <button
+                ref={button}
                 type="button"
                 onClick={() => setOpen((o) => !o)}
-                title="Show or hide devices by status and type"
+                title={`Show or hide devices by status and type (${keyHint('filter')})`}
+                aria-label={active ? `Filter devices (${[statusOn && 'status', typeOn && 'type'].filter(Boolean).join(' and ')} filtered)` : 'Filter devices'}
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ring-1 backdrop-blur transition-colors ${
-                    active || open
-                        ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40'
-                        : 'bg-black/50 text-white/55 ring-white/15 hover:bg-black/70 hover:text-white/80'
+                className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface/95 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.9)] ring-1 backdrop-blur-xl transition-colors ${
+                    active || open ? 'text-emerald-300 ring-emerald-400/45' : 'text-white/75 ring-white/15 hover:text-white'
                 }`}
             >
-                <Funnel weight="bold" className="h-3 w-3" />
-                Filter
-                {active && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-emerald-400 px-1 text-[10px] tracking-normal text-emerald-950">{off}</span>}
+                <Funnel weight="bold" className="h-[18px] w-[18px]" />
+                {active && <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-surface" />}
             </button>
 
             {open && (
@@ -113,8 +137,9 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
                                 <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-white/45 sm:text-[10px]">Status</span>
                                 <button
                                     type="button"
-                                    onClick={() => onChange({ ...filter, hiddenStatus: ['up', 'unknown'] })}
-                                    className="h-8 px-1 text-[13px] text-rose-300 hover:text-rose-200 sm:h-auto sm:text-[11px]"
+                                    aria-pressed={downOnly}
+                                    onClick={() => onChange({ ...filter, hiddenStatus: downOnly ? [] : DOWN_ONLY })}
+                                    className={shortcut(downOnly, 'rose')}
                                 >
                                     Down only
                                 </button>
@@ -134,7 +159,20 @@ export function GeoFilterButton({ devices, filter, onChange, shown }: {
                         </div>
 
                         <div className="space-y-2 sm:space-y-1.5">
-                            <span className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 sm:text-[10px]">Type</span>
+                            <div className="flex items-center">
+                                <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-white/45 sm:text-[10px]">Type</span>
+                                {/* Left out when the map has no routers, so it can't empty the map. */}
+                                {(counts.type.router ?? 0) > 0 && (
+                                    <button
+                                        type="button"
+                                        aria-pressed={routersOnly}
+                                        onClick={() => onChange({ ...filter, hiddenTypes: routersOnly ? [] : ROUTERS_ONLY })}
+                                        className={shortcut(routersOnly, 'emerald')}
+                                    >
+                                        Routers only
+                                    </button>
+                                )}
+                            </div>
                             <div className="grid grid-cols-2 gap-2 sm:gap-1.5">
                                 {TYPES.map((t) => {
                                     const on = !filter.hiddenTypes.includes(t.value);

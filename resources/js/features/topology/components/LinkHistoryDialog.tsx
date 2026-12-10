@@ -12,6 +12,7 @@ import { pushToast } from '../../../lib/toast';
 import { formatRate } from '../../../lib/formatRate';
 import type { ChartMode } from '../../../lib/shellStore';
 import type { Device, InterfaceSample, Link, LinkMediaType } from '../../../types';
+import { useEscapeToClose } from '../../../lib/useEscapeToClose';
 
 const WINDOWS = [
     ['1h', 3600],
@@ -245,6 +246,7 @@ export function LinkHistoryDialog({
     onClose: () => void;
     defaultTab?: 'history' | 'edit';
 }) {
+    useEscapeToClose(onClose);
     const isAdmin = useIsAdmin();
     // An end can sit on another map (or none), so don't rely on the caller having it.
     const { data: ends } = useDevicesByIds([link.a_device_id, link.b_device_id]);

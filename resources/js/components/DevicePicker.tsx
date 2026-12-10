@@ -3,6 +3,7 @@ import { CaretDown, MagnifyingGlass } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, type DeviceListParams } from '../features/devices/api/getDevices';
 import { StatusDot } from './StatusDot';
 import type { Device } from '../types';
+import { useEscapeToClose } from '../lib/useEscapeToClose';
 
 const defaultField =
     'w-full rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none ' +
@@ -38,6 +39,7 @@ export function DevicePicker({
     disabled?: boolean;
 }) {
     const [open, setOpen] = useState(false);
+    useEscapeToClose(() => setOpen(false), open);
     const [q, setQ] = useState('');
     const needle = useDebounced(q.trim());
     const { data, isFetching } = useDeviceList(
