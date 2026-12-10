@@ -4,6 +4,11 @@ My Mate has its own syslog receiver. Point your routers, switches and servers at
 and their messages show up on the **Syslog** page and on each device's **Syslog** tab. Nothing
 else needs to be installed: there is no rsyslog or syslog-ng to configure.
 
+**Adding a device doesn't make it send syslog.** Polling is My Mate reaching out to a device; syslog
+is the device pushing its own logs, so each device needs its logging pointed at My Mate once (see
+[Sending from MikroTik RouterOS](#sending-from-mikrotik-routeros) below). Doing that automatically for
+MikroTik devices over the RouterOS API is planned.
+
 ## How it works
 
 - The `mymate:syslog` daemon listens on **UDP and TCP**. It accepts RFC 3164 (BSD, which is what
