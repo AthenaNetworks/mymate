@@ -18,7 +18,16 @@ final readonly class RouterOsTarget
         public string $password,
         public int $timeout,
         public bool $ssl,
+        // How long to wait for a command's reply (the package's socket_timeout). Null keeps the
+        // package default (30s); the looking glass raises it for a slow traceroute.
+        public ?int $readTimeout = null,
     ) {}
+
+    /** The same target, waiting up to $seconds for a command's reply. */
+    public function withReadTimeout(int $seconds): self
+    {
+        return new self($this->host, $this->port, $this->username, $this->password, $this->timeout, $this->ssl, $seconds);
+    }
 
     /**
      * Build a target from a device's RouterOS credential (the one place this

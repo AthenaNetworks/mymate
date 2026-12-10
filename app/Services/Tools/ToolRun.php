@@ -25,7 +25,7 @@ class ToolRun
 
     public const COMMAND_TTL_MINUTES = 120;
 
-    public const KINDS = ['ping', 'trace', 'sweep', 'portscan', 'command'];
+    public const KINDS = ['ping', 'trace', 'sweep', 'portscan', 'command', 'looking-glass'];
 
     /**
      * Seed the "running" envelope and record the owner. Called from the controller before

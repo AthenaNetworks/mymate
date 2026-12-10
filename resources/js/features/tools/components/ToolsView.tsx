@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Broadcast, Path, MagnifyingGlass, GridFour, Calculator, Globe, Wrench, ListMagnifyingGlass, IdentificationCard, Clock, type Icon } from '@phosphor-icons/react';
+import { Broadcast, Path, MagnifyingGlass, GridFour, Calculator, Globe, Wrench, ListMagnifyingGlass, IdentificationCard, Clock, Binoculars, type Icon } from '@phosphor-icons/react';
 import { PingTool } from './PingTool';
 import { TraceTool } from './TraceTool';
 import { SweepTool } from './SweepTool';
@@ -9,9 +9,10 @@ import { BgpLookup } from './BgpLookup';
 import { DnsTool } from './DnsTool';
 import { WhoisTool } from './WhoisTool';
 import { NtpTool } from './NtpTool';
+import { LookingGlassTool } from './LookingGlassTool';
 import { CommandRunner } from './CommandRunner';
 
-type TabId = 'ping' | 'trace' | 'sweep' | 'portscan' | 'calc' | 'bgp' | 'dns' | 'whois' | 'ntp' | 'command';
+type TabId = 'ping' | 'trace' | 'sweep' | 'portscan' | 'calc' | 'bgp' | 'dns' | 'whois' | 'ntp' | 'lg' | 'command';
 
 const TABS: { id: TabId; label: string; icon: Icon }[] = [
     { id: 'ping', label: 'Ping', icon: Broadcast },
@@ -23,6 +24,7 @@ const TABS: { id: TabId; label: string; icon: Icon }[] = [
     { id: 'dns', label: 'DNS', icon: ListMagnifyingGlass },
     { id: 'whois', label: 'WHOIS', icon: IdentificationCard },
     { id: 'ntp', label: 'NTP', icon: Clock },
+    { id: 'lg', label: 'Looking glass', icon: Binoculars },
     { id: 'command', label: 'SSH command', icon: Wrench },
 ];
 
@@ -77,6 +79,7 @@ export function ToolsView() {
                     {tab === 'dns' && <DnsTool />}
                     {tab === 'whois' && <WhoisTool />}
                     {tab === 'ntp' && <NtpTool />}
+                    {tab === 'lg' && <LookingGlassTool />}
                     {tab === 'command' && <CommandRunner />}
                 </div>
             </div>

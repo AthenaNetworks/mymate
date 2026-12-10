@@ -48,6 +48,7 @@ class Device extends Model
         'poll_method' => PollMethod::class,
         'status' => DeviceStatus::class,
         'monitored' => 'boolean',
+        'looking_glass' => 'boolean',
         'device_type' => DeviceType::class,
         'upgrade_status' => UpgradeStatus::class,
         'last_change' => 'datetime',

@@ -21,16 +21,16 @@ class FakeRouterOsConnection implements RouterOsConnection
     /** @param array<string, list<array<string, string>>|Throwable> $replies */
     public function __construct(public array $replies = []) {}
 
-    public function query(string $command, array $params = []): array
+    public function query(string $command, array $params = [], array $where = [], bool $or = false): array
     {
-        $this->queries[] = ['command' => $command, 'params' => $params];
+        $this->queries[] = ['command' => $command, 'params' => $params] + ($where !== [] ? ['where' => $where, 'or' => $or] : []);
 
         $reply = $this->replies[$command] ?? [];
         if ($reply instanceof Throwable) {
             throw $reply;
         }
         if ($reply instanceof \Closure) {
-            return $reply($params);
+            return $reply($params, $where, $or);
         }
 
         return $reply;

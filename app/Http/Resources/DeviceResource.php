@@ -18,6 +18,7 @@ class DeviceResource extends JsonResource
             'ping_source' => $this->ping_source,
             'poll_method' => $this->poll_method->value,
             'monitored' => (bool) $this->monitored,
+            'looking_glass' => (bool) $this->looking_glass,
             'status' => $this->status->value,
             'last_change' => $this->last_change,
             'map_x' => $this->map_x,

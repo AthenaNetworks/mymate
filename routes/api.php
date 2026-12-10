@@ -52,6 +52,7 @@ use App\Http\Controllers\Api\SsoSettingController;
 use App\Http\Controllers\Api\SubnetController;
 use App\Http\Controllers\Api\SyslogController;
 use App\Http\Controllers\Api\SystemStatusController;
+use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
 use App\Http\Controllers\Api\TraceController;
 use App\Http\Controllers\Api\UpdateCheckController;
@@ -298,6 +299,11 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         Route::get('runs/{runId}', 'show')->name('tools.show');
         Route::delete('runs/{runId}', 'stop')->name('tools.stop');
     });
+    // Router looking glass (FR-45): commands run on an opted-in MikroTik, polled at tools.show.
+    // Operator actions (tools.*); opening a router to it is an admin write (devices.*).
+    Route::get('tools/looking-glass/routers', [LookingGlassController::class, 'routers'])->name('tools.looking-glass.routers');
+    Route::post('tools/looking-glass', [LookingGlassController::class, 'start'])->middleware('throttle:20,1')->name('tools.looking-glass.start');
+    Route::put('devices/{device}/looking-glass', [LookingGlassController::class, 'setRouter'])->name('devices.looking-glass.update');
     // Device model icon (MikroTik product photo, fetched + cached on first sighting).
     // Same photo keyed by model, so a map full of one model shares one cached URL (GitHub #22).
     Route::get('device-icons', [DeviceIconController::class, 'byModel'])->name('devices.icon-by-model');

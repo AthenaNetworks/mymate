@@ -15,7 +15,7 @@ class EvilFreelancerRouterOsConnection implements RouterOsConnection
 {
     public function __construct(private ?Client $client) {}
 
-    public function query(string $command, array $params = []): array
+    public function query(string $command, array $params = [], array $where = [], bool $or = false): array
     {
         if ($this->client === null) {
             throw new RouterOsClientException('RouterOS connection is closed.');
@@ -25,6 +25,12 @@ class EvilFreelancerRouterOsConnection implements RouterOsConnection
             $query = new Query($command);
             foreach ($params as $key => $value) {
                 $query->equal($key, $value);
+            }
+            foreach ($where as [$key, $value]) {
+                $query->where($key, $value);
+            }
+            if ($or && count($where) > 1) {
+                $query->operations(str_repeat('|', count($where) - 1));
             }
 
             $rows = $this->client->query($query)->read();

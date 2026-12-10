@@ -38,6 +38,13 @@ of commit subjects.
   lines from one device sends one alert, and you can require several matches before it fires
   (e.g. 5 failed logins). **Test pattern** shows what a rule would have caught in recent messages.
   See [SYSLOG.md](SYSLOG.md#alerting-on-syslog-messages).
+- Looking glass. Run ping, traceroute, a route lookup or a BGP summary *from* one of your
+  MikroTik routers, on a new Looking glass tab on the Tools page. The route lookup shows the
+  best matching route and every path to it, with the AS path, next hop, local preference and
+  communities for BGP routes. An admin chooses which routers can be used ("Use as looking
+  glass" on the device), none by default; My Mate needs a RouterOS API login for them (a
+  read-only one is enough). Route lookup and BGP summary need RouterOS 7. Signed-in operators
+  only.
 - Three new tools on the Tools page. **DNS** looks a name up (or an IP, as a reverse lookup) on
   this server's resolver or one you name, e.g. a customer's, with TTLs, the response code and
   flags, and an "All" option for the common record types. **WHOIS** looks up a domain, IP, prefix or

@@ -23,7 +23,7 @@ class EvilFreelancerRouterOsClient implements RouterOsClient
                 'ssl' => $target->ssl,
                 'timeout' => $target->timeout,
                 'attempts' => 1,
-            ]);
+            ] + ($target->readTimeout !== null ? ['socket_timeout' => $target->readTimeout] : []));
         } catch (Throwable $e) {
             // Message carries host + transport error only - never the credentials.
             throw new RouterOsClientException("RouterOS connect failed for {$target->host}: ".$e->getMessage(), 0, $e);

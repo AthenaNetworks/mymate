@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 
-export type ToolKind = 'ping' | 'trace' | 'sweep' | 'portscan';
+export type ToolKind = 'ping' | 'trace' | 'sweep' | 'portscan' | 'looking-glass';
 export type RunStatus = 'running' | 'done' | 'stopped' | 'failed';
 
 /** The uniform envelope every streaming tool run polls (see App\Services\Tools\ToolRun).
@@ -91,6 +91,7 @@ const START_PATHS: Record<ToolKind, string> = {
     trace: '/tools/trace',
     sweep: '/tools/sweep',
     portscan: '/tools/portscan',
+    'looking-glass': '/tools/looking-glass',
 };
 
 async function fetchRun<R>(runId: string): Promise<ToolRun<R>> {
@@ -183,6 +184,7 @@ export function useToolRunner<R>(kind: ToolKind) {
         begin,
         stop,
         startFailed: start.isError,
+        startError: start.error,
         expired: query.error != null,
     };
 }
@@ -298,4 +300,84 @@ export function lookupError(error: unknown, fallback: string): string {
     const data = (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } })?.response?.data;
     const first = data?.errors ? Object.values(data.errors)[0]?.[0] : undefined;
     return first ?? data?.message ?? fallback;
+}
+
+// ---- Router looking glass (FR-45): commands run on an opted-in MikroTik, polled like the others ----
+
+export type LookingGlassCommand = 'ping' | 'traceroute' | 'route' | 'bgp';
+
+export interface LookingGlassRouter {
+    id: number;
+    name: string;
+    mgmt_ip: string | null;
+    os_version: string | null;
+    enabled: boolean;
+    ready: boolean;
+    reason: string | null;
+}
+
+export interface LgPingResult {
+    command: 'ping';
+    target: string;
+    router: string;
+    replies: { seq: number; host: string | null; time_ms: number | null; ttl: number | null; size: number | null; status: string | null }[];
+    sent: number;
+    received: number;
+    loss_pct: number;
+    min_ms: number | null;
+    avg_ms: number | null;
+    max_ms: number | null;
+}
+
+export interface LgTraceResult {
+    command: 'traceroute';
+    target: string;
+    router: string;
+    reached: boolean;
+    hops: { hop: number; address: string | null; loss_pct: number; last_ms: number | null; avg_ms: number | null; best_ms: number | null; worst_ms: number | null; status: string | null }[];
+}
+
+export interface LgRoutePath {
+    dst: string | null;
+    active: boolean;
+    protocol: string | null;
+    from: string | null;
+    gateway: string | null;
+    immediate_gw: string | null;
+    distance: number | null;
+    table: string | null;
+    blackhole: boolean;
+    bgp: { key: string; label: string; value: string }[];
+}
+
+export interface LgRouteResult {
+    command: 'route';
+    target: string;
+    router: string;
+    prefix: string | null;
+    paths: LgRoutePath[];
+}
+
+export interface LgBgpResult {
+    command: 'bgp';
+    router: string;
+    peers: { name: string; remote_address: string | null; remote_as: string | null; role: string | null; state: 'established' | 'down' | 'disabled' | 'idle'; uptime: string | null; prefixes: number | null; last_down: string | null }[];
+}
+
+export type LookingGlassResult = LgPingResult | LgTraceResult | LgRouteResult | LgBgpResult | { command: LookingGlassCommand; router?: undefined };
+
+export function useLookingGlassRouters() {
+    return useQuery({
+        queryKey: ['looking-glass', 'routers'],
+        queryFn: async () => (await apiClient.get<{ data: LookingGlassRouter[] }>('/tools/looking-glass/routers')).data.data,
+    });
+}
+
+export function useSetLookingGlassRouter() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ id, enabled }: { id: number; enabled: boolean }) =>
+            (await apiClient.put<{ id: number; enabled: boolean; reason: string | null }>(`/devices/${id}/looking-glass`, { enabled })).data,
+        onSuccess: () => void qc.invalidateQueries({ queryKey: ['looking-glass', 'routers'] }),
+    });
 }
