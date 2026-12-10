@@ -127,6 +127,6 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
         storage/framework/views bootstrap/cache \
     && chown -R mymate:mymate storage bootstrap/cache
 
-EXPOSE 80
+EXPOSE 80 5514/udp 5514/tcp
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 CMD ["supervisord", "-c", "/etc/supervisor/conf.d/mymate.conf"]

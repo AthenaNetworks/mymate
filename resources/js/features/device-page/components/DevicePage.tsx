@@ -14,11 +14,12 @@ import { GraphsTab } from './GraphsTab';
 import { PortsTab } from './PortsTab';
 import { PortPage } from './PortPage';
 import { EventsTab } from './EventsTab';
+import { SyslogList } from '../../syslog/components/SyslogList';
 import { ConfigTab } from './ConfigTab';
 import { actionBtn } from './ui';
 import type { DeviceStatus } from '../../../types';
 
-type Tab = 'overview' | 'graphs' | 'ports' | 'events' | 'config';
+type Tab = 'overview' | 'graphs' | 'ports' | 'events' | 'syslog' | 'config';
 
 const statusBadge: Record<DeviceStatus, { label: string; cls: string }> = {
     up: { label: 'Operational', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/25' },
@@ -57,7 +58,8 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
         { id: 'graphs', label: 'Graphs' },
         { id: 'ports', label: 'Ports' },
         { id: 'events', label: 'Events' },
-        ...(restricted ? [] : [{ id: 'config' as Tab, label: 'Config' }]),
+        // Syslog and Config aren't open to a restricted operator (the API refuses both).
+        ...(restricted ? [] : [{ id: 'syslog' as Tab, label: 'Syslog' }, { id: 'config' as Tab, label: 'Config' }]),
     ];
     const requested = params.get('tab') as Tab | null;
     const tab: Tab = portId !== null ? 'ports' : tabs.some((t) => t.id === requested) ? (requested as Tab) : 'overview';
@@ -168,6 +170,8 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                     <PortsTab device={device} params={params} />
                 ) : tab === 'events' ? (
                     <EventsTab device={device} />
+                ) : tab === 'syslog' ? (
+                    <SyslogList key={device.id} deviceId={device.id} />
                 ) : (
                     <ConfigTab device={device} />
                 )}

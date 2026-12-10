@@ -50,6 +50,7 @@ use App\Http\Controllers\Api\SiteController;
 use App\Http\Controllers\Api\SiteLinkController;
 use App\Http\Controllers\Api\SsoSettingController;
 use App\Http\Controllers\Api\SubnetController;
+use App\Http\Controllers\Api\SyslogController;
 use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\ToolsController;
 use App\Http\Controllers\Api\TraceController;
@@ -417,6 +418,13 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Outage timeline - ?device_id= , ?state=open|closed.
     Route::get('outages', [OutageController::class, 'index'])->name('outages.index');
     Route::get('outages/histogram', [OutageController::class, 'histogram'])->name('outages.histogram');
+
+    // Received syslog (FR-41). Not open to restricted operators (RestrictedAccess); assigning a
+    // sender is a write, so admin-only (RestrictWritesToAdmins).
+    Route::get('syslog', [SyslogController::class, 'index'])->name('syslog.index');
+    Route::get('syslog/status', [SyslogController::class, 'status'])->name('syslog.status');
+    Route::get('syslog/sources', [SyslogController::class, 'sources'])->name('syslog.sources.index');
+    Route::patch('syslog/sources/{source}', [SyslogController::class, 'updateSource'])->name('syslog.sources.update');
 
     // MikroTik "The Dude" import (FR-Dude): upload a dude.db, then poll the run for
     // live stage/percent/ETA; cancel stops it cleanly.

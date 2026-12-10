@@ -217,6 +217,7 @@ running RouterOS 7 can host the agent itself, see [agent/ROUTEROS.md](agent/ROUT
 |---|---|
 | [API reference](https://mymate.network/api-docs) | Interactive REST API docs (OpenAPI 3.1, rendered with Scalar) - live on the demo |
 | [BUILD.md](BUILD.md) | Running from source and building the packages/image yourself |
+| [SYSLOG.md](SYSLOG.md) | Receiving syslog: ports, sending from RouterOS and Linux, troubleshooting |
 | [SSO.md](SSO.md) | Single sign-on with Microsoft Entra ID or another OpenID Connect provider |
 | [deploy/ssl/README.md](deploy/ssl/README.md) | HTTPS: Cloudflare Tunnel, reverse proxy, Let's Encrypt, own cert |
 | [deploy/rusted/README.md](deploy/rusted/README.md) | Config backups: the Rusted engine, how it's provisioned, and credentials |

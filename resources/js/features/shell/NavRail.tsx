@@ -1,4 +1,4 @@
-import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
+import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
 import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollapsed, type View } from '../../lib/shellStore';
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
@@ -13,6 +13,7 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'graphs', label: 'Graphs', icon: ChartLine },
     { id: 'tools', label: 'Tools', icon: Wrench },
     { id: 'outages', label: 'Outages', icon: Warning },
+    { id: 'syslog', label: 'Syslog', icon: Scroll },
     { id: 'alerts', label: 'Alerts', icon: Bell },
     { id: 'upgrades', label: 'Upgrades', icon: ArrowCircleUp },
     { id: 'backups', label: 'Backups', icon: Archive },
@@ -32,7 +33,9 @@ function NavContent({ outageCount, alertCount, collapsible = false }: { outageCo
     const view = useView();
     const { data: me } = useCurrentUser();
     // Outages is hidden from a restricted operator who hasn't been given it (directly or by a group).
-    const items = ITEMS.filter((it) => it.id !== 'outages' || me?.can_view_outages !== false);
+    // Syslog isn't open to a restricted operator at all (messages from unassigned senders can't be
+    // scoped to their maps).
+    const items = ITEMS.filter((it) => (it.id !== 'outages' || me?.can_view_outages !== false) && (it.id !== 'syslog' || me?.restricted !== true));
     // This install's version, from the update-check endpoint (VERSION file / MYMATE_VERSION).
     const { data: update } = useUpdateCheck();
     const version = update?.current ? (update.current === 'dev' ? 'dev' : `v${update.current}`) : '';

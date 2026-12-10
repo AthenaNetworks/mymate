@@ -11,10 +11,13 @@ use Illuminate\Support\Facades\Schema;
  * Roll the history partitions forward and drop expired ones, for the daily-partitioned raw
  * samples tables and for the rollup tiers (GitHub #28): 5m rollups are daily partitions too,
  * 1h rollups monthly. Idempotent - safe to run repeatedly (loop cadence, scheduler, or
- * `mymate:loop --partitions`). Each tier has its own retention, see HistoryTiers.
+ * `mymate:loop --partitions`). Each tier has its own retention, see HistoryTiers. Received syslog
+ * (FR-41) is daily-partitioned the same way, with its own `syslog.retention_days`.
  */
 class ManageHistoryPartitions
 {
+    public const SYSLOG_TABLE = 'syslog_messages';
+
     /** @return array{created:int, dropped:int} */
     public function __invoke(): array
     {
@@ -52,6 +55,15 @@ class ManageHistoryPartitions
                 }
                 $dropped += $this->dropPartitionsBefore($table, $meta['grain'], $tiers->cutoff($tier));
             }
+        }
+
+        // Syslog (FR-41): daily partitions too, kept for their own retention.
+        $syslogCutoff = now()->startOfDay()->subDays(max(1, app(Settings::class)->getInt('syslog.retention_days', 30)));
+        if (Schema::hasTable(self::SYSLOG_TABLE)) {
+            for ($i = -1; $i <= $ahead; $i++) {
+                $created += (int) $this->ensure(self::SYSLOG_TABLE, 'day', now()->startOfDay()->addDays($i));
+            }
+            $dropped += $this->dropPartitionsBefore(self::SYSLOG_TABLE, 'day', $syslogCutoff);
         }
 
         return ['created' => $created, 'dropped' => $dropped];
