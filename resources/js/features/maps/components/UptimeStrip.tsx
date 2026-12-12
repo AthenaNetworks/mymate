@@ -1,5 +1,6 @@
-import type { MouseEvent } from 'react';
-import type { MapAvailabilityDevice, MapAvailabilityOutage } from '../api/mapAvailability';
+import type { CSSProperties, MouseEvent } from 'react';
+import { MARKER_COLOURS } from '../../device-page/components/eventsChart';
+import type { MapAvailabilityDevice, MapAvailabilityOutage, MapAvailabilityReboot } from '../api/mapAvailability';
 
 // One device's strip in the map availability report: green while up, rose while down, amber while
 // its parent was down too, sky blue in maintenance (not counted), and grey before it was measured
@@ -95,5 +96,55 @@ export function UptimeStrip({
                 </>
             )}
         </svg>
+    );
+}
+
+/** The reboot colour, the same as the Events tab's reboot markers. */
+export const REBOOT_COLOUR = MARKER_COLOURS.reboot;
+
+/** A reboot dot: solid when the poller caught it, hollow for the last boot worked out from uptime. */
+export function RebootDot({ estimated, className = '', style }: { estimated: boolean; className?: string; style?: CSSProperties }) {
+    return (
+        <span
+            aria-hidden
+            className={`block h-2 w-2 rounded-full ${className}`}
+            style={estimated ? { boxShadow: `inset 0 0 0 2px ${REBOOT_COLOUR}`, ...style } : { backgroundColor: REBOOT_COLOUR, boxShadow: '0 0 0 2px var(--color-surface)', ...style }}
+        />
+    );
+}
+
+/**
+ * The lane of reboot dots above a strip. Kept off the strip itself, where a green dot would vanish
+ * into the up colour. Hover shows what each one was (mouse only; a phone lists them in the sheet).
+ */
+export function RebootLane({
+    device,
+    from,
+    to,
+    onHover,
+}: {
+    device: MapAvailabilityDevice;
+    from: number;
+    to: number;
+    onHover?: (reboot: MapAvailabilityReboot | null, e: MouseEvent) => void;
+}) {
+    const span = Math.max(1, to - from);
+    return (
+        <span className="relative block h-2.5">
+            {device.reboots.map((r) => {
+                const x = Math.min(100, Math.max(0, ((Date.parse(r.at) - from) / span) * 100));
+                return (
+                    <span
+                        key={`${r.at}-${r.estimated}`}
+                        className="absolute top-px -ml-1 p-0"
+                        style={{ left: `${x}%` }}
+                        onMouseEnter={onHover ? (e) => onHover(r, e) : undefined}
+                        onMouseLeave={onHover ? (e) => onHover(null, e) : undefined}
+                    >
+                        <RebootDot estimated={r.estimated} />
+                    </span>
+                );
+            })}
+        </span>
     );
 }

@@ -14,6 +14,19 @@ export interface MapAvailabilityOutage {
     parent: boolean; // its parent (or one further up) was down for most of it
 }
 
+/**
+ * A reboot in the report's range. `hint` says what it most likely was: planned (in maintenance),
+ * part of an outage (likely power) or silent (no outage near it: back within the ping interval).
+ * `estimated` marks the last boot worked out from the device's uptime when the poller didn't catch it.
+ */
+export interface MapAvailabilityReboot {
+    at: string;
+    previous_uptime_s: number | null;
+    estimated: boolean;
+    os_version: string | null;
+    hint: 'maintenance' | 'outage' | 'silent';
+}
+
 /** A strip bucket that wasn't all up: [index, share down, share parent down, share in maintenance], each 0-1. */
 export type AvailabilityBucket = [number, number, number, number];
 
@@ -33,8 +46,10 @@ export interface MapAvailabilityDevice {
     outage_count: number;
     parent_count: number;
     down_now: boolean;
+    reboot_count: number; // from uptime polling: a device that's only pinged has none
     buckets: AvailabilityBucket[];
     outages: MapAvailabilityOutage[]; // oldest first, the newest 50
+    reboots: MapAvailabilityReboot[]; // oldest first, the newest 50
 }
 
 export interface MapAvailability {
@@ -53,6 +68,7 @@ export interface MapAvailability {
         with_downtime: number;
         outages: number;
         parent_outages: number;
+        reboots: number;
         down_now: number;
         avg_uptime_pct: number | null;
         all_up_pct: number | null;

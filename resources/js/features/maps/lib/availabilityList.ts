@@ -7,11 +7,12 @@ import type { MapAvailabilityDevice } from '../api/mapAvailability';
 // The map availability report's list: how it sorts and filters, and the choices kept per browser.
 // The range and "include sub-maps" live in the URL instead, so a copied link shows the same report.
 
-export type AvailabilitySort = 'worst' | 'outages' | 'name' | 'address' | 'type' | 'submap';
+export type AvailabilitySort = 'worst' | 'outages' | 'reboots' | 'name' | 'address' | 'type' | 'submap';
 
 export const SORTS: { value: AvailabilitySort; label: string }[] = [
     { value: 'worst', label: 'Worst uptime first' },
     { value: 'outages', label: 'Most outages' },
+    { value: 'reboots', label: 'Most reboots' },
     { value: 'name', label: 'Name' },
     { value: 'address', label: 'Management address' },
     { value: 'type', label: 'Type' },
@@ -71,6 +72,8 @@ export function sortDevices(list: MapAvailabilityDevice[], sort: AvailabilitySor
     switch (sort) {
         case 'outages':
             return out.sort((a, b) => b.outage_count - a.outage_count || worstFirst(a, b));
+        case 'reboots':
+            return out.sort((a, b) => b.reboot_count - a.reboot_count || worstFirst(a, b));
         case 'name':
             return out.sort(byName);
         case 'address':
@@ -91,6 +94,13 @@ export function isFull(d: MapAvailabilityDevice): boolean {
 export function filterDevices(list: MapAvailabilityDevice[], prefs: AvailabilityPrefs): MapAvailabilityDevice[] {
     return list.filter((d) => (prefs.types.length === 0 || prefs.types.includes(d.device_type ?? 'unknown')) && !(prefs.hideFull && isFull(d)));
 }
+
+/** What a reboot most likely was, in words. */
+export const REBOOT_HINTS: Record<'maintenance' | 'outage' | 'silent', string> = {
+    maintenance: 'During maintenance: planned',
+    outage: 'During or just after an outage: likely power',
+    silent: 'No outage recorded: back within the ping interval',
+};
 
 /** An uptime as the report shows it: two decimals, but a clean 100%. */
 export function fmtUptime(pct: number | null): string {

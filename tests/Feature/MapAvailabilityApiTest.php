@@ -10,6 +10,7 @@ use App\Models\Outage;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /** GET /api/maps/{map}/availability: the availability report for a map's devices. */
@@ -214,6 +215,38 @@ class MapAvailabilityApiTest extends TestCase
         $this->actingAs($user->fresh());
         $this->getJson("/api/maps/{$hidden->id}/availability")->assertNotFound();
         $this->assertCount(1, $this->getJson("/api/maps/{$granted->id}/availability")->assertOk()->json('data.devices'));
+    }
+
+    public function test_reboots_carry_a_hint_and_the_last_boot_is_worked_out_from_uptime(): void
+    {
+        $this->actingAsUser();
+        $map = Map::factory()->create();
+        // the current boot (10:00) is the recorded one, so no estimate is added for it
+        $r = $this->device($map, ['uptime_seconds' => 3600, 'uptime_at' => Carbon::parse('2026-09-26 11:00:00', 'UTC')]);
+        $e = $this->device($map, ['uptime_seconds' => 7200, 'uptime_at' => Carbon::parse('2026-09-26 11:30:00', 'UTC'), 'os_version' => '7.16']);
+        $pinged = $this->device($map, ['uptime_seconds' => null, 'uptime_at' => null]);
+        $off = $this->device($map, ['monitored' => false]);
+        $this->outage($r, '2026-09-26 08:00:00', '2026-09-26 09:00:00');
+        MaintenanceWindow::create(['name' => 'Patch', 'starts_at' => Carbon::parse('2026-09-26 03:00:00', 'UTC'), 'ends_at' => Carbon::parse('2026-09-26 04:00:00', 'UTC'), 'scope' => ['type' => 'devices', 'device_ids' => [$r->id]], 'enabled' => true]);
+        foreach ([[$r, '2026-09-26 03:30:00', 900], [$r, '2026-09-26 08:55:00', 86000], [$r, '2026-09-26 10:00:00', 3000], [$r, '2026-09-20 10:00:00', 5], [$off, '2026-09-26 05:00:00', 10]] as [$d, $at, $prev]) {
+            DB::table('device_reboots')->insert(['device_id' => $d->id, 'booted_at' => $at, 'previous_uptime_s' => $prev, 'created_at' => now()]);
+        }
+
+        $data = $this->report($map);
+        $rr = self::row($data, $r);
+        $this->assertSame(3, $rr['reboot_count']);
+        $this->assertSame(['maintenance', 'outage', 'silent'], array_column($rr['reboots'], 'hint'));
+        $this->assertSame(['2026-09-26T03:30:00Z', '2026-09-26T08:55:00Z', '2026-09-26T10:00:00Z'], array_column($rr['reboots'], 'at'));
+        $this->assertSame(86000, $rr['reboots'][1]['previous_uptime_s']);
+        $this->assertSame([false, false, false], array_column($rr['reboots'], 'estimated'));
+
+        $re = self::row($data, $e);
+        $this->assertSame(1, $re['reboot_count']);
+        $this->assertSame(['at' => '2026-09-26T09:30:00Z', 'previous_uptime_s' => null, 'estimated' => true, 'os_version' => '7.16', 'hint' => 'silent'], $re['reboots'][0]);
+
+        $this->assertSame([], self::row($data, $pinged)['reboots']);
+        $this->assertSame([], self::row($data, $off)['reboots']);
+        $this->assertSame(4, $data['summary']['reboots']);
     }
 
     public function test_an_unknown_range_is_refused(): void

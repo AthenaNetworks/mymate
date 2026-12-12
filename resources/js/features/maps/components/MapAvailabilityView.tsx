@@ -12,8 +12,9 @@ import { fmtDuration, fmtStamp } from '../../device-page/lib/format';
 import { Axis, useScale, useTicks, useWidth } from '../../device-page/components/eventsChart';
 import { DeviceTypeFilter } from '../../outages/components/DeviceTypeFilter';
 import { DEVICE_TYPE_OPTIONS } from '../../outages/lib/outagePrefs';
-import { useMapAvailability, type MapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage } from '../api/mapAvailability';
+import { useMapAvailability, type MapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../api/mapAvailability';
 import {
+    REBOOT_HINTS,
     SORTS,
     filterDevices,
     fmtUptime,
@@ -25,7 +26,7 @@ import {
     writeAvailabilityPrefs,
     type AvailabilityPrefs,
 } from '../lib/availabilityList';
-import { LEGEND, UptimeStrip } from './UptimeStrip';
+import { LEGEND, RebootDot, RebootLane, UptimeStrip } from './UptimeStrip';
 
 /**
  * The availability report for a map (/maps/{id}-{slug}/availability): every device on the map,
@@ -173,12 +174,21 @@ export function MapAvailabilityView() {
                                     {l.label}
                                 </span>
                             ))}
+                            <span className="flex items-center gap-1.5">
+                                <RebootDot estimated={false} /> Reboot
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                                <RebootDot estimated /> Last boot (worked out from uptime)
+                            </span>
                         </div>
                         {data.kept_from && (
                             <p className="text-[11px] text-white/45">
                                 Outages are kept for {data.retention_days} days, so the time before {fmtStamp(Date.parse(data.kept_from))} isn't measured.
                             </p>
                         )}
+                        <p className="text-[11px] text-white/45">
+                            Reboots come from uptime polling (SNMP, the RouterOS API or an agent); devices that are only pinged show none.
+                        </p>
                         {shown.length === 0 ? (
                             <p className="rounded-2xl bg-white/[0.02] py-10 text-center text-sm text-white/45 ring-1 ring-white/[0.06]">
                                 {data.devices.length === 0 ? 'No devices on this map' + (submaps ? ' or its sub-maps.' : '.') : 'No devices match these filters.'}
@@ -301,12 +311,7 @@ function Summary({ data }: { data: MapAvailability }) {
     );
 }
 
-interface Hover {
-    outage: MapAvailabilityOutage;
-    name: string;
-    x: number;
-    y: number;
-}
+type Hover = { name: string; x: number; y: number } & ({ kind: 'outage'; outage: MapAvailabilityOutage } | { kind: 'reboot'; reboot: MapAvailabilityReboot });
 
 function Table({ data, devices, grouped }: { data: MapAvailability; devices: MapAvailabilityDevice[]; grouped: boolean }) {
     const from = Date.parse(data.from);
@@ -332,7 +337,9 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
     }, [grouped, devices, data.map.id, mapNames]);
 
     const onHover = (d: MapAvailabilityDevice) => (o: MapAvailabilityOutage | null, e: MouseEvent) =>
-        setHover(o ? { outage: o, name: displayName(d), x: e.clientX, y: e.clientY } : null);
+        setHover(o ? { kind: 'outage', outage: o, name: displayName(d), x: e.clientX, y: e.clientY } : null);
+    const onReboot = (d: MapAvailabilityDevice) => (r: MapAvailabilityReboot | null, e: MouseEvent) =>
+        setHover(r ? { kind: 'reboot', reboot: r, name: displayName(d), x: e.clientX, y: e.clientY } : null);
 
     return (
         <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
@@ -375,11 +382,12 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
                                             </span>
                                         </button>
                                     </th>
-                                    <td className="border-b border-white/[0.04] px-0 py-2">
+                                    <td className="border-b border-white/[0.04] px-0 pb-2 pt-1">
+                                        <RebootLane device={d} from={from} to={to} onHover={onReboot(d)} />
                                         <button
                                             type="button"
                                             onClick={() => openEvents(d.id, data.range)}
-                                            aria-label={`${displayName(d)}: ${d.monitored ? `${fmtUptime(d.uptime_pct)} up` : 'not monitored'}. Open its events`}
+                                            aria-label={`${displayName(d)}: ${d.monitored ? `${fmtUptime(d.uptime_pct)} up` : 'not monitored'}${d.reboot_count > 0 ? `, ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}` : ''}. Open its events`}
                                             title={d.monitored ? undefined : 'Not monitored'}
                                             className="relative block w-full"
                                         >
@@ -398,32 +406,61 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
                     ))}
                 </tbody>
             </table>
-            {hover && <OutageTip hover={hover} />}
+            {hover && <HoverTip hover={hover} />}
         </div>
     );
 }
 
-function OutageTip({ hover }: { hover: Hover }) {
-    const o = hover.outage;
+function HoverTip({ hover }: { hover: Hover }) {
     const left = Math.min(hover.x + 14, window.innerWidth - 270);
-    const top = Math.min(hover.y + 14, window.innerHeight - 110);
+    const top = Math.min(hover.y + 14, window.innerHeight - 120);
     return createPortal(
         <div role="tooltip" className="pointer-events-none fixed z-50 w-64 rounded-xl bg-[var(--color-surface-2)] px-3 py-2 text-[11px] leading-relaxed text-white/85 shadow-lg ring-1 ring-white/15" style={{ left, top }}>
-            <p className="font-semibold">
-                {hover.name} - {o.parent ? 'parent down' : 'down'}
-            </p>
-            <p className="font-mono text-white/55">
-                {fmtStamp(Date.parse(o.started_at))}
-                {o.ended_at ? ` - ${fmtStamp(Date.parse(o.ended_at))}` : ' - still down'}
-            </p>
-            <p className="text-white/55">
-                {fmtDuration(o.duration_s)}
-                {o.open ? ' so far' : ''}
-                {o.cause ? ` - ${o.cause}` : ''}
-            </p>
-            <p className="mt-0.5 text-emerald-300/90">Click to open its events</p>
+            {hover.kind === 'outage' ? (
+                <>
+                    <p className="font-semibold">
+                        {hover.name} - {hover.outage.parent ? 'parent down' : 'down'}
+                    </p>
+                    <p className="font-mono text-white/55">
+                        {fmtStamp(Date.parse(hover.outage.started_at))}
+                        {hover.outage.ended_at ? ` - ${fmtStamp(Date.parse(hover.outage.ended_at))}` : ' - still down'}
+                    </p>
+                    <p className="text-white/55">
+                        {fmtDuration(hover.outage.duration_s)}
+                        {hover.outage.open ? ' so far' : ''}
+                        {hover.outage.cause ? ` - ${hover.outage.cause}` : ''}
+                    </p>
+                    <p className="mt-0.5 text-emerald-300/90">Click to open its events</p>
+                </>
+            ) : (
+                <RebootText name={hover.name} reboot={hover.reboot} />
+            )}
         </div>,
         document.body,
+    );
+}
+
+/** A reboot in words: when, how long it had been up (or that it's worked out from uptime), and what it likely was. */
+function RebootText({ name, reboot }: { name?: string; reboot: MapAvailabilityReboot }) {
+    return (
+        <>
+            <p className="font-semibold">
+                {name ? `${name} ` : ''}
+                {reboot.estimated ? 'last booted' : 'rebooted'}
+            </p>
+            <p className="font-mono text-white/55">
+                {reboot.estimated ? 'about ' : ''}
+                {fmtStamp(Date.parse(reboot.at))}
+                {reboot.previous_uptime_s !== null && <span className="font-sans"> - had been up {fmtDuration(reboot.previous_uptime_s)}</span>}
+            </p>
+            {reboot.estimated ? (
+                <p className="text-white/55">
+                    {reboot.os_version ? `Running ${reboot.os_version}. ` : ''}Worked out from its uptime: the poller didn't catch this reboot as it happened, so the time is approximate.
+                </p>
+            ) : (
+                <p className={reboot.hint === 'silent' ? 'text-amber-200/90' : 'text-white/55'}>{REBOOT_HINTS[reboot.hint]}</p>
+            )}
+        </>
     );
 }
 
@@ -449,12 +486,14 @@ function Cards({ data, devices, onOpen }: { data: MapAvailability; devices: MapA
                         <span className={`text-sm font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{d.monitored ? fmtUptime(d.uptime_pct) : 'Not monitored'}</span>
                     </span>
                     <span className="mb-1.5 mt-2 block">
+                        {d.reboots.length > 0 && <RebootLane device={d} from={from} to={to} />}
                         <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} height={14} />
                     </span>
                     <span className="block text-[11px] text-white/45">
                         {DEVICE_TYPE_OPTIONS.find((o) => o.value === (d.device_type ?? 'unknown'))?.label ?? 'Unknown'}
                         {d.down_s > 0 && ` - ${fmtDuration(d.down_s)} down`}
                         {d.outage_count > 0 && ` - ${d.outage_count} outage${d.outage_count === 1 ? '' : 's'}`}
+                        {d.reboot_count > 0 && ` - ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}`}
                     </span>
                 </button>
             ))}
@@ -490,7 +529,18 @@ function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => 
 }
 
 function DeviceSheet({ data, device, onClose }: { data: MapAvailability; device: MapAvailabilityDevice; onClose: () => void }) {
-    const newest = [...device.outages].reverse();
+    const from = Date.parse(data.from);
+    const to = Date.parse(data.to);
+    // Outages and reboots together, newest first.
+    const items = [
+        ...device.outages.map((o) => ({ t: Date.parse(o.started_at), key: `o${o.id}`, outage: o, reboot: null })),
+        ...device.reboots.map((r) => ({ t: Date.parse(r.at), key: `r${r.at}${r.estimated}`, outage: null, reboot: r })),
+    ].sort((a, b) => b.t - a.t);
+    const counts = [
+        device.monitored ? `${device.outage_count} outage${device.outage_count === 1 ? '' : 's'}` : 'Not monitored',
+        device.reboot_count > 0 ? `${device.reboot_count} reboot${device.reboot_count === 1 ? '' : 's'}` : null,
+        device.down_s > 0 ? `${fmtDuration(device.down_s)} down` : null,
+    ].filter(Boolean);
     return (
         <Sheet
             onClose={onClose}
@@ -505,24 +555,39 @@ function DeviceSheet({ data, device, onClose }: { data: MapAvailability; device:
                 {DEVICE_TYPE_OPTIONS.find((o) => o.value === (device.device_type ?? 'unknown'))?.label ?? 'Unknown'}
                 {device.mgmt_ip && ` - ${device.mgmt_ip}`} - last {RANGE_WORDS[data.range]}
             </p>
-            <UptimeStrip device={device} from={Date.parse(data.from)} to={Date.parse(data.to)} buckets={data.bucket_count} height={20} />
-            <p className="mb-1 mt-4 text-[11px] uppercase tracking-wider text-white/45">
-                {device.monitored ? `${device.outage_count} outage${device.outage_count === 1 ? '' : 's'}${device.down_s > 0 ? ` - ${fmtDuration(device.down_s)} down` : ''}` : 'Not monitored'}
-            </p>
-            {newest.length > 0 && (
+            {device.reboots.length > 0 && <RebootLane device={device} from={from} to={to} />}
+            <UptimeStrip device={device} from={from} to={to} buckets={data.bucket_count} height={20} />
+            <p className="mb-1 mt-4 text-[11px] uppercase tracking-wider text-white/45">{counts.join(' - ')}</p>
+            {items.length > 0 && (
                 <ul className="divide-y divide-white/[0.06]">
-                    {newest.map((o) => (
-                        <li key={o.id} className="flex justify-between gap-3 py-2.5 text-sm">
-                            <span className="text-white/85">
-                                {fmtStamp(Date.parse(o.started_at))}
-                                {o.ended_at ? '' : ' - still down'}
-                            </span>
-                            <span className="shrink-0 text-right text-white/55">
-                                {fmtDuration(o.duration_s)}
-                                {o.parent ? ' - parent down' : ''}
-                            </span>
-                        </li>
-                    ))}
+                    {items.map((it) =>
+                        it.outage ? (
+                            <li key={it.key} className="flex items-center gap-2.5 py-2.5 text-sm">
+                                <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-[2px] ${it.outage.parent ? 'bg-amber-400' : 'bg-rose-500'}`} />
+                                <span className="flex-1 text-white/85">
+                                    {fmtStamp(Date.parse(it.outage.started_at))}
+                                    {it.outage.ended_at ? '' : ' - still down'}
+                                </span>
+                                <span className="shrink-0 text-right text-white/55">
+                                    {fmtDuration(it.outage.duration_s)}
+                                    {it.outage.parent ? ' - parent down' : ''}
+                                </span>
+                            </li>
+                        ) : it.reboot ? (
+                            <li key={it.key} className="flex items-start gap-2.5 py-2.5 text-sm">
+                                <RebootDot estimated={it.reboot.estimated} className="mt-1.5 shrink-0" />
+                                <span className="flex-1">
+                                    <span className="block text-white/85">
+                                        {it.reboot.estimated ? `About ${fmtStamp(it.t)} last booted` : `${fmtStamp(it.t)} rebooted`}
+                                    </span>
+                                    <span className={`block text-[11px] ${!it.reboot.estimated && it.reboot.hint === 'silent' ? 'text-amber-200/90' : 'text-white/45'}`}>
+                                        {it.reboot.estimated ? 'Worked out from its uptime' : REBOOT_HINTS[it.reboot.hint]}
+                                    </span>
+                                </span>
+                                {it.reboot.previous_uptime_s !== null && <span className="shrink-0 text-white/55">up {fmtDuration(it.reboot.previous_uptime_s)}</span>}
+                            </li>
+                        ) : null,
+                    )}
                 </ul>
             )}
             <div className="mt-4 flex gap-2.5">
