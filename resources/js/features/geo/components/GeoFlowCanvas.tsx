@@ -12,6 +12,7 @@ import { useMapChannel } from '../../topology/hooks/useMapChannel';
 import { useMapConfig } from '../api/geo';
 import { usePlayback } from '../hooks/usePlayback';
 import { PlaybackBadge, PlaybackBar } from './PlaybackBar';
+import { MapAvailabilityButton } from '../../maps/components/MapAvailabilityButton';
 import { selectDevice, useActiveMapId, useSelectedDeviceId } from '../../../lib/shellStore';
 
 function GeoFlowInner() {
@@ -81,6 +82,7 @@ function GeoFlowInner() {
                 topLeft={
                     <>
                         <MapSwitcher />
+                        <MapAvailabilityButton />
                         <PlaybackBadge pb={pb} />
                     </>
                 }

@@ -14,6 +14,18 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- An availability report for every device on a map: **Availability** in the map's toolbar (or
+  A, or the map's right-click menu) opens `/maps/{id}-{name}/availability`. Each device gets a
+  strip on one shared time axis (up, down, parent down, maintenance), with its uptime, downtime
+  and outage count; hover a down stretch for the outage, click to open that device's Events tab
+  at the same range. Summary boxes show the map's uptime (the average of its devices, and the
+  share of time when every device was up), devices with downtime, outages and devices down now.
+  Ranges 12h to 90d; include sub-maps (off by default); filter by type; hide devices at 100%;
+  sort by worst uptime, most outages, name, management address (numerically), type, or by
+  sub-map. "Parent down" is worked out from the device's parent chain; maintenance windows are
+  left out of the uptime; devices that aren't monitored are greyed out. On a phone the devices
+  are cards, a tap opens their outages, and the filters move into a sheet. It shows Outages data,
+  so restricted operators need the Outages grant as well as the map.
 - The device page's Events tab has an availability strip: one bar across the chosen range, green
   while the device was up and red while it was down, with markers above it for alerts firing,
   config changes, upgrades and reboots, and the uptime for the range ("98.62% up, 2 outages, 2h
