@@ -803,6 +803,26 @@ export interface OutageHistogram {
     buckets: { start: string; end: string; total: number; counts: Record<string, number> }[];
 }
 
+/** A lane of the Outages page's Lanes view: a histogram group, with devices down per slice. */
+export interface OutageLane extends OutageHistogramGroup {
+    // `devices`: distinct devices down at any point in the range
+    size: number; // devices in the group (within the page's map and type filters)
+    peak: number; // the most down in one slice
+    cells: [slice: number, down: number, sample: number[]][]; // sparse; sample = a few device ids, by name
+}
+
+export interface OutageLanes {
+    range: OutageRange;
+    group_by: 'map' | 'type';
+    from: string;
+    to: string;
+    now: string;
+    bucket_s: number; // a histogram bar; each is split into 4 slices
+    edges: string[]; // slice boundaries, one more than the slices
+    lanes: OutageLane[];
+    names: Record<string, string>; // device id -> name, for the ids in the samples
+}
+
 // Live throughput event (App\Events\InterfaceUtilUpdated) - coalesced across devices.
 // Port-list extras on a live interface frame (App\Services\Polling\LiveInterfaceFrame). Each is only
 // there when it changed, a missing key means keep what you have.

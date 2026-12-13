@@ -35,7 +35,8 @@ use Illuminate\Validation\Rule;
  *    outages that started in that window. With neither, there's no time limit (the nav badge).
  *
  * The histogram counts, per bar of the range, how many distinct devices went down, split by the
- * map branch they're on or by device type (see histogram()).
+ * map branch they're on or by device type (see histogram()). The lanes count, for the same groups,
+ * how many devices were down in each quarter of a bar (see lanes()).
  *
  * A restricted operator only sees outages for devices they can see (the Device visibility
  * scope, via whereHas), like every other device read.
@@ -51,6 +52,12 @@ class OutageController extends Controller
      */
     private const MAX_GROUPS = 7;
 
+    /** Lanes: each histogram bar is split into this many slices. */
+    private const SLICES_PER_BAR = 4;
+
+    /** Lanes: how many of a slice's devices are named in its tooltip. */
+    private const LANE_SAMPLE = 4;
+
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
         'server' => 'Server', 'internet' => 'Internet', 'unknown' => 'Unknown',
@@ -63,6 +70,9 @@ class OutageController extends Controller
             'device_id' => ['sometimes', 'integer'],
             'from' => ['sometimes', 'date', 'required_with:to'],
             'to' => ['sometimes', 'date', 'required_with:from', 'after:from'],
+            // with from/to: outages that were down at any point in the window, not just those that
+            // started in it (a stretch picked on the lanes)
+            'overlap' => ['sometimes', 'boolean'],
         ]);
 
         $query = $this->filtered($v)
@@ -81,8 +91,13 @@ class OutageController extends Controller
         }
 
         if (isset($v['from'], $v['to'])) {
-            $query->where('started_at', '>=', CarbonImmutable::parse($v['from'])->utc())
-                ->where('started_at', '<', CarbonImmutable::parse($v['to'])->utc());
+            $from = CarbonImmutable::parse($v['from'])->utc();
+            $to = CarbonImmutable::parse($v['to'])->utc();
+            if ($request->boolean('overlap')) {
+                $query->where('started_at', '<', $to)->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $from));
+            } else {
+                $query->where('started_at', '>=', $from)->where('started_at', '<', $to);
+            }
         } elseif (isset($v['range'])) {
             $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
             $query->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
@@ -129,27 +144,8 @@ class OutageController extends Controller
         }
 
         $deviceIds = $rows->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $groupOf = $groupBy === 'type'
-            ? $this->typeGroups($deviceIds)
-            : $this->mapGroups($deviceIds, isset($v['map_id']) ? (int) $v['map_id'] : null, $request->boolean('submaps', true));
-
-        // Rank the groups by how many devices they had over the whole range.
-        $devicesPerGroup = [];
-        foreach ($deviceIds as $id) {
-            $key = $groupOf[$id]['key'];
-            $devicesPerGroup[$key] = ($devicesPerGroup[$key] ?? 0) + 1;
-        }
-        arsort($devicesPerGroup);
-        $named = array_slice(array_keys($devicesPerGroup), 0, count($devicesPerGroup) > self::MAX_GROUPS ? self::MAX_GROUPS - 1 : self::MAX_GROUPS);
-        $named = array_flip($named);
-
-        $groups = [];
-        foreach ($deviceIds as $id) {
-            $g = isset($named[$groupOf[$id]['key']]) ? $groupOf[$id] : ['key' => 'other', 'label' => 'Other', 'map_id' => null, 'type' => null];
-            $groups[$g['key']] ??= $g + ['devices' => 0];
-            $groups[$g['key']]['devices']++;
-        }
-        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', -$a['devices'], $a['label']] <=> [$b['key'] === 'other', -$b['devices'], $b['label']]);
+        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+        [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
 
         $counts = array_fill(0, $window->buckets, []);
         foreach ($rows as $row) {
@@ -176,6 +172,209 @@ class OutageController extends Controller
                 'counts' => (object) $counts[$i],
             ], range(0, $window->buckets - 1)),
         ]]);
+    }
+
+    /**
+     * The lanes view: for each group of the histogram (map branch or device type, ranked and
+     * capped the same way), how many of its devices were down in each slice of the range. A slice
+     * is a quarter of a histogram bar, so 24 hours is 96 slices of 15 minutes. A device counts in a
+     * slice when any of its outages overlaps it, and an outage still open runs to now.
+     *
+     * Each lane also says how many devices the group has (`size`, within the page's map and type
+     * filters), its busiest slice (`peak`), and per slice a few of the devices down, by name, for
+     * the tooltip. Groups here rank by devices down at any point in the range, where the
+     * histogram ranks by devices that went down in it.
+     */
+    public function lanes(Request $request): JsonResponse
+    {
+        $v = $request->validate([
+            ...$this->filterRules(),
+            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
+            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type'])],
+        ]);
+        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
+        $groupBy = $v['group_by'] ?? 'map';
+        $now = CarbonImmutable::now()->getTimestamp();
+
+        // Slice edges, in unix seconds: each bar split into SLICES_PER_BAR equal parts.
+        $edges = [];
+        for ($b = 0; $b < $window->buckets; $b++) {
+            $start = $window->bucketStart($b)->getTimestamp();
+            $end = $window->bucketStart($b + 1)->getTimestamp();
+            for ($k = 0; $k < self::SLICES_PER_BAR; $k++) {
+                $edges[] = $start + intdiv(($end - $start) * $k, self::SLICES_PER_BAR);
+            }
+        }
+        $edges[] = $window->to->getTimestamp();
+        $slices = count($edges) - 1;
+
+        $rows = $this->filtered($v)
+            ->where('started_at', '<', $window->to)
+            ->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $window->from))
+            ->select(['device_id', 'started_at', 'ended_at'])
+            ->toBase()
+            ->get();
+
+        // slice => device id => true
+        $down = array_fill(0, $slices, []);
+        $windowEnd = min($edges[$slices], $now);
+        foreach ($rows as $row) {
+            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $edges[0]);
+            $e = min($row->ended_at !== null ? CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp() : $now, $windowEnd);
+            if ($e <= $s) {
+                continue;
+            }
+            $first = self::sliceAt($edges, $s);
+            $last = self::sliceAt($edges, $e - 1);
+            for ($i = $first; $i <= $last; $i++) {
+                $down[$i][(int) $row->device_id] = true;
+            }
+        }
+
+        $deviceIds = [];
+        foreach ($down as $ids) {
+            $deviceIds += $ids;
+        }
+        $deviceIds = array_keys($deviceIds);
+        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+        [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
+        $keyOf = fn (int $id): string => isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other';
+
+        // How many devices each group has, within the page's map and type filters.
+        $size = [];
+        if ($groups !== []) {
+            $all = $this->candidateDevices($v);
+            $allGroups = $this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v, $request);
+            foreach ($allGroups as $g) {
+                $key = isset($named[$g['key']]) ? $g['key'] : 'other';
+                $size[$key] = ($size[$key] ?? 0) + 1;
+            }
+        }
+
+        // Per lane, per slice: the count and a few of the devices (names sorted, for the tooltip).
+        $names = Device::query()->whereIn('id', $deviceIds)->get(['id', 'name', 'alias'])
+            ->mapWithKeys(fn (Device $d) => [(int) $d->id => trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name])
+            ->all();
+        $cells = [];
+        $peak = [];
+        foreach ($down as $i => $ids) {
+            $byLane = [];
+            foreach (array_keys($ids) as $id) {
+                $byLane[$keyOf($id)][] = $id;
+            }
+            foreach ($byLane as $key => $laneIds) {
+                usort($laneIds, fn (int $a, int $b) => [mb_strtolower($names[$a] ?? ''), $a] <=> [mb_strtolower($names[$b] ?? ''), $b]);
+                $cells[$key][] = [$i, count($laneIds), array_slice($laneIds, 0, self::LANE_SAMPLE)];
+                $peak[$key] = max($peak[$key] ?? 0, count($laneIds));
+            }
+        }
+        $sampled = [];
+        foreach ($cells as $laneCells) {
+            foreach ($laneCells as [, , $ids]) {
+                foreach ($ids as $id) {
+                    $sampled[$id] = $names[$id] ?? "#{$id}";
+                }
+            }
+        }
+
+        $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
+
+        return response()->json(['data' => [
+            'range' => $v['range'],
+            'group_by' => $groupBy,
+            'from' => $window->from->toIso8601ZuluString(),
+            'to' => $window->to->toIso8601ZuluString(),
+            'now' => $iso($now),
+            'bucket_s' => $window->bucketSeconds,
+            'edges' => array_map($iso, $edges),
+            'lanes' => array_values(array_map(fn (array $g) => $g + [
+                'size' => max($size[$g['key']] ?? 0, $g['devices']),
+                'peak' => $peak[$g['key']] ?? 0,
+                'cells' => $cells[$g['key']] ?? [],
+            ], $groups)),
+            'names' => (object) $sampled,
+        ]]);
+    }
+
+    /** The slice holding instant $t: the last edge at or before it (edges are sorted). */
+    private static function sliceAt(array $edges, int $t): int
+    {
+        $lo = 0;
+        $hi = count($edges) - 2;
+        while ($lo < $hi) {
+            $mid = intdiv($lo + $hi + 1, 2);
+            if ($edges[$mid] <= $t) {
+                $lo = $mid;
+            } else {
+                $hi = $mid - 1;
+            }
+        }
+
+        return $lo;
+    }
+
+    /**
+     * device id => its group, by device type or map branch.
+     *
+     * @param  list<int>  $deviceIds
+     * @param  array<string, mixed>  $v
+     * @return array<int, array{key: string, label: string, map_id: ?int, type: ?string}>
+     */
+    private function groupsOf(array $deviceIds, string $groupBy, array $v, Request $request): array
+    {
+        return $groupBy === 'type'
+            ? $this->typeGroups($deviceIds)
+            : $this->mapGroups($deviceIds, isset($v['map_id']) ? (int) $v['map_id'] : null, $request->boolean('submaps', true));
+    }
+
+    /**
+     * Rank the groups by how many devices they have: up to MAX_GROUPS are named; past that the
+     * biggest MAX_GROUPS - 1 are named and the rest go in "Other" (always last).
+     *
+     * @param  list<int>  $deviceIds
+     * @param  array<int, array{key: string, label: string, map_id: ?int, type: ?string}>  $groupOf
+     * @return array{0: array<string, int>, 1: array<string, array<string, mixed>>} [named keys (flipped), groups by key]
+     */
+    private function rankGroups(array $deviceIds, array $groupOf): array
+    {
+        $devicesPerGroup = [];
+        foreach ($deviceIds as $id) {
+            $key = $groupOf[$id]['key'];
+            $devicesPerGroup[$key] = ($devicesPerGroup[$key] ?? 0) + 1;
+        }
+        arsort($devicesPerGroup);
+        $named = array_flip(array_slice(array_keys($devicesPerGroup), 0, count($devicesPerGroup) > self::MAX_GROUPS ? self::MAX_GROUPS - 1 : self::MAX_GROUPS));
+
+        $groups = [];
+        foreach ($deviceIds as $id) {
+            $g = isset($named[$groupOf[$id]['key']]) ? $groupOf[$id] : ['key' => 'other', 'label' => 'Other', 'map_id' => null, 'type' => null];
+            $groups[$g['key']] ??= $g + ['devices' => 0];
+            $groups[$g['key']]['devices']++;
+        }
+        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', -$a['devices'], $a['label']] <=> [$b['key'] === 'other', -$b['devices'], $b['label']]);
+
+        return [$named, $groups];
+    }
+
+    /**
+     * Every device the page's map and device-type filters let in (whether or not it had an
+     * outage), through the Device visibility scope.
+     *
+     * @param  array<string, mixed>  $v
+     * @return list<int>
+     */
+    private function candidateDevices(array $v): array
+    {
+        $query = Device::query();
+        if (isset($v['map_id'])) {
+            $mapIds = $this->mapAndDescendants((int) $v['map_id'], (bool) ($v['submaps'] ?? true));
+            $query->whereHas('mapPositions', fn (Builder $p) => $p->whereIn('map_id', $mapIds));
+        }
+        if (! empty($v['device_types'])) {
+            $query->whereIn('device_type', array_values(array_unique($v['device_types'])));
+        }
+
+        return $query->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

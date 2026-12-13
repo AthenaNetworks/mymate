@@ -8,6 +8,7 @@ import type { DeviceType, OutageRange } from '../../../types';
  */
 export type OutageStateFilter = 'all' | 'open' | 'closed';
 export type OutageColourBy = 'map' | 'type';
+export type OutageChartView = 'histogram' | 'lanes';
 
 export interface OutagePrefs {
     state: OutageStateFilter;
@@ -16,7 +17,8 @@ export interface OutagePrefs {
     deviceTypes: DeviceType[]; // empty = every type
     minDuration: number; // seconds; 0 = show short outages too
     range: OutageRange;
-    colourBy: OutageColourBy; // what the histogram's stacked segments are
+    colourBy: OutageColourBy; // what the histogram's stacked segments (or the lanes) are
+    chartView: OutageChartView; // bars of devices going down, or lanes of devices down
     histogramCollapsed: boolean;
 }
 
@@ -56,6 +58,7 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
     minDuration: 0,
     range: '24h',
     colourBy: 'map',
+    chartView: 'histogram',
     histogramCollapsed: false,
 };
 
@@ -110,6 +113,7 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
         return {
             ...readFilters(raw, defaults),
             colourBy: raw.colourBy === 'type' ? 'type' : 'map',
+            chartView: raw.chartView === 'lanes' ? 'lanes' : 'histogram',
             histogramCollapsed: raw.histogramCollapsed === true,
         };
     } catch {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { GearSix, Warning } from '@phosphor-icons/react';
-import { useOutageHistogram, useOutages } from '../api/getOutages';
+import { useOutageHistogram, useOutageLanes, useOutages } from '../api/getOutages';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -20,6 +20,7 @@ import {
     sameFilters,
     saveOutagePrefs,
     saveOutageSettings,
+    type OutageChartView,
     type OutageColourBy,
     type OutageColumnId,
     type OutageFilters,
@@ -28,6 +29,7 @@ import {
 } from '../lib/outagePrefs';
 import { DeviceTypeFilter } from './DeviceTypeFilter';
 import { OutageHistogram } from './OutageHistogram';
+import type { LanePick } from './OutageLanes';
 import { OutageSettingsPanel } from './OutageSettingsPanel';
 import type { DeviceType, NetworkMap, Outage, OutageHistogramGroup, OutageRange } from '../../../types';
 
@@ -149,8 +151,11 @@ export function OutagesView() {
     const [minDuration, setMinDuration] = useState(saved.minDuration);
     const [range, setRange] = useState<OutageRange>(saved.range);
     const [colourBy, setColourBy] = useState<OutageColourBy>(saved.colourBy);
+    const [chartView, setChartView] = useState<OutageChartView>(saved.chartView);
     const [collapsed, setCollapsed] = useState(saved.histogramCollapsed);
     const [bar, setBar] = useState<{ start: string; end: string } | null>(null);
+    // A stretch picked on a lane: the list shows that group's outages down at any point in it.
+    const [lanePick, setLanePick] = useState<LanePick | null>(null);
     const { data: maps } = useMaps();
     const mapOptions = mapsInTreeOrder(maps ?? []);
     const hasSubmaps = mapId !== null && (maps ?? []).some((m) => m.parent_map_id === mapId);
@@ -162,13 +167,24 @@ export function OutagesView() {
         minDuration,
         range,
     };
-    const { data: outages, isLoading } = useOutages(state, { ...shared, window: bar ? { from: bar.start, to: bar.end } : undefined });
-    const histogram = useOutageHistogram({ state, ...shared }, colourBy, !collapsed);
+    // A lane's group narrows the list too, where it can: its device type, or its map branch (the
+    // chosen map's own lane is that map without its sub-maps). "Other" and "Not on a map" can't.
+    const laneGroup = !lanePick
+        ? {}
+        : lanePick.type !== null
+          ? { deviceTypes: [lanePick.type] }
+          : lanePick.map_id !== null
+            ? { mapId: lanePick.map_id, submaps: lanePick.map_id !== mapId }
+            : {};
+    const listWindow = lanePick ? { from: lanePick.from, to: lanePick.to, overlap: true } : bar ? { from: bar.start, to: bar.end } : undefined;
+    const { data: outages, isLoading } = useOutages(state, { ...shared, ...laneGroup, window: listWindow });
+    const histogram = useOutageHistogram({ state, ...shared }, colourBy, !collapsed && chartView === 'histogram');
+    const lanes = useOutageLanes({ state, ...shared }, colourBy, !collapsed && chartView === 'lanes');
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, histogramCollapsed: collapsed }),
-        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, collapsed],
+        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, histogramCollapsed: collapsed }),
+        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, collapsed],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
 
@@ -176,6 +192,9 @@ export function OutagesView() {
     // chart, so it lets the bar go rather than leave the list on a slice that's moved.
     const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range]);
     useEffect(() => setBar(null), [filterKey]);
+    // Likewise a lane's stretch, and both when the chart is redrawn another way.
+    useEffect(() => setLanePick(null), [filterKey, colourBy, chartView]);
+    useEffect(() => setBar(null), [chartView]);
 
     const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
     const pickGroup = (g: OutageHistogramGroup) => {
@@ -199,7 +218,7 @@ export function OutagesView() {
     // while something differs from those defaults.
     const current: OutageFilters = { state: filter, mapId, submaps, deviceTypes, minDuration, range };
     const defaults = settings.clearDefaults;
-    const filtersActive = !sameFilters(current, defaults) || bar !== null;
+    const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null;
     const clearFilters = () => {
         setRange(defaults.range);
         setMapId(defaults.mapId);
@@ -208,6 +227,7 @@ export function OutagesView() {
         setMinDuration(defaults.minDuration);
         setFilter(defaults.state);
         setBar(null);
+        setLanePick(null);
     };
 
     // The list's columns, in the chosen order (Device is always among them).
@@ -480,14 +500,28 @@ export function OutagesView() {
                     selectedStart={bar?.start ?? null}
                     onSelectBar={setBar}
                     onPickGroup={pickGroup}
+                    view={chartView}
+                    onView={setChartView}
+                    lanes={lanes.data}
+                    lanesLoading={lanes.isLoading}
+                    lanePick={lanePick}
+                    onPickLane={setLanePick}
                 />
 
-                {(bar || (outages && outages.length >= 500)) && (
+                {(bar || lanePick || (outages && outages.length >= 500)) && (
                     <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-white/50">
                         {bar && (
                             <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
                                 Started {windowLabel(bar)}
                                 <button type="button" onClick={() => setBar(null)} className="rounded-full px-1.5 text-white/45 hover:bg-white/10 hover:text-white" aria-label="Show the whole range">
+                                    ×
+                                </button>
+                            </span>
+                        )}
+                        {lanePick && (
+                            <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
+                                {lanePick.map_id !== null || lanePick.type !== null ? `${lanePick.label.replace(/ \(this map\)$/, '')}, down` : 'Down'} {windowLabel({ start: lanePick.from, end: lanePick.to })}
+                                <button type="button" onClick={() => setLanePick(null)} className="rounded-full px-1.5 text-white/45 hover:bg-white/10 hover:text-white" aria-label="Show the whole range">
                                     ×
                                 </button>
                             </span>

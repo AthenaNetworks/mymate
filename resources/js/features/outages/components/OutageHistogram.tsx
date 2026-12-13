@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { fmtStamp, fmtTick } from '../../device-page/lib/format';
-import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup } from '../../../types';
-import type { OutageColourBy } from '../lib/outagePrefs';
+import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, OutageLanes as Lanes } from '../../../types';
+import type { OutageChartView, OutageColourBy } from '../lib/outagePrefs';
+import { OutageLanes, type LanePick } from './OutageLanes';
 
 /**
  * How many devices went down in each slice of the Outages page's range, as stacked bars: each
@@ -15,6 +16,9 @@ import type { OutageColourBy } from '../lib/outagePrefs';
  *
  * Hover a bar for its counts; click one to narrow the list to that slice (click again to clear);
  * click a legend entry to filter the page to that map or type.
+ *
+ * View: Lanes swaps the bars for OutageLanes (one lane per group, devices down over time) with
+ * the same colours, legend and header.
  */
 
 // The house categorical palette (GraphChart's GRAPH_PALETTE, first 7), validated for CVD
@@ -83,6 +87,12 @@ export interface OutageHistogramProps {
     selectedStart: string | null; // the bar the list is narrowed to
     onSelectBar: (bar: { start: string; end: string } | null) => void;
     onPickGroup: (g: OutageHistogramGroup) => void;
+    view: OutageChartView;
+    onView: (v: OutageChartView) => void;
+    lanes: Lanes | undefined;
+    lanesLoading: boolean;
+    lanePick: LanePick | null;
+    onPickLane: (p: LanePick | null) => void;
 }
 
 export function OutageHistogram(p: OutageHistogramProps) {
@@ -98,9 +108,10 @@ export function OutageHistogram(p: OutageHistogramProps) {
         const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)));
         ro.observe(el);
         return () => ro.disconnect();
-    }, [p.collapsed]);
+    }, [p.collapsed, p.view]);
 
-    const groups = data?.groups ?? [];
+    const lanesView = p.view === 'lanes';
+    const groups: OutageHistogramGroup[] = (lanesView ? p.lanes?.lanes : data?.groups) ?? [];
     const buckets = data?.buckets ?? [];
     const colours = useMemo(() => {
         const out = new Map<string, string>();
@@ -140,13 +151,26 @@ export function OutageHistogram(p: OutageHistogramProps) {
                     className="flex items-center gap-2 text-left text-xs font-medium text-white/75 hover:text-white"
                 >
                     {p.collapsed ? <CaretRight className="h-3.5 w-3.5" /> : <CaretDown className="h-3.5 w-3.5" />}
-                    Devices going down
+                    {lanesView ? 'Devices down' : 'Devices going down'}
                     <span className="font-normal text-white/40">
-                        {data ? `${totalDevices} device${totalDevices === 1 ? '' : 's'} · ${p.rangeLabel.toLowerCase()}` : p.rangeLabel.toLowerCase()}
+                        {(lanesView ? p.lanes : data) ? `${totalDevices} device${totalDevices === 1 ? '' : 's'} · ${p.rangeLabel.toLowerCase()}` : p.rangeLabel.toLowerCase()}
                     </span>
                 </button>
                 {!p.collapsed && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-white/40">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-white/40">
+                    <div className="flex items-center gap-1.5">
+                        View
+                        <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Chart">
+                            <button type="button" className={pill(!lanesView)} aria-pressed={!lanesView} onClick={() => p.onView('histogram')} title="How many devices went down, by when">
+                                <span className="hidden sm:inline">Histogram</span>
+                                <span className="sm:hidden">Bars</span>
+                            </button>
+                            <button type="button" className={pill(lanesView)} aria-pressed={lanesView} onClick={() => p.onView('lanes')} title="How many devices were down, and for how long">
+                                Lanes
+                            </button>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
                         Colour by
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10">
                             <button type="button" className={pill(p.colourBy === 'map')} onClick={() => p.onColourBy('map')}>
@@ -157,11 +181,21 @@ export function OutageHistogram(p: OutageHistogramProps) {
                             </button>
                         </div>
                     </div>
+                    </div>
                 )}
             </div>
 
             {!p.collapsed && (
                 <div className="px-4 pb-3">
+                    {lanesView ? (
+                        <OutageLanes
+                            data={p.lanes}
+                            isLoading={p.lanesLoading}
+                            colourOf={(key) => colours.get(key) ?? NEUTRAL}
+                            pick={p.lanePick}
+                            onPick={p.onPickLane}
+                        />
+                    ) : (
                     <div ref={wrapRef} className="relative" style={{ height: HEIGHT }} onMouseLeave={() => setHover(null)}>
                         {p.isLoading && !data ? (
                             <div className="h-full animate-pulse rounded-lg bg-white/[0.03]" />
@@ -316,6 +350,7 @@ export function OutageHistogram(p: OutageHistogramProps) {
                             </div>
                         )}
                     </div>
+                    )}
 
                     {groups.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">

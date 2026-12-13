@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { DeviceType, Outage, OutageHistogram, OutageRange } from '../../../types';
+import type { DeviceType, Outage, OutageHistogram, OutageLanes, OutageRange } from '../../../types';
 
 export type OutageQuery = {
     state?: 'open' | 'closed';
@@ -9,7 +9,7 @@ export type OutageQuery = {
     deviceTypes?: DeviceType[]; // any of these types (empty/absent = every type)
     minDuration?: number; // seconds: hide resolved outages shorter than this
     range?: OutageRange; // started in this range (on the viewer's clock), plus any still ongoing
-    window?: { from: string; to: string }; // or: started in exactly this window (one histogram bar)
+    window?: { from: string; to: string; overlap?: boolean }; // or: started in exactly this window (one histogram bar), or with overlap, down at any point in it (a stretch of a lane)
 };
 
 /** The viewer's IANA time zone, so the server lines bars up with local hours and midnights. */
@@ -41,6 +41,7 @@ export const outageKeys = {
     all: ['outages'] as const,
     list: (q: OutageQuery) => ['outages', 'list', filterParams(q), q.window ?? null] as const,
     histogram: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'histogram', filterParams(q), groupBy] as const,
+    lanes: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'lanes', filterParams(q), groupBy] as const,
 };
 
 async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
@@ -48,6 +49,7 @@ async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
     if (q.window) {
         params.from = q.window.from;
         params.to = q.window.to;
+        if (q.window.overlap) params.overlap = 1;
     }
     const { data } = await apiClient.get<{ data: Outage[] }>('/outages', { params });
     return data.data;
@@ -72,6 +74,22 @@ export function useOutageHistogram(q: OutageQuery & { range: OutageRange }, grou
         queryKey: outageKeys.histogram(q, groupBy),
         queryFn: async () => {
             const { data } = await apiClient.get<{ data: OutageHistogram }>('/outages/histogram', {
+                params: { ...filterParams(q), group_by: groupBy },
+            });
+            return data.data;
+        },
+        refetchInterval: 30000,
+        enabled,
+        placeholderData: keepPreviousData,
+    });
+}
+
+/** Devices down per quarter-bar slice of the range, one lane per map branch or device type. */
+export function useOutageLanes(q: OutageQuery & { range: OutageRange }, groupBy: 'map' | 'type', enabled = true) {
+    return useQuery({
+        queryKey: outageKeys.lanes(q, groupBy),
+        queryFn: async () => {
+            const { data } = await apiClient.get<{ data: OutageLanes }>('/outages/lanes', {
                 params: { ...filterParams(q), group_by: groupBy },
             });
             return data.data;
