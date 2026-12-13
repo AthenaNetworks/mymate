@@ -806,14 +806,16 @@ export interface OutageHistogram {
 /** A lane of the Outages page's Lanes view: a histogram group, with devices down per slice. */
 export interface OutageLane extends OutageHistogramGroup {
     // `devices`: distinct devices down at any point in the range
+    kind: 'down' | 'parent' | 'maintenance' | null; // set on the Kind lanes
     size: number; // devices in the group (within the page's map and type filters)
     peak: number; // the most down in one slice
-    cells: [slice: number, down: number, sample: number[]][]; // sparse; sample = a few device ids, by name
+    // sparse; sample = a few device ids, by name; parent = how many of them were parent down
+    cells: [slice: number, down: number, sample: number[], parent: number][];
 }
 
 export interface OutageLanes {
     range: OutageRange;
-    group_by: 'map' | 'type';
+    group_by: 'map' | 'type' | 'kind';
     from: string;
     to: string;
     now: string;

@@ -9,7 +9,9 @@ use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Support\Intervals;
 use App\Support\MapTree;
+use App\Support\OutageKinds;
 use App\Support\OutageWindow;
 use App\Support\Visibility;
 use Carbon\CarbonImmutable;
@@ -58,6 +60,13 @@ class OutageController extends Controller
 
     /** Lanes: how many of a slice's devices are named in its tooltip. */
     private const LANE_SAMPLE = 4;
+
+    /** The Kind lanes, in the order they're drawn. */
+    private const KIND_LABELS = [
+        OutageKinds::DOWN => 'Down',
+        OutageKinds::PARENT => 'Parent down',
+        OutageKinds::MAINTENANCE => 'Maintenance',
+    ];
 
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
@@ -181,17 +190,22 @@ class OutageController extends Controller
      * is a quarter of a histogram bar, so 24 hours is 96 slices of 15 minutes. A device counts in a
      * slice when any of its outages overlaps it, and an outage still open runs to now.
      *
+     * `group_by=kind` (lanes only) splits the downtime instead: Down, Parent down (a device up its
+     * parent chain was down too) and Maintenance (inside a window covering it), each moment one
+     * kind (OutageKinds). A device can be in two kind lanes in one slice when its kind changed.
+     *
      * Each lane also says how many devices the group has (`size`, within the page's map and type
-     * filters), its busiest slice (`peak`), and per slice a few of the devices down, by name, for
-     * the tooltip. Groups here rank by devices down at any point in the range, where the
-     * histogram ranks by devices that went down in it.
+     * filters; every such device for the kind lanes), its busiest slice (`peak`), and per slice a
+     * few of the devices down, by name, and how many were parent down, for the tooltip. Groups
+     * here rank by devices down at any point in the range, where the histogram ranks by devices
+     * that went down in it.
      */
     public function lanes(Request $request): JsonResponse
     {
         $v = $request->validate([
             ...$this->filterRules(),
             'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
-            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type'])],
+            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type', 'kind'])],
         ]);
         $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
         $groupBy = $v['group_by'] ?? 'map';
@@ -216,56 +230,100 @@ class OutageController extends Controller
             ->toBase()
             ->get();
 
-        // slice => device id => true
-        $down = array_fill(0, $slices, []);
+        // Each device's downtime in the range, merged; open outages run to now.
+        $windowStart = $edges[0];
         $windowEnd = min($edges[$slices], $now);
+        $spans = [];
         foreach ($rows as $row) {
-            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $edges[0]);
+            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $windowStart);
             $e = min($row->ended_at !== null ? CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp() : $now, $windowEnd);
-            if ($e <= $s) {
-                continue;
-            }
-            $first = self::sliceAt($edges, $s);
-            $last = self::sliceAt($edges, $e - 1);
-            for ($i = $first; $i <= $last; $i++) {
-                $down[$i][(int) $row->device_id] = true;
+            if ($e > $s) {
+                $spans[(int) $row->device_id][] = [$s, $e];
             }
         }
+        $spans = array_map(fn (array $list) => Intervals::union($list), $spans);
+        $deviceIds = array_keys($spans);
 
-        $deviceIds = [];
-        foreach ($down as $ids) {
-            $deviceIds += $ids;
-        }
-        $deviceIds = array_keys($deviceIds);
-        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
-        [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
-        $keyOf = fn (int $id): string => isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other';
-
-        // How many devices each group has, within the page's map and type filters.
-        $size = [];
-        if ($groups !== []) {
-            $all = $this->candidateDevices($v);
-            $allGroups = $this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v, $request);
-            foreach ($allGroups as $g) {
-                $key = isset($named[$g['key']]) ? $g['key'] : 'other';
-                $size[$key] = ($size[$key] ?? 0) + 1;
+        // The same downtime split by kind (down, parent down, maintenance; see OutageKinds): the
+        // Kind lanes are these, and the other lanes' tooltips count the parent down.
+        $kinds = [];
+        if ($deviceIds !== []) {
+            $ancestors = OutageKinds::ancestorsOf($deviceIds);
+            $upstreamIds = array_values(array_unique(array_merge([], ...array_values($ancestors))));
+            $upstreamSpans = OutageKinds::outageSpans($upstreamIds, $windowStart, $windowEnd, $now);
+            $maintenance = OutageKinds::maintenance($deviceIds, $windowStart, $windowEnd);
+            foreach ($spans as $id => $mine) {
+                $up = [];
+                foreach ($ancestors[$id] ?? [] as $a) {
+                    array_push($up, ...($upstreamSpans[$a] ?? []));
+                }
+                $kinds[$id] = OutageKinds::split($mine, Intervals::union($up), Intervals::clip($maintenance[$id] ?? [], $windowStart, $windowEnd));
             }
         }
 
-        // Per lane, per slice: the count and a few of the devices (names sorted, for the tooltip).
+        // slice => lane key => device id => true
+        $marks = array_fill(0, $slices, []);
+        $mark = function (string $key, int $id, array $intervals) use (&$marks, $edges): void {
+            foreach ($intervals as [$s, $e]) {
+                for ($i = self::sliceAt($edges, $s), $last = self::sliceAt($edges, $e - 1); $i <= $last; $i++) {
+                    $marks[$i][$key][$id] = true;
+                }
+            }
+        };
+
+        if ($groupBy === 'kind') {
+            foreach ($kinds as $id => $split) {
+                foreach ($split as $kind => $intervals) {
+                    $mark("kind:{$kind}", $id, $intervals);
+                }
+            }
+            $groups = [];
+            foreach (self::KIND_LABELS as $kind => $label) {
+                $ids = [];
+                foreach ($marks as $byLane) {
+                    $ids += $byLane["kind:{$kind}"] ?? [];
+                }
+                if ($ids !== []) {
+                    $groups["kind:{$kind}"] = ['key' => "kind:{$kind}", 'label' => $label, 'map_id' => null, 'type' => null, 'kind' => $kind, 'devices' => count($ids)];
+                }
+            }
+            $everyone = count(array_unique([...$this->candidateDevices($v), ...$deviceIds]));
+            $size = array_map(fn () => $everyone, $groups);
+        } else {
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+            [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
+            $groups = array_map(fn (array $g) => $g + ['kind' => null], $groups);
+            $keyOf = fn (int $id): string => isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other';
+            foreach ($spans as $id => $intervals) {
+                $mark($keyOf($id), $id, $intervals);
+                $mark('parent', $id, $kinds[$id][OutageKinds::PARENT] ?? []);
+            }
+
+            // How many devices each group has, within the page's map and type filters.
+            $size = [];
+            if ($groups !== []) {
+                $all = $this->candidateDevices($v);
+                foreach ($this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v, $request) as $g) {
+                    $key = isset($named[$g['key']]) ? $g['key'] : 'other';
+                    $size[$key] = ($size[$key] ?? 0) + 1;
+                }
+            }
+        }
+
+        // Per lane, per slice: how many were down, a few of them (names sorted, for the tooltip),
+        // and how many of them were parent down (always 0 on the Kind lanes, which split it out).
         $names = Device::query()->whereIn('id', $deviceIds)->get(['id', 'name', 'alias'])
             ->mapWithKeys(fn (Device $d) => [(int) $d->id => trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name])
             ->all();
         $cells = [];
         $peak = [];
-        foreach ($down as $i => $ids) {
-            $byLane = [];
-            foreach (array_keys($ids) as $id) {
-                $byLane[$keyOf($id)][] = $id;
-            }
-            foreach ($byLane as $key => $laneIds) {
+        foreach ($marks as $i => $byLane) {
+            $parents = $byLane['parent'] ?? [];
+            unset($byLane['parent']);
+            foreach ($byLane as $key => $ids) {
+                $laneIds = array_keys($ids);
                 usort($laneIds, fn (int $a, int $b) => [mb_strtolower($names[$a] ?? ''), $a] <=> [mb_strtolower($names[$b] ?? ''), $b]);
-                $cells[$key][] = [$i, count($laneIds), array_slice($laneIds, 0, self::LANE_SAMPLE)];
+                $cells[$key][] = [$i, count($laneIds), array_slice($laneIds, 0, self::LANE_SAMPLE), count(array_intersect_key($ids, $parents))];
                 $peak[$key] = max($peak[$key] ?? 0, count($laneIds));
             }
         }

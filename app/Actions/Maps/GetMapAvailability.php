@@ -5,12 +5,11 @@ namespace App\Actions\Maps;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
-use App\Models\MaintenanceWindow;
 use App\Models\Outage;
 use App\Support\DeviceEventRange;
-use App\Support\DeviceScope;
 use App\Support\Intervals;
 use App\Support\MapTree;
+use App\Support\OutageKinds;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -94,10 +93,10 @@ class GetMapAvailability
             }
         }
 
-        $ancestors = $this->ancestors($devices->pluck('parent_device_id', 'id')->all());
+        $ancestors = OutageKinds::ancestors($devices->pluck('parent_device_id', 'id')->all());
         $outageIds = array_values(array_unique([...$devices->pluck('id')->all(), ...array_merge([], ...array_values($ancestors))]));
         [$spans, $lists] = $this->outages($outageIds, $fromAt, $toAt);
-        $maintenance = $this->maintenance($devices->pluck('id')->all(), $from, $to);
+        $maintenance = OutageKinds::maintenance($devices->pluck('id')->all(), $from, $to);
         $reboots = $this->reboots($devices->where('monitored', true)->pluck('id')->all(), $fromAt, $toAt);
 
         $buckets = self::BUCKETS[$range];
@@ -210,40 +209,6 @@ class GetMapAvailability
             ],
             'devices' => $rows,
         ];
-    }
-
-    /**
-     * Each device's ancestors up the parent chain (cycle-guarded), read fleet-wide.
-     *
-     * @param  array<int, int|null>  $parentOf  device id => parent id, for the map's devices
-     * @return array<int, list<int>>
-     */
-    private function ancestors(array $parentOf): array
-    {
-        $all = $parentOf;
-        $missing = array_values(array_filter(array_unique(array_values($parentOf)), fn ($p) => $p !== null && ! array_key_exists($p, $all)));
-        while ($missing !== []) {
-            $found = Device::withoutGlobalScopes()->whereIn('id', $missing)->pluck('parent_device_id', 'id')->all();
-            foreach ($missing as $id) {
-                $all[$id] = $found[$id] ?? null;
-            }
-            $missing = array_values(array_filter(array_unique(array_values($found)), fn ($p) => $p !== null && ! array_key_exists($p, $all)));
-        }
-
-        $out = [];
-        foreach (array_keys($parentOf) as $id) {
-            $chain = [];
-            $seen = [$id => true];
-            $p = $all[$id] ?? null;
-            while ($p !== null && ! isset($seen[$p])) {
-                $seen[$p] = true;
-                $chain[] = (int) $p;
-                $p = $all[$p] ?? null;
-            }
-            $out[(int) $id] = $chain;
-        }
-
-        return $out;
     }
 
     /**
@@ -361,32 +326,6 @@ class GetMapAvailability
         }
 
         return 'silent';
-    }
-
-    /**
-     * Enabled maintenance windows overlapping the range, per device they cover.
-     *
-     * @param  list<int>  $deviceIds
-     * @return array<int, list<array{0: int, 1: int}>>
-     */
-    private function maintenance(array $deviceIds, int $from, int $to): array
-    {
-        $windows = MaintenanceWindow::query()
-            ->where('enabled', true)
-            ->where('starts_at', '<', CarbonImmutable::createFromTimestamp($to))
-            ->where('ends_at', '>', CarbonImmutable::createFromTimestamp($from))
-            ->get();
-
-        $out = [];
-        foreach ($windows as $w) {
-            $covers = DeviceScope::resolve($w->scope);
-            $span = [CarbonImmutable::instance($w->starts_at)->getTimestamp(), CarbonImmutable::instance($w->ends_at)->getTimestamp()];
-            foreach ($covers === null ? $deviceIds : array_intersect($deviceIds, $covers) as $id) {
-                $out[(int) $id][] = $span;
-            }
-        }
-
-        return array_map(fn (array $spans) => Intervals::union($spans), $out);
     }
 
     /**

@@ -41,7 +41,7 @@ export const outageKeys = {
     all: ['outages'] as const,
     list: (q: OutageQuery) => ['outages', 'list', filterParams(q), q.window ?? null] as const,
     histogram: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'histogram', filterParams(q), groupBy] as const,
-    lanes: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'lanes', filterParams(q), groupBy] as const,
+    lanes: (q: OutageQuery, groupBy: 'map' | 'type' | 'kind') => ['outages', 'lanes', filterParams(q), groupBy] as const,
 };
 
 async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
@@ -84,8 +84,8 @@ export function useOutageHistogram(q: OutageQuery & { range: OutageRange }, grou
     });
 }
 
-/** Devices down per quarter-bar slice of the range, one lane per map branch or device type. */
-export function useOutageLanes(q: OutageQuery & { range: OutageRange }, groupBy: 'map' | 'type', enabled = true) {
+/** Devices down per quarter-bar slice of the range, one lane per map branch, device type or kind of downtime. */
+export function useOutageLanes(q: OutageQuery & { range: OutageRange }, groupBy: 'map' | 'type' | 'kind', enabled = true) {
     return useQuery({
         queryKey: outageKeys.lanes(q, groupBy),
         queryFn: async () => {

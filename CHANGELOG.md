@@ -49,6 +49,11 @@ of commit subjects.
   stretch, or drag across a lane, to list that group's outages that were down during it. New
   endpoint `GET /api/outages/lanes`, and `GET /api/outages` takes `overlap=1` with `from` / `to` to
   list outages down at any point in the window rather than only those that started in it.
+  In Lanes, Colour by has a third choice, **Kind**: Down, Parent down (a device up its parent
+  chain was down too, worked out as on the map availability report) and Maintenance (inside a
+  maintenance window covering the device), so a cascade reads as a few devices down and then many
+  parent down. The map and type lanes' tooltips say how many of those down were parent down.
+  `GET /api/outages/lanes` takes `group_by=kind`.
 
 ## [2.3.0] - 2026-12-10
 

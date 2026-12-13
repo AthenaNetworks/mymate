@@ -104,7 +104,7 @@ export function OutageLanes({
 
     const lanes = data?.lanes ?? [];
     const runs = useMemo(() => new Map(lanes.map((l) => [l.key, runsOf(l)])), [lanes]);
-    const counts = useMemo(() => new Map(lanes.map((l) => [l.key, new Map(l.cells.map(([i, n, ids]) => [i, { n, ids }]))])), [lanes]);
+    const counts = useMemo(() => new Map(lanes.map((l) => [l.key, new Map(l.cells.map(([i, n, ids, parent]) => [i, { n, ids, parent }]))])), [lanes]);
 
     const pickSlices = (lane: OutageLane, i0: number, i1: number) => {
         const from = new Date(edges[i0]).toISOString();
@@ -142,7 +142,6 @@ export function OutageLanes({
     const spanSec = (toMs - fromMs) / 1000;
     const bars = Math.round(slices / 4);
     const xEvery = Math.max(1, Math.ceil(bars / Math.max(2, Math.floor(width / 90))));
-    const totalDevices = lanes.reduce((n, l) => n + l.devices, 0);
 
     const hovered = hover ? lanes.find((l) => l.key === hover.key) : undefined;
     const hoverCell = hover && hovered ? counts.get(hovered.key)?.get(hover.slice) : undefined;
@@ -165,7 +164,7 @@ export function OutageLanes({
                 <div
                     className="grid grid-cols-[0.75rem_minmax(0,1fr)_1.75rem] items-center gap-x-2.5 gap-y-1.5 sm:grid-cols-[10rem_minmax(0,1fr)_7rem] sm:gap-x-3"
                     role="group"
-                    aria-label={`Devices down over time, ${totalDevices} in all, one lane per ${data?.group_by === 'type' ? 'device type' : 'map'}`}
+                    aria-label={`Devices down over time, one lane per ${data?.group_by === 'type' ? 'device type' : data?.group_by === 'kind' ? 'kind of downtime' : 'map'}`}
                 >
                     {lanes.map((lane) => {
                         const colour = lane.key === 'other' ? `url(#${hatchId})` : colourOf(lane.key);
@@ -271,6 +270,7 @@ export function OutageLanes({
                     <div className="mb-0.5 font-medium text-white/85">
                         {hovered.label}: {hoverCell ? `${hoverCell.n} of ${hovered.size} down` : 'none down'}
                     </div>
+                    {hoverCell && hoverCell.parent > 0 && <div className="mb-0.5 text-amber-200/80">{hoverCell.parent} of them parent down</div>}
                     {hoverCell && (
                         <div className="text-white/60">
                             {hoverCell.ids.map((id) => data?.names[id] ?? `#${id}`).join(', ')}

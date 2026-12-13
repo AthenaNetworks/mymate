@@ -7,7 +7,7 @@ import type { DeviceType, OutageRange } from '../../../types';
  * New fields fall back to their defaults, so prefs saved by an older version still load.
  */
 export type OutageStateFilter = 'all' | 'open' | 'closed';
-export type OutageColourBy = 'map' | 'type';
+export type OutageColourBy = 'map' | 'type' | 'kind'; // kind: the Lanes view only (the histogram shows map)
 export type OutageChartView = 'histogram' | 'lanes';
 
 export interface OutagePrefs {
@@ -112,7 +112,7 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
         const raw = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Partial<Record<string, unknown>>;
         return {
             ...readFilters(raw, defaults),
-            colourBy: raw.colourBy === 'type' ? 'type' : 'map',
+            colourBy: raw.colourBy === 'type' || raw.colourBy === 'kind' ? raw.colourBy : 'map',
             chartView: raw.chartView === 'lanes' ? 'lanes' : 'histogram',
             histogramCollapsed: raw.histogramCollapsed === true,
         };

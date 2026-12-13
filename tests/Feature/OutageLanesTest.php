@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
+use App\Models\MaintenanceWindow;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Models\User;
@@ -89,14 +90,14 @@ class OutageLanesTest extends TestCase
         $this->assertSame(3, $router['size']); // the quiet router counts towards the group's size
         $this->assertSame(2, $router['peak']);
         $this->assertSame([
-            [60, 2, [$b->id, $a->id]], // sorted by name: rtr-a, rtr-b
-            [61, 1, [$a->id]],
-            [62, 1, [$a->id]],
-            [92, 1, [$b->id]],
-            [93, 1, [$b->id]],
+            [60, 2, [$b->id, $a->id], 0], // sorted by name: rtr-a, rtr-b; none parent down
+            [61, 1, [$a->id], 0],
+            [62, 1, [$a->id], 0],
+            [92, 1, [$b->id], 0],
+            [93, 1, [$b->id], 0],
         ], $router['cells']);
 
-        $this->assertSame([[0, 1, [$c->id]], [1, 1, [$c->id]]], $lanes['type:switch']['cells']);
+        $this->assertSame([[0, 1, [$c->id], 0], [1, 1, [$c->id], 0]], $lanes['type:switch']['cells']);
         $this->assertSame(2, $lanes['type:switch']['size']);
 
         $this->assertSame(['rtr-a', 'rtr-b', 'sw-1'], collect($data['names'])->sort()->values()->all());
@@ -113,7 +114,8 @@ class OutageLanesTest extends TestCase
         }
 
         $data = $this->lanes('range=24h&group_by=type');
-        [$slice, $count, $ids] = $data['lanes'][0]['cells'][0];
+        [$slice, $count, $ids, $parents] = $data['lanes'][0]['cells'][0];
+        $this->assertSame(0, $parents);
 
         $this->assertSame([60, 6], [$slice, $count]);
         $this->assertCount(4, $ids);
@@ -149,6 +151,45 @@ class OutageLanesTest extends TestCase
         $this->assertSame(["map:{$north->id}"], array_column($data['lanes'], 'key'));
         $this->assertSame(1, $data['lanes'][0]['devices']);
         $this->assertSame(2, $data['lanes'][0]['size']);
+    }
+
+    public function test_by_kind_downtime_splits_into_down_parent_down_and_maintenance(): void
+    {
+        $this->actingAsUser();
+        $router = Device::factory()->create(['name' => 'rtr', 'device_type' => DeviceType::Router]);
+        $switch = Device::factory()->create(['name' => 'sw', 'device_type' => DeviceType::Router, 'parent_device_id' => $router->id]);
+        $ap = Device::factory()->create(['name' => 'ap', 'device_type' => DeviceType::Ap, 'parent_device_id' => $switch->id]);
+        $patched = Device::factory()->create(['name' => 'patched', 'device_type' => DeviceType::Router]);
+        Device::factory()->create(['device_type' => DeviceType::Router]); // never down: counts in the size only
+
+        $this->down($router, '2026-11-17 10:00:00', 1800);   // 60-61, no parent: down
+        $this->down($switch, '2026-11-17 10:00:00', 2700);   // 60-61 parent down (router), 62 down
+        $this->down($ap, '2026-11-17 10:00:00', 900);        // 60, parent down (switch)
+        $this->down($patched, '2026-11-17 08:15:00', 900);   // 53, inside its maintenance window
+        MaintenanceWindow::create(['name' => 'Patch', 'starts_at' => CarbonImmutable::parse('2026-11-17 08:00:00', 'UTC'), 'ends_at' => CarbonImmutable::parse('2026-11-17 09:00:00', 'UTC'), 'scope' => ['type' => 'devices', 'device_ids' => [$patched->id]], 'enabled' => true]);
+
+        $data = $this->lanes('range=24h&group_by=kind');
+        $this->assertSame(['kind:down', 'kind:parent', 'kind:maintenance'], array_column($data['lanes'], 'key'));
+        $this->assertSame(['Down', 'Parent down', 'Maintenance'], array_column($data['lanes'], 'label'));
+        $this->assertSame(['down', 'parent', 'maintenance'], array_column($data['lanes'], 'kind'));
+        $lanes = $this->byKey($data);
+
+        $this->assertSame([[60, 1, [$router->id], 0], [61, 1, [$router->id], 0], [62, 1, [$switch->id], 0]], $lanes['kind:down']['cells']);
+        $this->assertSame(2, $lanes['kind:down']['devices']);
+        $this->assertSame([[60, 2, [$ap->id, $switch->id], 0], [61, 1, [$switch->id], 0]], $lanes['kind:parent']['cells']);
+        $this->assertSame([[53, 1, [$patched->id], 0]], $lanes['kind:maintenance']['cells']);
+        $this->assertSame(5, $lanes['kind:down']['size']);
+
+        // Grouped by type, each slice says how many of its devices were parent down (the tooltip).
+        $byType = $this->byKey($this->lanes('range=24h&group_by=type'));
+        $this->assertSame([60, 2, [$router->id, $switch->id], 1], $byType['type:router']['cells'][1]); // [53 patched, 60, ...]
+        $this->assertSame([60, 1, [$ap->id], 1], $byType['type:ap']['cells'][0]);
+        $this->assertNull($byType['type:router']['kind']);
+
+        // A parent's outage still counts when the page's filters leave the parent out.
+        $onlyAps = $this->lanes('range=24h&group_by=kind&device_types[]=ap');
+        $this->assertSame(['kind:parent'], array_column($onlyAps['lanes'], 'key'));
+        $this->assertSame(1, $onlyAps['lanes'][0]['size']);
     }
 
     public function test_the_list_can_show_outages_down_during_a_stretch(): void
@@ -200,7 +241,8 @@ class OutageLanesTest extends TestCase
         $this->actingAsUser();
         $this->getJson('/api/outages/lanes')->assertUnprocessable();
         $this->getJson('/api/outages/lanes?range=5y')->assertUnprocessable();
-        $this->getJson('/api/outages/lanes?range=24h&group_by=kind')->assertUnprocessable();
+        $this->getJson('/api/outages/lanes?range=24h&group_by=state')->assertUnprocessable();
+        $this->getJson('/api/outages/histogram?range=24h&group_by=kind')->assertUnprocessable(); // lanes only
         $this->assertSame([], $this->lanes('range=24h')['lanes']);
     }
 }

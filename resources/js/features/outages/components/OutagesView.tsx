@@ -178,7 +178,8 @@ export function OutagesView() {
             : {};
     const listWindow = lanePick ? { from: lanePick.from, to: lanePick.to, overlap: true } : bar ? { from: bar.start, to: bar.end } : undefined;
     const { data: outages, isLoading } = useOutages(state, { ...shared, ...laneGroup, window: listWindow });
-    const histogram = useOutageHistogram({ state, ...shared }, colourBy, !collapsed && chartView === 'histogram');
+    // Kind is a Lanes grouping only; the histogram shows maps meanwhile, and Kind comes back with Lanes.
+    const histogram = useOutageHistogram({ state, ...shared }, colourBy === 'kind' ? 'map' : colourBy, !collapsed && chartView === 'histogram');
     const lanes = useOutageLanes({ state, ...shared }, colourBy, !collapsed && chartView === 'lanes');
     const { go, menu } = useShowOnMap();
 

@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { fmtStamp, fmtTick } from '../../device-page/lib/format';
-import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, OutageLanes as Lanes } from '../../../types';
+import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, OutageLane, OutageLanes as Lanes } from '../../../types';
+
+type OutageLanes_Kind = OutageLane['kind'];
 import type { OutageChartView, OutageColourBy } from '../lib/outagePrefs';
 import { OutageLanes, type LanePick } from './OutageLanes';
 
@@ -25,6 +27,8 @@ import { OutageLanes, type LanePick } from './OutageLanes';
 // separation and contrast on both the dark and light surfaces.
 const PALETTE = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9'];
 const NEUTRAL = '#7b828c';
+// The Kind lanes wear the availability strips' colours (UptimeStrip: rose, amber, sky).
+const KIND_COLOURS: Record<NonNullable<OutageLanes_Kind>, string> = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8' };
 const TYPE_COLOURS: Record<DeviceType, string> = {
     router: PALETTE[0],
     switch: PALETTE[1],
@@ -111,7 +115,7 @@ export function OutageHistogram(p: OutageHistogramProps) {
     }, [p.collapsed, p.view]);
 
     const lanesView = p.view === 'lanes';
-    const groups: OutageHistogramGroup[] = (lanesView ? p.lanes?.lanes : data?.groups) ?? [];
+    const groups: (OutageHistogramGroup & { kind?: OutageLanes_Kind })[] = (lanesView ? p.lanes?.lanes : data?.groups) ?? [];
     const buckets = data?.buckets ?? [];
     const colours = useMemo(() => {
         const out = new Map<string, string>();
@@ -120,6 +124,7 @@ export function OutageHistogram(p: OutageHistogramProps) {
         for (const g of groups) {
             if (g.key === 'other') out.set(g.key, `url(#${hatchId})`);
             else if (g.key === 'none') out.set(g.key, NEUTRAL);
+            else if (g.kind) out.set(g.key, KIND_COLOURS[g.kind]);
             else if (g.type) out.set(g.key, TYPE_COLOURS[g.type] ?? NEUTRAL);
             else out.set(g.key, byMap.get(g.key) ?? NEUTRAL);
         }
@@ -153,7 +158,8 @@ export function OutageHistogram(p: OutageHistogramProps) {
                     {p.collapsed ? <CaretRight className="h-3.5 w-3.5" /> : <CaretDown className="h-3.5 w-3.5" />}
                     {lanesView ? 'Devices down' : 'Devices going down'}
                     <span className="font-normal text-white/40">
-                        {(lanesView ? p.lanes : data) ? `${totalDevices} device${totalDevices === 1 ? '' : 's'} · ${p.rangeLabel.toLowerCase()}` : p.rangeLabel.toLowerCase()}
+                        {/* A device can be in two Kind lanes, so their counts don't add up to a total. */}
+                        {(lanesView ? p.lanes && p.lanes.group_by !== 'kind' : data) ? `${totalDevices} device${totalDevices === 1 ? '' : 's'} · ${p.rangeLabel.toLowerCase()}` : p.rangeLabel.toLowerCase()}
                     </span>
                 </button>
                 {!p.collapsed && (
@@ -173,12 +179,22 @@ export function OutageHistogram(p: OutageHistogramProps) {
                     <div className="flex items-center gap-1.5">
                         Colour by
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10">
-                            <button type="button" className={pill(p.colourBy === 'map')} onClick={() => p.onColourBy('map')}>
+                            <button type="button" className={pill(p.colourBy === 'map' || (p.colourBy === 'kind' && !lanesView))} onClick={() => p.onColourBy('map')}>
                                 Map
                             </button>
                             <button type="button" className={pill(p.colourBy === 'type')} onClick={() => p.onColourBy('type')}>
                                 Type
                             </button>
+                            {lanesView && (
+                                <button
+                                    type="button"
+                                    className={pill(p.colourBy === 'kind')}
+                                    onClick={() => p.onColourBy('kind')}
+                                    title="Down, parent down (a device up its parent chain was down too) or in a maintenance window"
+                                >
+                                    Kind
+                                </button>
+                            )}
                         </div>
                     </div>
                     </div>
