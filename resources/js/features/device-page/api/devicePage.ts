@@ -13,7 +13,8 @@ export const devicePageKeys = {
     catalog: (id: number) => ['device-page', id, 'catalog'] as const,
     history: (id: number, q: HistoryParams) => ['device-page', id, 'history', q] as const,
     billing: (id: number, q: BillingParams) => ['device-page', id, 'billing', q] as const,
-    events: (id: number, page: number, types: string[]) => ['device-page', id, 'events', page, types] as const,
+    events: (id: number, page: number, types: string[], range: string | null) => ['device-page', id, 'events', page, types, range] as const,
+    availability: (id: number, range: string) => ['device-page', id, 'availability', range] as const,
     storage: (id: number) => ['device-page', id, 'storage'] as const,
 };
 
@@ -271,14 +272,75 @@ export interface DeviceEventsPage {
     meta: { page: number; per_page: number; total: number; has_more: boolean };
 }
 
-export function useDeviceEvents(id: number, page: number, types: DeviceEventType[]) {
+/** The Events tab's ranges, ending now (the server's DeviceEventRange). */
+export const EVENT_RANGES = ['12h', '24h', '7d', '30d', '90d'] as const;
+export type EventRange = (typeof EVENT_RANGES)[number];
+
+/** `range` null = all time. */
+export function useDeviceEvents(id: number, page: number, types: DeviceEventType[], range: EventRange | null = null) {
     return useQuery({
-        queryKey: devicePageKeys.events(id, page, types),
+        queryKey: devicePageKeys.events(id, page, types, range),
         queryFn: async (): Promise<DeviceEventsPage> => {
             const { data } = await apiClient.get<DeviceEventsPage>(`/devices/${id}/events`, {
-                params: { page, per_page: 50, 'types[]': types.length ? types : undefined },
+                params: { page, per_page: 50, 'types[]': types.length ? types : undefined, range: range ?? undefined },
             });
             return data;
+        },
+        placeholderData: keepPreviousData,
+        refetchInterval: 60_000,
+    });
+}
+
+export interface AvailabilityOutage {
+    id: number;
+    start: string; // clipped to the range, for drawing
+    end: string;
+    started_at: string; // the real times
+    ended_at: string | null;
+    open: boolean;
+    duration_s: number;
+    cause: string | null;
+}
+
+export interface AvailabilityMarker {
+    id: string;
+    type: Exclude<DeviceEventType, 'outage'>;
+    kind: string;
+    at: string;
+    title: string;
+    detail: string | null;
+}
+
+export interface AvailabilityAlert {
+    id: number;
+    start: string; // clipped to the range, for drawing
+    end: string;
+    fired_at: string; // the real times
+    resolved_at: string | null;
+    open: boolean; // still firing
+    title: string; // the policy's name
+    message: string | null;
+}
+
+export interface DeviceAvailability {
+    range: EventRange;
+    from: string;
+    to: string;
+    measured_from: string; // later than `from` when the device was added inside the range
+    uptime_pct: number | null;
+    down_s: number;
+    outage_count: number;
+    outages: AvailabilityOutage[];
+    alerts: AvailabilityAlert[]; // oldest first; drawn as bars in the Lanes view
+    markers: AvailabilityMarker[]; // oldest first
+}
+
+export function useDeviceAvailability(id: number, range: EventRange) {
+    return useQuery({
+        queryKey: devicePageKeys.availability(id, range),
+        queryFn: async (): Promise<DeviceAvailability> => {
+            const { data } = await apiClient.get<{ data: DeviceAvailability }>(`/devices/${id}/availability`, { params: { range } });
+            return data.data;
         },
         placeholderData: keepPreviousData,
         refetchInterval: 60_000,

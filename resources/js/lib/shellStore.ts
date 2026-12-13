@@ -7,7 +7,7 @@ import { isWall } from './wall';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
+export type View = 'map' | 'mapAvailability' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -79,6 +79,7 @@ type ShellState = {
 // (/maps/{id}-{slug}, see MAP_PAGE); the device page carries its own ids.
 const VIEW_TO_PATH: Record<View, string> = {
     map: '/',
+    mapAvailability: '/maps', // the real path carries the map, see MAP_AVAILABILITY
     geo: '/geo',
     dashboard: '/dashboard',
     devices: '/devices',
@@ -104,6 +105,9 @@ const DEVICE_PAGE = /^\/devices\/\d+(\/ports\/\d+)?$/;
 // old links still open it.
 const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 
+// A map's availability report: /maps/{id}-{slug}/availability. The page reads its range from the query.
+const MAP_AVAILABILITY = /^\/maps\/(\d+)(?:-[^/]*)?\/availability$/;
+
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
 }
@@ -112,12 +116,20 @@ function pathToView(pathname: string): View {
     const p = normalisePath(pathname);
     if (DEVICE_PAGE.test(p)) return 'device';
     if (MAP_PAGE.test(p)) return 'map';
+    if (MAP_AVAILABILITY.test(p)) return 'mapAvailability';
     return (Object.keys(VIEW_TO_PATH) as View[]).find((v) => VIEW_TO_PATH[v] === p) ?? 'map';
 }
 
 /** The map id a /maps/{id}-{slug} path names, else null. */
 export function mapIdFromPath(pathname: string): number | null {
     const m = normalisePath(pathname).match(MAP_PAGE);
+    const id = m ? Number(m[1]) : NaN;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** The map id a /maps/{id}-{slug}/availability path names, else null. */
+export function availabilityMapIdFromPath(pathname: string): number | null {
+    const m = normalisePath(pathname).match(MAP_AVAILABILITY);
     const id = m ? Number(m[1]) : NaN;
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
@@ -139,6 +151,11 @@ export function mapPath(id: number | null, name?: string): string {
     if (id === null) return '/';
     const slug = name ? mapSlug(name) : '';
     return slug ? `/maps/${id}-${slug}` : `/maps/${id}`;
+}
+
+/** The availability report's path for a map: /maps/12-core-network/availability. */
+export function mapAvailabilityPath(id: number, name?: string): string {
+    return `${mapPath(id, name)}/availability`;
 }
 
 // Derive the initial view from the URL at module load (before first render -> no flash).

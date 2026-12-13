@@ -7,6 +7,7 @@ use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
+use App\Models\DeviceUpgrade;
 use App\Models\Map;
 use App\Models\NetworkInterface;
 use App\Models\Outage;
@@ -16,7 +17,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** The device page's history, catalog, billing and events endpoints (GitHub #28). */
+/** The device page's history, catalog, billing, events and availability endpoints (GitHub #28). */
 class DeviceHistoryApiTest extends TestCase
 {
     use RefreshDatabase;
@@ -138,7 +139,7 @@ class DeviceHistoryApiTest extends TestCase
         $user->maps()->attach($mapA->id);
         $this->actingAs($user);
 
-        foreach (['history?family=interface', 'history/catalog', 'billing', 'events', 'summary'] as $path) {
+        foreach (['history?family=interface', 'history/catalog', 'billing', 'events', 'summary', 'availability'] as $path) {
             $this->getJson("/api/devices/{$ifB->device_id}/{$path}")->assertNotFound();
             $this->getJson("/api/devices/{$ifA->device_id}/{$path}")->assertOk();
         }
@@ -333,5 +334,122 @@ class DeviceHistoryApiTest extends TestCase
 
         $page = $this->getJson("/api/devices/{$device->id}/events?per_page=5&page=1&types[]=outage")->json();
         $this->assertSame(['outage', 'outage'], array_column($page['data'], 'type'));
+    }
+
+    public function test_events_range_keeps_only_events_inside_it(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create();
+        // started before the last 24h, ended inside it: only the "came back up" is in range
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-24 12:00:00', 'ended_at' => '2026-09-26 01:00:00', 'duration_s' => 133200]);
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-20 10:00:00', 'ended_at' => '2026-09-20 10:05:00', 'duration_s' => 300]);
+
+        $res = $this->getJson("/api/devices/{$device->id}/events?range=24h")->assertOk()->json();
+        $this->assertSame(['Came back up'], array_column($res['data'], 'title'));
+        $this->assertSame(1, $res['meta']['total']);
+
+        // no range: everything, as before
+        $this->assertSame(4, $this->getJson("/api/devices/{$device->id}/events")->json('meta.total'));
+        $this->getJson("/api/devices/{$device->id}/events?range=2y")->assertStatus(422);
+    }
+
+    public function test_availability_measures_uptime_over_the_range(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create(['created_at' => '2026-09-01 00:00:00']);
+        // now is 2026-09-26 12:34:56, so 7d starts 2026-09-19 12:34:56
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-10 00:00:00', 'ended_at' => '2026-09-10 01:00:00', 'duration_s' => 3600]); // before the range
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-19 10:34:56', 'ended_at' => '2026-09-19 13:34:56', 'duration_s' => 10800]); // 1h of it inside
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-22 00:00:00', 'ended_at' => '2026-09-22 00:30:00', 'duration_s' => 1800]);
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-22 00:15:00', 'ended_at' => '2026-09-22 00:45:00', 'duration_s' => 1800]); // overlaps: +15m
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-26 12:04:56']); // still down: 30m so far
+
+        $d = $this->getJson("/api/devices/{$device->id}/availability?range=7d")->assertOk()->json('data');
+
+        $this->assertSame('7d', $d['range']);
+        $this->assertSame('2026-09-19T12:34:56Z', $d['from']);
+        $this->assertSame('2026-09-26T12:34:56Z', $d['to']);
+        $this->assertSame('2026-09-19T12:34:56Z', $d['measured_from']);
+        $this->assertSame(3600 + 2700 + 1800, $d['down_s']);
+        $this->assertEqualsWithDelta(98.66, $d['uptime_pct'], 0.001);
+        $this->assertSame(4, $d['outage_count']);
+        // clipped to the range for drawing, with the real times and length kept
+        $this->assertSame('2026-09-19T12:34:56Z', $d['outages'][0]['start']);
+        $this->assertSame('2026-09-19T10:34:56Z', $d['outages'][0]['started_at']);
+        $this->assertSame(10800, $d['outages'][0]['duration_s']);
+        $open = $d['outages'][3];
+        $this->assertTrue($open['open']);
+        $this->assertNull($open['ended_at']);
+        $this->assertSame('2026-09-26T12:34:56Z', $open['end']);
+        $this->assertSame(1800, $open['duration_s']);
+
+        // the default range is 7d, and an unknown one is refused
+        $this->assertSame('7d', $this->getJson("/api/devices/{$device->id}/availability")->json('data.range'));
+        $this->getJson("/api/devices/{$device->id}/availability?range=1y")->assertStatus(422);
+    }
+
+    public function test_availability_is_measured_from_when_the_device_was_added(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create(['created_at' => '2026-09-26 00:34:56']); // 12h ago
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-26 02:00:00', 'ended_at' => '2026-09-26 03:00:00', 'duration_s' => 3600]);
+
+        $d = $this->getJson("/api/devices/{$device->id}/availability?range=24h")->assertOk()->json('data');
+        $this->assertSame('2026-09-25T12:34:56Z', $d['from']);
+        $this->assertSame('2026-09-26T00:34:56Z', $d['measured_from']);
+        $this->assertEqualsWithDelta(91.67, $d['uptime_pct'], 0.001); // 11h up of 12h measured
+
+        // nothing down: a clean 100
+        $quiet = Device::factory()->create(['created_at' => '2026-01-01 00:00:00']);
+        $q = $this->getJson("/api/devices/{$quiet->id}/availability?range=12h")->json('data');
+        $this->assertEqualsWithDelta(100.0, $q['uptime_pct'], 0.001);
+        $this->assertSame([], $q['outages']);
+    }
+
+    public function test_availability_marks_alerts_upgrades_and_reboots_inside_the_range(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create(['created_at' => '2026-01-01 00:00:00']);
+        $policy = AlertPolicy::factory()->create(['name' => 'CPU high']);
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}:metric:cpu", 'status' => 'resolved', 'message' => 'High cpu', 'fired_at' => '2026-09-25 08:00:00', 'resolved_at' => '2026-09-25 09:00:00']);
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}", 'status' => 'resolved', 'message' => 'Old', 'fired_at' => '2026-09-01 08:00:00', 'resolved_at' => '2026-09-01 09:00:00']);
+        DeviceUpgrade::create(['device_id' => $device->id, 'from_version' => '7.20.4', 'to_version' => '7.21.1', 'status' => 'done', 'started_at' => '2026-09-24 21:00:00', 'finished_at' => '2026-09-24 21:02:00']);
+        DeviceUpgrade::create(['device_id' => $device->id, 'from_version' => '7.21.1', 'status' => 'up_to_date', 'finished_at' => '2026-09-25 21:00:00']);
+        DB::table('device_reboots')->insert(['device_id' => $device->id, 'booted_at' => '2026-09-24 21:03:00', 'previous_uptime_s' => 86400]);
+
+        $markers = $this->getJson("/api/devices/{$device->id}/availability?range=7d")->assertOk()->json('data.markers');
+
+        // oldest first; the resolve, the no-op upgrade check and the alert from before the range aren't marked
+        $this->assertSame([['upgrade', 'done'], ['reboot', 'rebooted'], ['alert', 'fired']], array_map(fn ($m) => [$m['type'], $m['kind']], $markers));
+        $this->assertSame('2026-09-24T21:02:00Z', $markers[0]['at']);
+        $this->assertSame('Alert fired: CPU high', $markers[2]['title']);
+    }
+
+    public function test_availability_returns_alerts_as_spans_for_the_lanes_view(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create(['created_at' => '2026-01-01 00:00:00']);
+        $policy = AlertPolicy::factory()->create(['name' => 'CPU high']);
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}:metric:cpu", 'status' => 'resolved', 'message' => 'High cpu', 'fired_at' => '2026-09-25 08:00:00', 'resolved_at' => '2026-09-25 09:00:00']);
+        // fired before the range, still firing: clipped to the range's start, open to now
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}", 'status' => 'firing', 'message' => 'Still bad', 'fired_at' => '2026-09-10 08:00:00']);
+        // over before the range: left out
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}", 'status' => 'resolved', 'message' => 'Old', 'fired_at' => '2026-09-01 08:00:00', 'resolved_at' => '2026-09-01 09:00:00']);
+        // another device's: left out
+        AlertEvent::create(['alert_policy_id' => $policy->id, 'dedupe_key' => "device:{$device->id}9", 'status' => 'firing', 'message' => 'Not mine', 'fired_at' => '2026-09-25 08:00:00']);
+
+        $alerts = $this->getJson("/api/devices/{$device->id}/availability?range=7d")->assertOk()->json('data.alerts');
+
+        $this->assertCount(2, $alerts);
+        [$open, $done] = $alerts; // oldest first
+        $this->assertTrue($open['open']);
+        $this->assertSame('2026-09-19T12:34:56Z', $open['start']);
+        $this->assertSame('2026-09-26T12:34:56Z', $open['end']);
+        $this->assertSame('2026-09-10T08:00:00Z', $open['fired_at']);
+        $this->assertNull($open['resolved_at']);
+        $this->assertFalse($done['open']);
+        $this->assertSame(['2026-09-25T08:00:00Z', '2026-09-25T09:00:00Z'], [$done['start'], $done['end']]);
+        $this->assertSame('CPU high', $done['title']);
+        $this->assertSame('High cpu', $done['message']);
     }
 }

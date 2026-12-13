@@ -14,6 +14,33 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- An availability report for every device on a map: **Availability** in the map's toolbar (or
+  A, or the map's right-click menu) opens `/maps/{id}-{name}/availability`. Each device gets a
+  strip on one shared time axis (up, down, parent down, maintenance), with its uptime, downtime
+  and outage count; hover a down stretch for the outage, click to open that device's Events tab
+  at the same range. Summary boxes show the map's uptime (the average of its devices, and the
+  share of time when every device was up), devices with downtime, outages and devices down now.
+  Ranges 12h to 90d; include sub-maps (off by default); filter by type; hide devices at 100%;
+  sort by worst uptime, most outages, name, management address (numerically), type, or by
+  sub-map. "Parent down" is worked out from the device's parent chain; maintenance windows are
+  left out of the uptime; devices that aren't monitored are greyed out. On a phone the devices
+  are cards, a tap opens their outages, and the filters move into a sheet. It shows Outages data,
+  so restricted operators need the Outages grant as well as the map. Reboots show as dots above
+  each strip, with a hint on hover (during maintenance, during or just after an outage so likely
+  power, or no outage recorded); when the poller missed a reboot, a hollow "last boot" dot is
+  worked out from the device's uptime. A "Most reboots" sort puts the busiest rebooters first.
+- The device page's Events tab has an availability strip: one bar across the chosen range, green
+  while the device was up and red while it was down, with markers above it for alerts firing,
+  config changes, upgrades and reboots, and the uptime for the range ("98.62% up, 2 outages, 2h
+  19m down"). Hover a marker or an outage for its details (tap on a phone). Ranges are 12h, 24h,
+  7d (the default), 30d and 90d, and the event list below now covers the same range. Uptime counts
+  from when the device was added if that's inside the range. On phones the uptime sits under the
+  legend instead of beside the bar. Icons in the event list now wear their marker's colour
+  (alerts amber, config changes blue, upgrades pink, reboots green). A Strip / Lanes toggle
+  redraws the chart as one lane per event type, with outages and alerts as bars from start to
+  end; a type switched off in the list's filters keeps its lane, hatched. New endpoint
+  `GET /api/devices/{device}/availability`, and `GET /api/devices/{device}/events` takes an
+  optional `range`.
 - The Outages page's chart has a Lanes view (View: Histogram / Lanes, remembered per browser). Each
   map branch or device type (whichever Colour by picks) gets a lane showing how many of its devices
   were down at each moment, in slices of a quarter of a histogram bar (15 minutes over 24 hours),

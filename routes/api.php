@@ -33,6 +33,7 @@ use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\LinkSuggestionController;
 use App\Http\Controllers\Api\MailSettingController;
 use App\Http\Controllers\Api\MaintenanceWindowController;
+use App\Http\Controllers\Api\MapAvailabilityController;
 use App\Http\Controllers\Api\MapBackgroundController;
 use App\Http\Controllers\Api\MapController;
 use App\Http\Controllers\Api\MapPlaybackController;
@@ -353,6 +354,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/history', [DeviceHistoryController::class, 'history'])->name('devices.history');
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
+    Route::get('devices/{device}/availability', [DeviceHistoryController::class, 'availability'])->name('devices.availability');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
 
     // Topology links (interface-to-interface). Update re-binds either end.
@@ -428,6 +430,8 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Outage timeline - ?device_id= , ?state=open|closed.
     Route::get('outages', [OutageController::class, 'index'])->name('outages.index');
     Route::get('outages/histogram', [OutageController::class, 'histogram'])->name('outages.histogram');
+    // A map's availability report. Named under outages. so restricted operators need the Outages grant.
+    Route::get('maps/{map}/availability', MapAvailabilityController::class)->name('outages.map-availability');
     Route::get('outages/lanes', [OutageController::class, 'lanes'])->name('outages.lanes');
 
     // Received syslog (FR-41). Not open to restricted operators (RestrictedAccess); assigning a
