@@ -9,6 +9,8 @@ export type OutageQuery = {
     deviceTypes?: DeviceType[]; // any of these types (empty/absent = every type)
     minDuration?: number; // seconds: hide resolved outages shorter than this
     range?: OutageRange; // started in this range (on the viewer's clock), plus any still ongoing
+    longDown?: 'hide' | 'only'; // with a range: leave out, or show only, outages down the whole range...
+    longDownAfter?: number; // ...that started at least this many seconds ago (server default: a day)
     window?: { from: string; to: string; overlap?: boolean }; // or: started in exactly this window (one histogram bar), or with overlap, down at any point in it (a stretch of a lane)
 };
 
@@ -33,6 +35,10 @@ function filterParams(q: OutageQuery): Record<string, string | number | string[]
     if (q.range) {
         params.range = q.range;
         params.tz = viewerTz();
+        if (q.longDown) {
+            params.long_down = q.longDown;
+            if (q.longDownAfter !== undefined) params.long_down_after = q.longDownAfter;
+        }
     }
     return params;
 }
@@ -43,6 +49,7 @@ export const outageKeys = {
     histogram: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'histogram', filterParams(q), groupBy] as const,
     lanes: (q: OutageQuery, groupBy: 'map' | 'type' | 'kind') => ['outages', 'lanes', filterParams(q), groupBy] as const,
     laneDevices: (q: OutageQuery, groupBy: 'map' | 'type' | 'kind', lane: string | null) => ['outages', 'lane-devices', filterParams(q), groupBy, lane] as const,
+    longDown: (params: Record<string, unknown>) => ['outages', 'long-down', params] as const,
 };
 
 async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
@@ -94,6 +101,22 @@ export function useOutageLanes(q: OutageQuery & { range: OutageRange }, groupBy:
                 params: { ...filterParams(q), group_by: groupBy },
             });
             return data.data;
+        },
+        refetchInterval: 30000,
+        enabled,
+        placeholderData: keepPreviousData,
+    });
+}
+
+/** How many devices are down the whole range and older than the threshold (what hiding them leaves out). */
+export function useOutageLongDown(q: OutageQuery & { range: OutageRange }, enabled = true) {
+    // The count is of the hidden ones, whatever the list is showing.
+    const params = { ...filterParams({ ...q, longDown: undefined }), ...(q.longDownAfter !== undefined ? { long_down_after: q.longDownAfter } : {}) };
+    return useQuery({
+        queryKey: outageKeys.longDown(params),
+        queryFn: async () => {
+            const { data } = await apiClient.get<{ data: { devices: number } }>('/outages/long-down', { params });
+            return data.data.devices;
         },
         refetchInterval: 30000,
         enabled,

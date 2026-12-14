@@ -67,6 +67,13 @@ of commit subjects.
   worked out from uptime. In Kind, a reboot sits over the lane of what the device was doing then,
   and a "Rebooted, not seen down" lane collects the rest. Only devices polled over SNMP report
   reboots. The histogram, lanes and lane devices responses gain `reboots` fields.
+- **Hide long-term down** on the Outages page (on by default): devices that were down for the
+  whole range and went down more than a day ago leave the list and the chart, so weeks-dead
+  devices stop crowding out what's happening now and the lanes scale to real changes. A line above
+  the list says how many were hidden, with "show them" to list only those. How long counts as
+  long-term (2 hours to a week) is in the gear, and Clear's defaults can include it. The nav
+  badge is unchanged. `GET /api/outages` (and the histogram and lanes) take `long_down=hide|only`
+  and `long_down_after` seconds; new `GET /api/outages/long-down` counts the hidden devices.
 - Coloured by type, the Outages chart lists device types in network order: Internet, Router,
   Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
   lanes. Maps are still listed biggest first.

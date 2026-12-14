@@ -17,6 +17,7 @@ export interface OutagePrefs {
     deviceTypes: DeviceType[]; // empty = every type
     minDuration: number; // seconds; 0 = show short outages too
     range: OutageRange;
+    hideLongDown: boolean; // leave out devices down the whole range for longer than the threshold (settings)
     colourBy: OutageColourBy; // what the histogram's stacked segments (or the lanes) are
     chartView: OutageChartView; // bars of devices going down, or lanes of devices down
     showReboots: boolean; // reboot markers on the charts
@@ -50,6 +51,10 @@ export const DEVICE_TYPE_OPTIONS: { value: DeviceType; label: string }[] = [
 /** "Hide short outages": resolved outages shorter than this many minutes. */
 export const MIN_DURATION_OPTIONS = [1, 5, 10, 15, 30];
 
+/** Long-term down: down the whole range and for at least this many hours (the settings' choice). */
+export const LONG_DOWN_HOURS_OPTIONS = [2, 6, 12, 24, 72, 168];
+export const DEFAULT_LONG_DOWN_HOURS = 24;
+
 const KEY = 'mymate.outages.v1';
 export const OUTAGE_DEFAULTS: OutagePrefs = {
     state: 'all',
@@ -58,6 +63,7 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
     deviceTypes: [],
     minDuration: 0,
     range: '24h',
+    hideLongDown: true,
     colourBy: 'map',
     chartView: 'histogram',
     showReboots: true,
@@ -65,7 +71,7 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
 };
 
 /** The filter part of the prefs: what Clear resets and the settings panel can set defaults for. */
-export type OutageFilters = Pick<OutagePrefs, 'state' | 'mapId' | 'submaps' | 'deviceTypes' | 'minDuration' | 'range'>;
+export type OutageFilters = Pick<OutagePrefs, 'state' | 'mapId' | 'submaps' | 'deviceTypes' | 'minDuration' | 'range' | 'hideLongDown'>;
 
 /** My Mate's own defaults for the filters ("Use My Mate's defaults" in the settings panel). */
 export const BUILT_IN_FILTERS: OutageFilters = {
@@ -75,6 +81,7 @@ export const BUILT_IN_FILTERS: OutageFilters = {
     deviceTypes: OUTAGE_DEFAULTS.deviceTypes,
     minDuration: OUTAGE_DEFAULTS.minDuration,
     range: OUTAGE_DEFAULTS.range,
+    hideLongDown: OUTAGE_DEFAULTS.hideLongDown,
 };
 
 /** The filter fields of a stored object, each checked, anything missing or odd taken from `fallback`. */
@@ -89,6 +96,7 @@ function readFilters(raw: Partial<Record<string, unknown>>, fallback: OutageFilt
         deviceTypes: types,
         minDuration: raw.minDuration === 0 || MIN_DURATION_OPTIONS.some((m) => m * 60 === raw.minDuration) ? (raw.minDuration as number) : fallback.minDuration,
         range: OUTAGE_RANGES.some((r) => r.value === raw.range) ? (raw.range as OutageRange) : fallback.range,
+        hideLongDown: typeof raw.hideLongDown === 'boolean' ? raw.hideLongDown : fallback.hideLongDown,
     };
 }
 
@@ -101,7 +109,8 @@ export function sameFilters(a: OutageFilters, b: OutageFilters): boolean {
         (a.mapId === null || a.submaps === b.submaps) &&
         types(a.deviceTypes) === types(b.deviceTypes) &&
         a.minDuration === b.minDuration &&
-        a.range === b.range
+        a.range === b.range &&
+        a.hideLongDown === b.hideLongDown
     );
 }
 
@@ -165,6 +174,7 @@ export interface OutageSettings {
     endedFormat: OutageTimeFormat;
     stateFormat: OutageStateFormat;
     deviceFormat: OutageDeviceFormat;
+    longDownHours: number; // "Hide long-term down": down the whole range and for at least this long
 }
 
 /** Today's columns as before; the new ones start hidden, so nothing changes until asked for. */
@@ -186,6 +196,7 @@ export const DEFAULT_OUTAGE_SETTINGS: OutageSettings = {
     endedFormat: 'relative',
     stateFormat: 'dot-text',
     deviceFormat: 'icon',
+    longDownHours: DEFAULT_LONG_DOWN_HOURS,
 };
 
 /**
@@ -240,6 +251,7 @@ export function loadOutageSettings(): OutageSettings {
             endedFormat: readFormat(raw.endedFormat),
             stateFormat: readStateFormat(raw.stateFormat),
             deviceFormat: readDeviceFormat(raw.deviceFormat),
+            longDownHours: LONG_DOWN_HOURS_OPTIONS.includes(raw.longDownHours as number) ? (raw.longDownHours as number) : DEFAULT_LONG_DOWN_HOURS,
         };
     } catch {
         return DEFAULT_OUTAGE_SETTINGS;

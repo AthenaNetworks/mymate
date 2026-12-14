@@ -34,6 +34,9 @@ use Illuminate\Validation\Rule;
  *  - `map_id` (devices placed on that map, plus its sub-maps unless `submaps=0`)
  *  - `device_types[]` (router, switch, ap, server, internet, unknown - any of them)
  *  - `min_duration` seconds: hide resolved outages shorter than this (ongoing ones always show)
+ *  - `long_down=hide|only` with a `range`: leave out (or show only) outages that were down for the
+ *    whole range and started more than `long_down_after` seconds ago (default a day), so devices
+ *    that have been dead for weeks don't crowd out what's happening now. See longDownClause().
  *  - `range` (a preset in OutageWindow, read on the viewer's clock `tz`): outages that started
  *    in it, plus any still ongoing. `from` + `to` instead narrow it to one histogram bar: only
  *    outages that started in that window. With neither, there's no time limit (the nav badge).
@@ -82,6 +85,9 @@ class OutageController extends Controller
 
     /** Device type groups are listed in this order: upstream first, then down the network. */
     private const TYPE_ORDER = ['internet' => 0, 'router' => 1, 'switch' => 2, 'ap' => 3, 'server' => 4, 'unknown' => 5];
+
+    /** long_down: an outage must have started at least this long ago to count as long-term down. */
+    private const LONG_DOWN_AFTER = 86400;
 
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
@@ -216,6 +222,21 @@ class OutageController extends Controller
                 'reboots_silent' => $boots[$i][1],
             ], range(0, $window->buckets - 1)),
         ]]);
+    }
+
+    /**
+     * How many devices `long_down=hide` leaves out (GET /api/outages/long-down): those down for
+     * the whole range that went down more than `long_down_after` ago, within the page's other
+     * filters. For the "N devices down the whole range" chip above the list.
+     */
+    public function longDown(Request $request): JsonResponse
+    {
+        $v = $request->validate([
+            ...$this->filterRules(),
+            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
+        ]);
+
+        return response()->json(['data' => ['devices' => count($this->longDownDevices($v))]]);
     }
 
     /**
@@ -716,6 +737,12 @@ class OutageController extends Controller
         if (! empty($v['device_types'])) {
             $query->whereIn('device_type', array_values(array_unique($v['device_types'])));
         }
+        // Long-term down devices hidden: out of the lanes' sizes too. Shown alone: only them.
+        $longDown = $v['long_down'] ?? null;
+        if ($longDown !== null && isset($v['range'])) {
+            $ids = $this->longDownDevices(['long_down' => 'only'] + $v);
+            $longDown === 'only' ? $query->whereIn('id', $ids) : $query->whereNotIn('id', $ids);
+        }
 
         return $query->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
@@ -753,6 +780,8 @@ class OutageController extends Controller
             'min_duration' => ['sometimes', 'integer', 'min:0', 'max:86400'],
             'range' => ['sometimes', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
             'tz' => ['sometimes', 'string', 'max:64'],
+            'long_down' => ['sometimes', 'nullable', 'string', Rule::in(['hide', 'only'])],
+            'long_down_after' => ['sometimes', 'integer', 'min:0', 'max:7776000'],
         ];
     }
 
@@ -792,7 +821,46 @@ class OutageController extends Controller
             $query->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('duration_s', '>=', $minDuration));
         }
 
+        $longDown = $v['long_down'] ?? null;
+        if ($longDown !== null && isset($v['range'])) {
+            $condition = $this->longDownClause($v);
+            $longDown === 'only' ? $query->where($condition) : $query->whereNot($condition);
+        }
+
         return $query;
+    }
+
+    /**
+     * Long-term down, as a where-clause on outages: down for the whole range (started at or before
+     * its start, and still down, or ended at or after its end - now, for a range that ends now) and
+     * started at least `long_down_after` seconds ago. The age keeps a short range from hiding a
+     * fresh outage: on "last hour", a router down for 90 minutes is news, not noise.
+     *
+     * @param  array<string, mixed>  $v  with a `range`
+     */
+    private function longDownClause(array $v): \Closure
+    {
+        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
+        $now = CarbonImmutable::now();
+        $after = (int) ($v['long_down_after'] ?? self::LONG_DOWN_AFTER);
+        $startedBy = $window->from->min($now->subSeconds($after));
+        $downUntil = $window->to->min($now);
+
+        return fn (Builder $q) => $q->where('started_at', '<=', $startedBy)
+            ->where(fn (Builder $e) => $e->whereNull('ended_at')->orWhere('ended_at', '>=', $downUntil));
+    }
+
+    /**
+     * The devices long-term down (see longDownClause()) within the page's other filters.
+     *
+     * @param  array<string, mixed>  $v  with a `range`
+     * @return list<int>
+     */
+    private function longDownDevices(array $v): array
+    {
+        $only = $this->filtered(['long_down' => 'only'] + $v);
+
+        return $only->distinct()->pluck('device_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

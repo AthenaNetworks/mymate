@@ -434,6 +434,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('maps/{map}/availability', MapAvailabilityController::class)->name('outages.map-availability');
     Route::get('outages/lanes', [OutageController::class, 'lanes'])->name('outages.lanes');
     Route::get('outages/lanes/devices', [OutageController::class, 'laneDevices'])->name('outages.lane-devices');
+    Route::get('outages/long-down', [OutageController::class, 'longDown'])->name('outages.long-down');
 
     // Received syslog (FR-41). Not open to restricted operators (RestrictedAccess); assigning a
     // sender is a write, so admin-only (RestrictWritesToAdmins).

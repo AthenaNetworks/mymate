@@ -4,6 +4,7 @@ import { mapsInTreeOrder } from '../../maps/lib/mapTree';
 import {
     BUILT_IN_FILTERS,
     DEFAULT_COLUMNS,
+    LONG_DOWN_HOURS_OPTIONS,
     MIN_DURATION_OPTIONS,
     OUTAGE_COLUMNS,
     OUTAGE_RANGES,
@@ -29,7 +30,8 @@ const pill = (active: boolean, small = false) =>
     }`;
 
 /**
- * The Outages page's settings (the gear): what Clear resets to, and which columns the list shows,
+ * The Outages page's settings (the gear): what Clear resets to, what counts as long-term down
+ * (down the whole range and for at least so many hours), and which columns the list shows,
  * in which order, with Started and Ended as relative times or dates and times. Changes apply at
  * once and are kept in this browser; Done just closes the panel.
  *
@@ -148,14 +150,18 @@ export function OutageSettingsPanel({
                         </label>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        {hasSubmaps ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            {hasSubmaps && (
+                                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/65">
+                                    <input type="checkbox" checked={d.submaps} onChange={(e) => setDefaults({ submaps: e.target.checked })} className="accent-emerald-500" />
+                                    Include sub-maps
+                                </label>
+                            )}
                             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/65">
-                                <input type="checkbox" checked={d.submaps} onChange={(e) => setDefaults({ submaps: e.target.checked })} className="accent-emerald-500" />
-                                Include sub-maps
+                                <input type="checkbox" checked={d.hideLongDown} onChange={(e) => setDefaults({ hideLongDown: e.target.checked })} className="accent-emerald-500" />
+                                Hide long-term down
                             </label>
-                        ) : (
-                            <span />
-                        )}
+                        </div>
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Show">
                             {(['all', 'open', 'closed'] as OutageStateFilter[]).map((f) => (
                                 <button key={f} type="button" aria-pressed={d.state === f} onClick={() => setDefaults({ state: f })} className={pill(d.state === f)}>
@@ -164,6 +170,28 @@ export function OutageSettingsPanel({
                             ))}
                         </div>
                     </div>
+                </div>
+
+                <div className="my-4 h-px bg-white/[0.07]" />
+
+                {/* Long-term down: what "Hide long-term down" leaves out */}
+                <div className="space-y-1.5">
+                    <h3 className={heading}>Long-term down</h3>
+                    <label className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                        Down the whole range and for over
+                        <select
+                            value={settings.longDownHours}
+                            onChange={(e) => onChange({ ...settings, longDownHours: Number(e.target.value) })}
+                            className={`${selectCls} w-auto`}
+                        >
+                            {LONG_DOWN_HOURS_OPTIONS.map((h) => (
+                                <option key={h} value={h}>
+                                    {h === 168 ? 'a week' : h >= 48 ? `${h / 24} days` : `${h} hours`}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <p className="text-[11px] text-white/40">So a short range never hides an outage that only just started.</p>
                 </div>
 
                 <div className="my-4 h-px bg-white/[0.07]" />

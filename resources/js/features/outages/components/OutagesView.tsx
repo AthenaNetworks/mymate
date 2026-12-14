@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { GearSix, Warning } from '@phosphor-icons/react';
-import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutages } from '../api/getOutages';
+import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutageLongDown, useOutages } from '../api/getOutages';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -90,8 +90,16 @@ function describeFilters(f: OutageFilters, maps: NetworkMap[] | undefined): stri
         f.mapId === null ? 'any map' : `${map ?? 'a map'}${f.submaps ? ' and its sub-maps' : ''}`,
         types.length === 0 || types.length === DEVICE_TYPE_OPTIONS.length ? 'any type' : types.join(' / '),
         f.minDuration > 0 ? `hide under ${f.minDuration / 60} min` : 'short outages shown',
+        f.hideLongDown ? 'long-term down hidden' : 'long-term down shown',
         f.state === 'all' ? 'all outages' : f.state === 'open' ? 'ongoing outages' : 'resolved outages',
     ].join(', ');
+}
+
+/** "24 hours", "3 days", "a week". */
+function fmtHours(h: number): string {
+    if (h === 168) return 'a week';
+    if (h >= 48 && h % 24 === 0) return `${h / 24} days`;
+    return `${h} hour${h === 1 ? '' : 's'}`;
 }
 
 /** The name the rest of the app shows for the device: its alias when set, else the hostname. */
@@ -150,6 +158,9 @@ export function OutagesView() {
     const [deviceTypes, setDeviceTypes] = useState<DeviceType[]>(saved.deviceTypes);
     const [minDuration, setMinDuration] = useState(saved.minDuration);
     const [range, setRange] = useState<OutageRange>(saved.range);
+    const [hideLongDown, setHideLongDown] = useState(saved.hideLongDown);
+    // "Show them" on the hidden-devices chip: the list and chart show only those, for this visit.
+    const [longDownOnly, setLongDownOnly] = useState(false);
     const [colourBy, setColourBy] = useState<OutageColourBy>(saved.colourBy);
     const [chartView, setChartView] = useState<OutageChartView>(saved.chartView);
     const [showReboots, setShowReboots] = useState<boolean>(saved.showReboots);
@@ -164,11 +175,14 @@ export function OutagesView() {
     const hasSubmaps = mapId !== null && (maps ?? []).some((m) => m.parent_map_id === mapId);
 
     const state = filter === 'all' ? undefined : filter;
+    const longDownAfter = settings.longDownHours * 3600;
+    const longDown = longDownOnly ? ('only' as const) : hideLongDown ? ('hide' as const) : undefined;
     const shared = {
         ...(mapId !== null ? { mapId, submaps } : {}),
         deviceTypes,
         minDuration,
         range,
+        ...(longDown ? { longDown, longDownAfter } : {}),
     };
     // A lane's group narrows the list too, where it can: its device type, or its map branch (the
     // chosen map's own lane is that map without its sub-maps). "Other" and "Not on a map" can't.
@@ -185,17 +199,19 @@ export function OutagesView() {
     const histogram = useOutageHistogram({ state, ...shared }, colourBy === 'kind' ? 'map' : colourBy, !collapsed && chartView === 'histogram');
     const lanes = useOutageLanes({ state, ...shared }, colourBy, !collapsed && chartView === 'lanes');
     const laneDevices = useOutageLaneDevices({ state, ...shared }, colourBy, openLane, !collapsed && chartView === 'lanes');
+    // How many devices hiding long-term down leaves out (for the chip), within the other filters.
+    const { data: longDownCount } = useOutageLongDown({ state, ...shared, longDownAfter }, hideLongDown || longDownOnly);
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
-        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, showReboots, collapsed],
+        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
+        [filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
 
     // A narrowed-to bar belongs to the chart it was picked from: any filter change redraws the
     // chart, so it lets the bar go rather than leave the list on a slice that's moved.
-    const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range]);
+    const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, longDownOnly, longDownAfter]);
     useEffect(() => setBar(null), [filterKey]);
     // Likewise a lane's stretch, and both when the chart is redrawn another way.
     useEffect(() => setLanePick(null), [filterKey, colourBy, chartView]);
@@ -207,6 +223,10 @@ export function OutagesView() {
         setLanePick((pk) => (pk?.key === 'kind:rebooted' ? null : pk));
     }, [showReboots]);
     useEffect(() => setBar(null), [chartView]);
+    // Showing only the long-term down belongs to hiding them: turning hiding off lets it go.
+    useEffect(() => {
+        if (!hideLongDown) setLongDownOnly(false);
+    }, [hideLongDown]);
 
     const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
     const pickGroup = (g: OutageHistogramGroup) => {
@@ -228,9 +248,9 @@ export function OutagesView() {
     // hours, any map, any type, short outages shown, all outages) - like the Devices page's Clear.
     // The histogram's colour and collapse are layout, not filters, so they stay. Only offered
     // while something differs from those defaults.
-    const current: OutageFilters = { state: filter, mapId, submaps, deviceTypes, minDuration, range };
+    const current: OutageFilters = { state: filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown };
     const defaults = settings.clearDefaults;
-    const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null;
+    const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null || longDownOnly;
     const clearFilters = () => {
         setRange(defaults.range);
         setMapId(defaults.mapId);
@@ -238,6 +258,8 @@ export function OutagesView() {
         setDeviceTypes(defaults.deviceTypes);
         setMinDuration(defaults.minDuration);
         setFilter(defaults.state);
+        setHideLongDown(defaults.hideLongDown);
+        setLongDownOnly(false);
         setBar(null);
         setLanePick(null);
     };
@@ -394,6 +416,7 @@ export function OutagesView() {
         mapName ? `on ${mapName}${hasSubmaps && submaps ? ' or its sub-maps' : ''}` : null,
         typeNames.length > 0 && typeNames.length < DEVICE_TYPE_OPTIONS.length ? typeNames.join(' / ') : null,
         minDuration > 0 ? `${minDuration / 60} min or longer` : null,
+        longDownOnly ? `down the whole range for over ${fmtHours(settings.longDownHours)}` : null,
     ]
         .filter(Boolean)
         .join(', ');
@@ -456,6 +479,17 @@ export function OutagesView() {
                                 </option>
                             ))}
                         </select>
+                        <button
+                            type="button"
+                            onClick={() => setHideLongDown((h) => !h)}
+                            aria-pressed={hideLongDown}
+                            title={`Hide devices that were down for the whole range and went down more than ${fmtHours(settings.longDownHours)} ago (the gear sets how long)`}
+                            className={`rounded-lg px-2 py-1.5 text-xs ring-1 transition-colors ${
+                                hideLongDown ? 'bg-emerald-500/10 text-emerald-200 ring-emerald-400/30' : 'bg-white/[0.04] text-white/60 ring-white/10 hover:text-white/85'
+                            }`}
+                        >
+                            Hide long-term down
+                        </button>
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10">
                             {(['all', 'open', 'closed'] as OutageStateFilter[]).map((f) => (
                                 <button key={f} onClick={() => setFilter(f)} className={pill(filter === f)}>
@@ -526,7 +560,7 @@ export function OutagesView() {
                     onShowReboots={setShowReboots}
                 />
 
-                {(bar || lanePick || (outages && outages.length >= 500)) && (
+                {(bar || lanePick || longDownOnly || (hideLongDown && (longDownCount ?? 0) > 0) || (outages && outages.length >= 500)) && (
                     <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-white/50">
                         {bar && (
                             <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
@@ -543,6 +577,24 @@ export function OutagesView() {
                                     ×
                                 </button>
                             </span>
+                        )}
+                        {longDownOnly ? (
+                            <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
+                                Only devices down the whole range, for over {fmtHours(settings.longDownHours)}
+                                <button type="button" onClick={() => setLongDownOnly(false)} className="rounded-full px-1.5 text-white/45 hover:bg-white/10 hover:text-white" aria-label="Hide them again">
+                                    ×
+                                </button>
+                            </span>
+                        ) : (
+                            hideLongDown &&
+                            (longDownCount ?? 0) > 0 && (
+                                <span className="text-white/45">
+                                    {longDownCount} device{longDownCount === 1 ? '' : 's'} down the whole range hidden ·{' '}
+                                    <button type="button" onClick={() => setLongDownOnly(true)} className="text-emerald-300/85 hover:text-emerald-200 hover:underline">
+                                        show {longDownCount === 1 ? 'it' : 'them'}
+                                    </button>
+                                </span>
+                            )
                         )}
                         {outages && outages.length >= 500 && <span>Showing 500: everything still down, then the newest - narrow the range or filters to see the rest.</span>}
                     </div>
