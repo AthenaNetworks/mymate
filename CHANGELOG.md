@@ -22,6 +22,9 @@ of commit subjects.
   stretch, or drag across a lane, to list that group's outages that were down during it. New
   endpoint `GET /api/outages/lanes`, and `GET /api/outages` takes `overlap=1` with `from` / `to` to
   list outages down at any point in the window rather than only those that started in it.
+- Coloured by type, the Outages chart lists device types in network order: Internet, Router,
+  Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
+  lanes. Maps are still listed biggest first.
 
 ## [2.3.0] - 2026-12-10
 
