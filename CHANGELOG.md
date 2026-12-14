@@ -54,6 +54,9 @@ of commit subjects.
   maintenance window covering the device), so a cascade reads as a few devices down and then many
   parent down. The map and type lanes' tooltips say how many of those down were parent down.
   `GET /api/outages/lanes` takes `group_by=kind`.
+- Coloured by type, the Outages chart lists device types in network order: Internet, Router,
+  Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
+  lanes. Maps are still listed biggest first.
 
 ## [2.3.0] - 2026-12-10
 

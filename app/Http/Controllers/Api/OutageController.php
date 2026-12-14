@@ -38,7 +38,7 @@ use Illuminate\Validation\Rule;
  *    outages that started in that window. With neither, there's no time limit (the nav badge).
  *
  * The histogram counts, per bar of the range, how many distinct devices went down, split by the
- * map branch they're on or by device type (see histogram()). The lanes count, for the same groups,
+ * map branch they're on or by device type (see histogram()), types in network order. The lanes count, for the same groups,
  * how many devices were down in each quarter of a bar (see lanes()).
  *
  * A restricted operator only sees outages for devices they can see (the Device visibility
@@ -67,6 +67,9 @@ class OutageController extends Controller
         OutageKinds::PARENT => 'Parent down',
         OutageKinds::MAINTENANCE => 'Maintenance',
     ];
+
+    /** Device type groups are listed in this order: upstream first, then down the network. */
+    private const TYPE_ORDER = ['internet' => 0, 'router' => 1, 'switch' => 2, 'ap' => 3, 'server' => 4, 'unknown' => 5];
 
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
@@ -388,7 +391,8 @@ class OutageController extends Controller
 
     /**
      * Rank the groups by how many devices they have: up to MAX_GROUPS are named; past that the
-     * biggest MAX_GROUPS - 1 are named and the rest go in "Other" (always last).
+     * biggest MAX_GROUPS - 1 are named and the rest go in "Other" (always last). Named groups are
+     * listed biggest first, except device types, which keep TYPE_ORDER.
      *
      * @param  list<int>  $deviceIds
      * @param  array<int, array{key: string, label: string, map_id: ?int, type: ?string}>  $groupOf
@@ -410,7 +414,9 @@ class OutageController extends Controller
             $groups[$g['key']] ??= $g + ['devices' => 0];
             $groups[$g['key']]['devices']++;
         }
-        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', -$a['devices'], $a['label']] <=> [$b['key'] === 'other', -$b['devices'], $b['label']]);
+        // Device types always come in network order (upstream first); maps biggest first.
+        $typeRank = fn (array $g): int => $g['type'] !== null ? (self::TYPE_ORDER[$g['type']] ?? count(self::TYPE_ORDER)) : 0;
+        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', $typeRank($a), -$a['devices'], $a['label']] <=> [$b['key'] === 'other', $typeRank($b), -$b['devices'], $b['label']]);
 
         return [$named, $groups];
     }
