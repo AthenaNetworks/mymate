@@ -152,6 +152,7 @@ export function OutagesView() {
     const [range, setRange] = useState<OutageRange>(saved.range);
     const [colourBy, setColourBy] = useState<OutageColourBy>(saved.colourBy);
     const [chartView, setChartView] = useState<OutageChartView>(saved.chartView);
+    const [showReboots, setShowReboots] = useState<boolean>(saved.showReboots);
     const [collapsed, setCollapsed] = useState(saved.histogramCollapsed);
     const [bar, setBar] = useState<{ start: string; end: string } | null>(null);
     // A stretch picked on a lane: the list shows that group's outages down at any point in it.
@@ -187,8 +188,8 @@ export function OutagesView() {
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, histogramCollapsed: collapsed }),
-        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, collapsed],
+        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
+        [filter, mapId, submaps, deviceTypes, minDuration, range, colourBy, chartView, showReboots, collapsed],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
 
@@ -199,6 +200,12 @@ export function OutagesView() {
     // Likewise a lane's stretch, and both when the chart is redrawn another way.
     useEffect(() => setLanePick(null), [filterKey, colourBy, chartView]);
     useEffect(() => setOpenLane(null), [colourBy, chartView]);
+    // Hiding reboots hides the Kind view's rebooted lane: let go of it if it was open or picked.
+    useEffect(() => {
+        if (showReboots) return;
+        setOpenLane((o) => (o === 'kind:rebooted' ? null : o));
+        setLanePick((pk) => (pk?.key === 'kind:rebooted' ? null : pk));
+    }, [showReboots]);
     useEffect(() => setBar(null), [chartView]);
 
     const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
@@ -515,6 +522,8 @@ export function OutagesView() {
                     onOpenLane={setOpenLane}
                     laneDevices={laneDevices.data?.lane === openLane ? laneDevices.data : undefined}
                     laneDevicesLoading={laneDevices.isLoading}
+                    showReboots={showReboots}
+                    onShowReboots={setShowReboots}
                 />
 
                 {(bar || lanePick || (outages && outages.length >= 500)) && (

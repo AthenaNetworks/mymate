@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Support\DeviceReboots;
 use App\Support\Intervals;
 use App\Support\MapTree;
 use App\Support\OutageKinds;
@@ -41,6 +42,11 @@ use Illuminate\Validation\Rule;
  * map branch they're on or by device type (see histogram()), types in network order. The lanes count, for the same groups,
  * how many devices were down in each quarter of a bar (see lanes()).
  *
+ * Both also count reboots (DeviceReboots: recorded by uptime polling, so ping-only devices have
+ * none) of every device the map and type filters let in, and how many of them were silent (no
+ * outage explains them). Only recorded reboots are counted; a worked-out last boot is listed for
+ * an opened lane's devices but never counted.
+ *
  * A restricted operator only sees outages for devices they can see (the Device visibility
  * scope, via whereHas), like every other device read.
  */
@@ -70,6 +76,9 @@ class OutageController extends Controller
         OutageKinds::PARENT => 'Parent down',
         OutageKinds::MAINTENANCE => 'Maintenance',
     ];
+
+    /** The Kind lane for reboots no outage of the device explains (drawn only as reboots). */
+    private const REBOOTED_LANE = 'kind:rebooted';
 
     /** Device type groups are listed in this order: upstream first, then down the network. */
     private const TYPE_ORDER = ['internet' => 0, 'router' => 1, 'switch' => 2, 'ap' => 3, 'server' => 4, 'unknown' => 5];
@@ -163,6 +172,22 @@ class OutageController extends Controller
         $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
         [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
 
+        // Reboots per bar: [all, silent].
+        $edges = array_map(fn (int $i) => $window->bucketStart($i)->getTimestamp(), range(0, $window->buckets));
+        $now = CarbonImmutable::now()->getTimestamp();
+        $boots = array_fill(0, $window->buckets, [0, 0]);
+        $bootTotals = [0, 0];
+        foreach ($this->rebootsFor($v, $edges[0], $edges[$window->buckets], $now) as $list) {
+            foreach ($list as $b) {
+                $i = self::sliceAt($edges, $b['ts']);
+                $silent = $b['hint'] === DeviceReboots::SILENT ? 1 : 0;
+                $boots[$i][0]++;
+                $boots[$i][1] += $silent;
+                $bootTotals[0]++;
+                $bootTotals[1] += $silent;
+            }
+        }
+
         $counts = array_fill(0, $window->buckets, []);
         foreach ($rows as $row) {
             $i = (int) $row->bucket;
@@ -181,11 +206,14 @@ class OutageController extends Controller
             'to' => $window->to->toIso8601ZuluString(),
             'bucket_s' => $window->bucketSeconds,
             'groups' => array_values($groups),
+            'reboots' => ['total' => $bootTotals[0], 'silent' => $bootTotals[1]],
             'buckets' => array_map(fn (int $i) => [
                 'start' => $window->bucketStart($i)->toIso8601ZuluString(),
                 'end' => $window->bucketStart($i + 1)->toIso8601ZuluString(),
                 'total' => array_sum($counts[$i]),
                 'counts' => (object) $counts[$i],
+                'reboots' => $boots[$i][0],
+                'reboots_silent' => $boots[$i][1],
             ], range(0, $window->buckets - 1)),
         ]]);
     }
@@ -205,6 +233,12 @@ class OutageController extends Controller
      * few of the devices down, by name, and how many were parent down, for the tooltip. Groups
      * here rank by devices down at any point in the range, where the histogram ranks by devices
      * that went down in it.
+     *
+     * Reboots: each lane has `reboots`, sparse [slice, reboots, of them silent, a few device ids], for its group's
+     * devices, including ones that rebooted but never went down (they don't count in `devices`).
+     * A reboot whose group has no lane is only in the `reboots` totals. On the Kind lanes a reboot
+     * goes on the lane of the kind the device was in then (or just before), and one with no
+     * downtime near it on an extra lane, `kind:rebooted` ("Rebooted, not seen down").
      */
     public function lanes(Request $request): JsonResponse
     {
@@ -264,9 +298,7 @@ class OutageController extends Controller
 
         // Per lane, per slice: how many were down, a few of them (names sorted, for the tooltip),
         // and how many of them were parent down (always 0 on the Kind lanes, which split it out).
-        $names = Device::query()->whereIn('id', $deviceIds)->get(['id', 'name', 'alias'])
-            ->mapWithKeys(fn (Device $d) => [(int) $d->id => trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name])
-            ->all();
+        $names = $this->namesOf($deviceIds);
         $cells = [];
         $peak = [];
         foreach ($marks as $i => $byLane) {
@@ -288,6 +320,56 @@ class OutageController extends Controller
             }
         }
 
+        // Reboots per lane, per slice: [slice, reboots, of them silent].
+        $boots = $this->rebootsFor($v, $edges[0], $edges[$slices], $now);
+        $bootLaneOf = $groupBy === 'kind' ? null : $this->groupsOf(array_keys($boots), $groupBy, $v, $request);
+        $bootMarks = [];
+        $bootTotals = [0, 0];
+        $rebootedOnly = [];
+        foreach ($boots as $id => $list) {
+            foreach ($list as $b) {
+                $silent = $b['hint'] === DeviceReboots::SILENT ? 1 : 0;
+                $bootTotals[0]++;
+                $bootTotals[1] += $silent;
+                if ($bootLaneOf === null) {
+                    $key = $this->bootKindLane($kinds[$id] ?? [], $b['ts']);
+                    if ($key === self::REBOOTED_LANE) {
+                        $rebootedOnly[$id] = true;
+                    }
+                } else {
+                    $key = isset($named[$bootLaneOf[$id]['key']]) ? $bootLaneOf[$id]['key'] : 'other';
+                }
+                $i = self::sliceAt($edges, $b['ts']);
+                $bootMarks[$key][$i][0] = ($bootMarks[$key][$i][0] ?? 0) + 1;
+                $bootMarks[$key][$i][1] = ($bootMarks[$key][$i][1] ?? 0) + $silent;
+                $bootMarks[$key][$i][2][$id] = true;
+            }
+        }
+        if ($rebootedOnly !== []) {
+            $groups[self::REBOOTED_LANE] = ['key' => self::REBOOTED_LANE, 'label' => 'Rebooted, not seen down', 'map_id' => null, 'type' => null, 'kind' => 'rebooted', 'devices' => count($rebootedOnly)];
+            $size[self::REBOOTED_LANE] = $everyone;
+        }
+        $bootIds = array_keys(array_diff_key($boots, $names));
+        if ($bootIds !== []) {
+            $names += $this->namesOf($bootIds);
+        }
+        $bootCells = [];
+        foreach ($bootMarks as $key => $bySlice) {
+            if (! isset($groups[$key])) {
+                continue; // a group with no lane: only in the totals
+            }
+            ksort($bySlice);
+            foreach ($bySlice as $i => [$n, $silent, $ids]) {
+                $ids = array_keys($ids);
+                usort($ids, fn (int $a, int $b) => [mb_strtolower($names[$a] ?? ''), $a] <=> [mb_strtolower($names[$b] ?? ''), $b]);
+                $sample = array_slice($ids, 0, self::LANE_SAMPLE);
+                $bootCells[$key][] = [$i, $n, $silent, $sample];
+                foreach ($sample as $id) {
+                    $sampled[$id] = $names[$id] ?? "#{$id}";
+                }
+            }
+        }
+
         $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
 
         return response()->json(['data' => [
@@ -296,12 +378,14 @@ class OutageController extends Controller
             'from' => $window->from->toIso8601ZuluString(),
             'to' => $window->to->toIso8601ZuluString(),
             'now' => $iso($now),
+            'reboots' => ['total' => $bootTotals[0], 'silent' => $bootTotals[1]],
             'bucket_s' => $window->bucketSeconds,
             'edges' => array_map($iso, $edges),
             'lanes' => array_values(array_map(fn (array $g) => $g + [
                 'size' => max($size[$g['key']] ?? 0, $g['devices']),
                 'peak' => $peak[$g['key']] ?? 0,
                 'cells' => $cells[$g['key']] ?? [],
+                'reboots' => $bootCells[$g['key']] ?? [],
             ], $groups)),
             'names' => (object) $sampled,
         ]]);
@@ -312,14 +396,31 @@ class OutageController extends Controller
      * Lanes view's opened lane: the LANE_DEVICES with the most downtime in the range, each with
      * its downtime split by kind ([start, end, kind] in ISO, kind down / parent / maintenance), and
      * how many devices the lane has in all. Same filters and grouping as lanes().
+     *
+     * Each device also lists its reboots in the range, [at, hint, estimated]: the recorded ones
+     * and, when the poller missed it, the boot worked out from its last uptime reading. The Kind
+     * view's `kind:rebooted` lane lists the devices with reboots no downtime explains, most first.
      */
     public function laneDevices(Request $request): JsonResponse
     {
         $v = $request->validate([...$this->laneRules(), 'lane' => ['required', 'string', 'max:64']]);
-        [, $groupBy, , , $spans, $kinds] = $this->laneDowntime($v);
+        [, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
         $lane = $v['lane'];
+        $from = $edges[0];
+        $to = $edges[count($edges) - 1];
+        $bootCount = [];
 
-        if ($groupBy === 'kind') {
+        if ($groupBy === 'kind' && $lane === self::REBOOTED_LANE) {
+            $kind = 'rebooted';
+            foreach ($this->rebootsFor($v, $from, $to, $now) as $id => $list) {
+                foreach ($list as $b) {
+                    if ($this->bootKindLane($kinds[$id] ?? [], $b['ts']) === self::REBOOTED_LANE) {
+                        $bootCount[$id] = ($bootCount[$id] ?? 0) + 1;
+                    }
+                }
+            }
+            $members = array_keys($bootCount);
+        } elseif ($groupBy === 'kind') {
             $kind = str_starts_with($lane, 'kind:') ? substr($lane, 5) : '';
             $members = array_keys(array_filter($kinds, fn (array $split) => ($split[$kind] ?? []) !== []));
         } else {
@@ -331,12 +432,19 @@ class OutageController extends Controller
 
         $downS = [];
         foreach ($members as $id) {
-            $downS[$id] = $groupBy === 'kind' ? Intervals::length($kinds[$id][$kind]) : Intervals::length($spans[$id]);
+            $downS[$id] = match (true) {
+                $groupBy !== 'kind' => Intervals::length($spans[$id]),
+                $kind === 'rebooted' => Intervals::length($spans[$id] ?? []),
+                default => Intervals::length($kinds[$id][$kind]),
+            };
         }
-        $devices = Device::query()->whereIn('id', $members)->get(['id', 'name', 'alias', 'device_type'])->keyBy('id');
-        uasort($downS, fn (int $a, int $b) => $b <=> $a);
-        $top = array_slice(array_keys($downS), 0, self::LANE_DEVICES);
-        usort($top, fn (int $a, int $b) => [-$downS[$a], mb_strtolower((string) ($devices[$a]->name ?? '')), $a] <=> [-$downS[$b], mb_strtolower((string) ($devices[$b]->name ?? '')), $b]);
+        $devices = Device::query()->whereIn('id', $members)->get(['id', 'name', 'alias', 'device_type', 'uptime_seconds', 'uptime_at'])->keyBy('id');
+        // Most downtime first (on the rebooted lane, most reboots), then by name.
+        $rank = fn (int $id): array => [-($bootCount[$id] ?? 0), -$downS[$id], mb_strtolower((string) ($devices[$id]->name ?? '')), $id];
+        $top = $members;
+        usort($top, fn (int $a, int $b) => $rank($a) <=> $rank($b));
+        $top = array_slice($top, 0, self::LANE_DEVICES);
+        $reboots = $this->deviceReboots(array_intersect_key($devices->all(), array_flip($top)), $from, $to, $now);
 
         $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
         $rows = [];
@@ -359,10 +467,96 @@ class OutageController extends Controller
                 'device_type' => $d->device_type?->value ?? $d->device_type,
                 'down_s' => $downS[$id],
                 'segments' => $segments,
+                'reboots' => $reboots[$id] ?? [],
             ];
         }
 
         return response()->json(['data' => ['lane' => $lane, 'total' => count($members), 'devices' => $rows]]);
+    }
+
+    /**
+     * device id => what the page calls it (the alias, else the name).
+     *
+     * @param  list<int>  $deviceIds
+     * @return array<int, string>
+     */
+    private function namesOf(array $deviceIds): array
+    {
+        $out = [];
+        foreach (array_chunk($deviceIds, 1000) as $chunk) {
+            foreach (Device::query()->whereIn('id', $chunk)->get(['id', 'name', 'alias']) as $d) {
+                $out[(int) $d->id] = trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Recorded reboots, with hints, of every device the page's map and type filters let in.
+     *
+     * @param  array<string, mixed>  $v
+     * @return array<int, list<array{ts: int, hint: string}>>
+     */
+    private function rebootsFor(array $v, int $from, int $to, int $now): array
+    {
+        return DeviceReboots::hinted($this->candidateDevices($v), $from, $to, $now);
+    }
+
+    /**
+     * An opened lane's reboots per device: recorded ones plus the worked-out last boot, oldest
+     * first, each [at (ISO), hint, estimated].
+     *
+     * @param  array<int, Device>  $devices
+     * @return array<int, list<array{0: string, 1: string, 2: bool}>>
+     */
+    private function deviceReboots(array $devices, int $from, int $to, int $now): array
+    {
+        $ids = array_map('intval', array_keys($devices));
+        if ($ids === []) {
+            return [];
+        }
+        $recorded = DeviceReboots::recorded($ids, $from, $to);
+        $outages = OutageKinds::outageSpans($ids, $from - DeviceReboots::AFTER_OUTAGE_S, $to, $now);
+        $maintenance = OutageKinds::maintenance($ids, $from, $to);
+
+        $out = [];
+        foreach ($devices as $id => $d) {
+            $boots = $recorded[$id] ?? [];
+            $estimate = DeviceReboots::lastBoot($d, $boots, $from, $to);
+            if ($estimate !== null) {
+                $boots[] = $estimate;
+                usort($boots, fn (array $a, array $b) => $a['ts'] <=> $b['ts']);
+            }
+            foreach ($boots as $b) {
+                $out[$id][] = [
+                    CarbonImmutable::createFromTimestamp($b['ts'], 'UTC')->toIso8601ZuluString(),
+                    DeviceReboots::hint($b['ts'], $maintenance[$id] ?? [], $outages[$id] ?? []),
+                    $b['estimated'],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The Kind lane a reboot at $t goes on: the kind the device was in then, or up to
+     * AFTER_OUTAGE_S after (maintenance first, then parent down, then down), else the rebooted lane.
+     *
+     * @param  array<string, list<array{0: int, 1: int}>>  $split
+     */
+    private function bootKindLane(array $split, int $t): string
+    {
+        foreach ([OutageKinds::MAINTENANCE, OutageKinds::PARENT, OutageKinds::DOWN] as $kind) {
+            foreach ($split[$kind] ?? [] as [$s, $e]) {
+                if ($t >= $s && $t <= $e + DeviceReboots::AFTER_OUTAGE_S) {
+                    return "kind:{$kind}";
+                }
+            }
+        }
+
+        return self::REBOOTED_LANE;
     }
 
     /** @return array<string, list<mixed>> */

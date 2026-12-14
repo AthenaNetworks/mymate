@@ -5,6 +5,8 @@ import { readEventsPrefs, writeEventsPrefs } from '../../device-page/lib/eventsP
 import { openDevicePage } from '../../device-page/lib/location';
 import type { EventRange } from '../../device-page/api/devicePage';
 import { displayName } from '../../../lib/deviceName';
+import { REBOOT_COLOUR } from '../../maps/components/UptimeStrip';
+import { REBOOT_HINTS } from '../../maps/lib/availabilityList';
 import type { DeviceType, OutageLane, OutageLaneDevices, OutageLanes as Lanes, OutageRange } from '../../../types';
 
 /**
@@ -21,10 +23,19 @@ import type { DeviceType, OutageLane, OutageLaneDevices, OutageLanes as Lanes, O
  * A lane's name opens it into its devices (one lane at a time): the ones with the most downtime,
  * each a thin bar split into down, parent down and maintenance, on the same time axis. A device's
  * name opens its Events tab at the nearest range; "and N more" lists the whole lane below.
+ *
+ * Reboots (the Reboots toggle): a dot per slice in a band along the top of each lane, bigger for
+ * more, amber when no outage explains one (back within the ping interval). Hover says which;
+ * clicking opens the device's Events tab when it's one device, else lists that slice. The Kind
+ * view adds a "Rebooted, not seen down" lane, drawn as dots only. An opened lane's devices show
+ * each reboot over their bar; a hollow dot is the last boot worked out from uptime.
  */
 
+/** A reboot no outage explains (back within the ping interval). */
+export const SILENT_REBOOT_COLOUR = '#f59e0b';
+
 /** Down / parent down / maintenance, in the availability strips' colours (UptimeStrip). */
-export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8' } as const;
+export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8', rebooted: SILENT_REBOOT_COLOUR } as const;
 const KIND_WORDS = { down: 'Down', parent: 'Parent down', maintenance: 'In maintenance' } as const;
 
 /** The device page's Events tab range nearest to (and not shorter than) an Outages range. */
@@ -63,7 +74,11 @@ export interface LanePick {
 }
 
 const LANE_H = 26;
+const DOT_H = 9; // the reboot band above each lane
 const NEUTRAL = '#7b828c';
+
+/** A reboot dot's radius for this many reboots in a slice. */
+const dotR = (n: number, big = false) => (big ? (n > 2 ? 5.5 : n > 1 ? 4.5 : 3.5) : n > 2 ? 4 : n > 1 ? 3.25 : 2.5);
 
 interface Run {
     i0: number;
@@ -111,6 +126,7 @@ export function OutageLanes({
     laneDevices,
     laneDevicesLoading,
     range,
+    showReboots,
 }: {
     data: Lanes | undefined;
     isLoading: boolean;
@@ -122,13 +138,14 @@ export function OutageLanes({
     laneDevices: OutageLaneDevices | undefined;
     laneDevicesLoading: boolean;
     range: OutageRange | undefined;
+    showReboots: boolean;
 }) {
     const hatchId = `lanes-${useId().replace(/:/g, '')}`;
     const axisRef = useRef<HTMLDivElement>(null);
     const wrapRef = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(0);
     const [hover, setHover] = useState<Hover | null>(null);
-    const [drag, setDrag] = useState<{ key: string; a: number; b: number } | null>(null);
+    const [drag, setDrag] = useState<{ key: string; a: number; b: number; band: boolean } | null>(null);
 
     useEffect(() => {
         const el = axisRef.current;
@@ -151,9 +168,24 @@ export function OutageLanes({
         return i;
     };
 
-    const lanes = data?.lanes ?? [];
+    const lanes = useMemo(() => (data?.lanes ?? []).filter((l) => showReboots || l.kind !== 'rebooted'), [data?.lanes, showReboots]);
     const runs = useMemo(() => new Map(lanes.map((l) => [l.key, runsOf(l)])), [lanes]);
     const counts = useMemo(() => new Map(lanes.map((l) => [l.key, new Map(l.cells.map(([i, n, ids, parent]) => [i, { n, ids, parent }]))])), [lanes]);
+    const boots = useMemo(
+        () => new Map(lanes.map((l) => [l.key, new Map((l.reboots ?? []).map(([i, n, silent, ids]) => [i, { n, silent, ids }]))])),
+        [lanes],
+    );
+    // The band goes on every lane (so they line up) when anything rebooted.
+    const band = showReboots && (data?.reboots?.total ?? 0) > 0 ? DOT_H : 0;
+    const svgH = band + LANE_H;
+
+    // One device: its Events tab. Several: list that slice, as clicking a stretch does.
+    const onReboot = (lane: OutageLane, i: number) => {
+        const cell = boots.get(lane.key)?.get(i);
+        if (!cell) return;
+        if (cell.ids.length === 1) openEvents(cell.ids[0], range);
+        else pickSlices(lane, i, i);
+    };
 
     const pickSlices = (lane: OutageLane, i0: number, i1: number) => {
         const from = new Date(edges[i0]).toISOString();
@@ -179,11 +211,14 @@ export function OutageLanes({
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         const i = pointerSlice(e);
-        setDrag({ key: lane.key, a: i, b: i });
+        // A press on a reboot dot (the band, or anywhere on the rebooted lane) is about that reboot.
+        const onDot = (lane.kind === 'rebooted' || e.clientY - e.currentTarget.getBoundingClientRect().top < band) && boots.get(lane.key)?.has(i) === true;
+        setDrag({ key: lane.key, a: i, b: i, band: onDot });
     };
     const onUp = (lane: OutageLane) => {
         if (!drag || drag.key !== lane.key) return;
-        if (drag.a === drag.b) pickRunAt(lane, drag.a);
+        if (drag.a === drag.b && drag.band) onReboot(lane, drag.a);
+        else if (drag.a === drag.b) pickRunAt(lane, drag.a);
         else pickSlices(lane, Math.min(drag.a, drag.b), Math.max(drag.a, drag.b));
         setDrag(null);
     };
@@ -194,6 +229,7 @@ export function OutageLanes({
 
     const hovered = hover ? lanes.find((l) => l.key === hover.key) : undefined;
     const hoverCell = hover && hovered ? counts.get(hovered.key)?.get(hover.slice) : undefined;
+    const hoverBoots = hover && hovered && showReboots ? boots.get(hovered.key)?.get(hover.slice) : undefined;
 
     if (isLoading && !data) return <div className="h-40 animate-pulse rounded-lg bg-white/[0.03]" />;
 
@@ -220,6 +256,9 @@ export function OutageLanes({
                         const dim = pick !== null && pick.key !== lane.key;
                         const picked = pick && pick.key === lane.key ? { x0: xOf(Date.parse(pick.from)), x1: xOf(Date.parse(pick.to)) } : null;
                         const dragging = drag && drag.key === lane.key && drag.a !== drag.b ? { x0: xOf(edges[Math.min(drag.a, drag.b)]), x1: xOf(edges[Math.max(drag.a, drag.b) + 1]) } : null;
+                        const rebooted = lane.kind === 'rebooted';
+                        const laneBoots = showReboots ? (lane.reboots ?? []) : [];
+                        const bootCount = laneBoots.reduce((n, [, k]) => n + k, 0);
                         return (
                             <div key={lane.key} className="contents">
                                 <button
@@ -236,15 +275,20 @@ export function OutageLanes({
                                 </button>
                                 <svg
                                     width={width}
-                                    height={LANE_H}
-                                    className={`block touch-pan-y transition-opacity ${dim ? 'opacity-45' : ''} ${lane.cells.length > 0 ? 'cursor-pointer' : ''}`}
+                                    height={svgH}
+                                    className={`block touch-pan-y transition-opacity ${dim ? 'opacity-45' : ''} ${lane.cells.length > 0 || laneBoots.length > 0 ? 'cursor-pointer' : ''}`}
                                     role="img"
-                                    aria-label={`${lane.label}: ${lane.devices} of ${lane.size} down at some point, at most ${lane.peak} at once`}
+                                    aria-label={
+                                        rebooted
+                                            ? `${lane.label}: ${lane.devices} device${lane.devices === 1 ? '' : 's'}, ${bootCount} reboot${bootCount === 1 ? '' : 's'}`
+                                            : `${lane.label}: ${lane.devices} of ${lane.size} down at some point, at most ${lane.peak} at once${bootCount > 0 ? `; ${bootCount} reboot${bootCount === 1 ? '' : 's'}` : ''}`
+                                    }
                                     onPointerMove={(e) => onMove(lane, e)}
                                     onPointerDown={(e) => onDown(lane, e)}
                                     onPointerUp={() => onUp(lane)}
                                     onPointerCancel={() => setDrag(null)}
                                 >
+                                    <g transform={band ? `translate(0 ${band})` : undefined}>
                                     <rect width={width} height={LANE_H} rx={4} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />
                                     {nowMs < toMs && <rect x={xOf(nowMs)} width={Math.max(0, width - xOf(nowMs))} height={LANE_H} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />}
                                     {lane.cells.map(([i, n]) => {
@@ -285,12 +329,55 @@ export function OutageLanes({
                                             />
                                         );
                                     })}
+                                    </g>
+                                    {/* Reboot dots: in the band, or across the middle of the rebooted lane. Keyboard: Tab to one, Enter. */}
+                                    {laneBoots.map(([i, n, silent, ids]) => {
+                                        const cx = (xOf(edges[i]) + xOf(edges[i + 1])) / 2;
+                                        const cy = rebooted ? band + LANE_H / 2 : band / 2;
+                                        const one = ids.length === 1 ? (data?.names[ids[0]] ?? `#${ids[0]}`) : null;
+                                        return (
+                                            <circle
+                                                key={`boot-${i}`}
+                                                cx={cx}
+                                                cy={cy}
+                                                r={dotR(n, rebooted)}
+                                                fill={silent > 0 ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR}
+                                                tabIndex={0}
+                                                role="button"
+                                                aria-label={`${lane.label}: ${n} reboot${n === 1 ? '' : 's'} ${fmtSpan(edges[i], edges[i + 1])}${silent > 0 ? `, ${silent} not seen down` : ''}. ${one ? `Open ${one}'s events` : 'List them'}`}
+                                                className="outline-none focus-visible:stroke-white/80"
+                                                strokeWidth={1.5}
+                                                onFocus={() => setHover(null)}
+                                                onKeyDown={(e: KeyboardEvent<SVGCircleElement>) => {
+                                                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                                                    e.preventDefault();
+                                                    onReboot(lane, i);
+                                                }}
+                                            />
+                                        );
+                                    })}
                                 </svg>
-                                <div className={`text-right text-[11px] tabular-nums text-white/40 transition-opacity ${dim ? 'opacity-45' : ''}`}>
-                                    <span className="hidden sm:inline">
-                                        peak {lane.peak} of {lane.size}
-                                    </span>
-                                    <span className="sm:hidden">{lane.peak}</span>
+                                <div className={`self-end text-right text-[11px] leading-tight tabular-nums text-white/40 transition-opacity ${dim ? 'opacity-45' : ''}`}>
+                                    {rebooted ? (
+                                        <>
+                                            <span className="hidden sm:inline">
+                                                {bootCount} reboot{bootCount === 1 ? '' : 's'}
+                                            </span>
+                                            <span className="sm:hidden">{bootCount}</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span className="hidden sm:inline">
+                                                peak {lane.peak} of {lane.size}
+                                            </span>
+                                            <span className="sm:hidden">{lane.peak}</span>
+                                            {bootCount > 0 && (
+                                                <span className="hidden text-white/30 sm:block">
+                                                    {bootCount} reboot{bootCount === 1 ? '' : 's'}
+                                                </span>
+                                            )}
+                                        </>
+                                    )}
                                 </div>
                                 {openLane === lane.key && (
                                     <LaneDeviceRows
@@ -300,6 +387,7 @@ export function OutageLanes({
                                         xOf={xOf}
                                         onDevice={(id) => openEvents(id, range)}
                                         onMore={() => pickSlices(lane, 0, slices - 1)}
+                                        showReboots={showReboots}
                                     />
                                 )}
                             </div>
@@ -323,19 +411,23 @@ export function OutageLanes({
                 </div>
             )}
 
-            {hover && hovered && !drag && (
+            {hover && hovered && !drag && (hovered.kind !== 'rebooted' || hoverBoots) && (
                 <div
                     className="pointer-events-none absolute z-10 min-w-[11rem] max-w-[16rem] rounded-lg bg-surface/95 px-2.5 py-1.5 text-[11px] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.8)] ring-1 ring-white/10"
                     style={
                         hover.left > (wrapRef.current?.clientWidth ?? 0) / 2
-                            ? { right: (wrapRef.current?.clientWidth ?? 0) - hover.left + xOf(edges[hover.slice + 1]) - xOf(edges[hover.slice]) + 8, top: hover.top + LANE_H + 4 }
-                            : { left: hover.left + 8, top: hover.top + LANE_H + 4 }
+                            ? { right: (wrapRef.current?.clientWidth ?? 0) - hover.left + xOf(edges[hover.slice + 1]) - xOf(edges[hover.slice]) + 8, top: hover.top + svgH + 4 }
+                            : { left: hover.left + 8, top: hover.top + svgH + 4 }
                     }
                 >
                     <div className="mb-1 font-mono text-[10px] text-white/45">{fmtSpan(edges[hover.slice], edges[hover.slice + 1])}</div>
-                    <div className="mb-0.5 font-medium text-white/85">
-                        {hovered.label}: {hoverCell ? `${hoverCell.n} of ${hovered.size} down` : 'none down'}
-                    </div>
+                    {hovered.kind === 'rebooted' ? (
+                        <div className="mb-0.5 font-medium text-white/85">{hovered.label}</div>
+                    ) : (
+                        <div className="mb-0.5 font-medium text-white/85">
+                            {hovered.label}: {hoverCell ? `${hoverCell.n} of ${hovered.size} down` : 'none down'}
+                        </div>
+                    )}
                     {hoverCell && hoverCell.parent > 0 && <div className="mb-0.5 text-amber-200/80">{hoverCell.parent} of them parent down</div>}
                     {hoverCell && (
                         <div className="text-white/60">
@@ -343,7 +435,22 @@ export function OutageLanes({
                             {hoverCell.n > hoverCell.ids.length ? ` and ${hoverCell.n - hoverCell.ids.length} more` : ''}
                         </div>
                     )}
-                    {hoverCell && <div className="mt-1 text-[10px] text-white/35">Click to list this stretch, or drag to pick one</div>}
+                    {hoverBoots && (
+                        <div className={hoverCell ? 'mt-1' : ''}>
+                            <div className="flex items-center gap-1.5 text-white/75">
+                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: hoverBoots.silent > 0 ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR }} />
+                                {hoverBoots.n} reboot{hoverBoots.n === 1 ? '' : 's'}: {hoverBoots.ids.map((id) => data?.names[id] ?? `#${id}`).join(', ')}
+                                {hoverBoots.ids.length >= 4 ? ', …' : ''}
+                            </div>
+                            {hoverBoots.silent > 0 && (
+                                <div className="text-amber-200/80">
+                                    {hoverBoots.silent === hoverBoots.n ? (hoverBoots.n === 1 ? 'Not' : 'None') : `${hoverBoots.silent} not`} seen down: back within the ping interval
+                                </div>
+                            )}
+                            <div className="mt-1 text-[10px] text-white/35">{hoverBoots.ids.length === 1 ? 'Click the dot to open its events' : 'Click the dot to list this slice'}</div>
+                        </div>
+                    )}
+                    {hoverCell && !hoverBoots && <div className="mt-1 text-[10px] text-white/35">Click to list this stretch, or drag to pick one</div>}
                 </div>
             )}
         </div>
@@ -358,6 +465,7 @@ function LaneDeviceRows({
     xOf,
     onDevice,
     onMore,
+    showReboots,
 }: {
     devices: OutageLaneDevices | undefined;
     isLoading: boolean;
@@ -365,6 +473,7 @@ function LaneDeviceRows({
     xOf: (t: number) => number;
     onDevice: (id: number) => void;
     onMore: () => void;
+    showReboots: boolean;
 }) {
     if (!devices) {
         return isLoading ? (
@@ -376,6 +485,9 @@ function LaneDeviceRows({
         ) : null;
     }
     const more = devices.total - devices.devices.length;
+    // A row of reboot dots above the bars when any listed device rebooted.
+    const dots = showReboots && devices.devices.some((d) => (d.reboots ?? []).length > 0) ? 8 : 0;
+    const rowH = dots + 10;
     return (
         <>
             {devices.devices.map((d) => {
@@ -391,16 +503,41 @@ function LaneDeviceRows({
                         <div className="sm:hidden" />
                         <div className="min-w-0">
                             <div className="flex sm:hidden">{link('')}</div>
-                            <svg width={width} height={10} className="block" role="img" aria-label={`${name}: down ${fmtDuration(d.down_s)}`}>
-                                <rect width={width} height={10} rx={2} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />
+                            <svg
+                                width={width}
+                                height={rowH}
+                                className="block"
+                                role="img"
+                                aria-label={`${name}: down ${fmtDuration(d.down_s)}${dots && d.reboots?.length ? `, ${d.reboots.length} reboot${d.reboots.length === 1 ? '' : 's'}` : ''}`}
+                            >
+                                <rect y={dots} width={width} height={10} rx={2} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />
                                 {d.segments.map(([s, e, kind]) => {
                                     const x = xOf(Date.parse(s));
                                     return (
-                                        <rect key={`${s}-${kind}`} x={x} width={Math.max(1.5, xOf(Date.parse(e)) - x)} height={10} rx={1} fill={KIND_COLOURS[kind]}>
+                                        <rect key={`${s}-${kind}`} x={x} y={dots} width={Math.max(1.5, xOf(Date.parse(e)) - x)} height={10} rx={1} fill={KIND_COLOURS[kind]}>
                                             <title>{`${KIND_WORDS[kind]}: ${fmtStamp(Date.parse(s))} – ${fmtStamp(Date.parse(e))}`}</title>
                                         </rect>
                                     );
                                 })}
+                                {dots > 0 &&
+                                    (d.reboots ?? []).map(([at, hint, estimated]) => {
+                                        const colour = !estimated && hint === 'silent' ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR;
+                                        return (
+                                            <circle
+                                                key={at}
+                                                cx={xOf(Date.parse(at))}
+                                                cy={3.5}
+                                                r={estimated ? 2.5 : 3}
+                                                fill={estimated ? 'none' : colour}
+                                                stroke={estimated ? colour : 'none'}
+                                                strokeWidth={1.5}
+                                                className="cursor-pointer"
+                                                onClick={() => onDevice(d.id)}
+                                            >
+                                                <title>{`${estimated ? 'Last boot (worked out from uptime, approximate)' : 'Rebooted'}: ${fmtStamp(Date.parse(at))}${estimated ? '' : `. ${REBOOT_HINTS[hint]}`}`}</title>
+                                            </circle>
+                                        );
+                                    })}
                             </svg>
                         </div>
                         <div className="self-end text-right text-[11px] tabular-nums text-white/40">{fmtDuration(d.down_s)}</div>

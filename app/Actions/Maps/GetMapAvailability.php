@@ -7,11 +7,11 @@ use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Support\DeviceEventRange;
+use App\Support\DeviceReboots;
 use App\Support\Intervals;
 use App\Support\MapTree;
 use App\Support\OutageKinds;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
 
 /**
  * The availability report for a map (GET /api/maps/{map}/availability): every device on the map
@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
  *    outage retention cutoff (outages that ended before it may have been pruned), as `measured_from`.
  *  - A device that isn't monitored has no uptime (null) and no strip: the page greys it out.
  *
- * Reboots come from uptime polling (device_reboots, as on the Events tab), so a device that's only
+ * Reboots come from uptime polling (DeviceReboots, as on the Events tab), so a device that's only
  * pinged has none. Each carries a hint: `maintenance` (inside a maintenance window: planned),
  * `outage` (during an outage or just after it ended: likely power) or `silent` (no outage near it:
  * back within the ping interval). When the poller didn't catch the latest reboot, the boot worked
@@ -52,12 +52,6 @@ class GetMapAvailability
 
     /** The most reboots listed per device (newest kept). */
     public const REBOOT_CAP = 50;
-
-    /** A reboot this soon after an outage ended still belongs to it (uptime is read every few minutes). */
-    private const AFTER_OUTAGE_S = 600;
-
-    /** A boot worked out from uptime within this of a recorded reboot is the same boot. */
-    private const SAME_BOOT_S = 300;
 
     /** @return array<string, mixed> */
     public function __invoke(Map $map, string $range, bool $withSubmaps, ?CarbonImmutable $now = null): array
@@ -97,7 +91,7 @@ class GetMapAvailability
         $outageIds = array_values(array_unique([...$devices->pluck('id')->all(), ...array_merge([], ...array_values($ancestors))]));
         [$spans, $lists] = $this->outages($outageIds, $fromAt, $toAt);
         $maintenance = OutageKinds::maintenance($devices->pluck('id')->all(), $from, $to);
-        $reboots = $this->reboots($devices->where('monitored', true)->pluck('id')->all(), $fromAt, $toAt);
+        $reboots = DeviceReboots::recorded($devices->where('monitored', true)->pluck('id')->all(), $from, $to);
 
         $buckets = self::BUCKETS[$range];
         $rows = [];
@@ -164,7 +158,7 @@ class GetMapAvailability
                 array_push($allDown, ...$down);
 
                 $boots = $reboots[$id] ?? [];
-                $estimate = $this->lastBoot($d, $boots, $from, $to);
+                $estimate = DeviceReboots::lastBoot($d, $boots, $from, $to);
                 if ($estimate !== null) {
                     $boots[] = $estimate;
                 }
@@ -174,7 +168,7 @@ class GetMapAvailability
                     'previous_uptime_s' => $b['previous_uptime_s'],
                     'estimated' => $b['estimated'],
                     'os_version' => $b['estimated'] ? $d->os_version : null,
-                    'hint' => $this->hint($b['ts'], $maint, $outageSpans),
+                    'hint' => DeviceReboots::hint($b['ts'], $maint, $outageSpans),
                 ], array_slice($boots, -self::REBOOT_CAP));
                 $row['reboot_count'] = count($boots);
             }
@@ -250,82 +244,6 @@ class GetMapAvailability
         }
 
         return [$spans, $lists];
-    }
-
-    /**
-     * Reboots the poller caught in the window, oldest first, per device.
-     *
-     * @param  list<int>  $deviceIds
-     * @return array<int, list<array{ts: int, previous_uptime_s: int|null, estimated: bool}>>
-     */
-    private function reboots(array $deviceIds, CarbonImmutable $fromAt, CarbonImmutable $toAt): array
-    {
-        $out = [];
-        foreach (array_chunk($deviceIds, 1000) as $chunk) {
-            $rows = DB::table('device_reboots')
-                ->whereIn('device_id', $chunk)
-                ->whereBetween('booted_at', [$fromAt, $toAt])
-                ->orderBy('booted_at')
-                ->get(['device_id', 'booted_at', 'previous_uptime_s']);
-            foreach ($rows as $r) {
-                $out[(int) $r->device_id][] = [
-                    'ts' => CarbonImmutable::parse($r->booted_at, 'UTC')->getTimestamp(),
-                    'previous_uptime_s' => $r->previous_uptime_s !== null ? (int) $r->previous_uptime_s : null,
-                    'estimated' => false,
-                ];
-            }
-        }
-
-        return $out;
-    }
-
-    /**
-     * The current boot worked out from the last uptime reading, when it's in the window and isn't
-     * one of the recorded reboots (the same boot, give or take the poll interval) - as the Events
-     * tab does.
-     *
-     * @param  list<array{ts: int, previous_uptime_s: int|null, estimated: bool}>  $recorded
-     * @return array{ts: int, previous_uptime_s: null, estimated: true}|null
-     */
-    private function lastBoot(Device $d, array $recorded, int $from, int $to): ?array
-    {
-        if ($d->uptime_seconds === null || $d->uptime_at === null) {
-            return null;
-        }
-        $booted = CarbonImmutable::instance($d->uptime_at)->getTimestamp() - (int) $d->uptime_seconds;
-        if ($booted < $from || $booted > $to) {
-            return null;
-        }
-        foreach ($recorded as $r) {
-            if (abs($r['ts'] - $booted) <= self::SAME_BOOT_S) {
-                return null;
-            }
-        }
-
-        return ['ts' => $booted, 'previous_uptime_s' => null, 'estimated' => true];
-    }
-
-    /**
-     * What a reboot most likely was: planned (in maintenance), part of an outage (during one or just
-     * after it ended: likely power), or silent (no outage near it: back within the ping interval).
-     *
-     * @param  list<array{0: int, 1: int}>  $maint
-     * @param  list<array{0: int, 1: int}>  $outages
-     */
-    private function hint(int $t, array $maint, array $outages): string
-    {
-        foreach ($maint as [$s, $e]) {
-            if ($t >= $s && $t < $e) {
-                return 'maintenance';
-            }
-        }
-        foreach ($outages as [$s, $e]) {
-            if ($t >= $s && $t <= $e + self::AFTER_OUTAGE_S) {
-                return 'outage';
-            }
-        }
-
-        return 'silent';
     }
 
     /**

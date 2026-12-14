@@ -19,6 +19,7 @@ export interface OutagePrefs {
     range: OutageRange;
     colourBy: OutageColourBy; // what the histogram's stacked segments (or the lanes) are
     chartView: OutageChartView; // bars of devices going down, or lanes of devices down
+    showReboots: boolean; // reboot markers on the charts
     histogramCollapsed: boolean;
 }
 
@@ -59,6 +60,7 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
     range: '24h',
     colourBy: 'map',
     chartView: 'histogram',
+    showReboots: true,
     histogramCollapsed: false,
 };
 
@@ -114,6 +116,7 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
             ...readFilters(raw, defaults),
             colourBy: raw.colourBy === 'type' || raw.colourBy === 'kind' ? raw.colourBy : 'map',
             chartView: raw.chartView === 'lanes' ? 'lanes' : 'histogram',
+            showReboots: raw.showReboots !== false,
             histogramCollapsed: raw.histogramCollapsed === true,
         };
     } catch {

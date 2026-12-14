@@ -58,6 +58,15 @@ of commit subjects.
   the same time axis split into down, parent down and maintenance, with its total downtime. A
   device's name opens its Events tab at the nearest range, and "and N more" lists the whole lane.
   New endpoint `GET /api/outages/lanes/devices` (`lane` = a lane's key).
+- Reboots on the Outages chart (a **Reboots** toggle in its header, on by default, remembered per
+  browser). The header counts them ("14 reboots, 4 not seen down"); the histogram gets a strip
+  under the bars with each bar's reboots; each lane gets a row of dots along its top, amber when
+  no outage explains the reboot (it came back within the ping interval). Hover for which devices;
+  click a dot to open the device's Events tab, or to list that slice when several rebooted. An
+  opened lane's devices show each reboot above their bar, with a hollow dot for the last boot
+  worked out from uptime. In Kind, a reboot sits over the lane of what the device was doing then,
+  and a "Rebooted, not seen down" lane collects the rest. Only devices polled over SNMP report
+  reboots. The histogram, lanes and lane devices responses gain `reboots` fields.
 - Coloured by type, the Outages chart lists device types in network order: Internet, Router,
   Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
   lanes. Maps are still listed biggest first.

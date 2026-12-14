@@ -799,18 +799,33 @@ export interface OutageHistogram {
     to: string;
     bucket_s: number;
     groups: OutageHistogramGroup[];
+    // Recorded reboots in the range (devices the map and type filters let in); silent = no outage explains it.
+    reboots?: OutageRebootTotals;
     // Distinct devices that went down in each bar; counts by group key (each device in one group).
-    buckets: { start: string; end: string; total: number; counts: Record<string, number> }[];
+    // reboots / reboots_silent: reboots in the bar (absent from an older server).
+    buckets: { start: string; end: string; total: number; counts: Record<string, number>; reboots?: number; reboots_silent?: number }[];
 }
+
+export interface OutageRebootTotals {
+    total: number;
+    silent: number;
+}
+
+/** What a reboot most likely was: planned, part of an outage, or never seen down. */
+export type RebootHint = 'maintenance' | 'outage' | 'silent';
 
 /** A lane of the Outages page's Lanes view: a histogram group, with devices down per slice. */
 export interface OutageLane extends OutageHistogramGroup {
     // `devices`: distinct devices down at any point in the range
-    kind: 'down' | 'parent' | 'maintenance' | null; // set on the Kind lanes
+    // set on the Kind lanes; 'rebooted' = reboots no downtime explains (drawn as reboots only)
+    kind: 'down' | 'parent' | 'maintenance' | 'rebooted' | null;
     size: number; // devices in the group (within the page's map and type filters)
     peak: number; // the most down in one slice
     // sparse; sample = a few device ids, by name; parent = how many of them were parent down
     cells: [slice: number, down: number, sample: number[], parent: number][];
+    // sparse: reboots of the group's devices per slice, how many were silent, and a few of the
+    // devices (ids, by name; names in `names`)
+    reboots?: [slice: number, reboots: number, silent: number, sample: number[]][];
 }
 
 /** An opened lane's devices: the ones with the most downtime, each split by kind. */
@@ -824,6 +839,8 @@ export interface OutageLaneDevices {
         device_type: DeviceType | null;
         down_s: number; // in the range (for a Kind lane, in that kind)
         segments: [start: string, end: string, kind: 'down' | 'parent' | 'maintenance'][];
+        // estimated: worked out from the last uptime reading (approximate; never counted)
+        reboots?: [at: string, hint: RebootHint, estimated: boolean][];
     }[];
 }
 
@@ -836,6 +853,7 @@ export interface OutageLanes {
     bucket_s: number; // a histogram bar; each is split into 4 slices
     edges: string[]; // slice boundaries, one more than the slices
     lanes: OutageLane[];
+    reboots?: OutageRebootTotals;
     names: Record<string, string>; // device id -> name, for the ids in the samples
 }
 
