@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { fmtStamp, fmtTick } from '../../device-page/lib/format';
-import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, OutageLane, OutageLanes as Lanes } from '../../../types';
+import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, OutageLane, OutageLaneDevices, OutageLanes as Lanes } from '../../../types';
 
 type OutageLanes_Kind = OutageLane['kind'];
 import type { OutageChartView, OutageColourBy } from '../lib/outagePrefs';
-import { OutageLanes, type LanePick } from './OutageLanes';
+import { KIND_COLOURS, OutageLanes, type LanePick } from './OutageLanes';
 
 /**
  * How many devices went down in each slice of the Outages page's range, as stacked bars: each
@@ -27,8 +27,6 @@ import { OutageLanes, type LanePick } from './OutageLanes';
 // separation and contrast on both the dark and light surfaces.
 const PALETTE = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9'];
 const NEUTRAL = '#7b828c';
-// The Kind lanes wear the availability strips' colours (UptimeStrip: rose, amber, sky).
-const KIND_COLOURS: Record<NonNullable<OutageLanes_Kind>, string> = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8' };
 const TYPE_COLOURS: Record<DeviceType, string> = {
     router: PALETTE[0],
     switch: PALETTE[1],
@@ -97,6 +95,10 @@ export interface OutageHistogramProps {
     lanesLoading: boolean;
     lanePick: LanePick | null;
     onPickLane: (p: LanePick | null) => void;
+    openLane: string | null;
+    onOpenLane: (key: string | null) => void;
+    laneDevices: OutageLaneDevices | undefined;
+    laneDevicesLoading: boolean;
 }
 
 export function OutageHistogram(p: OutageHistogramProps) {
@@ -210,6 +212,11 @@ export function OutageHistogram(p: OutageHistogramProps) {
                             colourOf={(key) => colours.get(key) ?? NEUTRAL}
                             pick={p.lanePick}
                             onPick={p.onPickLane}
+                            openLane={p.openLane}
+                            onOpenLane={p.onOpenLane}
+                            laneDevices={p.laneDevices}
+                            laneDevicesLoading={p.laneDevicesLoading}
+                            range={p.lanes?.range}
                         />
                     ) : (
                     <div ref={wrapRef} className="relative" style={{ height: HEIGHT }} onMouseLeave={() => setHover(null)}>

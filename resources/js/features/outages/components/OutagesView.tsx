@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { GearSix, Warning } from '@phosphor-icons/react';
-import { useOutageHistogram, useOutageLanes, useOutages } from '../api/getOutages';
+import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutages } from '../api/getOutages';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -156,6 +156,8 @@ export function OutagesView() {
     const [bar, setBar] = useState<{ start: string; end: string } | null>(null);
     // A stretch picked on a lane: the list shows that group's outages down at any point in it.
     const [lanePick, setLanePick] = useState<LanePick | null>(null);
+    // The lane opened into its devices (one at a time).
+    const [openLane, setOpenLane] = useState<string | null>(null);
     const { data: maps } = useMaps();
     const mapOptions = mapsInTreeOrder(maps ?? []);
     const hasSubmaps = mapId !== null && (maps ?? []).some((m) => m.parent_map_id === mapId);
@@ -181,6 +183,7 @@ export function OutagesView() {
     // Kind is a Lanes grouping only; the histogram shows maps meanwhile, and Kind comes back with Lanes.
     const histogram = useOutageHistogram({ state, ...shared }, colourBy === 'kind' ? 'map' : colourBy, !collapsed && chartView === 'histogram');
     const lanes = useOutageLanes({ state, ...shared }, colourBy, !collapsed && chartView === 'lanes');
+    const laneDevices = useOutageLaneDevices({ state, ...shared }, colourBy, openLane, !collapsed && chartView === 'lanes');
     const { go, menu } = useShowOnMap();
 
     useEffect(
@@ -195,6 +198,7 @@ export function OutagesView() {
     useEffect(() => setBar(null), [filterKey]);
     // Likewise a lane's stretch, and both when the chart is redrawn another way.
     useEffect(() => setLanePick(null), [filterKey, colourBy, chartView]);
+    useEffect(() => setOpenLane(null), [colourBy, chartView]);
     useEffect(() => setBar(null), [chartView]);
 
     const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
@@ -507,6 +511,10 @@ export function OutagesView() {
                     lanesLoading={lanes.isLoading}
                     lanePick={lanePick}
                     onPickLane={setLanePick}
+                    openLane={openLane}
+                    onOpenLane={setOpenLane}
+                    laneDevices={laneDevices.data?.lane === openLane ? laneDevices.data : undefined}
+                    laneDevicesLoading={laneDevices.isLoading}
                 />
 
                 {(bar || lanePick || (outages && outages.length >= 500)) && (

@@ -58,6 +58,9 @@ class OutageController extends Controller
     /** Lanes: each histogram bar is split into this many slices. */
     private const SLICES_PER_BAR = 4;
 
+    /** Lanes: how many of an opened lane's devices are listed under it. */
+    private const LANE_DEVICES = 8;
+
     /** Lanes: how many of a slice's devices are named in its tooltip. */
     private const LANE_SAMPLE = 4;
 
@@ -202,64 +205,10 @@ class OutageController extends Controller
      */
     public function lanes(Request $request): JsonResponse
     {
-        $v = $request->validate([
-            ...$this->filterRules(),
-            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
-            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type', 'kind'])],
-        ]);
-        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
-        $groupBy = $v['group_by'] ?? 'map';
-        $now = CarbonImmutable::now()->getTimestamp();
-
-        // Slice edges, in unix seconds: each bar split into SLICES_PER_BAR equal parts.
-        $edges = [];
-        for ($b = 0; $b < $window->buckets; $b++) {
-            $start = $window->bucketStart($b)->getTimestamp();
-            $end = $window->bucketStart($b + 1)->getTimestamp();
-            for ($k = 0; $k < self::SLICES_PER_BAR; $k++) {
-                $edges[] = $start + intdiv(($end - $start) * $k, self::SLICES_PER_BAR);
-            }
-        }
-        $edges[] = $window->to->getTimestamp();
+        $v = $request->validate($this->laneRules());
+        [$window, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
         $slices = count($edges) - 1;
-
-        $rows = $this->filtered($v)
-            ->where('started_at', '<', $window->to)
-            ->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $window->from))
-            ->select(['device_id', 'started_at', 'ended_at'])
-            ->toBase()
-            ->get();
-
-        // Each device's downtime in the range, merged; open outages run to now.
-        $windowStart = $edges[0];
-        $windowEnd = min($edges[$slices], $now);
-        $spans = [];
-        foreach ($rows as $row) {
-            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $windowStart);
-            $e = min($row->ended_at !== null ? CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp() : $now, $windowEnd);
-            if ($e > $s) {
-                $spans[(int) $row->device_id][] = [$s, $e];
-            }
-        }
-        $spans = array_map(fn (array $list) => Intervals::union($list), $spans);
         $deviceIds = array_keys($spans);
-
-        // The same downtime split by kind (down, parent down, maintenance; see OutageKinds): the
-        // Kind lanes are these, and the other lanes' tooltips count the parent down.
-        $kinds = [];
-        if ($deviceIds !== []) {
-            $ancestors = OutageKinds::ancestorsOf($deviceIds);
-            $upstreamIds = array_values(array_unique(array_merge([], ...array_values($ancestors))));
-            $upstreamSpans = OutageKinds::outageSpans($upstreamIds, $windowStart, $windowEnd, $now);
-            $maintenance = OutageKinds::maintenance($deviceIds, $windowStart, $windowEnd);
-            foreach ($spans as $id => $mine) {
-                $up = [];
-                foreach ($ancestors[$id] ?? [] as $a) {
-                    array_push($up, ...($upstreamSpans[$a] ?? []));
-                }
-                $kinds[$id] = OutageKinds::split($mine, Intervals::union($up), Intervals::clip($maintenance[$id] ?? [], $windowStart, $windowEnd));
-            }
-        }
 
         // slice => lane key => device id => true
         $marks = array_fill(0, $slices, []);
@@ -353,6 +302,141 @@ class OutageController extends Controller
             ], $groups)),
             'names' => (object) $sampled,
         ]]);
+    }
+
+    /**
+     * The devices of one lane (GET /api/outages/lanes/devices, `lane` = a lane's key), for the
+     * Lanes view's opened lane: the LANE_DEVICES with the most downtime in the range, each with
+     * its downtime split by kind ([start, end, kind] in ISO, kind down / parent / maintenance), and
+     * how many devices the lane has in all. Same filters and grouping as lanes().
+     */
+    public function laneDevices(Request $request): JsonResponse
+    {
+        $v = $request->validate([...$this->laneRules(), 'lane' => ['required', 'string', 'max:64']]);
+        [, $groupBy, , , $spans, $kinds] = $this->laneDowntime($v);
+        $lane = $v['lane'];
+
+        if ($groupBy === 'kind') {
+            $kind = str_starts_with($lane, 'kind:') ? substr($lane, 5) : '';
+            $members = array_keys(array_filter($kinds, fn (array $split) => ($split[$kind] ?? []) !== []));
+        } else {
+            $deviceIds = array_keys($spans);
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+            [$named] = $this->rankGroups($deviceIds, $groupOf);
+            $members = array_values(array_filter($deviceIds, fn (int $id) => (isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other') === $lane));
+        }
+
+        $downS = [];
+        foreach ($members as $id) {
+            $downS[$id] = $groupBy === 'kind' ? Intervals::length($kinds[$id][$kind]) : Intervals::length($spans[$id]);
+        }
+        $devices = Device::query()->whereIn('id', $members)->get(['id', 'name', 'alias', 'device_type'])->keyBy('id');
+        uasort($downS, fn (int $a, int $b) => $b <=> $a);
+        $top = array_slice(array_keys($downS), 0, self::LANE_DEVICES);
+        usort($top, fn (int $a, int $b) => [-$downS[$a], mb_strtolower((string) ($devices[$a]->name ?? '')), $a] <=> [-$downS[$b], mb_strtolower((string) ($devices[$b]->name ?? '')), $b]);
+
+        $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
+        $rows = [];
+        foreach ($top as $id) {
+            $d = $devices[$id] ?? null;
+            if ($d === null) {
+                continue;
+            }
+            $segments = [];
+            foreach ($kinds[$id] ?? [] as $kind => $intervals) {
+                foreach ($intervals as [$s, $e]) {
+                    $segments[] = [$iso($s), $iso($e), $kind];
+                }
+            }
+            usort($segments, fn (array $a, array $b) => strcmp($a[0], $b[0]));
+            $rows[] = [
+                'id' => $id,
+                'name' => $d->name,
+                'alias' => $d->alias,
+                'device_type' => $d->device_type?->value ?? $d->device_type,
+                'down_s' => $downS[$id],
+                'segments' => $segments,
+            ];
+        }
+
+        return response()->json(['data' => ['lane' => $lane, 'total' => count($members), 'devices' => $rows]]);
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function laneRules(): array
+    {
+        return [
+            ...$this->filterRules(),
+            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
+            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type', 'kind'])],
+        ];
+    }
+
+    /**
+     * What the lanes are drawn from: the window, its slice edges (each bar split into
+     * SLICES_PER_BAR equal parts, unix seconds), each device's downtime in it (merged; open
+     * outages run to now) and the same downtime split by kind (see OutageKinds).
+     *
+     * @param  array<string, mixed>  $v
+     * @return array{0: OutageWindow, 1: string, 2: int, 3: list<int>, 4: array<int, list<array{0: int, 1: int}>>, 5: array<int, array<string, list<array{0: int, 1: int}>>>}
+     */
+    private function laneDowntime(array $v): array
+    {
+        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
+        $groupBy = $v['group_by'] ?? 'map';
+        $now = CarbonImmutable::now()->getTimestamp();
+
+        // Slice edges, in unix seconds: each bar split into SLICES_PER_BAR equal parts.
+        $edges = [];
+        for ($b = 0; $b < $window->buckets; $b++) {
+            $start = $window->bucketStart($b)->getTimestamp();
+            $end = $window->bucketStart($b + 1)->getTimestamp();
+            for ($k = 0; $k < self::SLICES_PER_BAR; $k++) {
+                $edges[] = $start + intdiv(($end - $start) * $k, self::SLICES_PER_BAR);
+            }
+        }
+        $edges[] = $window->to->getTimestamp();
+        $slices = count($edges) - 1;
+
+        $rows = $this->filtered($v)
+            ->where('started_at', '<', $window->to)
+            ->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $window->from))
+            ->select(['device_id', 'started_at', 'ended_at'])
+            ->toBase()
+            ->get();
+
+        // Each device's downtime in the range, merged; open outages run to now.
+        $windowStart = $edges[0];
+        $windowEnd = min($edges[$slices], $now);
+        $spans = [];
+        foreach ($rows as $row) {
+            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $windowStart);
+            $e = min($row->ended_at !== null ? CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp() : $now, $windowEnd);
+            if ($e > $s) {
+                $spans[(int) $row->device_id][] = [$s, $e];
+            }
+        }
+        $spans = array_map(fn (array $list) => Intervals::union($list), $spans);
+        $deviceIds = array_keys($spans);
+
+        // The same downtime split by kind (down, parent down, maintenance; see OutageKinds): the
+        // Kind lanes are these, and the other lanes' tooltips count the parent down.
+        $kinds = [];
+        if ($deviceIds !== []) {
+            $ancestors = OutageKinds::ancestorsOf($deviceIds);
+            $upstreamIds = array_values(array_unique(array_merge([], ...array_values($ancestors))));
+            $upstreamSpans = OutageKinds::outageSpans($upstreamIds, $windowStart, $windowEnd, $now);
+            $maintenance = OutageKinds::maintenance($deviceIds, $windowStart, $windowEnd);
+            foreach ($spans as $id => $mine) {
+                $up = [];
+                foreach ($ancestors[$id] ?? [] as $a) {
+                    array_push($up, ...($upstreamSpans[$a] ?? []));
+                }
+                $kinds[$id] = OutageKinds::split($mine, Intervals::union($up), Intervals::clip($maintenance[$id] ?? [], $windowStart, $windowEnd));
+            }
+        }
+
+        return [$window, $groupBy, $now, $edges, $spans, $kinds];
     }
 
     /** The slice holding instant $t: the last edge at or before it (edges are sorted). */

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { DeviceType, Outage, OutageHistogram, OutageLanes, OutageRange } from '../../../types';
+import type { DeviceType, Outage, OutageHistogram, OutageLaneDevices, OutageLanes, OutageRange } from '../../../types';
 
 export type OutageQuery = {
     state?: 'open' | 'closed';
@@ -42,6 +42,7 @@ export const outageKeys = {
     list: (q: OutageQuery) => ['outages', 'list', filterParams(q), q.window ?? null] as const,
     histogram: (q: OutageQuery, groupBy: 'map' | 'type') => ['outages', 'histogram', filterParams(q), groupBy] as const,
     lanes: (q: OutageQuery, groupBy: 'map' | 'type' | 'kind') => ['outages', 'lanes', filterParams(q), groupBy] as const,
+    laneDevices: (q: OutageQuery, groupBy: 'map' | 'type' | 'kind', lane: string | null) => ['outages', 'lane-devices', filterParams(q), groupBy, lane] as const,
 };
 
 async function fetchOutages(q: OutageQuery): Promise<Outage[]> {
@@ -97,5 +98,20 @@ export function useOutageLanes(q: OutageQuery & { range: OutageRange }, groupBy:
         refetchInterval: 30000,
         enabled,
         placeholderData: keepPreviousData,
+    });
+}
+
+/** An opened lane's devices (the ones with the most downtime), with their downtime split by kind. */
+export function useOutageLaneDevices(q: OutageQuery & { range: OutageRange }, groupBy: 'map' | 'type' | 'kind', lane: string | null, enabled = true) {
+    return useQuery({
+        queryKey: outageKeys.laneDevices(q, groupBy, lane),
+        queryFn: async () => {
+            const { data } = await apiClient.get<{ data: OutageLaneDevices }>('/outages/lanes/devices', {
+                params: { ...filterParams(q), group_by: groupBy, lane },
+            });
+            return data.data;
+        },
+        refetchInterval: 30000,
+        enabled: enabled && lane !== null,
     });
 }

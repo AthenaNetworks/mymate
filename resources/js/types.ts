@@ -813,6 +813,20 @@ export interface OutageLane extends OutageHistogramGroup {
     cells: [slice: number, down: number, sample: number[], parent: number][];
 }
 
+/** An opened lane's devices: the ones with the most downtime, each split by kind. */
+export interface OutageLaneDevices {
+    lane: string;
+    total: number; // devices in the lane; more than listed when it's busy
+    devices: {
+        id: number;
+        name: string;
+        alias: string | null;
+        device_type: DeviceType | null;
+        down_s: number; // in the range (for a Kind lane, in that kind)
+        segments: [start: string, end: string, kind: 'down' | 'parent' | 'maintenance'][];
+    }[];
+}
+
 export interface OutageLanes {
     range: OutageRange;
     group_by: 'map' | 'type' | 'kind';

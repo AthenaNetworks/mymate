@@ -1,6 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { fmtStamp, fmtTick } from '../../device-page/lib/format';
-import type { DeviceType, OutageLane, OutageLanes as Lanes } from '../../../types';
+import { CaretDown, CaretRight } from '@phosphor-icons/react';
+import { fmtDuration, fmtStamp, fmtTick } from '../../device-page/lib/format';
+import { readEventsPrefs, writeEventsPrefs } from '../../device-page/lib/eventsPrefs';
+import { openDevicePage } from '../../device-page/lib/location';
+import type { EventRange } from '../../device-page/api/devicePage';
+import { displayName } from '../../../lib/deviceName';
+import type { DeviceType, OutageLane, OutageLaneDevices, OutageLanes as Lanes, OutageRange } from '../../../types';
 
 /**
  * The Outages page's Lanes view: one lane per map branch or device type (the histogram's groups),
@@ -12,7 +17,41 @@ import type { DeviceType, OutageLane, OutageLanes as Lanes } from '../../../type
  * Hover a slice for how many were down and which. Click a stretch to narrow the list to that group
  * while it was down, or drag across a lane for any stretch; click the picked stretch again to let
  * it go. Each stretch is also a button for the keyboard (Tab to it, Enter or Space).
+ *
+ * A lane's name opens it into its devices (one lane at a time): the ones with the most downtime,
+ * each a thin bar split into down, parent down and maintenance, on the same time axis. A device's
+ * name opens its Events tab at the nearest range; "and N more" lists the whole lane below.
  */
+
+/** Down / parent down / maintenance, in the availability strips' colours (UptimeStrip). */
+export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8' } as const;
+const KIND_WORDS = { down: 'Down', parent: 'Parent down', maintenance: 'In maintenance' } as const;
+
+/** The device page's Events tab range nearest to (and not shorter than) an Outages range. */
+function eventRangeFor(range: OutageRange | undefined): EventRange {
+    switch (range) {
+        case '1h':
+        case '2h':
+        case '4h':
+        case '6h':
+        case '12h':
+            return '12h';
+        case '24h':
+            return '24h';
+        case '1w':
+            return '7d';
+        case '2w':
+        case '1mo':
+            return '30d';
+        default:
+            return range === undefined ? '7d' : '90d';
+    }
+}
+
+function openEvents(deviceId: number, range: OutageRange | undefined) {
+    writeEventsPrefs({ ...readEventsPrefs(), range: eventRangeFor(range) });
+    openDevicePage(deviceId, null, new URLSearchParams({ tab: 'events' }));
+}
 
 export interface LanePick {
     key: string;
@@ -67,12 +106,22 @@ export function OutageLanes({
     colourOf,
     pick,
     onPick,
+    openLane,
+    onOpenLane,
+    laneDevices,
+    laneDevicesLoading,
+    range,
 }: {
     data: Lanes | undefined;
     isLoading: boolean;
     colourOf: (key: string) => string;
     pick: LanePick | null;
     onPick: (p: LanePick | null) => void;
+    openLane: string | null;
+    onOpenLane: (key: string | null) => void;
+    laneDevices: OutageLaneDevices | undefined;
+    laneDevicesLoading: boolean;
+    range: OutageRange | undefined;
 }) {
     const hatchId = `lanes-${useId().replace(/:/g, '')}`;
     const axisRef = useRef<HTMLDivElement>(null);
@@ -173,11 +222,18 @@ export function OutageLanes({
                         const dragging = drag && drag.key === lane.key && drag.a !== drag.b ? { x0: xOf(edges[Math.min(drag.a, drag.b)]), x1: xOf(edges[Math.max(drag.a, drag.b) + 1]) } : null;
                         return (
                             <div key={lane.key} className="contents">
-                                <div className={`flex min-w-0 items-center gap-2 text-xs transition-opacity ${dim ? 'opacity-45' : ''}`} title={lane.label}>
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenLane(openLane === lane.key ? null : lane.key)}
+                                    aria-expanded={openLane === lane.key}
+                                    title={`${openLane === lane.key ? 'Close' : 'Show the devices in'} ${lane.label}`}
+                                    className={`flex min-w-0 items-center gap-1.5 rounded text-left text-xs transition-opacity hover:text-white ${dim ? 'opacity-45' : ''}`}
+                                >
+                                    {openLane === lane.key ? <CaretDown className="hidden h-3 w-3 shrink-0 text-white/45 sm:block" /> : <CaretRight className="hidden h-3 w-3 shrink-0 text-white/45 sm:block" />}
                                     <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={lane.key === 'other' ? { background: `repeating-linear-gradient(45deg, ${NEUTRAL} 0 2px, ${NEUTRAL}73 2px 4px)` } : { backgroundColor: colourOf(lane.key) }} />
                                     <span className="hidden min-w-0 truncate text-white/80 sm:inline">{lane.label}</span>
                                     <span className="hidden shrink-0 tabular-nums text-white/40 sm:inline">{lane.devices}</span>
-                                </div>
+                                </button>
                                 <svg
                                     width={width}
                                     height={LANE_H}
@@ -236,6 +292,16 @@ export function OutageLanes({
                                     </span>
                                     <span className="sm:hidden">{lane.peak}</span>
                                 </div>
+                                {openLane === lane.key && (
+                                    <LaneDeviceRows
+                                        devices={laneDevices}
+                                        isLoading={laneDevicesLoading}
+                                        width={width}
+                                        xOf={xOf}
+                                        onDevice={(id) => openEvents(id, range)}
+                                        onMore={() => pickSlices(lane, 0, slices - 1)}
+                                    />
+                                )}
                             </div>
                         );
                     })}
@@ -281,5 +347,75 @@ export function OutageLanes({
                 </div>
             )}
         </div>
+    );
+}
+
+/** The rows under an opened lane: each device's downtime on the lane's time axis. */
+function LaneDeviceRows({
+    devices,
+    isLoading,
+    width,
+    xOf,
+    onDevice,
+    onMore,
+}: {
+    devices: OutageLaneDevices | undefined;
+    isLoading: boolean;
+    width: number;
+    xOf: (t: number) => number;
+    onDevice: (id: number) => void;
+    onMore: () => void;
+}) {
+    if (!devices) {
+        return isLoading ? (
+            <>
+                <div />
+                <div className="h-3 animate-pulse rounded bg-white/[0.04]" />
+                <div />
+            </>
+        ) : null;
+    }
+    const more = devices.total - devices.devices.length;
+    return (
+        <>
+            {devices.devices.map((d) => {
+                const name = displayName(d);
+                const link = (cls: string) => (
+                    <button type="button" onClick={() => onDevice(d.id)} title={`Open ${name}'s events`} className={`min-w-0 truncate text-left text-[11px] text-white/65 hover:text-white hover:underline ${cls}`}>
+                        {name}
+                    </button>
+                );
+                return (
+                    <div key={d.id} className="contents">
+                        <div className="hidden min-w-0 pl-[1.125rem] sm:flex">{link('')}</div>
+                        <div className="sm:hidden" />
+                        <div className="min-w-0">
+                            <div className="flex sm:hidden">{link('')}</div>
+                            <svg width={width} height={10} className="block" role="img" aria-label={`${name}: down ${fmtDuration(d.down_s)}`}>
+                                <rect width={width} height={10} rx={2} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />
+                                {d.segments.map(([s, e, kind]) => {
+                                    const x = xOf(Date.parse(s));
+                                    return (
+                                        <rect key={`${s}-${kind}`} x={x} width={Math.max(1.5, xOf(Date.parse(e)) - x)} height={10} rx={1} fill={KIND_COLOURS[kind]}>
+                                            <title>{`${KIND_WORDS[kind]}: ${fmtStamp(Date.parse(s))} – ${fmtStamp(Date.parse(e))}`}</title>
+                                        </rect>
+                                    );
+                                })}
+                            </svg>
+                        </div>
+                        <div className="self-end text-right text-[11px] tabular-nums text-white/40">{fmtDuration(d.down_s)}</div>
+                    </div>
+                );
+            })}
+            {more > 0 && (
+                <>
+                    <div className="hidden sm:block" />
+                    <button type="button" onClick={onMore} className="col-span-2 text-left text-[11px] text-emerald-300/80 hover:text-emerald-200 sm:col-span-1 sm:pl-0">
+                        and {more} more: list them
+                    </button>
+                    <div />
+                </>
+            )}
+        </>
     );
 }

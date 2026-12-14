@@ -54,6 +54,10 @@ of commit subjects.
   maintenance window covering the device), so a cascade reads as a few devices down and then many
   parent down. The map and type lanes' tooltips say how many of those down were parent down.
   `GET /api/outages/lanes` takes `group_by=kind`.
+  Click a lane's name to open it into its devices: the 8 with the most downtime, each a thin bar on
+  the same time axis split into down, parent down and maintenance, with its total downtime. A
+  device's name opens its Events tab at the nearest range, and "and N more" lists the whole lane.
+  New endpoint `GET /api/outages/lanes/devices` (`lane` = a lane's key).
 
 ## [2.3.0] - 2026-12-10
 

@@ -192,6 +192,42 @@ class OutageLanesTest extends TestCase
         $this->assertSame(1, $onlyAps['lanes'][0]['size']);
     }
 
+    public function test_an_opened_lane_lists_its_devices_with_the_most_downtime_split_by_kind(): void
+    {
+        $this->actingAsUser();
+        $switch = Device::factory()->create(['name' => 'sw', 'device_type' => DeviceType::Switch]);
+        $this->down($switch, '2026-11-17 10:00:00', 1800);
+        $aps = [];
+        foreach (range(1, 10) as $i) {
+            // ap-1 down 10 minutes ... ap-10 down 100; ap-10 hangs off the switch
+            $aps[$i] = Device::factory()->create(['name' => "ap-{$i}", 'device_type' => DeviceType::Ap, 'parent_device_id' => $i === 10 ? $switch->id : null]);
+            $this->down($aps[$i], '2026-11-17 10:00:00', 600 * $i);
+        }
+
+        $data = $this->getJson('/api/outages/lanes/devices?tz='.urlencode(self::TZ).'&range=24h&group_by=type&lane=type:ap')->assertOk()->json('data');
+
+        $this->assertSame('type:ap', $data['lane']);
+        $this->assertSame(10, $data['total']);
+        $this->assertSame(['ap-10', 'ap-9', 'ap-8', 'ap-7', 'ap-6', 'ap-5', 'ap-4', 'ap-3'], array_column($data['devices'], 'name'));
+        $this->assertSame(6000, $data['devices'][0]['down_s']);
+        $this->assertSame('ap', $data['devices'][0]['device_type']);
+        // ap-10 was parent down while the switch was, then down on its own
+        $this->assertSame([
+            ['2026-11-17T10:00:00Z', '2026-11-17T10:30:00Z', 'parent'],
+            ['2026-11-17T10:30:00Z', '2026-11-17T11:40:00Z', 'down'],
+        ], $data['devices'][0]['segments']);
+
+        // A Kind lane: its devices, ranked by time in that kind.
+        $parent = $this->getJson('/api/outages/lanes/devices?tz='.urlencode(self::TZ).'&range=24h&group_by=kind&lane=kind:parent')->assertOk()->json('data');
+        $this->assertSame(1, $parent['total']);
+        $this->assertSame([['ap-10', 1800]], array_map(fn ($d) => [$d['name'], $d['down_s']], $parent['devices']));
+
+        // A lane that isn't there is simply empty.
+        $none = $this->getJson('/api/outages/lanes/devices?range=24h&group_by=type&lane=type:router')->assertOk()->json('data');
+        $this->assertSame([0, []], [$none['total'], $none['devices']]);
+        $this->getJson('/api/outages/lanes/devices?range=24h&group_by=type')->assertUnprocessable();
+    }
+
     public function test_the_list_can_show_outages_down_during_a_stretch(): void
     {
         $this->actingAsUser();
@@ -230,10 +266,13 @@ class OutageLanesTest extends TestCase
         $this->assertSame(['Mine'], array_column($data['lanes'], 'label'));
         $this->assertSame(1, $data['lanes'][0]['size']);
         $this->assertSame(['visible'], array_values($data['names']));
+        $opened = $this->getJson("/api/outages/lanes/devices?range=24h&group_by=map&lane=map:{$mine->id}")->assertOk()->json('data');
+        $this->assertSame(['visible'], array_column($opened['devices'], 'name'));
 
         $user->forceFill(['permissions' => []])->save();
         $this->actingAs($user->fresh());
         $this->getJson('/api/outages/lanes?range=24h')->assertForbidden();
+        $this->getJson('/api/outages/lanes/devices?range=24h&lane=other')->assertForbidden();
     }
 
     public function test_it_needs_a_known_range_and_grouping(): void
