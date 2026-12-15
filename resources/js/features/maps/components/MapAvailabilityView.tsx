@@ -382,8 +382,7 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
                                             </span>
                                         </button>
                                     </th>
-                                    <td className="border-b border-white/[0.04] px-0 pb-2 pt-1">
-                                        <RebootLane device={d} from={from} to={to} onHover={onReboot(d)} />
+                                    <td className="border-b border-white/[0.04] px-0 py-2">
                                         <button
                                             type="button"
                                             onClick={() => openEvents(d.id, data.range)}
@@ -392,6 +391,7 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
                                             className="relative block w-full"
                                         >
                                             <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} onHover={onHover(d)} />
+                                            {d.reboots.length > 0 && <RebootLane device={d} from={from} to={to} onHover={onReboot(d)} />}
                                             {!d.monitored && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-white/45">Not monitored</span>}
                                         </button>
                                     </td>
@@ -485,9 +485,9 @@ function Cards({ data, devices, onOpen }: { data: MapAvailability; devices: MapA
                         </span>
                         <span className={`text-sm font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{d.monitored ? fmtUptime(d.uptime_pct) : 'Not monitored'}</span>
                     </span>
-                    <span className="mb-1.5 mt-2 block">
-                        {d.reboots.length > 0 && <RebootLane device={d} from={from} to={to} />}
+                    <span className="relative mb-1.5 mt-2 block">
                         <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} height={14} />
+                        {d.reboots.length > 0 && <RebootLane device={d} from={from} to={to} />}
                     </span>
                     <span className="block text-[11px] text-white/45">
                         {DEVICE_TYPE_OPTIONS.find((o) => o.value === (d.device_type ?? 'unknown'))?.label ?? 'Unknown'}
@@ -555,8 +555,10 @@ function DeviceSheet({ data, device, onClose }: { data: MapAvailability; device:
                 {DEVICE_TYPE_OPTIONS.find((o) => o.value === (device.device_type ?? 'unknown'))?.label ?? 'Unknown'}
                 {device.mgmt_ip && ` - ${device.mgmt_ip}`} - last {RANGE_WORDS[data.range]}
             </p>
-            {device.reboots.length > 0 && <RebootLane device={device} from={from} to={to} />}
-            <UptimeStrip device={device} from={from} to={to} buckets={data.bucket_count} height={20} />
+            <div className="relative">
+                <UptimeStrip device={device} from={from} to={to} buckets={data.bucket_count} height={20} />
+                {device.reboots.length > 0 && <RebootLane device={device} from={from} to={to} />}
+            </div>
             <p className="mb-1 mt-4 text-[11px] uppercase tracking-wider text-white/45">{counts.join(' - ')}</p>
             {items.length > 0 && (
                 <ul className="divide-y divide-white/[0.06]">

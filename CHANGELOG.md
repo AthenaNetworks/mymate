@@ -25,7 +25,7 @@ of commit subjects.
   sub-map. "Parent down" is worked out from the device's parent chain; maintenance windows are
   left out of the uptime; devices that aren't monitored are greyed out. On a phone the devices
   are cards, a tap opens their outages, and the filters move into a sheet. It shows Outages data,
-  so restricted operators need the Outages grant as well as the map. Reboots show as dots above
+  so restricted operators need the Outages grant as well as the map. Reboots show as dots on
   each strip, with a hint on hover (during maintenance, during or just after an outage so likely
   power, or no outage recorded); when the poller missed a reboot, a hollow "last boot" dot is
   worked out from the device's uptime. A "Most reboots" sort puts the busiest rebooters first.
