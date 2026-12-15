@@ -26,6 +26,12 @@ of commit subjects.
   (`none` for no cause), and alert events by `--alert-type`, `--policy` and `--device`. `--dry-run`
   shows what would go, broken down by device and type; a manual run asks before deleting unless
   `--force`, and every run logs what it deleted.
+- `php artisan mymate:devices:reset-history` puts devices back to a clean slate, for placeholders
+  drawn on a map before they're installed: status unknown, and every outage and alert event for
+  them deleted, open and firing ones included. Pick devices with `--device` and/or `--map` (with
+  `--include-submaps`); it never resets every device. `--unmonitor` also pauses their monitoring
+  so they stay unknown, `--with-reboots` clears reboot history too, and `--dry-run` shows what
+  would change. It asks first unless `--force`, and logs what it did.
 
 ## [2.3.0] - 2026-12-10
 
