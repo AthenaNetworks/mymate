@@ -102,20 +102,29 @@ export function UptimeStrip({
 /** The reboot colour, the same as the Events tab's reboot markers. */
 export const REBOOT_COLOUR = MARKER_COLOURS.reboot;
 
-/** A reboot dot: solid when the poller caught it, hollow for the last boot worked out from uptime. */
+/**
+ * A reboot dot: solid when the poller caught it, hollow for the last boot worked out from uptime.
+ * Both wear a ring in the page's surface colour, so they stand out on any strip colour.
+ */
 export function RebootDot({ estimated, className = '', style }: { estimated: boolean; className?: string; style?: CSSProperties }) {
     return (
         <span
             aria-hidden
             className={`block h-2 w-2 rounded-full ${className}`}
-            style={estimated ? { boxShadow: `inset 0 0 0 2px ${REBOOT_COLOUR}`, ...style } : { backgroundColor: REBOOT_COLOUR, boxShadow: '0 0 0 2px var(--color-surface)', ...style }}
+            style={
+                estimated
+                    ? { backgroundColor: 'var(--color-surface)', boxShadow: `inset 0 0 0 2px ${REBOOT_COLOUR}, 0 0 0 2px var(--color-surface)`, ...style }
+                    : { backgroundColor: REBOOT_COLOUR, boxShadow: '0 0 0 2px var(--color-surface)', ...style }
+            }
         />
     );
 }
 
 /**
- * The lane of reboot dots above a strip. Kept off the strip itself, where a green dot would vanish
- * into the up colour. Hover shows what each one was (mouse only; a phone lists them in the sheet).
+ * A device's reboot dots, drawn over its strip and centred on it (the ring keeps a green dot
+ * visible on the green up colour). Put it beside the strip inside a `relative` box the strip's
+ * height. Only the dots take the mouse, so hovering the rest still reaches the strip; hover shows
+ * what each one was (mouse only; a phone lists them in the sheet).
  */
 export function RebootLane({
     device,
@@ -130,13 +139,13 @@ export function RebootLane({
 }) {
     const span = Math.max(1, to - from);
     return (
-        <span className="relative block h-2.5">
+        <span className="pointer-events-none absolute inset-0">
             {device.reboots.map((r) => {
                 const x = Math.min(100, Math.max(0, ((Date.parse(r.at) - from) / span) * 100));
                 return (
                     <span
                         key={`${r.at}-${r.estimated}`}
-                        className="absolute top-px -ml-1 p-0"
+                        className="pointer-events-auto absolute top-1/2 -ml-1 -mt-1 p-0"
                         style={{ left: `${x}%` }}
                         onMouseEnter={onHover ? (e) => onHover(r, e) : undefined}
                         onMouseLeave={onHover ? (e) => onHover(null, e) : undefined}
