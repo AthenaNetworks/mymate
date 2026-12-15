@@ -75,6 +75,34 @@ class DeviceScope
     }
 
     /**
+     * Keep the device ids this scope covers, in their order. For pages that filter what a viewer
+     * can already see (the Availability page): the caller passes visible ids, so the scope can only
+     * narrow them. A null scope keeps every id.
+     *
+     * @param  list<int>  $deviceIds
+     * @param  array<string, mixed>|null  $scope
+     * @return list<int>
+     */
+    public static function filter(array $deviceIds, ?array $scope): array
+    {
+        if ($scope === null) {
+            return array_values($deviceIds);
+        }
+        ['ids' => $ids, 'except' => $except] = self::resolveParts($scope);
+        if ($except !== null) {
+            $drop = array_flip($except);
+
+            return array_values(array_filter($deviceIds, fn (int $id) => ! isset($drop[$id])));
+        }
+        if ($ids === null) {
+            return array_values($deviceIds);
+        }
+        $keep = array_flip($ids);
+
+        return array_values(array_filter($deviceIds, fn (int $id) => isset($keep[$id])));
+    }
+
+    /**
      * True when the scope picks devices in (a type, a map, listed devices) rather than starting
      * from every device. A scope that only excludes ("all except access points") has none. The
      * original single-choice shapes other than `all` always do.

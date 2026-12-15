@@ -748,7 +748,7 @@ function MapChecklist({ value, onChange }: { value: number[]; onChange: (ids: nu
 
 /** Features a restricted operator can be let into beyond the maps (App\Support\RestrictedPermissions). */
 const RESTRICTED_PERMISSIONS: { key: RestrictedPermission; label: string; hint: string }[] = [
-    { key: 'outages', label: 'Outages', hint: 'the Outages page, for the devices on their maps' },
+    { key: 'outages', label: 'Outages', hint: 'the Outages and Availability pages, for the devices on their maps' },
 ];
 
 function PermissionChecklist({ value, onChange, intro }: { value: RestrictedPermission[]; onChange: (keys: RestrictedPermission[]) => void; intro: string }) {

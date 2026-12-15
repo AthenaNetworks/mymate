@@ -76,11 +76,12 @@ export interface MapAvailability {
     devices: MapAvailabilityDevice[];
 }
 
-export function useMapAvailability(mapId: number | null, range: EventRange, submaps: boolean) {
+/** `scope` narrows the devices (the Availability page's device filter, as JSON); undefined for all of them. */
+export function useMapAvailability(mapId: number | null, range: EventRange, submaps: boolean, scope?: string) {
     return useQuery({
-        queryKey: ['maps', 'availability', mapId, range, submaps],
+        queryKey: ['maps', 'availability', mapId, range, submaps, scope ?? null],
         queryFn: async (): Promise<MapAvailability> => {
-            const { data } = await apiClient.get<{ data: MapAvailability }>(`/maps/${mapId}/availability`, { params: { range, submaps: submaps ? 1 : 0 } });
+            const { data } = await apiClient.get<{ data: MapAvailability }>(`/maps/${mapId}/availability`, { params: { range, submaps: submaps ? 1 : 0, scope } });
             return data.data;
         },
         enabled: mapId !== null,

@@ -38,7 +38,7 @@ import { LEGEND, RebootDot, RebootLane, UptimeStrip } from './UptimeStrip';
  * the table, tapping a card opens its outages in a sheet, and the filters move into a sheet too.
  */
 
-const RANGE_WORDS: Record<EventRange, string> = { '12h': '12 hours', '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
+export const RANGE_WORDS: Record<EventRange, string> = { '12h': '12 hours', '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
 
 const pill = (on: boolean) =>
     `rounded-full px-3 py-1 text-xs font-medium transition-colors duration-200 ${on ? 'bg-white/10 text-white/90 ring-1 ring-white/15' : 'text-white/50 hover:text-white/80'}`;
@@ -46,7 +46,7 @@ const pill = (on: boolean) =>
 const ctl = 'rounded-full bg-white/[0.04] px-3 py-1.5 text-xs text-white/75 ring-1 ring-white/10 transition-colors hover:bg-white/[0.07]';
 
 /** Open a device's Events tab at this report's range (the tab keeps its range per browser). */
-function openEvents(deviceId: number, range: EventRange) {
+export function openEvents(deviceId: number, range: EventRange) {
     writeEventsPrefs({ ...readEventsPrefs(), range });
     openDevicePage(deviceId, null, new URLSearchParams({ tab: 'events' }));
 }
@@ -266,7 +266,7 @@ export function MapAvailabilityView() {
     );
 }
 
-function Tile({ label, value, note, tone = 'text-white' }: { label: string; value: ReactNode; note?: ReactNode; tone?: string }) {
+export function Tile({ label, value, note, tone = 'text-white' }: { label: string; value: ReactNode; note?: ReactNode; tone?: string }) {
     return (
         <div className="rounded-2xl bg-white/[0.02] px-4 py-3 ring-1 ring-white/[0.06]">
             <p className="text-[10px] font-medium uppercase tracking-wider text-white/45">{label}</p>
@@ -311,7 +311,7 @@ function Summary({ data }: { data: MapAvailability }) {
     );
 }
 
-type Hover = { name: string; x: number; y: number } & ({ kind: 'outage'; outage: MapAvailabilityOutage } | { kind: 'reboot'; reboot: MapAvailabilityReboot });
+export type Hover = { name: string; x: number; y: number } & ({ kind: 'outage'; outage: MapAvailabilityOutage } | { kind: 'reboot'; reboot: MapAvailabilityReboot });
 
 function Table({ data, devices, grouped }: { data: MapAvailability; devices: MapAvailabilityDevice[]; grouped: boolean }) {
     const from = Date.parse(data.from);
@@ -366,41 +366,7 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
                                 </tr>
                             )}
                             {g.list.map((d) => (
-                                <tr key={d.id} className="hover:bg-white/[0.02]">
-                                    <th scope="row" className="border-b border-white/[0.04] px-4 py-2 text-left font-normal">
-                                        <button type="button" onClick={() => openDevicePage(d.id)} className="flex min-w-0 max-w-full items-center gap-2 text-left">
-                                            <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
-                                            <span className="min-w-0">
-                                                <span className="flex items-center gap-1.5 truncate text-[13px] text-white/85 hover:text-white">
-                                                    {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
-                                                    <span className="truncate">{displayName(d)}</span>
-                                                </span>
-                                                <span className="block truncate font-mono text-[10px] text-white/40">
-                                                    {d.mgmt_ip ?? 'no address'}
-                                                    {data.submaps && d.map_id !== data.map.id && ` - ${mapNames.get(d.map_id) ?? ''}`}
-                                                </span>
-                                            </span>
-                                        </button>
-                                    </th>
-                                    <td className="border-b border-white/[0.04] px-0 pb-2 pt-1">
-                                        <RebootLane device={d} from={from} to={to} onHover={onReboot(d)} />
-                                        <button
-                                            type="button"
-                                            onClick={() => openEvents(d.id, data.range)}
-                                            aria-label={`${displayName(d)}: ${d.monitored ? `${fmtUptime(d.uptime_pct)} up` : 'not monitored'}${d.reboot_count > 0 ? `, ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}` : ''}. Open its events`}
-                                            title={d.monitored ? undefined : 'Not monitored'}
-                                            className="relative block w-full"
-                                        >
-                                            <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} onHover={onHover(d)} />
-                                            {!d.monitored && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-white/45">Not monitored</span>}
-                                        </button>
-                                    </td>
-                                    <td className={`border-b border-white/[0.04] px-4 py-2 text-right font-medium tabular-nums ${uptimeTone(d.uptime_pct)}`}>{fmtUptime(d.uptime_pct)}</td>
-                                    <td className="border-b border-white/[0.04] px-4 py-2 text-right tabular-nums text-white/65">{d.down_s > 0 ? fmtDuration(d.down_s) : '-'}</td>
-                                    <td className="border-b border-white/[0.04] px-4 py-2 text-right tabular-nums text-white/65">
-                                        {d.outage_count > 0 ? d.outage_count : '-'}
-                                    </td>
-                                </tr>
+                                <DeviceRow key={d.id} data={data} d={d} mapNames={mapNames} from={from} to={to} onHover={onHover(d)} onReboot={onReboot(d)} />
                             ))}
                         </Fragment>
                     ))}
@@ -411,7 +377,69 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
     );
 }
 
-function HoverTip({ hover }: { hover: Hover }) {
+/**
+ * One device's row in the report's table: name, reboot lane and strip, uptime, downtime, outages.
+ * Shared with the Availability page, which lists an opened map's devices under its lanes.
+ */
+export function DeviceRow({
+    data,
+    d,
+    mapNames,
+    from,
+    to,
+    onHover,
+    onReboot,
+    indent = 0,
+}: {
+    data: MapAvailability;
+    d: MapAvailabilityDevice;
+    mapNames: Map<number, string>;
+    from: number;
+    to: number;
+    onHover: (o: MapAvailabilityOutage | null, e: MouseEvent) => void;
+    onReboot: (r: MapAvailabilityReboot | null, e: MouseEvent) => void;
+    indent?: number; // extra left padding in rem, under an opened lane
+}) {
+    return (
+        <tr className="hover:bg-white/[0.02]">
+            <th scope="row" className="border-b border-white/[0.04] px-4 py-2 text-left font-normal" style={indent ? { paddingLeft: `${1 + indent}rem` } : undefined}>
+                <button type="button" onClick={() => openDevicePage(d.id)} className="flex min-w-0 max-w-full items-center gap-2 text-left">
+                    <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
+                    <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 truncate text-[13px] text-white/85 hover:text-white">
+                            {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                            <span className="truncate">{displayName(d)}</span>
+                        </span>
+                        <span className="block truncate font-mono text-[10px] text-white/40">
+                            {d.mgmt_ip ?? 'no address'}
+                            {data.submaps && d.map_id !== data.map.id && ` - ${mapNames.get(d.map_id) ?? ''}`}
+                        </span>
+                    </span>
+                </button>
+            </th>
+            <td className="border-b border-white/[0.04] px-0 pb-2 pt-1">
+                <RebootLane device={d} from={from} to={to} onHover={onReboot} />
+                <button
+                    type="button"
+                    onClick={() => openEvents(d.id, data.range)}
+                    aria-label={`${displayName(d)}: ${d.monitored ? `${fmtUptime(d.uptime_pct)} up` : 'not monitored'}${d.reboot_count > 0 ? `, ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}` : ''}. Open its events`}
+                    title={d.monitored ? undefined : 'Not monitored'}
+                    className="relative block w-full"
+                >
+                    <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} onHover={onHover} />
+                    {!d.monitored && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-white/45">Not monitored</span>}
+                </button>
+            </td>
+            <td className={`border-b border-white/[0.04] px-4 py-2 text-right font-medium tabular-nums ${uptimeTone(d.uptime_pct)}`}>{fmtUptime(d.uptime_pct)}</td>
+            <td className="border-b border-white/[0.04] px-4 py-2 text-right tabular-nums text-white/65">{d.down_s > 0 ? fmtDuration(d.down_s) : '-'}</td>
+            <td className="border-b border-white/[0.04] px-4 py-2 text-right tabular-nums text-white/65">
+                {d.outage_count > 0 ? d.outage_count : '-'}
+            </td>
+        </tr>
+    );
+}
+
+export function HoverTip({ hover }: { hover: Hover }) {
     const left = Math.min(hover.x + 14, window.innerWidth - 270);
     const top = Math.min(hover.y + 14, window.innerHeight - 120);
     return createPortal(
@@ -464,7 +492,7 @@ function RebootText({ name, reboot }: { name?: string; reboot: MapAvailabilityRe
     );
 }
 
-function Cards({ data, devices, onOpen }: { data: MapAvailability; devices: MapAvailabilityDevice[]; onOpen: (d: MapAvailabilityDevice) => void }) {
+export function Cards({ data, devices, onOpen }: { data: MapAvailability; devices: MapAvailabilityDevice[]; onOpen: (d: MapAvailabilityDevice) => void }) {
     const from = Date.parse(data.from);
     const to = Date.parse(data.to);
     const mid = from + (to - from) / 2;
@@ -502,7 +530,7 @@ function Cards({ data, devices, onOpen }: { data: MapAvailability; devices: MapA
 }
 
 /** A sheet from the bottom of the screen (phones). Esc and the backdrop close it. */
-function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') onClose();
@@ -528,7 +556,7 @@ function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => 
     );
 }
 
-function DeviceSheet({ data, device, onClose }: { data: MapAvailability; device: MapAvailabilityDevice; onClose: () => void }) {
+export function DeviceSheet({ data, device, onClose }: { data: MapAvailability; device: MapAvailabilityDevice; onClose: () => void }) {
     const from = Date.parse(data.from);
     const to = Date.parse(data.to);
     // Outages and reboots together, newest first.

@@ -14,6 +14,18 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- An **Availability** page (`/availability`, in the menu under Outages): every map's uptime at a
+  glance. One lane per map shows the share of its devices down at once over the range (red down,
+  amber parent down), with the map's uptime, downtime, outage count and a dot for devices down now;
+  hover a stretch for who was down. Summary boxes show the network's uptime, maps with downtime,
+  outages and devices down now. Sub-maps are either rolled up into the maps above them (open a map
+  to see its sub-maps, then its own devices as the map report's strips) or listed as lanes of their
+  own. A device filter decides which devices count: device-type chips (all on; click to leave one
+  out, "only" to keep just one) and More filters, the alert include / except editor for maps and
+  single devices. Ranges 12h to 90d; sort by worst first, most outages, name or map order; hide maps
+  at 100%. The range, sub-maps view and filter are in the URL and kept per browser. On a phone the
+  lanes are cards and the options move into a Filters sheet. It shows Outages data, so restricted
+  operators need the Outages grant, and see only their own maps and devices.
 - An availability report for every device on a map: **Availability** in the map's toolbar (or
   A, or the map's right-click menu) opens `/maps/{id}-{name}/availability`. Each device gets a
   strip on one shared time axis (up, down, parent down, maintenance), with its uptime, downtime

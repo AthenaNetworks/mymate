@@ -8,6 +8,7 @@ use App\Models\Map;
 use App\Models\Outage;
 use App\Support\DeviceEventRange;
 use App\Support\DeviceReboots;
+use App\Support\DeviceScope;
 use App\Support\Intervals;
 use App\Support\MapTree;
 use App\Support\OutageKinds;
@@ -53,28 +54,28 @@ class GetMapAvailability
     /** The most reboots listed per device (newest kept). */
     public const REBOOT_CAP = 50;
 
-    /** @return array<string, mixed> */
-    public function __invoke(Map $map, string $range, bool $withSubmaps, ?CarbonImmutable $now = null): array
-    {
-        $range = array_key_exists($range, DeviceEventRange::RANGES) ? $range : DeviceEventRange::DEFAULT;
-        [$fromAt, $toAt] = DeviceEventRange::window($range, $now);
-        $from = $fromAt->getTimestamp();
-        $to = $toAt->getTimestamp();
+    /** The device columns measure() reads. */
+    public const COLUMNS = ['id', 'name', 'alias', 'device_type', 'mgmt_ip', 'status', 'monitored', 'created_at', 'parent_device_id', 'uptime_seconds', 'uptime_at', 'os_version'];
 
-        // Outages that ended before the retention cutoff may be gone, so that stretch isn't measured.
-        // The setting comes with outage retention; until then it reads as 0 (keep forever).
-        $retentionDays = max(0, (int) config('mymate.outages.retention_days', 0));
-        $keptFrom = $retentionDays > 0 ? $toAt->subDays($retentionDays)->getTimestamp() : null;
-        $floor = $keptFrom !== null ? max($from, $keptFrom) : $from;
+    /**
+     * @param  array<string, mixed>|null  $scope  an optional device filter (the alert scope shape,
+     *                                            DeviceScope): only the devices it covers are reported
+     * @return array<string, mixed>
+     */
+    public function __invoke(Map $map, string $range, bool $withSubmaps, ?CarbonImmutable $now = null, ?array $scope = null): array
+    {
+        $w = self::window($range, $now);
 
         $mapIds = MapTree::withDescendants($map->id, $withSubmaps);
         $branchOf = MapTree::branches($map->id, $mapIds);
         $mapNames = Map::query()->whereIn('id', $mapIds)->pluck('name', 'id');
 
         $positions = DeviceMapPosition::query()->whereIn('map_id', $mapIds)->get(['device_id', 'map_id']);
-        $devices = Device::query()
-            ->whereIn('id', $positions->pluck('device_id')->unique()->values())
-            ->get(['id', 'name', 'alias', 'device_type', 'mgmt_ip', 'status', 'monitored', 'created_at', 'parent_device_id', 'uptime_seconds', 'uptime_at', 'os_version']);
+        $deviceIds = $positions->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        if ($scope !== null) {
+            $deviceIds = DeviceScope::filter($deviceIds, $scope);
+        }
+        $devices = Device::query()->whereIn('id', $deviceIds)->get(self::COLUMNS);
 
         // Each device's map: the root when it's placed there, else the first of its sub-maps by name.
         $mapOf = [];
@@ -87,19 +88,91 @@ class GetMapAvailability
             }
         }
 
+        $measured = $this->measure($devices, $w, true);
+        $rows = [];
+        foreach ($measured['rows'] as $row) {
+            $row['map_id'] = $mapOf[$row['id']] ?? $map->id;
+            $row['branch_map_id'] = $branchOf[$row['map_id']] ?? $map->id;
+            $rows[] = $row;
+        }
+
+        return [
+            'map' => ['id' => $map->id, 'name' => $map->name],
+            'range' => $w['range'],
+            'submaps' => $withSubmaps,
+            'from' => self::iso($w['from']),
+            'to' => self::iso($w['to']),
+            'kept_from' => $w['kept_from'] !== null && $w['kept_from'] > $w['from'] ? self::iso($w['kept_from']) : null,
+            'retention_days' => $w['retention_days'],
+            'bucket_count' => $w['buckets'],
+            'maps' => collect($mapIds)->map(fn (int $id) => ['id' => $id, 'name' => $mapNames[$id] ?? null])->values()->all(),
+            'summary' => self::summary($rows, $measured['all_down'], $w),
+            'devices' => $rows,
+        ];
+    }
+
+    /**
+     * The range's window: its key (an unknown one falls back to the default), start and end, the
+     * outage retention cutoff and the floor measuring starts from, and the strip's bucket count.
+     *
+     * @return array{range: string, from: int, to: int, kept_from: ?int, floor: int, retention_days: int, buckets: int}
+     */
+    public static function window(string $range, ?CarbonImmutable $now = null): array
+    {
+        $range = array_key_exists($range, DeviceEventRange::RANGES) ? $range : DeviceEventRange::DEFAULT;
+        [$fromAt, $toAt] = DeviceEventRange::window($range, $now);
+        $from = $fromAt->getTimestamp();
+        $to = $toAt->getTimestamp();
+
+        // Outages that ended before the retention cutoff may be gone, so that stretch isn't measured.
+        // The setting comes with outage retention; until then it reads as 0 (keep forever).
+        $retentionDays = max(0, (int) config('mymate.outages.retention_days', 0));
+        $keptFrom = $retentionDays > 0 ? $toAt->subDays($retentionDays)->getTimestamp() : null;
+
+        return [
+            'range' => $range,
+            'from' => $from,
+            'to' => $to,
+            'kept_from' => $keptFrom,
+            'floor' => $keptFrom !== null ? max($from, $keptFrom) : $from,
+            'retention_days' => $retentionDays,
+            'buckets' => self::BUCKETS[$range],
+        ];
+    }
+
+    /**
+     * Measure these devices over the window: one row each (without map_id / branch_map_id, which
+     * depend on the map asked for), plus each monitored device's downtime as spans for callers that
+     * draw their own picture (the Availability page's lanes): `own` (down by itself) and `parent`
+     * (down while something up its parent chain was too), both with maintenance taken out.
+     *
+     * Without $detail the rows skip the strip, the outage and reboot lists (and the reboot query),
+     * which a fleet-wide overview doesn't need.
+     *
+     * @param  \Illuminate\Support\Collection<int, Device>  $devices  read with COLUMNS
+     * @param  array{range: string, from: int, to: int, kept_from: ?int, floor: int, retention_days: int, buckets: int}  $w
+     * @return array{rows: list<array<string, mixed>>, spans: array<int, array{own: list<array{0: int, 1: int}>, parent: list<array{0: int, 1: int}>}>, all_down: list<array{0: int, 1: int}>}
+     */
+    public function measure($devices, array $w, bool $detail): array
+    {
+        $from = $w['from'];
+        $to = $w['to'];
+        $fromAt = CarbonImmutable::createFromTimestamp($from, 'UTC');
+        $toAt = CarbonImmutable::createFromTimestamp($to, 'UTC');
+
         $ancestors = OutageKinds::ancestors($devices->pluck('parent_device_id', 'id')->all());
         $outageIds = array_values(array_unique([...$devices->pluck('id')->all(), ...array_merge([], ...array_values($ancestors))]));
         [$spans, $lists] = $this->outages($outageIds, $fromAt, $toAt);
         $maintenance = OutageKinds::maintenance($devices->pluck('id')->all(), $from, $to);
-        $reboots = DeviceReboots::recorded($devices->where('monitored', true)->pluck('id')->all(), $from, $to);
+        $reboots = $detail ? DeviceReboots::recorded($devices->where('monitored', true)->pluck('id')->all(), $from, $to) : [];
 
-        $buckets = self::BUCKETS[$range];
         $rows = [];
+        $downSpans = [];
         $allDown = [];
         foreach ($devices as $d) {
             $id = (int) $d->id;
             $added = $d->created_at !== null ? CarbonImmutable::instance($d->created_at)->getTimestamp() : $from;
-            $measuredFrom = min($to, max($floor, $added));
+            $measuredFrom = min($to, max($w['floor'], $added));
             $window = [[$measuredFrom, $to]];
             $maint = Intervals::clip($maintenance[$id] ?? [], $from, $to);
 
@@ -120,8 +193,8 @@ class GetMapAvailability
                 'mgmt_ip' => $d->mgmt_ip,
                 'status' => $d->status?->value ?? $d->status,
                 'monitored' => (bool) $d->monitored,
-                'map_id' => $mapOf[$id] ?? $map->id,
-                'branch_map_id' => $branchOf[$mapOf[$id] ?? $map->id] ?? $map->id,
+                'map_id' => null,
+                'branch_map_id' => null,
                 'measured_from' => self::iso($measuredFrom),
                 'uptime_pct' => null,
                 'down_s' => 0,
@@ -150,58 +223,66 @@ class GetMapAvailability
                 $row['outage_count'] = count($list);
                 $row['parent_count'] = count(array_filter($list, fn (array $o) => $o['parent']));
                 $row['down_now'] = $list !== [] && end($list)['open'];
-                $row['buckets'] = $this->buckets($from, $to, $buckets, Intervals::subtract($own, $maint), Intervals::subtract($parent, $maint), $maint);
-                $row['outages'] = array_map(
-                    fn (array $o) => array_diff_key($o, ['start_ts' => true, 'end_ts' => true]),
-                    array_slice($list, -self::OUTAGE_LIST_CAP),
-                );
+                $ownOut = Intervals::subtract($own, $maint);
+                $parentOut = Intervals::subtract($parent, $maint);
+                $downSpans[$id] = ['own' => $ownOut, 'parent' => $parentOut];
                 array_push($allDown, ...$down);
 
-                $boots = $reboots[$id] ?? [];
-                $estimate = DeviceReboots::lastBoot($d, $boots, $from, $to);
-                if ($estimate !== null) {
-                    $boots[] = $estimate;
+                if ($detail) {
+                    $row['buckets'] = $this->buckets($from, $to, $w['buckets'], $ownOut, $parentOut, $maint);
+                    $row['outages'] = array_map(
+                        fn (array $o) => array_diff_key($o, ['start_ts' => true, 'end_ts' => true]),
+                        array_slice($list, -self::OUTAGE_LIST_CAP),
+                    );
+
+                    $boots = $reboots[$id] ?? [];
+                    $estimate = DeviceReboots::lastBoot($d, $boots, $from, $to);
+                    if ($estimate !== null) {
+                        $boots[] = $estimate;
+                    }
+                    $outageSpans = array_map(fn (array $o) => [$o['start_ts'], $o['end_ts']], $list);
+                    $row['reboots'] = array_map(fn (array $b) => [
+                        'at' => self::iso($b['ts']),
+                        'previous_uptime_s' => $b['previous_uptime_s'],
+                        'estimated' => $b['estimated'],
+                        'os_version' => $b['estimated'] ? $d->os_version : null,
+                        'hint' => DeviceReboots::hint($b['ts'], $maint, $outageSpans),
+                    ], array_slice($boots, -self::REBOOT_CAP));
+                    $row['reboot_count'] = count($boots);
                 }
-                $outageSpans = array_map(fn (array $o) => [$o['start_ts'], $o['end_ts']], $list);
-                $row['reboots'] = array_map(fn (array $b) => [
-                    'at' => self::iso($b['ts']),
-                    'previous_uptime_s' => $b['previous_uptime_s'],
-                    'estimated' => $b['estimated'],
-                    'os_version' => $b['estimated'] ? $d->os_version : null,
-                    'hint' => DeviceReboots::hint($b['ts'], $maint, $outageSpans),
-                ], array_slice($boots, -self::REBOOT_CAP));
-                $row['reboot_count'] = count($boots);
             }
 
             $rows[] = $row;
         }
 
+        return ['rows' => $rows, 'spans' => $downSpans, 'all_down' => $allDown];
+    }
+
+    /**
+     * The figures over a set of measured rows: counts, the average uptime of the monitored devices,
+     * and the share of the time when every one of them was up (from their downtime spans).
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<array{0: int, 1: int}>  $allDown
+     * @param  array{floor: int, to: int}  $w
+     * @return array<string, int|float|null>
+     */
+    public static function summary(array $rows, array $allDown, array $w): array
+    {
         $monitored = array_values(array_filter($rows, fn (array $r) => $r['monitored'] && $r['uptime_pct'] !== null));
-        $span = max(0, $to - $floor);
-        $everyoneDown = Intervals::clip(Intervals::union($allDown), $floor, $to);
+        $span = max(0, $w['to'] - $w['floor']);
+        $everyoneDown = Intervals::clip(Intervals::union($allDown), $w['floor'], $w['to']);
 
         return [
-            'map' => ['id' => $map->id, 'name' => $map->name],
-            'range' => $range,
-            'submaps' => $withSubmaps,
-            'from' => self::iso($from),
-            'to' => self::iso($to),
-            'kept_from' => $keptFrom !== null && $keptFrom > $from ? self::iso($keptFrom) : null,
-            'retention_days' => $retentionDays,
-            'bucket_count' => $buckets,
-            'maps' => collect($mapIds)->map(fn (int $id) => ['id' => $id, 'name' => $mapNames[$id] ?? null])->values()->all(),
-            'summary' => [
-                'devices' => count($rows),
-                'monitored' => count(array_filter($rows, fn (array $r) => $r['monitored'])),
-                'with_downtime' => count(array_filter($rows, fn (array $r) => $r['down_s'] > 0)),
-                'outages' => array_sum(array_column($rows, 'outage_count')),
-                'parent_outages' => array_sum(array_column($rows, 'parent_count')),
-                'reboots' => array_sum(array_column($rows, 'reboot_count')),
-                'down_now' => count(array_filter($rows, fn (array $r) => $r['down_now'])),
-                'avg_uptime_pct' => $monitored !== [] ? round(array_sum(array_column($monitored, 'uptime_pct')) / count($monitored), 2) : null,
-                'all_up_pct' => $monitored !== [] && $span > 0 ? round(100 * ($span - Intervals::length($everyoneDown)) / $span, 2) : null,
-            ],
-            'devices' => $rows,
+            'devices' => count($rows),
+            'monitored' => count(array_filter($rows, fn (array $r) => $r['monitored'])),
+            'with_downtime' => count(array_filter($rows, fn (array $r) => $r['down_s'] > 0)),
+            'outages' => array_sum(array_column($rows, 'outage_count')),
+            'parent_outages' => array_sum(array_column($rows, 'parent_count')),
+            'reboots' => array_sum(array_column($rows, 'reboot_count')),
+            'down_now' => count(array_filter($rows, fn (array $r) => $r['down_now'])),
+            'avg_uptime_pct' => $monitored !== [] ? round(array_sum(array_column($monitored, 'uptime_pct')) / count($monitored), 2) : null,
+            'all_up_pct' => $monitored !== [] && $span > 0 ? round(100 * ($span - Intervals::length($everyoneDown)) / $span, 2) : null,
         ];
     }
 
