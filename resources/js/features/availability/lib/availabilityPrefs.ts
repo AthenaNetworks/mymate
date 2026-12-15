@@ -22,11 +22,12 @@ export interface AvailabilityPagePrefs {
     sort: MapSort;
     submaps: SubmapView;
     hideFull: boolean; // hide maps (and an opened map's devices) at 100% with nothing recorded
+    showReboots: boolean; // the reboot dots on the lanes
     scope: FullScope | null; // null = every device
 }
 
 const KEY = 'mymate.availability.v1';
-export const DEFAULT_PREFS: AvailabilityPagePrefs = { range: '7d', sort: 'worst', submaps: 'rolled', hideFull: false, scope: null };
+export const DEFAULT_PREFS: AvailabilityPagePrefs = { range: '7d', sort: 'worst', submaps: 'rolled', hideFull: false, showReboots: true, scope: null };
 
 const isRange = (v: unknown): v is EventRange => typeof v === 'string' && (EVENT_RANGES as readonly string[]).includes(v);
 
@@ -49,6 +50,7 @@ function fromStorage(): AvailabilityPagePrefs {
             sort: MAP_SORTS.some((s) => s.value === raw.sort) ? (raw.sort as MapSort) : DEFAULT_PREFS.sort,
             submaps: raw.submaps === 'separate' ? 'separate' : 'rolled',
             hideFull: raw.hideFull === true,
+            showReboots: raw.showReboots !== false,
             scope: cleanScope(raw.scope),
         };
     } catch {

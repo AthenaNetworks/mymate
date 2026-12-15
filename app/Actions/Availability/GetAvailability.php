@@ -6,6 +6,7 @@ use App\Actions\Maps\GetMapAvailability;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
+use App\Support\DeviceReboots;
 use App\Support\DeviceScope;
 use Carbon\CarbonImmutable;
 
@@ -25,6 +26,11 @@ use Carbon\CarbonImmutable;
  * report's bucket count) how many devices were down in it and how many of the rest were parent
  * down, with the first few of them by name. The page draws that as a share of the map's monitored
  * devices, so a whole-map outage stands full height whatever the map's size.
+ *
+ * Reboots: per map, how many its monitored devices rebooted and, for each slice with any, how
+ * many, how many no outage explains (`silent`) and how many fell in maintenance, with the first
+ * few of them by name. Only reboots the poller recorded (DeviceReboots: uptime polling, so
+ * ping-only devices have none); the worked-out last boot the map report adds is left out here.
  *
  * An optional scope (the alert include / except shape) decides which devices count. It's applied
  * to the devices this viewer can see (the Device and Map visibility scopes), so it only narrows.
@@ -69,6 +75,20 @@ class GetAvailability
             }
         }
 
+        // Each device's recorded reboots by slice: [reboots, of them silent, of them in maintenance].
+        $bootSlices = [];
+        $bootTotals = [0, 0];
+        $monitored = array_keys(array_filter($rows, fn (array $r) => $r['monitored']));
+        foreach (DeviceReboots::hinted($monitored, $w['from'], $w['to'], $w['to']) as $id => $list) {
+            foreach ($list as $b) {
+                $i = min($w['buckets'] - 1, max(0, (int) floor(($b['ts'] - $w['from']) / $size)));
+                $silent = $b['hint'] === DeviceReboots::SILENT ? 1 : 0;
+                $c = $bootSlices[$id][$i] ?? [0, 0, 0];
+                $bootSlices[$id][$i] = [$c[0] + 1, $c[1] + $silent, $c[2] + ($b['hint'] === DeviceReboots::MAINTENANCE ? 1 : 0)];
+                $bootTotals = [$bootTotals[0] + 1, $bootTotals[1] + $silent];
+            }
+        }
+
         // The devices on each visible map, and the maps below each one.
         $mapIds = $maps->pluck('id')->map(fn ($id) => (int) $id)->all();
         $onMap = array_fill_keys($mapIds, []);
@@ -105,8 +125,8 @@ class GetAvailability
                 'parent_id' => $parentOf[$id],
                 'position' => (int) $m->position,
                 'has_children' => isset($children[$id]),
-                'own' => $this->figures($own, $rows, $slices, $names),
-                'rolled' => isset($children[$id]) ? $this->figures(array_keys($rolledSet), $rows, $slices, $names) : null,
+                'own' => $this->figures($own, $rows, $slices, $bootSlices, $names),
+                'rolled' => isset($children[$id]) ? $this->figures(array_keys($rolledSet), $rows, $slices, $bootSlices, $names) : null,
             ];
         }
 
@@ -124,8 +144,9 @@ class GetAvailability
             'bucket_count' => $w['buckets'],
             'filtered' => $scope !== null,
             'visible_devices' => count($visible),
-            'summary' => GetMapAvailability::summary(array_values($rows), $measured['all_down'], $w)
-                + ['on_no_map' => count(array_diff_key($rows, array_replace([], ...array_values($onMap))))],
+            // The map report's summary counts reboots from its detailed rows, which this page skips.
+            'summary' => array_replace(GetMapAvailability::summary(array_values($rows), $measured['all_down'], $w), ['reboots' => $bootTotals[0]])
+                + ['reboots_silent' => $bootTotals[1], 'on_no_map' => count(array_diff_key($rows, array_replace([], ...array_values($onMap))))],
             'maps' => $out,
             'names' => (object) $nameOf,
         ];
@@ -137,10 +158,11 @@ class GetAvailability
      * @param  list<int>  $ids
      * @param  array<int, array<string, mixed>>  $rows
      * @param  array<int, array{own: array<int, true>, parent: array<int, true>}>  $slices
+     * @param  array<int, array<int, array{0: int, 1: int, 2: int}>>  $bootSlices
      * @param  array<int, true>  $names  ids named in any slice (filled in)
      * @return array<string, mixed>
      */
-    private function figures(array $ids, array $rows, array $slices, array &$names): array
+    private function figures(array $ids, array $rows, array $slices, array $bootSlices, array &$names): array
     {
         sort($ids);
         $monitored = 0;
@@ -153,7 +175,16 @@ class GetAvailability
         $down = [];
         $parent = [];
         $who = [];
+        $boots = [];
+        $bootWho = [];
         foreach ($ids as $id) {
+            foreach ($bootSlices[$id] ?? [] as $i => [$n, $silent, $maint]) {
+                $b = $boots[$i] ?? [0, 0, 0];
+                $boots[$i] = [$b[0] + $n, $b[1] + $silent, $b[2] + $maint];
+                if (count($bootWho[$i] ?? []) < self::NAMES_PER_SLICE) {
+                    $bootWho[$i][] = $id;
+                }
+            }
             $r = $rows[$id];
             if ($r['monitored']) {
                 $monitored++;
@@ -190,6 +221,15 @@ class GetAvailability
             }
         }
 
+        ksort($boots);
+        $rebootCells = [];
+        foreach ($boots as $i => [$n, $silent, $maint]) {
+            $rebootCells[] = [$i, $n, $silent, $maint, $bootWho[$i]];
+            foreach ($bootWho[$i] as $id) {
+                $names[$id] = true;
+            }
+        }
+
         return [
             'devices' => count($ids),
             'monitored' => $monitored,
@@ -200,6 +240,9 @@ class GetAvailability
             'parent_outages' => $parentOutages,
             'down_now' => $downNow,
             'cells' => $cells,
+            'reboots' => array_sum(array_column($rebootCells, 1)),
+            'reboots_silent' => array_sum(array_column($rebootCells, 2)),
+            'reboot_cells' => $rebootCells,
         ];
     }
 

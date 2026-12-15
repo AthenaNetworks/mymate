@@ -14,8 +14,17 @@ import { Axis, useScale, useTicks, useWidth } from '../../device-page/components
 import { useMaps } from '../../maps/api/maps';
 import { useMapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../../maps/api/mapAvailability';
 import { Cards, DeviceRow, DeviceSheet, HoverTip, RANGE_WORDS, Sheet, Tile, type Hover } from '../../maps/components/MapAvailabilityView';
-import { fmtUptime, isFull, uptimeTone, worstFirst } from '../../maps/lib/availabilityList';
-import { scopeParam, useAvailability, type Availability, type AvailabilityFigures, type AvailabilityMap } from '../api/availability';
+import { RebootDot } from '../../maps/components/UptimeStrip';
+import { REBOOT_HINTS, fmtUptime, isFull, uptimeTone, worstFirst } from '../../maps/lib/availabilityList';
+import {
+    scopeParam,
+    useAvailability,
+    type Availability,
+    type AvailabilityCell,
+    type AvailabilityFigures,
+    type AvailabilityMap,
+    type AvailabilityRebootCell,
+} from '../api/availability';
 import {
     DEFAULT_PREFS,
     MAP_SORTS,
@@ -44,8 +53,11 @@ import type { AlertScope, DeviceType } from '../../../types';
  *
  * A device filter (the alert include / except shape) decides which devices count: device-type
  * chips on the page (all lit; click to drop one, "only" to keep one) and the full editor under
- * More filters. The range, sub-maps view and filter are in the URL and kept per browser; the sort
- * and "Hide maps at 100%" per browser.
+ * More filters. The range, sub-maps view and filter are in the URL and kept per browser; the sort,
+ * "Hide maps at 100%" and the Reboots switch per browser.
+ *
+ * Reboots are dots along the top of each lane, one per slice in which any of the map's devices
+ * rebooted, in the map report's reboot style (an opened map's devices show theirs on their strips).
  */
 
 const pill = (on: boolean) =>
@@ -60,19 +72,19 @@ interface Lane {
     prefix: string; // "Parent > " in the Separate view, so a sub-map says where it is
 }
 
-type LaneTip = { lane: Lane; cell: [number, number, number, number[]]; x: number; y: number };
+type LaneTip = { lane: Lane; x: number; y: number } & ({ kind: 'down'; cell: AvailabilityCell } | { kind: 'reboot'; cell: AvailabilityRebootCell });
 
 export function AvailabilityView() {
     const href = useLocationHref();
     const params = new URL(href, window.location.origin).searchParams;
     const fromUrl = readPrefs(params);
-    const [local, setLocal] = useState<Pick<AvailabilityPagePrefs, 'sort' | 'hideFull'>>(() => ({ sort: fromUrl.sort, hideFull: fromUrl.hideFull }));
+    const [local, setLocal] = useState<Pick<AvailabilityPagePrefs, 'sort' | 'hideFull' | 'showReboots'>>(() => ({ sort: fromUrl.sort, hideFull: fromUrl.hideFull, showReboots: fromUrl.showReboots }));
     const prefs: AvailabilityPagePrefs = { ...fromUrl, ...local };
 
     const update = (patch: Partial<AvailabilityPagePrefs>) => {
         const next = { ...prefs, ...patch };
         writePrefs(next);
-        setLocal({ sort: next.sort, hideFull: next.hideFull });
+        setLocal({ sort: next.sort, hideFull: next.hideFull, showReboots: next.showReboots });
         setQuery(prefsQuery(next));
     };
 
@@ -225,7 +237,18 @@ export function AvailabilityView() {
                                 }
                                 note={`${data.summary.with_downtime} device${data.summary.with_downtime === 1 ? '' : 's'} had downtime`}
                             />
-                            <Tile label="Outages" value={data.summary.outages} note={data.summary.parent_outages > 0 ? `${data.summary.parent_outages} of them parent down` : undefined} />
+                            <Tile
+                                label="Outages"
+                                value={data.summary.outages}
+                                note={
+                                    [
+                                        data.summary.parent_outages > 0 ? `${data.summary.parent_outages} of them parent down` : null,
+                                        data.summary.reboots > 0 ? `${data.summary.reboots} reboot${data.summary.reboots === 1 ? '' : 's'}` : null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(' - ') || undefined
+                                }
+                            />
                             <Tile
                                 label="Down now"
                                 value={data.summary.down_now}
@@ -237,6 +260,10 @@ export function AvailabilityView() {
                         {!phone && (
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-white/55">
                                 <span className="flex items-center gap-2">Sub-maps {submapSwitch}</span>
+                                <label className="flex items-center gap-1.5 text-white/70">
+                                    <input type="checkbox" checked={prefs.showReboots} onChange={(e) => update({ showReboots: e.target.checked })} className="accent-emerald-500" />
+                                    Reboots
+                                </label>
                                 <label className="flex items-center gap-1.5 text-white/70">
                                     <input type="checkbox" checked={prefs.hideFull} onChange={(e) => update({ hideFull: e.target.checked })} className="accent-emerald-500" />
                                     Hide maps at 100%
@@ -271,7 +298,7 @@ export function AvailabilityView() {
                             <LaneTable data={data} tree={tree} lanes={top} prefs={prefs} open={open} onToggle={toggle} />
                         )}
 
-                        <Legend />
+                        <Legend reboots={prefs.showReboots} />
                         <p className="text-[11px] text-white/40">
                             Showing {top.length} map{top.length === 1 ? '' : 's'}
                             {prefs.submaps === 'rolled' ? ' (sub-maps rolled up)' : ''}.{hiddenFull > 0 && ` ${hiddenFull} at 100% are hidden.`}
@@ -321,6 +348,10 @@ export function AvailabilityView() {
                         </button>
                     ))}
                     <label className="mt-3 flex min-h-[46px] items-center justify-between text-sm text-white/80">
+                        Reboots
+                        <input type="checkbox" checked={prefs.showReboots} onChange={(e) => update({ showReboots: e.target.checked })} className="h-5 w-5 accent-emerald-500" />
+                    </label>
+                    <label className="flex min-h-[46px] items-center justify-between text-sm text-white/80">
                         Hide maps at 100%
                         <input type="checkbox" checked={prefs.hideFull} onChange={(e) => update({ hideFull: e.target.checked })} className="h-5 w-5 accent-emerald-500" />
                     </label>
@@ -526,7 +557,7 @@ function LaneTable({ data, tree, lanes, prefs, open, onToggle }: { data: Availab
         const kids = isOpen && prefs.submaps === 'rolled' ? childLanes(lane, tree, prefs.sort, prefs.hideFull) : [];
         return (
             <Fragment key={`${lane.m.id}-${lane.depth}`}>
-                <LaneRow data={data} lane={lane} isOpen={isOpen} onToggle={() => onToggle(lane.m.id)} onTip={setLaneTip} />
+                <LaneRow data={data} lane={lane} boots={prefs.showReboots} isOpen={isOpen} onToggle={() => onToggle(lane.m.id)} onTip={setLaneTip} />
                 {kids.length > 0 && (
                     <tr>
                         <th scope="colgroup" colSpan={5} className="border-b border-white/[0.04] py-1 text-left text-[10px] font-medium uppercase tracking-wider text-white/40" style={{ paddingLeft: `${2.25 + lane.depth}rem` }}>
@@ -570,7 +601,7 @@ function LaneTable({ data, tree, lanes, prefs, open, onToggle }: { data: Availab
     );
 }
 
-function LaneRow({ data, lane, isOpen, onToggle, onTip }: { data: Availability; lane: Lane; isOpen: boolean; onToggle: () => void; onTip: (t: LaneTip | null) => void }) {
+function LaneRow({ data, lane, boots, isOpen, onToggle, onTip }: { data: Availability; lane: Lane; boots: boolean; isOpen: boolean; onToggle: () => void; onTip: (t: LaneTip | null) => void }) {
     const { m, f } = lane;
     return (
         <tr className="hover:bg-white/[0.02]">
@@ -587,7 +618,7 @@ function LaneRow({ data, lane, isOpen, onToggle, onTip }: { data: Availability; 
             </th>
             <td className="border-b border-white/[0.04] px-0 py-1.5">
                 <button type="button" onClick={onToggle} tabIndex={-1} aria-hidden className="block w-full">
-                    <LaneChart data={data} lane={lane} height={28} onTip={onTip} />
+                    <LaneChart data={data} lane={lane} height={28} boots={boots} onTip={onTip} />
                 </button>
             </td>
             <td className={`border-b border-white/[0.04] px-4 py-2 text-right font-medium tabular-nums ${uptimeTone(f.uptime_pct)}`}>{fmtUptime(f.uptime_pct)}</td>
@@ -597,8 +628,12 @@ function LaneRow({ data, lane, isOpen, onToggle, onTip }: { data: Availability; 
     );
 }
 
-/** A lane: per slice, the share of the map's monitored devices that were down (red) and parent down (amber). */
-function LaneChart({ data, lane, height, onTip }: { data: Availability; lane: Lane; height: number; onTip?: (t: LaneTip | null) => void }) {
+/**
+ * A lane: per slice, the share of the map's monitored devices that were down (red) and parent down
+ * (amber), with a reboot dot along the top of each slice in which any rebooted. The dots take the
+ * mouse for their own hover card; the rest of the lane keeps the down one.
+ */
+function LaneChart({ data, lane, height, boots, onTip }: { data: Availability; lane: Lane; height: number; boots: boolean; onTip?: (t: LaneTip | null) => void }) {
     const n = data.bucket_count;
     const of = Math.max(1, lane.f.monitored);
     const byIndex = useMemo(() => new Map(lane.f.cells.map((c) => [c[0], c])), [lane.f.cells]);
@@ -607,43 +642,101 @@ function LaneChart({ data, lane, height, onTip }: { data: Availability; lane: La
               const box = e.currentTarget.getBoundingClientRect();
               const i = Math.floor(((e.clientX - box.left) / Math.max(1, box.width)) * n);
               const cell = byIndex.get(i);
-              onTip(cell ? { lane, cell, x: e.clientX, y: e.clientY } : null);
+              onTip(cell ? { kind: 'down', lane, cell, x: e.clientX, y: e.clientY } : null);
           }
         : undefined;
+    const dots = boots ? lane.f.reboot_cells : [];
     return (
-        <svg
-            viewBox={`0 0 ${n} 1`}
-            preserveAspectRatio="none"
-            className="block w-full overflow-hidden rounded-[4px] bg-emerald-500/[0.07]"
-            style={{ height }}
-            aria-hidden
-            onMouseMove={onMove}
-            onMouseLeave={onTip ? () => onTip(null) : undefined}
-        >
-            {lane.f.cells.map(([i, down, parent]) => {
-                const total = Math.min(1, (down + parent) / of);
-                const h = Math.max(0.12, total); // a single device of many still shows
-                const downH = (h * down) / Math.max(1, down + parent);
-                return (
-                    <Fragment key={i}>
-                        {down > 0 && <rect x={i + 0.08} y={1 - downH} width={0.84} height={downH} className="fill-rose-500" />}
-                        {parent > 0 && <rect x={i + 0.08} y={1 - h} width={0.84} height={h - downH} className="fill-amber-400" />}
-                    </Fragment>
-                );
-            })}
-        </svg>
+        <span className="relative block">
+            <svg
+                viewBox={`0 0 ${n} 1`}
+                preserveAspectRatio="none"
+                className="block w-full overflow-hidden rounded-[4px] bg-emerald-500/[0.07]"
+                style={{ height }}
+                aria-hidden
+                onMouseMove={onMove}
+                onMouseLeave={onTip ? () => onTip(null) : undefined}
+            >
+                {lane.f.cells.map(([i, down, parent]) => {
+                    const total = Math.min(1, (down + parent) / of);
+                    const h = Math.max(0.12, total); // a single device of many still shows
+                    const downH = (h * down) / Math.max(1, down + parent);
+                    return (
+                        <Fragment key={i}>
+                            {down > 0 && <rect x={i + 0.08} y={1 - downH} width={0.84} height={downH} className="fill-rose-500" />}
+                            {parent > 0 && <rect x={i + 0.08} y={1 - h} width={0.84} height={h - downH} className="fill-amber-400" />}
+                        </Fragment>
+                    );
+                })}
+            </svg>
+            {dots.length > 0 && (
+                <span className="pointer-events-none absolute inset-0">
+                    {dots.map((c) => (
+                        <span
+                            key={c[0]}
+                            className="pointer-events-auto absolute top-[3px] -ml-1"
+                            style={{ left: `${((c[0] + 0.5) / n) * 100}%` }}
+                            onMouseEnter={onTip ? (e) => onTip({ kind: 'reboot', lane, cell: c, x: e.clientX, y: e.clientY }) : undefined}
+                            onMouseLeave={onTip ? () => onTip(null) : undefined}
+                        >
+                            <RebootDot estimated={false} />
+                        </span>
+                    ))}
+                </span>
+            )}
+        </span>
     );
 }
 
 function LaneTipCard({ data, tip }: { data: Availability; tip: LaneTip }) {
     const from = Date.parse(data.from);
     const size = (Date.parse(data.to) - from) / data.bucket_count;
+    const left = Math.min(tip.x + 14, window.innerWidth - 270);
+    const top = Math.min(tip.y + 14, window.innerHeight - 150);
+    if (tip.kind === 'reboot') {
+        const [i, n, silent, maintenance, ids] = tip.cell;
+        const named = ids.map((id) => data.names[id] ?? `#${id}`);
+        const outage = n - silent - maintenance;
+        // The map report's hint wording; with a mix, how many of each.
+        const hints = (
+            [
+                ['outage', outage],
+                ['maintenance', maintenance],
+                ['silent', silent],
+            ] as const
+        ).filter(([, k]) => k > 0);
+        return createPortal(
+            <div role="tooltip" className="pointer-events-none fixed z-50 w-64 rounded-xl bg-[var(--color-surface-2)] px-3 py-2 text-[11px] leading-relaxed text-white/85 shadow-lg ring-1 ring-white/15" style={{ left, top }}>
+                <p className="font-semibold">
+                    {tip.lane.prefix}
+                    {tip.lane.m.name}
+                </p>
+                <p className="font-mono text-white/55">
+                    {fmtStamp(from + i * size)} - {fmtStamp(from + (i + 1) * size)}
+                </p>
+                <p className="flex items-center gap-1.5">
+                    <RebootDot estimated={false} />
+                    {n} reboot{n === 1 ? '' : 's'}
+                </p>
+                {hints.map(([hint, k]) => (
+                    <p key={hint} className={hint === 'silent' ? 'text-amber-200/90' : 'text-white/55'}>
+                        {hints.length > 1 ? `${k}: ` : ''}
+                        {REBOOT_HINTS[hint]}
+                    </p>
+                ))}
+                <p className="text-white/55">
+                    {named.join(', ')}
+                    {n > named.length ? ` and ${n - named.length} more` : ''}
+                </p>
+                <p className="mt-0.5 text-emerald-300/90">Click to open this map</p>
+            </div>,
+            document.body,
+        );
+    }
     const [i, down, parent, ids] = tip.cell;
     const of = tip.lane.f.monitored;
     const named = ids.map((id) => data.names[id] ?? `#${id}`);
     const more = down + parent - named.length;
-    const left = Math.min(tip.x + 14, window.innerWidth - 270);
-    const top = Math.min(tip.y + 14, window.innerHeight - 130);
     return createPortal(
         <div role="tooltip" className="pointer-events-none fixed z-50 w-64 rounded-xl bg-[var(--color-surface-2)] px-3 py-2 text-[11px] leading-relaxed text-white/85 shadow-lg ring-1 ring-white/15" style={{ left, top }}>
             <p className="font-semibold">
@@ -715,7 +808,7 @@ function OpenedMap({ data, lane, prefs, onHover }: { data: Availability; lane: L
     );
 }
 
-function Legend() {
+function Legend({ reboots }: { reboots: boolean }) {
     return (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-white/60">
             <span className="flex items-center gap-1.5">
@@ -730,6 +823,16 @@ function Legend() {
                 <span aria-hidden className="h-2 w-2 rounded-full bg-rose-500" />
                 Devices down now
             </span>
+            {reboots && (
+                <>
+                    <span className="flex items-center gap-1.5">
+                        <RebootDot estimated={false} /> Reboot
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                        <RebootDot estimated /> Last boot (worked out from uptime)
+                    </span>
+                </>
+            )}
             <span className="text-white/45">Bar height: the share of the map's devices down at once. Maintenance isn't counted.</span>
         </div>
     );
@@ -784,7 +887,7 @@ function PhoneLanes({
                         <span className={`text-sm font-semibold tabular-nums ${uptimeTone(f.uptime_pct)}`}>{fmtUptime(f.uptime_pct)}</span>
                     </span>
                     <span className="mb-1.5 mt-2 block">
-                        <LaneChart data={data} lane={lane} height={22} />
+                        <LaneChart data={data} lane={lane} height={22} boots={prefs.showReboots} />
                     </span>
                     <span className="block text-[11px] text-white/45">
                         {f.down_s > 0 ? `${fmtDuration(f.down_s)} down` : 'No downtime'}

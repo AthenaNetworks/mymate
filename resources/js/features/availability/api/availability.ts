@@ -7,6 +7,9 @@ import type { EventRange } from '../../device-page/api/devicePage';
 /** A lane slice with anyone down: [index, devices down, devices parent down (and not down themselves), up to 4 of their ids]. */
 export type AvailabilityCell = [number, number, number, number[]];
 
+/** A slice with any reboots: [index, reboots, of them with no outage (silent), of them in maintenance, up to 4 device ids]. */
+export type AvailabilityRebootCell = [number, number, number, number, number[]];
+
 /** One map's figures over a set of devices (App\Actions\Availability\GetAvailability). */
 export interface AvailabilityFigures {
     devices: number;
@@ -18,6 +21,9 @@ export interface AvailabilityFigures {
     parent_outages: number;
     down_now: number;
     cells: AvailabilityCell[];
+    reboots: number; // recorded by uptime polling, so only SNMP-polled devices have any
+    reboots_silent: number;
+    reboot_cells: AvailabilityRebootCell[];
 }
 
 export interface AvailabilityMap {
@@ -48,6 +54,8 @@ export interface Availability {
         down_now: number;
         avg_uptime_pct: number | null;
         all_up_pct: number | null;
+        reboots: number;
+        reboots_silent: number;
         on_no_map: number;
     };
     maps: AvailabilityMap[];

@@ -122,6 +122,40 @@ class AvailabilityPageTest extends TestCase
         $this->assertSame([1, 1], [$cell[1], $cell[2]]);
     }
 
+    public function test_reboots_are_counted_per_map_and_slice_with_their_hints(): void
+    {
+        $this->actingAsUser();
+        $region = Map::factory()->create(['name' => 'Region']);
+        $depot = Map::factory()->create(['name' => 'Depot', 'parent_map_id' => $region->id]);
+        $router = $this->device([$region]);
+        $ap = $this->device([$depot]);
+        $paused = $this->device([$depot], ['monitored' => false]);
+        $this->outage($router, '2026-09-26 08:00:00', '2026-09-26 08:20:00');
+        $boot = fn (Device $d, string $at) => \DB::table('device_reboots')->insert(['device_id' => $d->id, 'booted_at' => Carbon::parse($at, 'UTC'), 'previous_uptime_s' => 1000, 'created_at' => now()]);
+        $boot($router, '2026-09-26 08:21:00'); // just after its outage: likely power
+        $boot($ap, '2026-09-26 08:25:00'); // no outage: silent, same 10-minute slice (122)
+        $boot($ap, '2026-09-25 20:00:00'); // slice 48
+        $boot($ap, '2026-09-24 20:00:00'); // before the range
+        $boot($paused, '2026-09-26 08:22:00'); // not monitored: not counted
+
+        $data = $this->page();
+        $this->assertSame(3, $data['summary']['reboots']);
+        $this->assertSame(2, $data['summary']['reboots_silent']);
+
+        $rolled = self::map($data, $region)['rolled'];
+        $this->assertSame(3, $rolled['reboots']);
+        $this->assertSame(2, $rolled['reboots_silent']);
+        $this->assertSame([48, 1, 1, 0, [$ap->id]], $rolled['reboot_cells'][0]);
+        $cell = $rolled['reboot_cells'][1];
+        $this->assertSame([122, 2, 1, 0], array_slice($cell, 0, 4));
+        $this->assertEqualsCanonicalizing([$router->id, $ap->id], $cell[4]);
+        $this->assertSame($ap->name, $data['names'][$ap->id]);
+
+        $own = self::map($data, $region)['own'];
+        $this->assertSame([[122, 1, 0, 0, [$router->id]]], $own['reboot_cells']);
+        $this->assertSame(2, self::map($data, $depot)['own']['reboots']);
+    }
+
     public function test_the_filter_decides_which_devices_count(): void
     {
         $this->actingAsUser();

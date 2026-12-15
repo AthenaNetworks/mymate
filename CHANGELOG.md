@@ -17,8 +17,11 @@ of commit subjects.
 - An **Availability** page (`/availability`, in the menu under Outages): every map's uptime at a
   glance. One lane per map shows the share of its devices down at once over the range (red down,
   amber parent down), with the map's uptime, downtime, outage count and a dot for devices down now;
-  hover a stretch for who was down. Summary boxes show the network's uptime, maps with downtime,
-  outages and devices down now. Sub-maps are either rolled up into the maps above them (open a map
+  hover a stretch for who was down. Reboots are dots along the top of each lane, one for each
+  stretch in which any of the map's devices rebooted (as on the map report: only devices polled
+  over SNMP report them); hover one for how many, what they likely were and who. A Reboots switch
+  hides them, remembered per browser. Summary boxes show the network's uptime, maps with downtime,
+  outages (with the reboot count) and devices down now. Sub-maps are either rolled up into the maps above them (open a map
   to see its sub-maps, then its own devices as the map report's strips) or listed as lanes of their
   own. A device filter decides which devices count: device-type chips (all on; click to leave one
   out, "only" to keep just one) and More filters, the alert include / except editor for maps and

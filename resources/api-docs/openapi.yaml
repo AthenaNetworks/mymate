@@ -2338,6 +2338,11 @@ paths:
         `[index, devices down, devices parent down (and not down themselves), up to 4 of their ids]`;
         `names` turns those ids into names. Slices: 144 for 12h and 24h, 168 for 7d, 180 for 30d and 90d.
 
+        Reboots: each figure set has `reboots` and `reboots_silent` (no outage explains them), and
+        `reboot_cells`: for each slice with any, `[index, reboots, of them silent, of them in
+        maintenance, up to 4 device ids]`. Only reboots the poller recorded (devices polled over
+        SNMP); `summary` has the same two totals.
+
         `scope` (the include / except shape of `Scope`, as JSON) decides which devices count. It's
         applied to the devices this viewer can see, so it only narrows. Same access rule as
         `GET /outages`.
