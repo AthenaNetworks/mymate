@@ -12,6 +12,7 @@ export interface CreateSubnetInput {
     map_id?: number | null;
     placement?: SubnetPlacement;
     placement_fill?: SubnetFill;
+    queue_ping_only?: boolean;
 }
 
 export function useCreateSubnet() {

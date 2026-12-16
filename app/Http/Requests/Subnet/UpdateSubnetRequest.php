@@ -32,6 +32,8 @@ class UpdateSubnetRequest extends FormRequest
             'map_id' => ['nullable', 'integer', 'exists:maps,id'],
             'placement' => ['sometimes', 'string', Rule::in(MapPlacement::EDGES)],
             'placement_fill' => ['sometimes', 'string', Rule::in(MapPlacement::FILLS)],
+            // Also queue hosts that answer ping but match no credential, as ping-only candidates.
+            'queue_ping_only' => ['sometimes', 'boolean'],
         ];
     }
 

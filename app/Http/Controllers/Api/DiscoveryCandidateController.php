@@ -39,11 +39,11 @@ class DiscoveryCandidateController extends Controller
      */
     public function approve(ApproveCandidateRequest $request, DiscoveryCandidate $candidate, PromoteCandidate $promote): JsonResponse
     {
-        // Only identified hosts (SNMP/RouterOS) are promotable - there's nothing to poll
-        // otherwise. Post-#7 these don't get queued, but legacy rows might still exist.
-        // CMR candidates are the exception: they pair with the controller, which needs no credential.
+        // Only identified hosts (SNMP/RouterOS/SSH) are promotable, plus ping-only hosts their
+        // subnet asked for and CMR pairing (see DiscoveryCandidate::isPromotable). Unidentified
+        // hosts aren't queued otherwise since #7, but legacy rows might still exist.
         abort_if(
-            $candidate->detected_method === null && ! $candidate->isCmr(),
+            ! $candidate->isPromotable(),
             Response::HTTP_UNPROCESSABLE_ENTITY,
             'This candidate was never identified via SNMP or RouterOS, so it cannot be promoted.'
         );

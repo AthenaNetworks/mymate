@@ -20,10 +20,11 @@ class Subnet extends Model
     /** @use HasFactory<SubnetFactory> */
     use HasFactory;
 
-    protected $fillable = ['cidr', 'label', 'enabled', 'scan_interval_s', 'last_scanned_at', 'scanning_since', 'scan_total', 'scan_swept', 'scan_found', 'agent_id', 'map_id', 'placement', 'placement_fill'];
+    protected $fillable = ['cidr', 'label', 'enabled', 'scan_interval_s', 'last_scanned_at', 'scanning_since', 'scan_total', 'scan_swept', 'scan_found', 'agent_id', 'map_id', 'placement', 'placement_fill', 'queue_ping_only'];
 
     protected $casts = [
         'enabled' => 'boolean',
+        'queue_ping_only' => 'boolean',
         'scan_interval_s' => 'integer',
         'last_scanned_at' => 'datetime',
         'scanning_since' => 'datetime',
@@ -35,6 +36,7 @@ class Subnet extends Model
         'scan_interval_s' => 3600,
         'placement' => 'right',
         'placement_fill' => 'gaps',
+        'queue_ping_only' => false,
     ];
 
     /**

@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { Plus, Power, TrashSimple, MagnifyingGlass, CircleNotch, MapPin } from '@phosphor-icons/react';
+import { Plus, Power, TrashSimple, MagnifyingGlass, CircleNotch, SlidersHorizontal } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSubnets } from '../api/getSubnets';
 import { useCreateSubnet } from '../api/createSubnet';
@@ -91,6 +91,19 @@ function PlacementFields({
     );
 }
 
+/** The per-range "also queue ping-only hosts" switch, shared by the add form and a range's editor. */
+function PingOnlyField({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+    return (
+        <label
+            className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-white/60"
+            title="Hosts that answer ping but match no SNMP, RouterOS or SSH credential (PCs, printers, PLCs) are queued for review; adding one monitors it by ping alone"
+        >
+            <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="accent-emerald-500" />
+            Also queue hosts that only answer ping
+        </label>
+    );
+}
+
 /**
  * Scan-range manager. `scanning` is owned by the parent (DiscoveryView) so the
  * review queue can show a banner too. We map subnet id -> its `last_scanned_at` at
@@ -119,7 +132,8 @@ export function SubnetManager({
     const [mapId, setMapId] = useState<number | null>(null);
     const [placement, setPlacement] = useState<SubnetPlacement>('right');
     const [fill, setFill] = useState<SubnetFill>('gaps');
-    const [editing, setEditing] = useState<number | null>(null); // range whose map settings are open
+    const [pingOnly, setPingOnly] = useState(false);
+    const [editing, setEditing] = useState<number | null>(null); // range whose settings are open
     const { data: maps } = useMaps();
     const mapName = (id: number | null) => (id === null ? null : maps?.find((m) => m.id === id)?.name ?? null);
     const agentName = (id: number | null) => agents?.find((a) => a.id === id)?.name;
@@ -141,8 +155,8 @@ export function SubnetManager({
         e.preventDefault();
         if (!cidr.trim()) return;
         create.mutate(
-            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, placement, placement_fill: fill },
-            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setPlacement('right'); setFill('gaps'); } },
+            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, placement, placement_fill: fill, queue_ping_only: pingOnly },
+            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setPlacement('right'); setFill('gaps'); setPingOnly(false); } },
         );
     }
 
@@ -201,6 +215,7 @@ export function SubnetManager({
                     onFill={setFill}
                     maps={maps ?? []}
                 />
+                <PingOnlyField checked={pingOnly} onChange={setPingOnly} />
                 {create.isError && <p className="px-1 text-xs text-rose-400/90">Couldn't add - enter a valid IPv4 CIDR (and not a duplicate).</p>}
             </form>
             )}
@@ -220,6 +235,7 @@ export function SubnetManager({
                                     {s.label ? <span className="text-white/35">{s.label} - </span> : null}
                                     {s.agent_id ? <span className="text-sky-300/70">via {agentName(s.agent_id) ?? 'agent'} - </span> : null}
                                     {mapName(s.map_id) ? <span className="text-indigo-300/70">→ {mapName(s.map_id)} - </span> : null}
+                                    {s.queue_ping_only ? <span className="text-white/45">+ ping-only - </span> : null}
                                     {isScanning ? (
                                         <span className="text-emerald-300/80">scanning...</span>
                                     ) : (
@@ -255,14 +271,14 @@ export function SubnetManager({
                                 </button>
                                 <button
                                     onClick={() => setEditing((cur) => (cur === s.id ? null : s.id))}
-                                    title="Where devices added from this range go"
+                                    title="Range settings: where added devices go, and ping-only hosts"
                                     aria-expanded={editing === s.id}
                                     className={
                                         'rounded-lg p-1.5 transition-colors duration-300 ease-fluid hover:bg-white/5 ' +
                                         (editing === s.id ? 'text-indigo-300' : 'text-white/40 hover:text-indigo-300')
                                     }
                                 >
-                                    <MapPin weight="light" className="h-4 w-4" />
+                                    <SlidersHorizontal weight="light" className="h-4 w-4" />
                                 </button>
                                 <button
                                     onClick={() => remove.mutate(s.id)}
@@ -285,6 +301,11 @@ export function SubnetManager({
                                     onPlacement={(p) => update.mutate({ id: s.id, placement: p })}
                                     onFill={(f) => update.mutate({ id: s.id, placement_fill: f })}
                                     maps={maps ?? []}
+                                    disabled={update.isPending}
+                                />
+                                <PingOnlyField
+                                    checked={s.queue_ping_only}
+                                    onChange={(v) => update.mutate({ id: s.id, queue_ping_only: v })}
                                     disabled={update.isPending}
                                 />
                             </div>
