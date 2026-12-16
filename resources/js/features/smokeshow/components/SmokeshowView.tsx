@@ -196,7 +196,7 @@ export function SmokeshowView() {
                                 >
                                     <Wind weight="light" className="h-4 w-4 shrink-0 text-emerald-300/70" />
                                     <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                                    {s === found.show && !found.saved && <span className="shrink-0 text-[10px] text-emerald-300/80">from a link</span>}
+                                    {s === found.show && !found.saved && <span className="shrink-0 text-[10px] text-emerald-300/80">not saved</span>}
                                 </button>
                             ))}
                         </aside>
@@ -328,7 +328,7 @@ function Show({
         <div className="animate-rise space-y-3.5 rounded-2xl bg-white/[0.02] p-3 ring-1 ring-inset ring-white/[0.06] sm:p-4">
             {!saved && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-sm text-white/85 ring-1 ring-emerald-400/30">
-                    You opened this smokeshow from a link. It isn't saved in this browser.
+                    This smokeshow isn't saved in this browser.
                     <button type="button" onClick={onKeep} className="rounded-full bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-400 max-sm:min-h-11">
                         Save to this browser
                     </button>
