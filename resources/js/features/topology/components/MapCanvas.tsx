@@ -15,7 +15,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine, Wind } from '@phosphor-icons/react';
 import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -34,7 +34,7 @@ import { LinkHistoryDialog } from './LinkHistoryDialog';
 import { AddChildMapDialog } from './AddChildMapDialog';
 import { MapLinkEditor } from './MapLinkEditor';
 import { MapSwitcher } from '../../maps/components/MapSwitcher';
-import { MapSmokeshowButton } from '../../smokeshow/components/MapSmokeshowButton';
+import { MapSmokeshowButton, openMapSmokeshow } from '../../smokeshow/components/MapSmokeshowButton';
 import { MapBreadcrumb } from '../../maps/components/MapBreadcrumb';
 import { MapSearch } from './MapSearch';
 import { MapNodeMenu, type NodeMenuState } from './MapNodeMenu';
@@ -50,7 +50,7 @@ import { MapBackground } from './MapBackground';
 import { OspfCostControl } from './OspfCostControl';
 import { GridArrangeDialog, type GridArrangeChoice } from './GridArrangeDialog';
 import { ConfirmDialog } from '../../../components/Dialog';
-import { useMap, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useRemoveDevicesFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
+import { useMap, useMaps, useSaveMapPositions, isEmptyBatch, type MapPositionBatch, useAddDeviceToMap, useRemoveDeviceFromMap, useRemoveDevicesFromMap, useCreateMapLink, useUpdateMapLink, useDeleteMapLink, useRemoveChildMap, useCreateMapNote, useUpdateMapNote, useResetPortalPosition } from '../../maps/api/maps';
 import { useMapChannel } from '../hooks/useMapChannel';
 import { useMapCanvasPlayback } from '../hooks/useMapCanvasPlayback';
 import { PlaybackBadge, PlaybackBar } from '../../geo/components/PlaybackBar';
@@ -176,6 +176,8 @@ export function MapCanvas() {
     const layoutKind = useLayoutKind(); // last-applied auto-layout algorithm
     const selectedDeviceId = useSelectedDeviceId(); // focus its links, fade the rest
     const { data: mapDetail } = useMap(activeMapId); // membership + per-map positions + inter-map links
+    const { data: maps } = useMaps();
+    const activeMap = maps?.find((m) => m.id === activeMapId);
     const savePositions = useSaveMapPositions(); // one request per gesture, optimistic (GitHub #44)
     const removeChildMap = useRemoveChildMap();
     const createMapLink = useCreateMapLink();
@@ -1870,6 +1872,19 @@ export function MapCanvas() {
                                     icon: <Note weight="light" className="h-4 w-4 text-amber-300" />,
                                     onSelect: () => activeMapId !== null && createMapNote.mutate({ mapId: activeMapId, text: 'New note', x: paneMenu.at.x, y: paneMenu.at.y }),
                                 },
+                                ...(activeMap
+                                    ? [
+                                          'divider' as const,
+                                          {
+                                              key: 'smokeshow',
+                                              label: 'Smokeshow',
+                                              icon: <Wind weight="light" className="h-4 w-4 text-emerald-300" />,
+                                              shortcut: 'L',
+                                              title: "Smoke graphs of latency and packet loss for this map's devices",
+                                              onSelect: () => openMapSmokeshow(activeMap),
+                                          },
+                                      ]
+                                    : []),
                             ]}
                         />
                     );
