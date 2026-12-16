@@ -9,7 +9,7 @@ import type { AlertScope } from '../types';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
+export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'smokeshow' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -87,6 +87,7 @@ const VIEW_TO_PATH: Record<View, string> = {
     device: '/devices', // the real path carries the id, see DEVICE_PAGE
     discovery: '/discovery',
     graphs: '/graphs',
+    smokeshow: '/smokeshow',
     tools: '/tools',
     outages: '/outages',
     syslog: '/syslog',
@@ -626,7 +627,7 @@ if (typeof window !== 'undefined') {
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' || state.view === 'smokeshow' ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }

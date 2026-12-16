@@ -33,11 +33,13 @@ export function ScopeEditor({
     onChange,
     preview: showPreview = true,
     heading = 'Applies to',
+    hint = 'Leave everything empty for all devices',
 }: {
     scope: AlertScope;
     onChange: (s: AlertScope) => void;
     preview?: boolean;
     heading?: string;
+    hint?: string; // beside the heading
 }) {
     const { data: maps } = useMaps();
     const full = toCombination(scope);
@@ -52,7 +54,7 @@ export function ScopeEditor({
             <div className="space-y-2">
                 <div className="flex items-baseline justify-between gap-2">
                     <span className="text-sm text-white/70">{heading}</span>
-                    <span className="text-[11px] text-white/35">Leave everything empty for all devices</span>
+                    <span className="text-[11px] text-white/35">{hint}</span>
                 </div>
                 <RuleEditor rule={full.include} maps={maps} onChange={(p) => setSide('include', p)} verb="include" />
             </div>

@@ -1,0 +1,96 @@
+import { useEffect, useMemo } from 'react';
+import { useHistory } from '../../device-page/api/devicePage';
+import { useInView } from '../../device-page/components/HistoryGraph';
+import { openDevicePage } from '../../device-page/lib/location';
+import { fmtValue } from '../../device-page/lib/format';
+import type { GraphRange } from '../../device-page/lib/range';
+import { SCOPE_DEVICE_TYPES } from '../../../lib/scope';
+import type { Device } from '../../../types';
+import { SMOKE_METRICS, buildSmoke, smokePoints } from '../lib/smoke';
+import { SmokeChart } from './SmokeChart';
+
+const DOT: Record<string, string> = { up: 'bg-emerald-400', down: 'bg-rose-500' };
+
+/** One device's smoke graph with its figures. Only fetches while it's on (or near) the screen. */
+export function SmokeCard({
+    device,
+    range,
+    compact,
+    top,
+    onTop,
+    onZoom,
+}: {
+    device: Device;
+    range: GraphRange;
+    compact: boolean;
+    top: number | null; // the shared y axis maximum, or null for its own
+    onTop: (deviceId: number, top: number | null) => void;
+    onZoom: (fromMs: number, toMs: number) => void;
+}) {
+    const [ref, inView] = useInView<HTMLElement>();
+    const span = range.to - range.from;
+    const { data: history, isError, isPlaceholderData } = useHistory(device.id, { family: 'ping', metrics: SMOKE_METRICS, from: range.from, to: range.to, points: smokePoints(span) }, inView, range.live);
+    // While a new range loads the previous one's data is still here: built for its own length.
+    const smoke = useMemo(() => (history ? buildSmoke(history, (Date.parse(history.to) - Date.parse(history.from)) / 1000) : null), [history]);
+
+    // Still the last range's data, so dim it. A live range moving on a minute doesn't count.
+    const old = isPlaceholderData && !!history && (Math.abs(Date.parse(history.to) / 1000 - range.to) > 180 || Math.abs(Date.parse(history.from) / 1000 - range.from) > 180);
+
+    const own = smoke?.top ?? null;
+    useEffect(() => onTop(device.id, own), [onTop, device.id, own]);
+
+    const type = SCOPE_DEVICE_TYPES.find((t) => t.value === device.device_type)?.label;
+    const height = compact ? 140 : 170;
+    const message = isError && !history ? "Couldn't load this graph." : !smoke ? 'Loading...' : smoke.loss === null && smoke.stats === null && !old ? 'No ping history in this range.' : null;
+
+    return (
+        <section ref={ref} className={`min-w-0 rounded-2xl bg-white/[0.02] p-3 ring-1 ring-white/[0.06] transition-opacity ${old ? 'opacity-60' : ''}`}>
+            <div className={`mb-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-1 ${compact ? '' : 'justify-between'}`}>
+                <h3 className="flex min-w-0 max-w-full items-center gap-2 text-[13px] font-semibold text-white/90">
+                    <span aria-hidden className={`h-[7px] w-[7px] shrink-0 rounded-full ${DOT[device.status] ?? 'bg-white/30'}`} />
+                    <button type="button" onClick={() => openDevicePage(device.id, null, deviceQuery(range))} title="Open this device's graphs" className="min-w-0 truncate hover:text-emerald-300 max-sm:min-h-9">
+                        {device.name}
+                    </button>
+                    <span className="shrink-0 text-xs font-normal text-white/45">
+                        {type}
+                        {device.status === 'down' ? ', down now' : ''}
+                    </span>
+                </h3>
+                <div className={`flex flex-wrap gap-x-3.5 gap-y-0.5 font-mono text-[11px] tabular-nums text-white/75 ${compact ? 'basis-full' : ''}`}>
+                    {smoke && smoke.stats && (
+                        <>
+                            <Figure label="median" title="Average of the median line over the range" value={`${fmtValue(smoke.stats.avg, 'ms')} avg`} />
+                            {!compact && <Figure label="max" value={fmtValue(smoke.stats.max, 'ms')} />}
+                            {!compact && <Figure label="min" value={fmtValue(smoke.stats.min, 'ms')} />}
+                            {range.live && <Figure label="now" value={smoke.now === null ? 'no reply' : fmtValue(smoke.now, 'ms')} />}
+                        </>
+                    )}
+                    {smoke && !smoke.stats && smoke.loss && <span className="text-rose-300">No replies in this range</span>}
+                    {smoke?.loss && <Figure label="loss" value={`${fmtValue(smoke.loss.avg, '%')}${compact ? '' : ` avg, ${fmtValue(smoke.loss.max, '%')} max`}`} />}
+                    {/* keeps the row's height while it loads */}
+                    {!smoke && <span aria-hidden>&nbsp;</span>}
+                </div>
+            </div>
+            <SmokeChart data={smoke} from={range.from * 1000} to={range.to * 1000} height={height} top={top} label={`Latency and packet loss for ${device.name}`} message={message} onZoom={onZoom} />
+        </section>
+    );
+}
+
+function Figure({ label, value, title }: { label: string; value: string; title?: string }) {
+    return (
+        <span title={title}>
+            <span className="text-white/45">{label}</span> {value}
+        </span>
+    );
+}
+
+/** The device page's Graphs tab over the same time. */
+function deviceQuery(range: GraphRange): URLSearchParams {
+    const q = new URLSearchParams({ tab: 'graphs' });
+    if (range.preset) q.set('range', range.preset);
+    else {
+        q.set('from', String(range.from));
+        q.set('to', String(range.to));
+    }
+    return q;
+}

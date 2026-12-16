@@ -14,6 +14,12 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
+  by type, map or name (the same filter alert policies use) and each gets a graph of its median
+  latency, coloured by packet loss, over smoke showing how far the readings spread. Sort worst
+  first or by latency, jitter or name; look back 6 hours to 90 days; drag across one graph to
+  zoom them all. It's drawn from the ping history My Mate already keeps. Smokeshows are saved in
+  each browser, and a copied link opens the same graphs for someone else.
 - The dashboard's Edit selection now picks devices the way alert policies do: by device type,
   by map (optionally with its sub-maps) and by name, with an Except section to leave some out.
   New devices that match appear on their own, and a selection is no longer limited to 500
