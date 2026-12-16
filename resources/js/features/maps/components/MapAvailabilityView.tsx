@@ -110,7 +110,7 @@ export function MapAvailabilityView() {
 
     return (
         <div className="h-full overflow-y-auto">
-            <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-4 py-5 sm:px-6">
+            <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
                 <header className="flex flex-wrap items-end justify-between gap-3">
                     <div className="min-w-0">
                         <button type="button" onClick={back} className="flex max-w-full items-center gap-1.5 truncate text-xs text-white/50 hover:text-white/80">
@@ -343,16 +343,16 @@ function Table({ data, devices, grouped }: { data: MapAvailability; devices: Map
 
     return (
         <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-            <table className="w-full min-w-[760px] border-separate border-spacing-0 text-xs">
+            <table className="w-full min-w-[760px] table-fixed border-separate border-spacing-0 text-xs">
                 <thead>
                     <tr className="text-left text-[10px] uppercase tracking-wider text-white/45">
-                        <th scope="col" className="w-[22%] border-b border-white/[0.06] px-4 py-2.5 font-medium">Device</th>
+                        <th scope="col" className="w-[18rem] border-b border-white/[0.06] px-4 py-2.5 font-medium">Device</th>
                         <th scope="col" ref={axisRef} className="border-b border-white/[0.06] px-0 py-1.5 font-normal normal-case tracking-normal">
                             <Axis list={ticks} pct={scale.pct} />
                         </th>
-                        <th scope="col" className="w-[9%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Uptime</th>
-                        <th scope="col" className="w-[9%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Down</th>
-                        <th scope="col" className="w-[8%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Outages</th>
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Uptime</th>
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Down</th>
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">Outages</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -403,7 +403,12 @@ export function DeviceRow({
     return (
         <tr className="hover:bg-white/[0.02]">
             <th scope="row" className="border-b border-white/[0.04] px-4 py-2 text-left font-normal" style={indent ? { paddingLeft: `${1 + indent}rem` } : undefined}>
-                <button type="button" onClick={() => openDevicePage(d.id)} className="flex min-w-0 max-w-full items-center gap-2 text-left">
+                <button
+                    type="button"
+                    onClick={() => openDevicePage(d.id)}
+                    title={`${displayName(d)}${data.submaps && d.map_id !== data.map.id ? ` (${mapNames.get(d.map_id) ?? ''})` : ''}`}
+                    className="flex min-w-0 max-w-full items-center gap-2 text-left"
+                >
                     <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
                     <span className="min-w-0">
                         <span className="flex items-center gap-1.5 truncate text-[13px] text-white/85 hover:text-white">

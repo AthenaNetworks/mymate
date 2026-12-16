@@ -93,6 +93,12 @@ of commit subjects.
   Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
   lanes. Maps are still listed biggest first.
 
+### Changed
+- The Availability page and a map's availability report now fill the window, like Outages, rather than
+  stopping at 1400px. Their name column has a fixed width, so long map or device names (a sub-map's
+  full path in the Separate view) are cut off with "…" (hover for the whole name) instead of
+  squeezing the charts.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

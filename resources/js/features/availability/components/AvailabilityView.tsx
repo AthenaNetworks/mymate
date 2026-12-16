@@ -157,7 +157,7 @@ export function AvailabilityView() {
 
     return (
         <div className="h-full overflow-y-auto">
-            <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-4 py-5 sm:px-6">
+            <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
                 <header className="flex flex-wrap items-end justify-between gap-3">
                     <h1 className="text-xl font-semibold tracking-tight text-white">
                         Availability
@@ -573,22 +573,22 @@ function LaneTable({ data, tree, lanes, prefs, open, onToggle }: { data: Availab
 
     return (
         <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-            <table className="w-full min-w-[760px] border-separate border-spacing-0 text-xs">
+            <table className="w-full min-w-[760px] table-fixed border-separate border-spacing-0 text-xs">
                 <thead>
                     <tr className="text-left text-[10px] uppercase tracking-wider text-white/45">
-                        <th scope="col" className="w-[22%] border-b border-white/[0.06] px-4 py-2.5 font-medium">
+                        <th scope="col" className="w-[18rem] border-b border-white/[0.06] px-4 py-2.5 font-medium">
                             Map
                         </th>
                         <th scope="col" ref={axisRef} className="border-b border-white/[0.06] px-0 py-1.5 font-normal normal-case tracking-normal">
                             <Axis list={ticks} pct={scale.pct} />
                         </th>
-                        <th scope="col" className="w-[9%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
                             Uptime
                         </th>
-                        <th scope="col" className="w-[9%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
                             Down
                         </th>
-                        <th scope="col" className="w-[8%] border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
+                        <th scope="col" className="w-24 border-b border-white/[0.06] px-4 py-2.5 text-right font-medium">
                             Outages
                         </th>
                     </tr>
@@ -606,7 +606,13 @@ function LaneRow({ data, lane, boots, isOpen, onToggle, onTip }: { data: Availab
     return (
         <tr className="hover:bg-white/[0.02]">
             <th scope="row" className="border-b border-white/[0.04] py-2 pr-3 text-left font-normal" style={{ paddingLeft: `${1 + lane.depth * 1.25}rem` }}>
-                <button type="button" onClick={onToggle} aria-expanded={isOpen} className="flex min-w-0 max-w-full items-center gap-1.5 text-left text-[13px] text-white/85 hover:text-white">
+                <button
+                    type="button"
+                    onClick={onToggle}
+                    aria-expanded={isOpen}
+                    title={`${lane.prefix}${m.name}`}
+                    className="flex min-w-0 max-w-full items-center gap-1.5 text-left text-[13px] text-white/85 hover:text-white"
+                >
                     {isOpen ? <CaretDown className="h-3 w-3 shrink-0 text-white/45" /> : <CaretRight className="h-3 w-3 shrink-0 text-white/45" />}
                     <span className="min-w-0 truncate">
                         {lane.prefix && <span className="text-white/40">{lane.prefix}</span>}
