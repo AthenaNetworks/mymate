@@ -14,6 +14,22 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- **Outages page, next steps.** Summary tiles above the chart: outages (and how many devices),
+  devices down now, time to recover (median and p90), downtime (with reboots, flagging those never
+  seen down) and the device with the most outages; click one to jump to the matching list. The
+  list now has three views: **Outages** (every column sorts, 100 at a time with Load more; the
+  old 500-row cap is gone), **By device** (one row per device with its uptime strip, outages,
+  downtime, longest, last down and uptime, all sortable) and **Incidents** (a device's outage with
+  the devices under it that went down while it was down, folded together; a device flapping
+  through many lone outages becomes one row). A search box narrows the list views by device name,
+  alias, management address or cause. **CSV** downloads every outage that matches, in the order
+  shown. Clicking a row opens a device panel (a sheet on a phone): the device's uptime, outages
+  and strip over the range, its parent, its outages and reboots, and links to the map, its Events
+  tab and its page. Devices with 5 or more outages in the range are marked as flapping; the
+  threshold is in the settings gear (3, 5, 10 or 20). The list view is remembered and in the URL.
+  New API endpoints: `outages/summary`, `outages/devices`, `outages/incidents` and
+  `outages/export`; `GET /api/outages` takes `per_page`, `offset`, `sort`, `dir` and `q`, returning
+  `meta.total` when paged (without `per_page` it behaves as before).
 - An **Availability** page (`/availability`, in the menu above Outages): every map's uptime at a
   glance. One lane per map shows the share of its devices down at once over the range (red down,
   amber parent down), with the map's uptime, downtime, outage count and a dot for devices down now;

@@ -37,7 +37,7 @@ export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '
 const KIND_WORDS = { down: 'Down', parent: 'Parent down', maintenance: 'In maintenance' } as const;
 
 /** The device page's Events tab range nearest to (and not shorter than) an Outages range. */
-function eventRangeFor(range: OutageRange | undefined): EventRange {
+export function eventRangeFor(range: OutageRange | undefined): EventRange {
     switch (range) {
         case '1h':
         case '2h':
@@ -57,7 +57,7 @@ function eventRangeFor(range: OutageRange | undefined): EventRange {
     }
 }
 
-function openEvents(deviceId: number, range: OutageRange | undefined) {
+export function openEvents(deviceId: number, range: OutageRange | undefined) {
     writeEventsPrefs({ ...readEventsPrefs(), range: eventRangeFor(range) });
     openDevicePage(deviceId, null, new URLSearchParams({ tab: 'events' }));
 }

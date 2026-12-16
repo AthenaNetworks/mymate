@@ -3,20 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\DeviceType;
+use App\Http\Controllers\Concerns\FiltersOutages;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\ScopeRules;
 use App\Http\Resources\OutageResource;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Support\DeviceReboots;
-use App\Support\DeviceScope;
 use App\Support\Intervals;
-use App\Support\MapTree;
 use App\Support\OutageKinds;
 use App\Support\OutageWindow;
-use App\Support\Visibility;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -26,6 +23,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Outage timeline. Newest-first, capped at LIMIT rows with the ongoing ones kept first, so a busy
@@ -39,6 +37,7 @@ use Illuminate\Validation\Rule;
  *    the Availability pages share. It narrows on top of `map_id` / `device_types`, which stay for
  *    older callers. With no `map_id`, a scope that includes exactly one map groups the histogram
  *    and lanes by that map's sub-maps, as `map_id` does.
+ *  - `q`: search - the device's name, alias or management address, or the outage's cause
  *  - `min_duration` seconds: hide resolved outages shorter than this (ongoing ones always show)
  *  - `long_down=hide|only` with a `range`: leave out (or show only) outages that were down for the
  *    whole range and started more than `long_down_after` seconds ago (default a day), so devices
@@ -61,7 +60,27 @@ use Illuminate\Validation\Rule;
  */
 class OutageController extends Controller
 {
+    use FiltersOutages;
+
     private const LIMIT = 500;
+
+    /** The most rows a CSV export holds. */
+    private const EXPORT_LIMIT = 100000;
+
+    /**
+     * The list's sort orders (`sort`, with `dir`): an SQL expression each, ties broken newest
+     * first. Duration counts an ongoing outage up to now; Device is the name the app shows (alias,
+     * else hostname); IP sorts numerically where it is one; State puts ongoing ones first on desc.
+     */
+    private const SORTS = [
+        'started' => 'started_at',
+        'ended' => 'ended_at',
+        'duration' => 'coalesce(duration_s, extract(epoch from (now() - started_at)))',
+        'device' => "(select lower(coalesce(nullif(d.alias, ''), d.name)) from devices d where d.id = outages.device_id)",
+        'ip' => "(select case when d.mgmt_ip ~ '^[0-9]{1,3}(\\.[0-9]{1,3}){3}$' then d.mgmt_ip::inet end from devices d where d.id = outages.device_id)",
+        'state' => '(ended_at is null)',
+        'cause' => 'lower(cause)',
+    ];
 
     /**
      * Segments in a histogram: up to this many groups are named; past it, the biggest
@@ -92,24 +111,97 @@ class OutageController extends Controller
     /** Device type groups are listed in this order: upstream first, then down the network. */
     private const TYPE_ORDER = ['internet' => 0, 'router' => 1, 'switch' => 2, 'ap' => 3, 'server' => 4, 'unknown' => 5];
 
-    /** long_down: an outage must have started at least this long ago to count as long-term down. */
-    private const LONG_DOWN_AFTER = 86400;
-
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
         'server' => 'Server', 'internet' => 'Internet', 'unknown' => 'Unknown',
     ];
 
-    /**
-     * The scopes resolved so far in this request (applyScope()).
-     *
-     * @var array<string, array{ids: array<int>|null, except: array<int>|null}>
-     */
-    private array $scopeParts = [];
-
     public function index(Request $request): AnonymousResourceCollection
     {
         $v = $this->validated($request, [
+            ...$this->listRules(),
+            // Paged (the page's list): a page of per_page rows from offset, in `sort` order, with
+            // the total. Without per_page: the newest LIMIT, ongoing first (the nav badge, older pages).
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::LIMIT],
+            'offset' => ['sometimes', 'integer', 'min:0'],
+        ]);
+
+        $query = $this->filtered($v)
+            // The device's maps ride along so the page can jump to one it's on; the Map scope
+            // drops any a restricted operator can't open.
+            ->with(['device.mapPositions.map:id,name,parent_map_id']);
+
+        $this->listWindow($query, $v);
+
+        if (isset($v['per_page'])) {
+            $total = (clone $query)->count();
+            $this->sortList($query, $v['sort'] ?? 'started', $v['dir'] ?? 'desc');
+            $rows = $query->offset((int) ($v['offset'] ?? 0))->limit((int) $v['per_page'])->get();
+
+            return OutageResource::collection($rows)->additional(['meta' => ['total' => $total]]);
+        }
+
+        // Ongoing outages claim the cap first: with a busy range, ones that started before it
+        // (still down, so still listed) would otherwise sort past the 500th row and drop off.
+        // Shown newest first whatever the cap kept.
+        $rows = $query->orderByRaw('(ended_at is null) desc')->orderByDesc('started_at')->orderByDesc('id')
+            ->limit(self::LIMIT)->get()
+            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
+            ->values();
+
+        return OutageResource::collection($rows);
+    }
+
+    /**
+     * The list as CSV: every outage the list's filters, window and sort (`sort`, `dir`) match,
+     * up to EXPORT_LIMIT, times on the viewer's clock (`tz`).
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $v = $this->validated($request, $this->listRules());
+        $tz = OutageWindow::validTimezone($v['tz'] ?? null);
+        $query = $this->filtered($v)->with(['device.mapPositions.map:id,name']);
+        $this->listWindow($query, $v);
+        $this->sortList($query, $v['sort'] ?? 'started', $v['dir'] ?? 'desc');
+        $query->limit(self::EXPORT_LIMIT);
+
+        $at = fn ($t) => $t === null ? '' : CarbonImmutable::instance($t)->setTimezone($tz)->format('Y-m-d H:i:s');
+        $name = 'outages-'.CarbonImmutable::now($tz)->format('Ymd-Hi').'.csv';
+
+        return response()->streamDownload(function () use ($query, $at, $tz) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Device', 'IP address', 'Type', "Started ({$tz})", "Ended ({$tz})", 'Duration (s)', 'State', 'Cause', 'Maps'], escape: '');
+            foreach ($query->lazy(500) as $o) {
+                $d = $o->device;
+                $name = $d === null ? "device {$o->device_id}" : (trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name);
+                $maps = $d === null ? [] : $d->mapPositions->map(fn ($p) => $p->map?->name)->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+                $duration = $o->ended_at === null ? CarbonImmutable::now()->getTimestamp() - $o->started_at->getTimestamp() : (int) $o->duration_s;
+                fputcsv($out, [
+                    self::csvSafe($name),
+                    $d?->mgmt_ip ?? '',
+                    $d?->device_type instanceof DeviceType ? $d->device_type->value : (string) ($d?->device_type ?? 'unknown'),
+                    $at($o->started_at),
+                    $at($o->ended_at),
+                    $duration,
+                    $o->ended_at === null ? 'Ongoing' : 'Resolved',
+                    self::csvSafe((string) $o->cause),
+                    self::csvSafe(implode('; ', $maps)),
+                ], escape: '');
+            }
+            fclose($out);
+        }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** A cell a spreadsheet won't run as a formula (CSV injection): a leading =, +, - or @ gets a quote. */
+    private static function csvSafe(string $v): string
+    {
+        return $v !== '' && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'".$v : $v;
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function listRules(): array
+    {
+        return [
             ...$this->filterRules(),
             'device_id' => ['sometimes', 'integer'],
             'from' => ['sometimes', 'date', 'required_with:to'],
@@ -117,18 +209,20 @@ class OutageController extends Controller
             // with from/to: outages that were down at any point in the window, not just those that
             // started in it (a stretch picked on the lanes)
             'overlap' => ['sometimes', 'boolean'],
-        ]);
+            'sort' => ['sometimes', 'string', Rule::in(array_keys(self::SORTS))],
+            'dir' => ['sometimes', 'string', Rule::in(['asc', 'desc'])],
+        ];
+    }
 
-        $query = $this->filtered($v)
-            // The device's maps ride along so the page can jump to one it's on; the Map scope
-            // drops any a restricted operator can't open.
-            ->with(['device.mapPositions.map:id,name,parent_map_id'])
-            // Ongoing outages claim the cap first: with a busy range, ones that started before it
-            // (still down, so still listed) would otherwise sort past the 500th row and drop off.
-            ->orderByRaw('(ended_at is null) desc')
-            ->orderByDesc('started_at')
-            ->orderByDesc('id');
-
+    /**
+     * The list's time window: one device (`device_id`), then `from` / `to` (started in it, or with
+     * `overlap` down at any point in it), else the `range` (started in it, plus any still ongoing).
+     *
+     * @param  Builder<Outage>  $query
+     * @param  array<string, mixed>  $v
+     */
+    private function listWindow(Builder $query, array $v): void
+    {
         $deviceId = (int) ($v['device_id'] ?? 0);
         if ($deviceId > 0) {
             $query->where('device_id', $deviceId);
@@ -137,7 +231,7 @@ class OutageController extends Controller
         if (isset($v['from'], $v['to'])) {
             $from = CarbonImmutable::parse($v['from'])->utc();
             $to = CarbonImmutable::parse($v['to'])->utc();
-            if ($request->boolean('overlap')) {
+            if (filter_var($v['overlap'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                 $query->where('started_at', '<', $to)->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $from));
             } else {
                 $query->where('started_at', '>=', $from)->where('started_at', '<', $to);
@@ -146,13 +240,18 @@ class OutageController extends Controller
             $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
             $query->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
         }
+    }
 
-        // Shown newest first whatever the cap kept.
-        $rows = $query->limit(self::LIMIT)->get()
-            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
-            ->values();
-
-        return OutageResource::collection($rows);
+    /**
+     * Order the paged list by one of SORTS. Ended, descending, puts ongoing outages (no end yet)
+     * first; empty values otherwise go last.
+     *
+     * @param  Builder<Outage>  $query
+     */
+    private function sortList(Builder $query, string $sort, string $dir): void
+    {
+        $nulls = $sort === 'ended' && $dir === 'desc' ? 'nulls first' : 'nulls last';
+        $query->orderByRaw(self::SORTS[$sort].' '.$dir.' '.$nulls)->orderByDesc('started_at')->orderByDesc('id');
     }
 
     /**
@@ -725,43 +824,6 @@ class OutageController extends Controller
     }
 
     /**
-     * Validate the request and add its device filter (`scope`, as JSON in the query) as `scope`.
-     *
-     * @param  array<string, mixed>  $rules
-     * @return array<string, mixed>
-     */
-    private function validated(Request $request, array $rules): array
-    {
-        $v = $request->validate($rules);
-        $v['scope'] = ScopeRules::fromQuery($request);
-
-        return $v;
-    }
-
-    /**
-     * Narrow a query to the devices a scope covers, on $column (a device id). The scope is resolved
-     * once per request; an "everything except" scope filters by the short list it leaves out.
-     *
-     * @param  Builder<\Illuminate\Database\Eloquent\Model>  $query
-     * @param  array<string, mixed>|null  $scope
-     */
-    private function applyScope(Builder $query, ?array $scope, string $column): void
-    {
-        if ($scope === null) {
-            return;
-        }
-        $key = (string) json_encode($scope);
-        ['ids' => $ids, 'except' => $except] = $this->scopeParts[$key] ??= DeviceScope::resolveParts($scope);
-        if ($except !== null) {
-            if ($except !== []) {
-                $query->whereIntegerNotInRaw($column, $except);
-            }
-        } elseif ($ids !== null) {
-            $query->whereIntegerInRaw($column, $ids);
-        }
-    }
-
-    /**
      * Rank the groups by how many devices they have: up to MAX_GROUPS are named; past that the
      * biggest MAX_GROUPS - 1 are named and the rest go in "Other" (always last). Named groups are
      * listed biggest first, except device types, which keep TYPE_ORDER.
@@ -794,34 +856,6 @@ class OutageController extends Controller
     }
 
     /**
-     * Every device the page's map, device-type and scope filters let in (whether or not it had an
-     * outage), through the Device visibility scope.
-     *
-     * @param  array<string, mixed>  $v
-     * @return list<int>
-     */
-    private function candidateDevices(array $v): array
-    {
-        $query = Device::query();
-        if (isset($v['map_id'])) {
-            $mapIds = $this->mapAndDescendants((int) $v['map_id'], (bool) ($v['submaps'] ?? true));
-            $query->whereHas('mapPositions', fn (Builder $p) => $p->whereIn('map_id', $mapIds));
-        }
-        if (! empty($v['device_types'])) {
-            $query->whereIn('device_type', array_values(array_unique($v['device_types'])));
-        }
-        $this->applyScope($query, $v['scope'] ?? null, 'id');
-        // Long-term down devices hidden: out of the lanes' sizes too. Shown alone: only them.
-        $longDown = $v['long_down'] ?? null;
-        if ($longDown !== null && isset($v['range'])) {
-            $ids = $this->longDownDevices(['long_down' => 'only'] + $v);
-            $longDown === 'only' ? $query->whereIn('id', $ids) : $query->whereNotIn('id', $ids);
-        }
-
-        return $query->pluck('id')->map(fn ($id) => (int) $id)->all();
-    }
-
-    /**
      * One row per (bar, device) for the histogram. Bars are numbered from the window start in
      * wall-clock seconds, so they follow the viewer's day boundaries (see OutageWindow).
      *
@@ -840,103 +874,6 @@ class OutageController extends Controller
             ->distinct()
             ->toBase()
             ->get();
-    }
-
-    /** @return array<string, list<mixed>> */
-    private function filterRules(): array
-    {
-        return [
-            'state' => ['sometimes', 'nullable', 'string'],
-            'map_id' => ['sometimes', 'integer'],
-            'submaps' => ['sometimes', 'boolean'],
-            'device_types' => ['sometimes', 'array'],
-            'device_types.*' => ['string', Rule::enum(DeviceType::class)],
-            'min_duration' => ['sometimes', 'integer', 'min:0', 'max:86400'],
-            'range' => ['sometimes', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
-            'tz' => ['sometimes', 'string', 'max:64'],
-            'long_down' => ['sometimes', 'nullable', 'string', Rule::in(['hide', 'only'])],
-            'long_down_after' => ['sometimes', 'integer', 'min:0', 'max:7776000'],
-        ];
-    }
-
-    /**
-     * The outage query with every filter the list and the histogram share.
-     *
-     * @param  array<string, mixed>  $v
-     * @return Builder<Outage>
-     */
-    private function filtered(array $v): Builder
-    {
-        $query = Outage::query();
-
-        if (Visibility::restrictedUser()) {
-            $query->whereHas('device');
-        }
-
-        $state = $v['state'] ?? null;
-        if ($state === 'open') {
-            $query->whereNull('ended_at');
-        } elseif ($state === 'closed') {
-            $query->whereNotNull('ended_at');
-        }
-
-        if (isset($v['map_id'])) {
-            $mapIds = $this->mapAndDescendants((int) $v['map_id'], (bool) ($v['submaps'] ?? true));
-            $query->whereHas('device.mapPositions', fn (Builder $p) => $p->whereIn('map_id', $mapIds));
-        }
-
-        if (! empty($v['device_types'])) {
-            $query->whereHas('device', fn (Builder $d) => $d->whereIn('device_type', array_values(array_unique($v['device_types']))));
-        }
-
-        $this->applyScope($query, $v['scope'] ?? null, 'device_id');
-
-        $minDuration = (int) ($v['min_duration'] ?? 0);
-        if ($minDuration > 0) {
-            // Ongoing outages always show - they haven't had the chance to be short yet.
-            $query->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('duration_s', '>=', $minDuration));
-        }
-
-        $longDown = $v['long_down'] ?? null;
-        if ($longDown !== null && isset($v['range'])) {
-            $condition = $this->longDownClause($v);
-            $longDown === 'only' ? $query->where($condition) : $query->whereNot($condition);
-        }
-
-        return $query;
-    }
-
-    /**
-     * Long-term down, as a where-clause on outages: down for the whole range (started at or before
-     * its start, and still down, or ended at or after its end - now, for a range that ends now) and
-     * started at least `long_down_after` seconds ago. The age keeps a short range from hiding a
-     * fresh outage: on "last hour", a router down for 90 minutes is news, not noise.
-     *
-     * @param  array<string, mixed>  $v  with a `range`
-     */
-    private function longDownClause(array $v): \Closure
-    {
-        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
-        $now = CarbonImmutable::now();
-        $after = (int) ($v['long_down_after'] ?? self::LONG_DOWN_AFTER);
-        $startedBy = $window->from->min($now->subSeconds($after));
-        $downUntil = $window->to->min($now);
-
-        return fn (Builder $q) => $q->where('started_at', '<=', $startedBy)
-            ->where(fn (Builder $e) => $e->whereNull('ended_at')->orWhere('ended_at', '>=', $downUntil));
-    }
-
-    /**
-     * The devices long-term down (see longDownClause()) within the page's other filters.
-     *
-     * @param  array<string, mixed>  $v  with a `range`
-     * @return list<int>
-     */
-    private function longDownDevices(array $v): array
-    {
-        $only = $this->filtered(['long_down' => 'only'] + $v);
-
-        return $only->distinct()->pluck('device_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**
@@ -1037,15 +974,4 @@ class OutageController extends Controller
         return $out;
     }
 
-    /**
-     * The map plus, when asked, every map below it. Read through the Map visibility scope, so a
-     * restricted operator naming a map they can't see gets nothing back (an empty list), never
-     * another map's outages.
-     *
-     * @return list<int>
-     */
-    private function mapAndDescendants(int $mapId, bool $withChildren): array
-    {
-        return MapTree::withDescendants($mapId, $withChildren);
-    }
 }

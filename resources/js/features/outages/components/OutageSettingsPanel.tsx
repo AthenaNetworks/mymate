@@ -6,6 +6,7 @@ import { FilterDialog, sentence } from '../../availability/components/Availabili
 import {
     BUILT_IN_FILTERS,
     DEFAULT_COLUMNS,
+    FLAP_COUNT_OPTIONS,
     LONG_DOWN_HOURS_OPTIONS,
     MIN_DURATION_OPTIONS,
     OUTAGE_COLUMNS,
@@ -32,7 +33,7 @@ const pill = (active: boolean, small = false) =>
 
 /**
  * The Outages page's settings (the gear): what Clear resets to, what counts as long-term down
- * (down the whole range and for at least so many hours), and which columns the list shows,
+ * (down the whole range and for at least so many hours) and as flapping, and which columns the list shows,
  * in which order, with Started and Ended as relative times or dates and times. Changes apply at
  * once and are kept in this browser; Done just closes the panel.
  *
@@ -184,6 +185,25 @@ export function OutageSettingsPanel({
                         </select>
                     </label>
                     <p className="text-[11px] text-white/40">So a short range never hides an outage that only just started.</p>
+                </div>
+
+                <div className="my-4 h-px bg-white/[0.07]" />
+
+                {/* Flapping: By device marks them, Incidents folds their lone outages into one */}
+                <div className="space-y-1.5">
+                    <h3 className={heading}>Flapping</h3>
+                    <label className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                        A device with
+                        <select value={settings.flapCount} onChange={(e) => onChange({ ...settings, flapCount: Number(e.target.value) })} className={`${selectCls} w-auto`}>
+                            {FLAP_COUNT_OPTIONS.map((n) => (
+                                <option key={n} value={n}>
+                                    {n}
+                                </option>
+                            ))}
+                        </select>
+                        or more outages in the range
+                    </label>
+                    <p className="text-[11px] text-white/40">By device marks it; Incidents folds its outages into one row.</p>
                 </div>
 
                 <div className="my-4 h-px bg-white/[0.07]" />

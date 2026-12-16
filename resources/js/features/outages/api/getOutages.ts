@@ -10,6 +10,7 @@ export type OutageQuery = {
     submaps?: boolean; // ...and its sub-maps (default true)
     deviceTypes?: DeviceType[]; // any of these types (empty/absent = every type)
     minDuration?: number; // seconds: hide resolved outages shorter than this
+    q?: string; // search: device name, alias or address, or the cause
     range?: OutageRange; // started in this range (on the viewer's clock), plus any still ongoing
     longDown?: 'hide' | 'only'; // with a range: leave out, or show only, outages down the whole range...
     longDownAfter?: number; // ...that started at least this many seconds ago (server default: a day)
@@ -25,7 +26,7 @@ const viewerTz = (): string => {
     }
 };
 
-function filterParams(q: OutageQuery): Record<string, string | number | string[]> {
+export function filterParams(q: OutageQuery): Record<string, string | number | string[]> {
     const params: Record<string, string | number | string[]> = {};
     if (q.state) params.state = q.state;
     if (q.scope) params.scope = JSON.stringify(q.scope);
@@ -35,6 +36,7 @@ function filterParams(q: OutageQuery): Record<string, string | number | string[]
     }
     if (q.deviceTypes && q.deviceTypes.length > 0) params.device_types = [...q.deviceTypes].sort(); // axios sends device_types[]=..
     if (q.minDuration) params.min_duration = q.minDuration;
+    if (q.q && q.q.trim() !== '') params.q = q.q.trim();
     if (q.range) {
         params.range = q.range;
         params.tz = viewerTz();

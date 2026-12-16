@@ -1,6 +1,7 @@
 import { toCombination, type FullScope } from '../../../lib/scope';
 import { cleanScope, sharedPrefs, writeShared } from '../../availability/lib/availabilityPrefs';
 import type { AlertScope, DeviceType, OutageRange } from '../../../types';
+import type { DeviceSort, ListSort, SortDir } from '../api/outageInsights';
 
 /**
  * The Outages page's last-used filters, and its settings (the gear: what Clear resets to and the
@@ -16,6 +17,17 @@ import type { AlertScope, DeviceType, OutageRange } from '../../../types';
 export type OutageStateFilter = 'all' | 'open' | 'closed';
 export type OutageColourBy = 'map' | 'type' | 'kind'; // kind: the Lanes view only (the histogram shows map)
 export type OutageChartView = 'histogram' | 'lanes';
+/** How the list under the chart reads: one row per outage, per device, or per incident. */
+export type OutageListView = 'outages' | 'devices' | 'incidents';
+
+export const LIST_VIEWS: { value: OutageListView; label: string; title: string }[] = [
+    { value: 'outages', label: 'Outages', title: 'One row per outage' },
+    { value: 'devices', label: 'By device', title: 'One row per device: how often and how long it was down' },
+    { value: 'incidents', label: 'Incidents', title: 'A device and everything under it that went down with it, as one row' },
+];
+
+const LIST_SORTS: ListSort[] = ['started', 'ended', 'duration', 'device', 'ip', 'state', 'cause'];
+const DEVICE_SORTS: DeviceSort[] = ['outages', 'downtime', 'longest', 'last', 'uptime', 'name'];
 
 export interface OutagePrefs {
     state: OutageStateFilter;
@@ -27,6 +39,9 @@ export interface OutagePrefs {
     chartView: OutageChartView; // bars of devices going down, or lanes of devices down
     showReboots: boolean; // reboot markers on the charts, shared with the Availability pages
     histogramCollapsed: boolean;
+    listView: OutageListView;
+    listSort: { sort: ListSort; dir: SortDir }; // the Outages list's column
+    deviceSort: { sort: DeviceSort; dir: SortDir }; // By device's column
 }
 
 /** The ranges, short to long, named like the Availability pages' where they share one. */
@@ -74,6 +89,10 @@ export const MIN_DURATION_OPTIONS = [1, 5, 10, 15, 30];
 export const LONG_DOWN_HOURS_OPTIONS = [2, 6, 12, 24, 72, 168];
 export const DEFAULT_LONG_DOWN_HOURS = 24;
 
+/** Flapping: this many outages or more in the view (the settings' choice). */
+export const FLAP_COUNT_OPTIONS = [3, 5, 10, 20];
+export const DEFAULT_FLAP_COUNT = 5;
+
 const KEY = 'mymate.outages.v1';
 export const OUTAGE_DEFAULTS: OutagePrefs = {
     state: 'all',
@@ -85,7 +104,20 @@ export const OUTAGE_DEFAULTS: OutagePrefs = {
     chartView: 'histogram',
     showReboots: true,
     histogramCollapsed: false,
+    listView: 'outages',
+    listSort: { sort: 'started', dir: 'desc' },
+    deviceSort: { sort: 'outages', dir: 'desc' },
 };
+
+const readDir = (v: unknown, fallback: SortDir): SortDir => (v === 'asc' || v === 'desc' ? v : fallback);
+
+function readSort<T extends string>(raw: unknown, known: T[], fallback: { sort: T; dir: SortDir }): { sort: T; dir: SortDir } {
+    if (!raw || typeof raw !== 'object') return fallback;
+    const r = raw as { sort?: unknown; dir?: unknown };
+    return known.includes(r.sort as T) ? { sort: r.sort as T, dir: readDir(r.dir, fallback.dir) } : fallback;
+}
+
+export const readListView = (v: unknown): OutageListView | null => (v === 'outages' || v === 'devices' || v === 'incidents' ? v : null);
 
 /** The filter part of the prefs: what Clear resets and the settings panel can set defaults for. */
 export type OutageFilters = Pick<OutagePrefs, 'state' | 'scope' | 'minDuration' | 'range' | 'hideLongDown'>;
@@ -161,6 +193,9 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
             chartView: raw.chartView === 'lanes' ? 'lanes' : 'histogram',
             showReboots: shared.showReboots,
             histogramCollapsed: raw.histogramCollapsed === true,
+            listView: readListView(raw.listView) ?? OUTAGE_DEFAULTS.listView,
+            listSort: readSort(raw.listSort, LIST_SORTS, OUTAGE_DEFAULTS.listSort),
+            deviceSort: readSort(raw.deviceSort, DEVICE_SORTS, OUTAGE_DEFAULTS.deviceSort),
         };
     } catch {
         return { ...OUTAGE_DEFAULTS, ...defaults, scope: shared.scope, showReboots: shared.showReboots };
@@ -212,6 +247,7 @@ export interface OutageSettings {
     stateFormat: OutageStateFormat;
     deviceFormat: OutageDeviceFormat;
     longDownHours: number; // "Hide long-term down": down the whole range and for at least this long
+    flapCount: number; // a device with this many outages in the view is flapping
 }
 
 /** Today's columns as before; the new ones start hidden, so nothing changes until asked for. */
@@ -234,6 +270,7 @@ export const DEFAULT_OUTAGE_SETTINGS: OutageSettings = {
     stateFormat: 'dot-text',
     deviceFormat: 'icon',
     longDownHours: DEFAULT_LONG_DOWN_HOURS,
+    flapCount: DEFAULT_FLAP_COUNT,
 };
 
 /**
@@ -289,6 +326,7 @@ export function loadOutageSettings(): OutageSettings {
             stateFormat: readStateFormat(raw.stateFormat),
             deviceFormat: readDeviceFormat(raw.deviceFormat),
             longDownHours: LONG_DOWN_HOURS_OPTIONS.includes(raw.longDownHours as number) ? (raw.longDownHours as number) : DEFAULT_LONG_DOWN_HOURS,
+            flapCount: FLAP_COUNT_OPTIONS.includes(raw.flapCount as number) ? (raw.flapCount as number) : DEFAULT_FLAP_COUNT,
         };
     } catch {
         return DEFAULT_OUTAGE_SETTINGS;

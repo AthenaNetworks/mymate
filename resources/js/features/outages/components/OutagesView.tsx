@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Funnel, GearSix } from '@phosphor-icons/react';
-import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutageLongDown, useOutages } from '../api/getOutages';
+import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutageLongDown } from '../api/getOutages';
+import { downloadOutagesCsv, useOutageDevices, useOutageIncidents, useOutageList, useOutageSummary, type DeviceSort, type ListSort, type SortDir } from '../api/outageInsights';
+import { pushToast } from '../../../lib/toast';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
@@ -33,6 +35,7 @@ import {
     loadOutageSettings,
     moveColumn,
     rangeWords,
+    readListView,
     readRange,
     sameFilters,
     saveOutagePrefs,
@@ -41,10 +44,16 @@ import {
     type OutageColourBy,
     type OutageColumnId,
     type OutageFilters,
+    type OutageListView,
     type OutageStateFilter,
     type OutageTimeFormat,
 } from '../lib/outagePrefs';
+import { OutageDevicePanel } from './OutageDevicePanel';
+import { OutageDeviceTable } from './OutageDeviceTable';
 import { OutageHistogram } from './OutageHistogram';
+import { OutageIncidents, incidentName } from './OutageIncidents';
+import { LoadMore, OutageListBar, SortButton } from './OutageListBar';
+import { OutageTiles } from './OutageTiles';
 import type { LanePick } from './OutageLanes';
 import { OutageSettingsPanel } from './OutageSettingsPanel';
 import type { NetworkMap, Outage, OutageHistogramGroup, OutageRange } from '../../../types';
@@ -115,13 +124,28 @@ function fmtHours(h: number): string {
 }
 
 /** The name the rest of the app shows for the device: its alias when set, else the hostname. */
+// What each list column sorts by (the server's sort), and which way a first click sorts it:
+// times and lengths newest/longest first, words A-Z. Maps doesn't sort.
+const COLUMN_SORT: Record<OutageColumnId, { sort: ListSort; first: SortDir } | null> = {
+    device: { sort: 'device', first: 'asc' },
+    ip: { sort: 'ip', first: 'asc' },
+    started: { sort: 'started', first: 'desc' },
+    ended: { sort: 'ended', first: 'desc' },
+    duration: { sort: 'duration', first: 'desc' },
+    state: { sort: 'state', first: 'desc' },
+    cause: { sort: 'cause', first: 'asc' },
+    maps: null,
+};
+
 function outageDeviceName(o: Outage): string {
     return o.device_name !== null ? displayName({ name: o.device_name, alias: o.device_alias }) : `device ${o.device_id}`;
 }
 
 /** The range, state and device filter a URL names (each undefined when it names none). */
-function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null } {
-    const out: { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null } = {};
+function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null; listView?: OutageListView } {
+    const out: { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null; listView?: OutageListView } = {};
+    const view = readListView(params.get('view'));
+    if (view) out.listView = view;
     const range = readRange(params.get('range'));
     if (range) out.range = range;
     const state = params.get('state');
@@ -136,9 +160,10 @@ function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: Outage
     return out;
 }
 
-/** The query string for the range, state and device filter (My Mate's defaults left out). */
-function urlQuery(range: OutageRange, state: OutageStateFilter, scope: FullScope | null): Record<string, string | null> {
+/** The query string for the range, state, device filter and list view (My Mate's defaults left out). */
+function urlQuery(range: OutageRange, state: OutageStateFilter, scope: FullScope | null, view: OutageListView): Record<string, string | null> {
     return {
+        view: view === 'outages' ? null : view,
         range: range === BUILT_IN_FILTERS.range ? null : range,
         state: state === BUILT_IN_FILTERS.state ? null : state,
         scope: scope ? JSON.stringify(scope) : null,
@@ -210,6 +235,13 @@ export function OutagesView() {
     const [lanePick, setLanePick] = useState<LanePick | null>(null);
     // The lane opened into its devices (one at a time).
     const [openLane, setOpenLane] = useState<string | null>(null);
+    // The list under the chart: how it reads, each view's order, the search, and the device panel.
+    const [listView, setListView] = useState<OutageListView>(saved.listView);
+    const [listSort, setListSort] = useState(saved.listSort);
+    const [deviceSort, setDeviceSort] = useState(saved.deviceSort);
+    const [search, setSearch] = useState('');
+    const [panelDevice, setPanelDevice] = useState<number | null>(null);
+    const [csvBusy, setCsvBusy] = useState(false);
     const { data: maps } = useMaps();
     const phone = useMediaQuery('(max-width: 639px)');
     const [editing, setEditing] = useState(false); // the device filter's dialog
@@ -236,7 +268,17 @@ export function OutagesView() {
             ? { mapId: lanePick.map_id, submaps: lanePick.map_id !== selectedMapId }
             : {};
     const listWindow = lanePick ? { from: lanePick.from, to: lanePick.to, overlap: true } : bar ? { from: bar.start, to: bar.end } : undefined;
-    const { data: outages, isLoading } = useOutages(state, { ...shared, ...laneGroup, window: listWindow });
+    const listQuery = { state, ...shared, ...laneGroup, window: listWindow, q: search };
+    const list = useOutageList(listQuery, listSort.sort, listSort.dir, listView === 'outages');
+    const outages = useMemo(() => list.data?.pages.flatMap((p) => p.data), [list.data]);
+    const listTotal = list.data?.pages[0]?.meta.total ?? 0;
+    const isLoading = list.isLoading;
+    const flap = settings.flapCount;
+    const summary = useOutageSummary({ state, ...shared }, flap);
+    const deviceList = useOutageDevices({ state, ...shared, q: search }, flap, deviceSort.sort, deviceSort.dir, listView === 'devices');
+    const incidentList = useOutageIncidents({ state, ...shared, q: search }, flap, listView === 'incidents');
+    const deviceRows = useMemo(() => deviceList.data?.pages.flatMap((p) => p.devices), [deviceList.data]);
+    const incidents = useMemo(() => incidentList.data?.pages.flatMap((p) => p.incidents), [incidentList.data]);
     // Kind is a Lanes grouping only; the histogram shows maps meanwhile, and Kind comes back with Lanes.
     const histogram = useOutageHistogram({ state, ...shared }, colourBy === 'kind' ? 'map' : colourBy, !collapsed && chartView === 'histogram');
     const lanes = useOutageLanes({ state, ...shared }, colourBy, !collapsed && chartView === 'lanes');
@@ -246,13 +288,14 @@ export function OutagesView() {
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
-        [filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed],
+        () =>
+            saveOutagePrefs({ state: filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed, listView, listSort, deviceSort }),
+        [filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed, listView, listSort, deviceSort],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
     // The URL follows the range, state and device filter. Opened from the menu (no query string),
     // this puts the remembered ones in, so a copied link opens the same page.
-    useEffect(() => setQuery(urlQuery(range, filter, scope)), [range, filter, scope]);
+    useEffect(() => setQuery(urlQuery(range, filter, scope, listView)), [range, filter, scope, listView]);
     useEffect(() => {
         document.title = 'Outages';
     }, []);
@@ -277,6 +320,31 @@ export function OutagesView() {
     }, [hideLongDown]);
 
     const rangeLabel = sentence(rangeWords(range));
+    const onSearch = useCallback((q: string) => setSearch(q), []);
+    const showDevice = (deviceId: number, name: string, deviceMaps: { id: number; name: string }[], at: { x: number; y: number }) => go(deviceId, name, deviceMaps, at);
+    const csv = async () => {
+        setCsvBusy(true);
+        try {
+            await downloadOutagesCsv(listQuery, listSort.sort, listSort.dir);
+        } catch {
+            pushToast({ tone: 'down', title: "The CSV couldn't be made", detail: 'Try again, or narrow the range.' });
+        } finally {
+            setCsvBusy(false);
+        }
+    };
+    const sortList = (sort: ListSort, dir: SortDir) => setListSort({ sort, dir });
+    const sortDevices = (sort: DeviceSort, dir: SortDir) => setDeviceSort({ sort, dir });
+    // Stable, as the panel's Escape handler depends on it.
+    const closePanel = useCallback(() => setPanelDevice(null), []);
+    const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+    const deviceTotal = deviceList.data?.pages[0]?.total;
+    const incidentPage = incidentList.data?.pages[0];
+    const listCount =
+        listView === 'devices'
+            ? deviceTotal !== undefined && `${plural(deviceTotal, 'device')} with outages`
+            : listView === 'incidents'
+              ? incidentPage && `${plural(incidentPage.total, 'incident')} from ${plural(incidentPage.outages, 'outage')}`
+              : list.data && plural(listTotal, 'outage');
     // A legend entry narrows the filter to that map branch (with its sub-maps) or that type,
     // keeping the rest of it.
     const pickGroup = (g: OutageHistogramGroup) => {
@@ -294,8 +362,9 @@ export function OutagesView() {
     // while something differs from those defaults.
     const current: OutageFilters = { state: filter, scope, minDuration, range, hideLongDown };
     const defaults = settings.clearDefaults;
-    const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null || longDownOnly;
+    const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null || longDownOnly || search !== '';
     const clearFilters = () => {
+        setSearch('');
         setRange(defaults.range);
         setScope(defaults.scope);
         setMinDuration(defaults.minDuration);
@@ -456,6 +525,7 @@ export function OutagesView() {
         bar ? `started ${windowLabel(bar)}` : rangeWords(range),
         filterText,
         minDuration > 0 ? `${minDuration / 60} min or longer` : null,
+        search !== '' ? `matching "${search}"` : null,
         longDownOnly ? `down the whole range for over ${fmtHours(settings.longDownHours)}` : null,
     ]
         .filter(Boolean)
@@ -548,6 +618,24 @@ export function OutagesView() {
                     </FilterRow>
                 )}
 
+                <OutageTiles
+                    data={summary.data}
+                    showReboots={showReboots}
+                    onOutages={() => setListView('outages')}
+                    onDownNow={() => {
+                        setFilter('open');
+                        setListView('outages');
+                    }}
+                    onDowntime={() => {
+                        setListView('devices');
+                        setDeviceSort({ sort: 'downtime', dir: 'desc' });
+                    }}
+                    onMost={() => {
+                        setListView('devices');
+                        setDeviceSort({ sort: 'outages', dir: 'desc' });
+                    }}
+                />
+
                 <OutageHistogram
                     data={histogram.data}
                     isLoading={histogram.isLoading}
@@ -572,7 +660,7 @@ export function OutagesView() {
                     showReboots={showReboots}
                 />
 
-                {(bar || lanePick || longDownOnly || (hideLongDown && (longDownCount ?? 0) > 0) || (outages && outages.length >= 500)) && (
+                {(bar || lanePick || longDownOnly || (hideLongDown && (longDownCount ?? 0) > 0)) && (
                     <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-white/50">
                         {bar && (
                             <span className="flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-2.5 pr-1 ring-1 ring-white/10">
@@ -608,17 +696,81 @@ export function OutagesView() {
                                 </span>
                             )
                         )}
-                        {outages && outages.length >= 500 && <span>Showing 500: everything still down, then the newest - narrow the range or filters to see the rest.</span>}
                     </div>
                 )}
 
-                {isLoading ? (
+                <OutageListBar view={listView} onView={setListView} search={search} onSearch={onSearch} count={listCount} onCsv={csv} csvBusy={csvBusy} />
+
+                {listView === 'devices' ? (
+                    !deviceList.data || !deviceRows ? (
+                        <p className="px-1 text-sm text-white/40">{deviceList.isError ? "The devices couldn't be loaded." : 'Loading...'}</p>
+                    ) : (
+                        <>
+                            <OutageDeviceTable
+                                data={deviceList.data.pages[0]}
+                                rows={deviceRows}
+                                sort={deviceSort.sort}
+                                dir={deviceSort.dir}
+                                onSort={sortDevices}
+                                showReboots={showReboots}
+                                phone={phone}
+                                onOpen={(d) => setPanelDevice(d.id)}
+                            />
+                            <LoadMore
+                                shown={deviceRows.length}
+                                total={deviceList.data.pages[0].total}
+                                hasMore={deviceList.hasNextPage}
+                                loading={deviceList.isFetchingNextPage}
+                                onMore={() => deviceList.fetchNextPage()}
+                                noun="devices"
+                            />
+                        </>
+                    )
+                ) : listView === 'incidents' ? (
+                    !incidentList.data || !incidents ? (
+                        <p className="px-1 text-sm text-white/40">{incidentList.isError ? "The incidents couldn't be loaded." : 'Loading...'}</p>
+                    ) : (
+                        <>
+                            <OutageIncidents incidents={incidents} phone={phone} onDevice={setPanelDevice} onShowOnMap={(i, at) => go(i.device.id, incidentName(i), i.maps, at)} />
+                            <LoadMore
+                                shown={incidents.length}
+                                total={incidentList.data.pages[0].total}
+                                hasMore={incidentList.hasNextPage}
+                                loading={incidentList.isFetchingNextPage}
+                                onMore={() => incidentList.fetchNextPage()}
+                                noun="incidents"
+                            />
+                        </>
+                    )
+                ) : isLoading ? (
                     <p className="px-1 text-sm text-white/40">Loading...</p>
                 ) : !outages || outages.length === 0 ? (
                     <div className="grid place-items-center rounded-2xl bg-white/[0.02] py-16 text-center ring-1 ring-white/[0.06]">
                         <p className="text-sm text-white/45">No outages recorded{emptyNote ? ` (${emptyNote})` : ''}.</p>
                     </div>
+                ) : phone ? (
+                    <div className="flex flex-col gap-2">
+                        {outages.map((o) => {
+                            const c = causeLabel(o.cause);
+                            return (
+                                <button key={o.id} type="button" onClick={() => setPanelDevice(o.device_id)} className="rounded-2xl bg-white/[0.02] p-3 text-left ring-1 ring-white/[0.06]">
+                                    <span className="flex items-center justify-between gap-2">
+                                        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-white/90">
+                                            <StatusDot status={o.ongoing ? 'down' : 'up'} />
+                                            <span className="truncate">{outageDeviceName(o)}</span>
+                                        </span>
+                                        <span className="shrink-0 text-sm tabular-nums text-white/70">{o.ongoing ? 'ongoing' : fmtDuration(o.duration_s)}</span>
+                                    </span>
+                                    <span className="mt-0.5 block text-xs text-white/50">
+                                        <TimeText iso={o.started_at} format={settings.startedFormat} /> · {c.text}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                        <LoadMore shown={outages.length} total={listTotal} hasMore={list.hasNextPage} loading={list.isFetchingNextPage} onMore={() => list.fetchNextPage()} noun="outages" />
+                    </div>
                 ) : (
+                    <>
                     <div
                         className="relative overflow-x-auto rounded-2xl ring-1 ring-white/[0.06]"
                         onDragLeave={(e) => {
@@ -631,18 +783,26 @@ export function OutagesView() {
                         <table className="w-full min-w-[42rem] text-left text-sm">
                             <thead className="bg-white/[0.03] text-[11px] uppercase tracking-wide text-white/40">
                                 <tr>
-                                    {shown.map((c) => (
-                                        <th
-                                            key={c.id}
-                                            title={c.id === 'state' && stateDotOnly ? 'State' : canDragColumns ? 'Drag to move this column' : undefined}
-                                            {...dragProps(c.id)}
-                                            className={`${columns[c.id].thClass ?? 'px-4 py-2.5'} font-medium ${canDragColumns ? 'cursor-grab select-none active:cursor-grabbing' : ''} ${
-                                                dragging === c.id ? 'opacity-40' : ''
-                                            }`}
-                                        >
-                                            {columns[c.id].header}
-                                        </th>
-                                    ))}
+                                    {shown.map((c) => {
+                                        const by = COLUMN_SORT[c.id];
+                                        return (
+                                            <th
+                                                key={c.id}
+                                                title={c.id === 'state' && stateDotOnly ? 'State' : canDragColumns ? 'Drag to move this column' : undefined}
+                                                aria-sort={by && listSort.sort === by.sort ? (listSort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                                                {...dragProps(c.id)}
+                                                className={`${columns[c.id].thClass ?? 'px-4 py-2.5'} font-medium ${canDragColumns ? 'cursor-grab select-none active:cursor-grabbing' : ''} ${
+                                                    dragging === c.id ? 'opacity-40' : ''
+                                                }`}
+                                            >
+                                                {by ? (
+                                                    <SortButton id={by.sort} label={columns[c.id].header} sort={listSort.sort} dir={listSort.dir} firstDir={by.first} onSort={sortList} />
+                                                ) : (
+                                                    columns[c.id].header
+                                                )}
+                                            </th>
+                                        );
+                                    })}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-white/[0.04]">
@@ -652,14 +812,13 @@ export function OutagesView() {
                                         <tr
                                             key={o.id}
                                             tabIndex={0}
-                                            onClick={(e) => go(o.device_id, name, o.device_maps, { x: e.clientX, y: e.clientY })}
+                                            onClick={() => setPanelDevice(o.device_id)}
                                             onKeyDown={(e) => {
                                                 if (e.key !== 'Enter' && e.key !== ' ') return;
                                                 e.preventDefault();
-                                                const r = e.currentTarget.getBoundingClientRect(); // a map menu opens under the row
-                                                go(o.device_id, name, o.device_maps, { x: r.left + 24, y: r.bottom });
+                                                setPanelDevice(o.device_id);
                                             }}
-                                            title={o.device_maps.length === 0 ? 'Not on any map - opens the device' : 'Show on the map'}
+                                            title="Open the device's outages"
                                             className="cursor-pointer outline-none transition-colors duration-200 hover:bg-white/[0.03] focus-visible:bg-white/[0.05] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-emerald-400/50"
                                         >
                                             {shown.map((c) => columns[c.id].cell(o, name))}
@@ -669,9 +828,14 @@ export function OutagesView() {
                             </tbody>
                         </table>
                     </div>
+                    <LoadMore shown={outages.length} total={listTotal} hasMore={list.hasNextPage} loading={list.isFetchingNextPage} onMore={() => list.fetchNextPage()} noun="outages" />
+                    </>
                 )}
             </div>
             {menu}
+            {panelDevice !== null && (
+                <OutageDevicePanel deviceId={panelDevice} range={range} flap={flap} showReboots={showReboots} phone={phone} onClose={closePanel} onShowOnMap={showDevice} />
+            )}
 
             {editing && (
                 <FilterDialog
