@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowCircleDown, ArrowCircleUp, ArrowClockwise, Bell, BellSlash, CaretLeft, CaretRight, CheckCircle, GitCommit, Package, Power, type Icon } from '@phosphor-icons/react';
-import { useDeviceEvents, type DeviceEvent, type DeviceEventType, type EventRange } from '../api/devicePage';
+import { RANGE_WORDS, useDeviceEvents, type DeviceEvent, type DeviceEventType } from '../api/devicePage';
 import { readEventsPrefs, writeEventsPrefs, type EventsPrefs } from '../lib/eventsPrefs';
 import { AvailabilityStrip } from './AvailabilityStrip';
 import { MARKER_COLOURS } from './eventsChart';
@@ -34,8 +34,6 @@ function look(e: DeviceEvent): { icon: Icon; cls: string; color?: string } {
 }
 
 const dayLabel = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
-
-const RANGE_WORDS: Record<EventRange, string> = { '12h': '12 hours', '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
 
 /**
  * Everything that happened to the device over the chosen range, newest first, one page at a time,

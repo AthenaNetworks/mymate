@@ -56,7 +56,7 @@ export function useWidth(ref: RefObject<HTMLElement | null>, deps: unknown[] = [
 }
 
 /** Tick spacing per range: [step, unit]. Days are counted on the viewer's clock. */
-const TICKS: Record<EventRange, [number, 'h' | 'd']> = { '12h': [2, 'h'], '24h': [4, 'h'], '7d': [1, 'd'], '30d': [5, 'd'], '90d': [14, 'd'] };
+const TICKS: Record<EventRange, [number, 'h' | 'd']> = { '6h': [1, 'h'], '12h': [2, 'h'], '24h': [4, 'h'], '7d': [1, 'd'], '30d': [5, 'd'], '90d': [14, 'd'] };
 
 function ticks(range: EventRange, from: number, to: number): { t: number; label: string }[] {
     const [step, unit] = TICKS[range];

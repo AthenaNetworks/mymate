@@ -98,6 +98,18 @@ of commit subjects.
   stopping at 1400px. Their name column has a fixed width, so long map or device names (a sub-map's
   full path in the Separate view) are cut off with "…" (hover for the whole name) instead of
   squeezing the charts.
+- The Availability page and a map's availability report now share one set of controls, laid out
+  the same way: range and a Clear button in the header; device-type chips and More filters, then
+  Sub-maps, Reboots, Hide 100% uptime and Sort in one row; the legend and notes above the table.
+  The range, device filter, Reboots and Hide 100% uptime carry between the two pages (opening a
+  map's report from the Availability page takes them along), and the report remembers its range.
+  The report gains the full device filter (in place of its type dropdown), a Reboots switch and a
+  breadcrumb back to the Availability page; its sub-maps are Off, Included (now the default) or
+  Grouped, which replaces the "By sub-map" sort. The Availability page can sort by most reboots,
+  and an opened map's devices follow the page's sort. Reboot dots sit along the top edge of every
+  strip on both pages.
+- A **6h** range on the Availability page, map availability reports and a device's Events tab
+  (5-minute slices).
 
 ## [2.3.0] - 2026-12-10
 

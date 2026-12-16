@@ -45,8 +45,12 @@ use Carbon\CarbonImmutable;
  */
 class GetMapAvailability
 {
-    /** Buckets in a strip, per range: fixed, so a device that drops a thousand times costs the same. */
-    public const BUCKETS = ['12h' => 144, '24h' => 144, '7d' => 168, '30d' => 180, '90d' => 180];
+    /**
+     * Buckets in a strip, per range: fixed, so a device that drops a thousand times costs the same.
+     * 6h gets 5-minute buckets rather than 144: finer than most devices are polled, so an outage
+     * would show as speckle.
+     */
+    public const BUCKETS = ['6h' => 72, '12h' => 144, '24h' => 144, '7d' => 168, '30d' => 180, '90d' => 180];
 
     /** The most outages listed per device (newest kept) for tooltips and the phone sheet. */
     public const OUTAGE_LIST_CAP = 50;

@@ -1,49 +1,52 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CaretDown, CaretRight, Funnel, X } from '@phosphor-icons/react';
+import { CaretDown, CaretRight, Funnel } from '@phosphor-icons/react';
 import { mapAvailabilityPath, navigateTo } from '../../../lib/shellStore';
 import { displayName } from '../../../lib/deviceName';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
-import { describeScope, SCOPE_DEVICE_TYPES, type FullScope } from '../../../lib/scope';
-import { ModalShell } from '../../../components/Dialog';
-import { ScopeEditor } from '../../../components/ScopeEditor';
-import { EVENT_RANGES } from '../../device-page/api/devicePage';
+import { describeScope } from '../../../lib/scope';
+import { RANGE_WORDS, inHours } from '../../device-page/api/devicePage';
 import { setQuery, useLocationHref } from '../../device-page/lib/location';
 import { fmtDuration, fmtStamp } from '../../device-page/lib/format';
 import { Axis, useScale, useTicks, useWidth } from '../../device-page/components/eventsChart';
 import { useMaps } from '../../maps/api/maps';
 import { useMapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../../maps/api/mapAvailability';
-import { Cards, DeviceRow, DeviceSheet, HoverTip, RANGE_WORDS, Sheet, Tile, type Hover } from '../../maps/components/MapAvailabilityView';
+import { Cards, DeviceRow, DeviceSheet, HoverTip, Sheet, Tile, UptimeTile, type Hover } from '../../maps/components/MapAvailabilityView';
 import { RebootDot } from '../../maps/components/UptimeStrip';
-import { REBOOT_HINTS, fmtUptime, isFull, uptimeTone, worstFirst } from '../../maps/lib/availabilityList';
+import { REBOOT_HINTS, fmtUptime, hideFullDevices, sortDevices, uptimeTone } from '../../maps/lib/availabilityList';
+import { scopeParam, useAvailability, type Availability, type AvailabilityCell, type AvailabilityFigures, type AvailabilityMap, type AvailabilityRebootCell } from '../api/availability';
 import {
-    scopeParam,
-    useAvailability,
-    type Availability,
-    type AvailabilityCell,
-    type AvailabilityFigures,
-    type AvailabilityMap,
-    type AvailabilityRebootCell,
-} from '../api/availability';
-import {
-    DEFAULT_PREFS,
     MAP_SORTS,
-    cleanScope,
+    changed,
+    cleared,
+    deviceSortFor,
     figuresOf,
     mapIsFull,
-    moreCount,
-    onlyType,
     prefsQuery,
     readPrefs,
+    reportSearch,
     sortLanes,
-    toggleType,
-    typeLit,
+    urlHasPrefs,
     writePrefs,
     type AvailabilityPagePrefs,
     type MapSort,
     type SubmapView,
 } from '../lib/availabilityPrefs';
-import type { AlertScope, DeviceType } from '../../../types';
+import {
+    ClearButton,
+    FilterDialog,
+    FilterRow,
+    FiltersSheetBody,
+    HideFullToggle,
+    LegendNotes,
+    PhoneFilterLine,
+    RangePills,
+    RebootsToggle,
+    Segments,
+    SortSelect,
+    ctl,
+    outagesNote,
+} from './AvailabilityControls';
 
 /**
  * The Availability page (/availability): every map's uptime at a glance. One lane per map, drawn
@@ -53,16 +56,22 @@ import type { AlertScope, DeviceType } from '../../../types';
  *
  * A device filter (the alert include / except shape) decides which devices count: device-type
  * chips on the page (all lit; click to drop one, "only" to keep one) and the full editor under
- * More filters. The range, sub-maps view and filter are in the URL and kept per browser; the sort,
- * "Hide maps at 100%" and the Reboots switch per browser.
+ * More filters. The controls are the map report's, laid out the same way, and the choices the two
+ * share (range, filter, Reboots, Hide 100% uptime) carry between them; opening a map's report
+ * takes them along. The range, sub-maps view and filter are in the URL and kept per browser; the
+ * sort and switches per browser.
  *
  * Reboots are dots along the top of each lane, one per slice in which any of the map's devices
  * rebooted, in the map report's reboot style (an opened map's devices show theirs on their strips).
  */
 
-const pill = (on: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-medium transition-colors duration-200 ${on ? 'bg-white/10 text-white/90 ring-1 ring-white/15' : 'text-white/50 hover:text-white/80'}`;
-const ctl = 'rounded-full bg-white/[0.04] px-3 py-1.5 text-xs text-white/75 ring-1 ring-white/10 transition-colors hover:bg-white/[0.07]';
+const SUBMAP_VIEWS: { value: SubmapView; label: string; title: string }[] = [
+    { value: 'rolled', label: 'Rolled up', title: 'Each map counts the maps under it; open one to see them' },
+    { value: 'separate', label: 'Separate', title: 'Every map on its own, counting only its own devices' },
+];
+
+/** The choices kept only per browser (the rest are in the URL). */
+const pickLocal = (p: AvailabilityPagePrefs) => ({ sort: p.sort, hideFull: p.hideFull, showReboots: p.showReboots });
 
 /** A lane in the list: a map with the figures it shows, how deep it sits, and its label prefix. */
 interface Lane {
@@ -78,13 +87,13 @@ export function AvailabilityView() {
     const href = useLocationHref();
     const params = new URL(href, window.location.origin).searchParams;
     const fromUrl = readPrefs(params);
-    const [local, setLocal] = useState<Pick<AvailabilityPagePrefs, 'sort' | 'hideFull' | 'showReboots'>>(() => ({ sort: fromUrl.sort, hideFull: fromUrl.hideFull, showReboots: fromUrl.showReboots }));
+    const [local, setLocal] = useState(() => pickLocal(fromUrl));
     const prefs: AvailabilityPagePrefs = { ...fromUrl, ...local };
 
     const update = (patch: Partial<AvailabilityPagePrefs>) => {
         const next = { ...prefs, ...patch };
         writePrefs(next);
-        setLocal({ sort: next.sort, hideFull: next.hideFull, showReboots: next.showReboots });
+        setLocal(pickLocal(next));
         setQuery(prefsQuery(next));
     };
 
@@ -92,7 +101,7 @@ export function AvailabilityView() {
     // link opens the same page.
     useEffect(() => {
         const q = prefsQuery(prefs);
-        if (!params.has('range') && !params.has('submaps') && !params.has('scope') && Object.values(q).some((v) => v !== null)) setQuery(q);
+        if (!urlHasPrefs(params) && Object.values(q).some((v) => v !== null)) setQuery(q);
         // only on arrival
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -129,31 +138,9 @@ export function AvailabilityView() {
 
     const filterText = prefs.scope ? describeScope(prefs.scope, maps) : null;
 
-    const chips = (big: boolean) => (
-        <TypeChips scope={prefs.scope} big={big} onToggle={(t) => update({ scope: toggleType(prefs.scope, t) })} onOnly={(t) => update({ scope: onlyType(prefs.scope, t) })} />
-    );
-
-    const ranges = (
-        <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Range">
-            {EVENT_RANGES.map((r) => (
-                <button key={r} type="button" onClick={() => update({ range: r })} aria-pressed={r === prefs.range} className={pill(r === prefs.range)}>
-                    {r}
-                </button>
-            ))}
-        </div>
-    );
-
-    const submapSwitch = (
-        <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Sub-maps">
-            {(['rolled', 'separate'] as SubmapView[]).map((v) => (
-                <button key={v} type="button" onClick={() => update({ submaps: v })} aria-pressed={prefs.submaps === v} className={pill(prefs.submaps === v)}>
-                    {v === 'rolled' ? 'Rolled up' : 'Separate'}
-                </button>
-            ))}
-        </div>
-    );
-
-    const more = moreCount(prefs.scope);
+    const counting = data ? `${data.summary.devices} of ${data.visible_devices} devices` : undefined;
+    const ranges = <RangePills value={prefs.range} onChange={(range) => update({ range })} />;
+    const submapSwitch = <Segments label="Sub-maps" options={SUBMAP_VIEWS} value={prefs.submaps} onChange={(submaps) => update({ submaps })} />;
 
     return (
         <div className="h-full overflow-y-auto">
@@ -168,47 +155,26 @@ export function AvailabilityView() {
                             <Funnel className="h-4 w-4" /> Filters{prefs.scope ? ' · 1' : ''}
                         </button>
                     ) : (
-                        ranges
+                        <div className="flex items-center gap-2.5">
+                            {changed(prefs, 'overview') && <ClearButton onClick={() => update(cleared(prefs, 'overview'))} />}
+                            {ranges}
+                        </div>
                     )}
                 </header>
 
                 {phone ? (
                     <div className="flex flex-col gap-2.5">
                         <div className="flex justify-center">{ranges}</div>
-                        {filterText && (
-                            <div className="flex items-center gap-2 text-xs text-white/50">
-                                <span className="flex min-w-0 items-center gap-1 rounded-full bg-white/[0.07] py-0.5 pl-3 pr-0.5 text-white/85">
-                                    <span className="truncate">{sentence(filterText)}</span>
-                                    <button type="button" onClick={() => update({ scope: null })} aria-label="Clear the device filter" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/50">
-                                        <X className="h-3.5 w-3.5" />
-                                    </button>
-                                </span>
-                                {data && (
-                                    <span className="shrink-0">
-                                        {data.summary.devices} of {data.visible_devices}
-                                    </span>
-                                )}
-                            </div>
-                        )}
+                        {filterText && <PhoneFilterLine filterText={filterText} counting={data ? `${data.summary.devices} of ${data.visible_devices}` : undefined} onClear={() => update({ scope: null })} />}
                     </div>
                 ) : (
-                    <div className="flex flex-col gap-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="mr-0.5 text-xs text-white/45">Types</span>
-                            {chips(false)}
-                            <button type="button" onClick={() => setEditing(true)} className={`${ctl} ml-1`}>
-                                More filters{more > 0 ? ` · ${more}` : ''}
-                            </button>
-                        </div>
-                        {filterText && data && (
-                            <p className="flex flex-wrap items-center gap-2 text-[11px] text-white/50">
-                                Counting {data.summary.devices} of {data.visible_devices} devices: {filterText}
-                                <button type="button" onClick={() => update({ scope: null })} className="rounded-full px-2 py-0.5 text-white/60 ring-1 ring-white/10 hover:text-white/90">
-                                    Clear
-                                </button>
-                            </p>
-                        )}
-                    </div>
+                    <FilterRow scope={prefs.scope} onScope={(scope) => update({ scope })} onMore={() => setEditing(true)} filterText={filterText} counting={counting}>
+                        <span className="flex items-center gap-2 text-xs text-white/50">Sub-maps {submapSwitch}</span>
+                        <RebootsToggle on={prefs.showReboots} onChange={(showReboots) => update({ showReboots })} />
+                        <HideFullToggle on={prefs.hideFull} onChange={(hideFull) => update({ hideFull })} />
+                        <SortSelect options={MAP_SORTS} value={prefs.sort} onChange={(sort) => update({ sort })} />
+                        {isFetching && !isLoading && <span className="text-[11px] text-white/35">Updating...</span>}
+                    </FilterRow>
                 )}
 
                 {isError ? (
@@ -218,16 +184,7 @@ export function AvailabilityView() {
                 ) : (
                     <>
                         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                            <Tile
-                                label="Network uptime"
-                                value={fmtUptime(data.summary.avg_uptime_pct)}
-                                tone={uptimeTone(data.summary.avg_uptime_pct)}
-                                note={
-                                    <span title="The share of the range when every monitored device was up at once">
-                                        average of {data.summary.monitored} devices{data.summary.all_up_pct !== null && `; all up ${fmtUptime(data.summary.all_up_pct)} of the time`}
-                                    </span>
-                                }
-                            />
+                            <UptimeTile avg={data.summary.avg_uptime_pct} allUp={data.summary.all_up_pct} monitored={data.summary.monitored} />
                             <Tile
                                 label="Maps with downtime"
                                 value={
@@ -237,18 +194,7 @@ export function AvailabilityView() {
                                 }
                                 note={`${data.summary.with_downtime} device${data.summary.with_downtime === 1 ? '' : 's'} had downtime`}
                             />
-                            <Tile
-                                label="Outages"
-                                value={data.summary.outages}
-                                note={
-                                    [
-                                        data.summary.parent_outages > 0 ? `${data.summary.parent_outages} of them parent down` : null,
-                                        data.summary.reboots > 0 ? `${data.summary.reboots} reboot${data.summary.reboots === 1 ? '' : 's'}` : null,
-                                    ]
-                                        .filter(Boolean)
-                                        .join(' - ') || undefined
-                                }
-                            />
+                            <Tile label="Outages" value={data.summary.outages} note={outagesNote(data.summary.parent_outages, data.summary.reboots)} />
                             <Tile
                                 label="Down now"
                                 value={data.summary.down_now}
@@ -257,36 +203,12 @@ export function AvailabilityView() {
                             />
                         </div>
 
-                        {!phone && (
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-white/55">
-                                <span className="flex items-center gap-2">Sub-maps {submapSwitch}</span>
-                                <label className="flex items-center gap-1.5 text-white/70">
-                                    <input type="checkbox" checked={prefs.showReboots} onChange={(e) => update({ showReboots: e.target.checked })} className="accent-emerald-500" />
-                                    Reboots
-                                </label>
-                                <label className="flex items-center gap-1.5 text-white/70">
-                                    <input type="checkbox" checked={prefs.hideFull} onChange={(e) => update({ hideFull: e.target.checked })} className="accent-emerald-500" />
-                                    Hide maps at 100%
-                                </label>
-                                <span className="ml-auto flex items-center gap-2">
-                                    Sort
-                                    <span className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Sort">
-                                        {MAP_SORTS.map((s) => (
-                                            <button key={s.value} type="button" onClick={() => update({ sort: s.value })} aria-pressed={prefs.sort === s.value} className={pill(prefs.sort === s.value)}>
-                                                {s.label}
-                                            </button>
-                                        ))}
-                                    </span>
-                                </span>
-                                {isFetching && <span className="text-[11px] text-white/35">Updating...</span>}
-                            </div>
-                        )}
-
-                        {data.kept_from && (
-                            <p className="text-[11px] text-white/45">
-                                Outages are kept for {data.retention_days} days, so the time before {fmtStamp(Date.parse(data.kept_from))} isn't measured.
-                            </p>
-                        )}
+                        <LegendNotes
+                            reboots={prefs.showReboots}
+                            keptFrom={data.kept_from}
+                            retentionDays={data.retention_days}
+                            note="A map's bar height is the share of its devices down at once; maintenance isn't counted. Open a map for its devices' strips."
+                        />
 
                         {top.length === 0 ? (
                             <p className="rounded-2xl bg-white/[0.02] py-10 text-center text-sm text-white/45 ring-1 ring-white/[0.06]">
@@ -298,7 +220,6 @@ export function AvailabilityView() {
                             <LaneTable data={data} tree={tree} lanes={top} prefs={prefs} open={open} onToggle={toggle} />
                         )}
 
-                        <Legend reboots={prefs.showReboots} />
                         <p className="text-[11px] text-white/40">
                             Showing {top.length} map{top.length === 1 ? '' : 's'}
                             {prefs.submaps === 'rolled' ? ' (sub-maps rolled up)' : ''}.{hiddenFull > 0 && ` ${hiddenFull} at 100% are hidden.`}
@@ -322,62 +243,28 @@ export function AvailabilityView() {
 
             {phone && filtersOpen && (
                 <Sheet title="Filters" onClose={() => setFiltersOpen(false)}>
-                    <p className="mb-1.5 mt-1 text-[11px] uppercase tracking-wider text-white/45">Device types</p>
-                    <div className="flex flex-wrap gap-2">{chips(true)}</div>
-                    <p className="mt-1.5 text-[11px] text-white/40">Tap to drop a type. Press and hold for only that type.</p>
-                    <button
-                        type="button"
-                        onClick={() => setEditing(true)}
-                        className="mt-4 flex min-h-[48px] w-full items-center justify-between rounded-xl bg-white/[0.03] px-3.5 text-left text-sm text-white/80 ring-1 ring-white/10"
-                    >
-                        Maps, devices and exceptions
-                        <span className="text-xs text-white/45">{more > 0 ? `${more} set` : 'None'} ›</span>
-                    </button>
-                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sub-maps</p>
-                    {submapSwitch}
-                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sort</p>
-                    {MAP_SORTS.map((s) => (
-                        <button
-                            key={s.value}
-                            type="button"
-                            onClick={() => update({ sort: s.value })}
-                            className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 text-left text-sm ${prefs.sort === s.value ? 'bg-emerald-500/10 text-white' : 'text-white/80'}`}
-                        >
-                            {s.label}
-                            {prefs.sort === s.value && <span className="text-xs text-emerald-300">Selected</span>}
-                        </button>
-                    ))}
-                    <label className="mt-3 flex min-h-[46px] items-center justify-between text-sm text-white/80">
-                        Reboots
-                        <input type="checkbox" checked={prefs.showReboots} onChange={(e) => update({ showReboots: e.target.checked })} className="h-5 w-5 accent-emerald-500" />
-                    </label>
-                    <label className="flex min-h-[46px] items-center justify-between text-sm text-white/80">
-                        Hide maps at 100%
-                        <input type="checkbox" checked={prefs.hideFull} onChange={(e) => update({ hideFull: e.target.checked })} className="h-5 w-5 accent-emerald-500" />
-                    </label>
-                    <div className="mt-3 flex gap-2.5">
-                        <button
-                            type="button"
-                            onClick={() => update({ scope: null, sort: DEFAULT_PREFS.sort, submaps: DEFAULT_PREFS.submaps, hideFull: false })}
-                            className="min-h-[46px] flex-1 rounded-xl bg-white/[0.06] text-sm text-white/75"
-                        >
-                            Reset
-                        </button>
-                        <button type="button" onClick={() => setFiltersOpen(false)} className="min-h-[46px] flex-[2] rounded-xl bg-emerald-500/20 text-sm font-medium text-emerald-200">
-                            Show {data ? data.summary.devices : ''} devices
-                        </button>
-                    </div>
+                    <FiltersSheetBody
+                        scope={prefs.scope}
+                        onScope={(scope) => update({ scope })}
+                        onMore={() => setEditing(true)}
+                        submaps={submapSwitch}
+                        sorts={MAP_SORTS}
+                        sort={prefs.sort}
+                        onSort={(sort) => update({ sort })}
+                        showReboots={prefs.showReboots}
+                        onReboots={(showReboots) => update({ showReboots })}
+                        hideFull={prefs.hideFull}
+                        onHideFull={(hideFull) => update({ hideFull })}
+                        onReset={() => update(cleared(prefs, 'overview'))}
+                        onDone={() => setFiltersOpen(false)}
+                        doneLabel={`Show ${data ? data.summary.devices : ''} devices`}
+                    />
                 </Sheet>
             )}
 
             {phone && sheet && <PhoneDeviceSheet mapId={sheet.mapId} device={sheet.device} prefs={prefs} onClose={() => setSheet(null)} />}
         </div>
     );
-}
-
-/** "routers, except unknown" -> "Routers, except unknown". */
-function sentence(s: string): string {
-    return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // --- The tree of maps and the lanes it gives.
@@ -452,93 +339,6 @@ function childLanes(lane: Lane, tree: Tree, sort: MapSort, hideFull: boolean): L
     return sortLanes(
         kids.filter((l) => keep(l.f, hideFull)),
         sort,
-    );
-}
-
-// --- Device-type chips.
-
-function TypeChips({ scope, big, onToggle, onOnly }: { scope: FullScope | null; big: boolean; onToggle: (t: DeviceType) => void; onOnly: (t: DeviceType) => void }) {
-    const held = useRef<{ timer: number | null; fired: boolean }>({ timer: null, fired: false });
-    const startHold = (t: DeviceType) => {
-        held.current.fired = false;
-        held.current.timer = window.setTimeout(() => {
-            held.current.fired = true;
-            onOnly(t);
-        }, 550);
-    };
-    const endHold = () => {
-        if (held.current.timer !== null) window.clearTimeout(held.current.timer);
-        held.current.timer = null;
-    };
-
-    return (
-        <>
-            {SCOPE_DEVICE_TYPES.map((o) => {
-                const lit = typeLit(scope, o.value);
-                const look = lit ? 'bg-white/[0.08] text-white/90 ring-white/20' : 'text-white/40 ring-white/10 line-through decoration-white/40';
-                if (big) {
-                    // Phone: tap drops or lights it, press and hold keeps only this one.
-                    return (
-                        <button
-                            key={o.value}
-                            type="button"
-                            aria-pressed={lit}
-                            onPointerDown={() => startHold(o.value)}
-                            onPointerUp={endHold}
-                            onPointerLeave={endHold}
-                            onContextMenu={(e) => e.preventDefault()}
-                            onClick={() => (held.current.fired ? (held.current.fired = false) : onToggle(o.value))}
-                            className={`min-h-[38px] select-none rounded-full px-3.5 text-sm ring-1 ${look}`}
-                        >
-                            {o.label}
-                        </button>
-                    );
-                }
-                return (
-                    <span key={o.value} className={`group flex items-center rounded-full text-[11px] font-medium ring-1 ${look}`}>
-                        <button type="button" aria-pressed={lit} onClick={() => onToggle(o.value)} title={lit ? `Leave out ${o.label.toLowerCase()}` : `Count ${o.label.toLowerCase()}`} className="rounded-full py-0.5 pl-2.5 pr-2.5 group-hover:pr-1.5">
-                            {o.label}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onOnly(o.value)}
-                            aria-label={`Only ${o.label.toLowerCase()}`}
-                            className="hidden rounded-full py-0.5 pr-2.5 text-[10px] text-emerald-300 no-underline hover:text-emerald-200 focus:inline group-focus-within:inline group-hover:inline"
-                        >
-                            only
-                        </button>
-                    </span>
-                );
-            })}
-        </>
-    );
-}
-
-// --- The include / except dialog.
-
-function FilterDialog({ scope, onClose, onApply }: { scope: FullScope | null; onClose: () => void; onApply: (s: FullScope | null) => void }) {
-    const [draft, setDraft] = useState<AlertScope>(scope ?? { type: 'combination', include: {}, exclude: {} });
-    return (
-        <ModalShell title="Devices to count" onClose={onClose} width="max-w-xl">
-            <ScopeEditor scope={draft} onChange={setDraft} heading="Count" preview="visible" />
-            <div className="mt-4 flex items-center justify-between gap-2">
-                <button type="button" onClick={() => setDraft({ type: 'combination', include: {}, exclude: {} })} className="text-sm text-white/50 hover:text-white/80">
-                    Clear: all devices
-                </button>
-                <div className="flex gap-2">
-                    <button type="button" onClick={onClose} className="rounded-full px-4 py-2 text-sm font-medium text-white/60 hover:text-white/90">
-                        Cancel
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => onApply(cleanScope(draft))}
-                        className="rounded-full bg-emerald-500 px-4 py-2 text-sm font-semibold text-emerald-950 transition-colors hover:bg-emerald-400"
-                    >
-                        Apply
-                    </button>
-                </div>
-            </div>
-        </ModalShell>
     );
 }
 
@@ -772,7 +572,7 @@ function LaneTipCard({ data, tip }: { data: Availability; tip: LaneTip }) {
 function OpenedMap({ data, lane, prefs, onHover }: { data: Availability; lane: Lane; prefs: AvailabilityPagePrefs; onHover: (h: Hover | null) => void }) {
     const { data: report, isLoading } = useMapAvailability(lane.m.id, data.range, false, scopeParam(prefs.scope));
     const pad = { paddingLeft: `${2.25 + lane.depth * 1.25}rem` };
-    const devices = useMemo(() => (report ? report.devices.filter((d) => !(prefs.hideFull && isFull(d))).sort(worstFirst) : []), [report, prefs.hideFull]);
+    const devices = useMemo(() => (report ? sortDevices(hideFullDevices(report.devices, prefs.hideFull), deviceSortFor(prefs.sort)) : []), [report, prefs.hideFull, prefs.sort]);
     const mapNames = useMemo(() => new Map<number, string>(), []);
     if (isLoading || !report) {
         return (
@@ -799,7 +599,8 @@ function OpenedMap({ data, lane, prefs, onHover }: { data: Availability; lane: L
                         </span>
                         <button
                             type="button"
-                            onClick={() => navigateTo(mapAvailabilityPath(lane.m.id, lane.m.name) + (data.range === '7d' ? '' : `?range=${data.range}`))}
+                            onClick={() => navigateTo(mapAvailabilityPath(lane.m.id, lane.m.name) + reportSearch(prefs))}
+                            title="This map's report, with the same range and filter"
                             className="normal-case tracking-normal text-emerald-300 hover:underline"
                         >
                             Map report
@@ -808,39 +609,9 @@ function OpenedMap({ data, lane, prefs, onHover }: { data: Availability; lane: L
                 </th>
             </tr>
             {devices.map((d) => (
-                <DeviceRow key={d.id} data={report} d={d} mapNames={mapNames} from={from} to={to} onHover={onOutage(d)} onReboot={onReboot(d)} indent={1.25 + lane.depth * 1.25} />
+                <DeviceRow key={d.id} data={report} d={d} mapNames={mapNames} from={from} to={to} boots={prefs.showReboots} onHover={onOutage(d)} onReboot={onReboot(d)} indent={1.25 + lane.depth * 1.25} />
             ))}
         </>
-    );
-}
-
-function Legend({ reboots }: { reboots: boolean }) {
-    return (
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-white/60">
-            <span className="flex items-center gap-1.5">
-                <span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-rose-500" />
-                Down
-            </span>
-            <span className="flex items-center gap-1.5">
-                <span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-amber-400" />
-                Parent down
-            </span>
-            <span className="flex items-center gap-1.5">
-                <span aria-hidden className="h-2 w-2 rounded-full bg-rose-500" />
-                Devices down now
-            </span>
-            {reboots && (
-                <>
-                    <span className="flex items-center gap-1.5">
-                        <RebootDot estimated={false} /> Reboot
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                        <RebootDot estimated /> Last boot (worked out from uptime)
-                    </span>
-                </>
-            )}
-            <span className="text-white/45">Bar height: the share of the map's devices down at once. Maintenance isn't counted.</span>
-        </div>
     );
 }
 
@@ -865,7 +636,7 @@ function PhoneLanes({
 }) {
     const from = Date.parse(data.from);
     const to = Date.parse(data.to);
-    const day = (t: number) => (data.range === '12h' || data.range === '24h' ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }));
+    const day = (t: number) => (inHours(data.range) ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }));
 
     const card = (lane: Lane): ReactNode => {
         const isOpen = open.has(lane.m.id);
@@ -920,11 +691,11 @@ function PhoneLanes({
 
 function PhoneOpenedMap({ data, lane, prefs, onDevice }: { data: Availability; lane: Lane; prefs: AvailabilityPagePrefs; onDevice: (d: MapAvailabilityDevice, mapId: number) => void }) {
     const { data: report, isLoading } = useMapAvailability(lane.m.id, data.range, false, scopeParam(prefs.scope));
-    const devices = useMemo(() => (report ? report.devices.filter((d) => !(prefs.hideFull && isFull(d))).sort(worstFirst) : []), [report, prefs.hideFull]);
+    const devices = useMemo(() => (report ? sortDevices(hideFullDevices(report.devices, prefs.hideFull), deviceSortFor(prefs.sort)) : []), [report, prefs.hideFull, prefs.sort]);
     return (
         <div className="ml-3 border-l border-white/[0.08] pl-2.5">
             <p className="mb-1.5 text-[10px] uppercase tracking-wider text-white/40">On this map</p>
-            {isLoading || !report ? <p className="text-[11px] text-white/40">Loading its devices...</p> : <Cards data={report} devices={devices} onOpen={(d) => onDevice(d, lane.m.id)} />}
+            {isLoading || !report ? <p className="text-[11px] text-white/40">Loading its devices...</p> : <Cards data={report} devices={devices} boots={prefs.showReboots} onOpen={(d) => onDevice(d, lane.m.id)} />}
         </div>
     );
 }

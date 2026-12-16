@@ -45,6 +45,7 @@ function eventRangeFor(range: OutageRange | undefined): EventRange {
         case '2h':
         case '4h':
         case '6h':
+            return '6h';
         case '12h':
             return '12h';
         case '24h':

@@ -348,6 +348,10 @@ class DeviceHistoryApiTest extends TestCase
         $this->assertSame(['Came back up'], array_column($res['data'], 'title'));
         $this->assertSame(1, $res['meta']['total']);
 
+        // the shortest range: only what happened in the last 6 hours
+        $this->assertSame(0, $this->getJson("/api/devices/{$device->id}/events?range=6h")->assertOk()->json('meta.total'));
+        $this->assertSame('6h', $this->getJson("/api/devices/{$device->id}/availability?range=6h")->assertOk()->json('data.range'));
+
         // no range: everything, as before
         $this->assertSame(4, $this->getJson("/api/devices/{$device->id}/events")->json('meta.total'));
         $this->getJson("/api/devices/{$device->id}/events?range=2y")->assertStatus(422);

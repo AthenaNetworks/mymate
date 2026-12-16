@@ -273,8 +273,14 @@ export interface DeviceEventsPage {
 }
 
 /** The Events tab's ranges, ending now (the server's DeviceEventRange). */
-export const EVENT_RANGES = ['12h', '24h', '7d', '30d', '90d'] as const;
+export const EVENT_RANGES = ['6h', '12h', '24h', '7d', '30d', '90d'] as const;
 export type EventRange = (typeof EVENT_RANGES)[number];
+
+/** A range in words: "last {RANGE_WORDS[range]}". */
+export const RANGE_WORDS: Record<EventRange, string> = { '6h': '6 hours', '12h': '12 hours', '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
+
+/** Whether a range is short enough to label its axis in hours rather than days. */
+export const inHours = (range: EventRange): boolean => range === '6h' || range === '12h' || range === '24h';
 
 /** `range` null = all time. */
 export function useDeviceEvents(id: number, page: number, types: DeviceEventType[], range: EventRange | null = null) {

@@ -121,9 +121,10 @@ export function RebootDot({ estimated, className = '', style }: { estimated: boo
 }
 
 /**
- * A device's reboot dots, drawn over its strip and centred on it (the ring keeps a green dot
- * visible on the green up colour). Put it beside the strip inside a `relative` box the strip's
- * height. Only the dots take the mouse, so hovering the rest still reaches the strip; hover shows
+ * A device's reboot dots, drawn along the top edge of its strip, where the Availability page's map
+ * lanes draw theirs, so every row on both pages reads the same (the ring keeps a green dot visible
+ * on the green up colour). Put it beside the strip inside a `relative` box the
+ * strip's height. Only the dots take the mouse, so hovering the rest still reaches the strip; hover shows
  * what each one was (mouse only; a phone lists them in the sheet).
  */
 export function RebootLane({
@@ -145,7 +146,7 @@ export function RebootLane({
                 return (
                     <span
                         key={`${r.at}-${r.estimated}`}
-                        className="pointer-events-auto absolute top-1/2 -ml-1 -mt-1 p-0"
+                        className="pointer-events-auto absolute top-[3px] -ml-1 p-0"
                         style={{ left: `${x}%` }}
                         onMouseEnter={onHover ? (e) => onHover(r, e) : undefined}
                         onMouseLeave={onHover ? (e) => onHover(null, e) : undefined}

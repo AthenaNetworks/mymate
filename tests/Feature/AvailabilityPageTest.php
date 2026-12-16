@@ -228,4 +228,18 @@ class AvailabilityPageTest extends TestCase
         $this->assertSame([$b->id], DeviceScope::filter($ids, ['include' => ['device_types' => ['ap']]]));
         $this->assertSame([$a->id], DeviceScope::filter([$a->id], ['include' => ['device_ids' => [$a->id, 999999]]]));
     }
+
+    public function test_six_hours_has_five_minute_slices(): void
+    {
+        $this->actingAsUser();
+        $map = Map::factory()->create();
+        $d = $this->device([$map]);
+        $this->outage($d, '2026-09-26 10:00:00', '2026-09-26 10:10:00');
+
+        $data = $this->page('range=6h');
+        $this->assertSame('6h', $data['range']);
+        $this->assertSame(72, $data['bucket_count']);
+        // 5-minute slices from 06:00: 10:00-10:10 is slices 48 and 49
+        $this->assertSame([48, 49], array_column(self::map($data, $map)['own']['cells'], 0));
+    }
 }

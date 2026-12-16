@@ -13,6 +13,7 @@ final class DeviceEventRange
 {
     /** range key => span in seconds. */
     public const RANGES = [
+        '6h' => 21600,
         '12h' => 43200,
         '24h' => 86400,
         '7d' => 604800,

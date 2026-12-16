@@ -4,51 +4,20 @@ import { DEVICE_TYPE_OPTIONS } from '../../outages/lib/outagePrefs';
 import type { DeviceType } from '../../../types';
 import type { MapAvailabilityDevice } from '../api/mapAvailability';
 
-// The map availability report's list: how it sorts and filters, and the choices kept per browser.
-// The range and "include sub-maps" live in the URL instead, so a copied link shows the same report.
+// The map availability report's list: how its devices sort and which "Hide 100% uptime" leaves
+// out. The choices themselves (sort, sub-maps, filter, range) are kept with the Availability
+// page's, in features/availability/lib/availabilityPrefs.
 
-export type AvailabilitySort = 'worst' | 'outages' | 'reboots' | 'name' | 'address' | 'type' | 'submap';
+export type AvailabilitySort = 'worst' | 'outages' | 'reboots' | 'name' | 'address' | 'type';
 
 export const SORTS: { value: AvailabilitySort; label: string }[] = [
-    { value: 'worst', label: 'Worst uptime first' },
+    { value: 'worst', label: 'Worst first' },
     { value: 'outages', label: 'Most outages' },
     { value: 'reboots', label: 'Most reboots' },
     { value: 'name', label: 'Name' },
     { value: 'address', label: 'Management address' },
     { value: 'type', label: 'Type' },
-    { value: 'submap', label: 'By sub-map' },
 ];
-
-export interface AvailabilityPrefs {
-    sort: AvailabilitySort;
-    hideFull: boolean; // hide devices at 100% with no outages
-    types: DeviceType[]; // none = every type
-}
-
-const KEY = 'mymate.mapAvailability';
-const DEFAULTS: AvailabilityPrefs = { sort: 'worst', hideFull: false, types: [] };
-
-export function readAvailabilityPrefs(): AvailabilityPrefs {
-    try {
-        const raw = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Partial<Record<string, unknown>>;
-        const known = DEVICE_TYPE_OPTIONS.map((o) => o.value);
-        return {
-            sort: SORTS.some((s) => s.value === raw.sort) ? (raw.sort as AvailabilitySort) : DEFAULTS.sort,
-            hideFull: raw.hideFull === true,
-            types: Array.isArray(raw.types) ? (raw.types as DeviceType[]).filter((t) => known.includes(t)) : [],
-        };
-    } catch {
-        return DEFAULTS;
-    }
-}
-
-export function writeAvailabilityPrefs(p: AvailabilityPrefs): void {
-    try {
-        window.localStorage.setItem(KEY, JSON.stringify(p));
-    } catch {
-        // private mode or full storage: the choice just doesn't stick
-    }
-}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byName = (a: MapAvailabilityDevice, b: MapAvailabilityDevice) => collator.compare(displayName(a), displayName(b)) || a.id - b.id;
@@ -81,7 +50,6 @@ export function sortDevices(list: MapAvailabilityDevice[], sort: AvailabilitySor
         case 'type':
             return out.sort((a, b) => typeIndex(a.device_type) - typeIndex(b.device_type) || worstFirst(a, b));
         default:
-            // 'submap' sorts worst first inside each group; the page does the grouping
             return out.sort(worstFirst);
     }
 }
@@ -91,8 +59,9 @@ export function isFull(d: MapAvailabilityDevice): boolean {
     return d.monitored && d.uptime_pct === 100 && d.outage_count === 0;
 }
 
-export function filterDevices(list: MapAvailabilityDevice[], prefs: AvailabilityPrefs): MapAvailabilityDevice[] {
-    return list.filter((d) => (prefs.types.length === 0 || prefs.types.includes(d.device_type ?? 'unknown')) && !(prefs.hideFull && isFull(d)));
+/** The devices left once "Hide 100% uptime" has had its say. */
+export function hideFullDevices(list: MapAvailabilityDevice[], hideFull: boolean): MapAvailabilityDevice[] {
+    return hideFull ? list.filter((d) => !isFull(d)) : list;
 }
 
 /** What a reboot most likely was, in words. */
