@@ -14,7 +14,7 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
-- An **Availability** page (`/availability`, in the menu under Outages): every map's uptime at a
+- An **Availability** page (`/availability`, in the menu above Outages): every map's uptime at a
   glance. One lane per map shows the share of its devices down at once over the range (red down,
   amber parent down), with the map's uptime, downtime, outage count and a dot for devices down now;
   hover a stretch for who was down. Reboots are dots along the top of each lane, one for each
