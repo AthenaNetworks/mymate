@@ -15,7 +15,13 @@ use Carbon\CarbonImmutable;
  */
 final class OutageWindow
 {
-    /** range key => [span seconds, bar seconds]. Months are 30 days. Roughly 24-30 bars each. */
+    /**
+     * range key => [span seconds, bar seconds]. Months are 30 days. Roughly 24-30 bars each.
+     *
+     * The page offers 1h .. 24h, 7d, 30d, 90d and 6mo, named like the Availability pages' ranges.
+     * 1w, 2w, 1mo, 2mo and 3mo are the names before that, still accepted for prefs saved by an
+     * older page and for older links.
+     */
     public const RANGES = [
         '1h' => [3600, 120],
         '2h' => [7200, 300],
@@ -23,6 +29,9 @@ final class OutageWindow
         '6h' => [21600, 900],
         '12h' => [43200, 1800],
         '24h' => [86400, 3600],
+        '7d' => [604800, 21600],
+        '30d' => [2592000, 86400],
+        '90d' => [7776000, 259200],
         '1w' => [604800, 21600],
         '2w' => [1209600, 43200],
         '1mo' => [2592000, 86400],

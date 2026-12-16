@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp } from '@phosphor-icons/react';
-import { mapsInTreeOrder } from '../../maps/lib/mapTree';
+import { describeScope } from '../../../lib/scope';
+import { FilterDialog, sentence } from '../../availability/components/AvailabilityControls';
 import {
     BUILT_IN_FILTERS,
     DEFAULT_COLUMNS,
@@ -17,7 +19,6 @@ import {
     type OutageStateFormat,
     type OutageTimeFormat,
 } from '../lib/outagePrefs';
-import { DeviceTypeFilter } from './DeviceTypeFilter';
 import type { NetworkMap, OutageRange } from '../../../types';
 
 const selectCls = 'w-full rounded-lg bg-white/[0.04] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40';
@@ -56,8 +57,7 @@ export function OutageSettingsPanel({
 }) {
     const d = settings.clearDefaults;
     const setDefaults = (patch: Partial<OutageFilters>) => onChange({ ...settings, clearDefaults: { ...d, ...patch } });
-    const mapOptions = mapsInTreeOrder(maps);
-    const hasSubmaps = d.mapId !== null && maps.some((m) => m.parent_map_id === d.mapId);
+    const [choosing, setChoosing] = useState(false);
 
     const setColumns = (columns: OutageColumn[]) => onChange({ ...settings, columns });
     const move = (i: number, by: -1 | 1) => {
@@ -112,31 +112,11 @@ export function OutageSettingsPanel({
                             <select value={d.range} onChange={(e) => setDefaults({ range: e.target.value as OutageRange })} className={selectCls}>
                                 {OUTAGE_RANGES.map((r) => (
                                     <option key={r.value} value={r.value}>
-                                        {r.label}
+                                        Last {r.words}
                                     </option>
                                 ))}
                             </select>
                         </label>
-                        <label className={fieldLabel}>
-                            Map
-                            <select
-                                value={d.mapId ?? ''}
-                                onChange={(e) => setDefaults({ mapId: e.target.value === '' ? null : Number(e.target.value) })}
-                                className={`${selectCls} truncate`}
-                            >
-                                <option value="">Any map</option>
-                                {mapOptions.map(({ map, depth }) => (
-                                    <option key={map.id} value={map.id}>
-                                        {'  '.repeat(depth)}
-                                        {map.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                        <div className={fieldLabel}>
-                            Device type
-                            <DeviceTypeFilter value={d.deviceTypes} onChange={(deviceTypes) => setDefaults({ deviceTypes })} className={selectCls} />
-                        </div>
                         <label className={fieldLabel}>
                             Short outages
                             <select value={d.minDuration} onChange={(e) => setDefaults({ minDuration: Number(e.target.value) })} className={selectCls}>
@@ -149,14 +129,26 @@ export function OutageSettingsPanel({
                             </select>
                         </label>
                     </div>
+                    <div className={fieldLabel}>
+                        Devices
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-xs text-white ring-1 ring-white/10">
+                            <span className="min-w-0 truncate" title={d.scope ? sentence(describeScope(d.scope, maps)) : undefined}>
+                                {d.scope ? sentence(describeScope(d.scope, maps)) : 'Every device'}
+                            </span>
+                            <span className="flex shrink-0 gap-3">
+                                {d.scope && (
+                                    <button type="button" className={linkBtn} onClick={() => setDefaults({ scope: null })}>
+                                        Every device
+                                    </button>
+                                )}
+                                <button type="button" className={linkBtn} onClick={() => setChoosing(true)}>
+                                    Choose...
+                                </button>
+                            </span>
+                        </div>
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                            {hasSubmaps && (
-                                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/65">
-                                    <input type="checkbox" checked={d.submaps} onChange={(e) => setDefaults({ submaps: e.target.checked })} className="accent-emerald-500" />
-                                    Include sub-maps
-                                </label>
-                            )}
                             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/65">
                                 <input type="checkbox" checked={d.hideLongDown} onChange={(e) => setDefaults({ hideLongDown: e.target.checked })} className="accent-emerald-500" />
                                 Hide long-term down
@@ -311,6 +303,16 @@ export function OutageSettingsPanel({
                     </button>
                 </div>
             </section>
+            {choosing && (
+                <FilterDialog
+                    scope={d.scope}
+                    onClose={() => setChoosing(false)}
+                    onApply={(scope) => {
+                        setDefaults({ scope });
+                        setChoosing(false);
+                    }}
+                />
+            )}
         </>,
         document.body,
     );

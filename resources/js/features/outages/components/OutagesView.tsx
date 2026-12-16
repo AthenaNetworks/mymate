@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { GearSix, Warning } from '@phosphor-icons/react';
+import { Funnel, GearSix } from '@phosphor-icons/react';
 import { useOutageHistogram, useOutageLaneDevices, useOutageLanes, useOutageLongDown, useOutages } from '../api/getOutages';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
@@ -8,15 +8,32 @@ import { displayName } from '../../../lib/deviceName';
 import { relativeTime } from '../../../lib/relativeTime';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
 import { useMaps } from '../../maps/api/maps';
-import { mapsInTreeOrder } from '../../maps/lib/mapTree';
+import { Sheet } from '../../maps/components/MapAvailabilityView';
 import { useShowOnMap } from '../../maps/lib/useShowOnMap';
+import { setQuery } from '../../device-page/lib/location';
+import { describeScope, toCombination, type FullScope } from '../../../lib/scope';
+import { cleanScope, onlyType } from '../../availability/lib/availabilityPrefs';
 import {
-    DEVICE_TYPE_OPTIONS,
+    ClearButton,
+    FilterDialog,
+    FilterRow,
+    FiltersSheetBody,
+    PhoneFilterLine,
+    RebootsToggle,
+    Segments,
+    Toggle,
+    ctl,
+    sentence,
+} from '../../availability/components/AvailabilityControls';
+import {
+    BUILT_IN_FILTERS,
     MIN_DURATION_OPTIONS,
     OUTAGE_RANGES,
     loadOutagePrefs,
     loadOutageSettings,
     moveColumn,
+    rangeWords,
+    readRange,
     sameFilters,
     saveOutagePrefs,
     saveOutageSettings,
@@ -27,11 +44,10 @@ import {
     type OutageStateFilter,
     type OutageTimeFormat,
 } from '../lib/outagePrefs';
-import { DeviceTypeFilter } from './DeviceTypeFilter';
 import { OutageHistogram } from './OutageHistogram';
 import type { LanePick } from './OutageLanes';
 import { OutageSettingsPanel } from './OutageSettingsPanel';
-import type { DeviceType, NetworkMap, Outage, OutageHistogramGroup, OutageRange } from '../../../types';
+import type { NetworkMap, Outage, OutageHistogramGroup, OutageRange } from '../../../types';
 
 function fmtDuration(s: number | null): string {
     if (s === null) return '-';
@@ -42,12 +58,11 @@ function fmtDuration(s: number | null): string {
     return `${h}h ${m % 60}m`;
 }
 
-const pill = (active: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-medium transition-colors duration-200 ${
-        active ? 'bg-white/10 text-white/90 ring-1 ring-white/15' : 'text-white/45 hover:text-white/75'
-    }`;
-
-const selectCls = 'rounded-lg bg-white/[0.04] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40';
+const STATES: { value: OutageStateFilter; label: string; title: string }[] = [
+    { value: 'all', label: 'All', title: 'Ongoing and resolved outages' },
+    { value: 'open', label: 'Ongoing', title: 'Devices still down' },
+    { value: 'closed', label: 'Resolved', title: 'Outages that have ended' },
+];
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -81,14 +96,11 @@ function causeLabel(cause: string | null): { text: string; title?: string } {
     return { text: cause, title: 'Imported from The Dude' };
 }
 
-/** "last 24 hours, any map, any type, short outages shown, all outages" - for Clear's tooltip. */
+/** "last 24 hours, all devices, short outages shown, all outages" - for Clear's tooltip. */
 function describeFilters(f: OutageFilters, maps: NetworkMap[] | undefined): string {
-    const types = DEVICE_TYPE_OPTIONS.filter((o) => f.deviceTypes.includes(o.value)).map((o) => o.label.toLowerCase());
-    const map = f.mapId !== null ? maps?.find((m) => m.id === f.mapId)?.name : undefined;
     return [
-        (OUTAGE_RANGES.find((r) => r.value === f.range)?.label ?? f.range).toLowerCase(),
-        f.mapId === null ? 'any map' : `${map ?? 'a map'}${f.submaps ? ' and its sub-maps' : ''}`,
-        types.length === 0 || types.length === DEVICE_TYPE_OPTIONS.length ? 'any type' : types.join(' / '),
+        rangeWords(f.range),
+        f.scope ? describeScope(f.scope, maps) : 'all devices',
         f.minDuration > 0 ? `hide under ${f.minDuration / 60} min` : 'short outages shown',
         f.hideLongDown ? 'long-term down hidden' : 'long-term down shown',
         f.state === 'all' ? 'all outages' : f.state === 'open' ? 'ongoing outages' : 'resolved outages',
@@ -105,6 +117,32 @@ function fmtHours(h: number): string {
 /** The name the rest of the app shows for the device: its alias when set, else the hostname. */
 function outageDeviceName(o: Outage): string {
     return o.device_name !== null ? displayName({ name: o.device_name, alias: o.device_alias }) : `device ${o.device_id}`;
+}
+
+/** The range, state and device filter a URL names (each undefined when it names none). */
+function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null } {
+    const out: { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null } = {};
+    const range = readRange(params.get('range'));
+    if (range) out.range = range;
+    const state = params.get('state');
+    if (state === 'all' || state === 'open' || state === 'closed') out.state = state;
+    if (params.has('scope')) {
+        try {
+            out.scope = cleanScope(JSON.parse(params.get('scope') ?? ''));
+        } catch {
+            out.scope = null;
+        }
+    }
+    return out;
+}
+
+/** The query string for the range, state and device filter (My Mate's defaults left out). */
+function urlQuery(range: OutageRange, state: OutageStateFilter, scope: FullScope | null): Record<string, string | null> {
+    return {
+        range: range === BUILT_IN_FILTERS.range ? null : range,
+        state: state === BUILT_IN_FILTERS.state ? null : state,
+        scope: scope ? JSON.stringify(scope) : null,
+    };
 }
 
 /** "14:00 - 15:00" style label for the bar the list is narrowed to. */
@@ -151,11 +189,13 @@ export function OutagesView() {
             window.removeEventListener('keydown', onKey);
         };
     }, [settingsOpen]);
-    const [saved] = useState(() => loadOutagePrefs(settings.clearDefaults));
+    // The range, state and device filter are in the URL too, so a copied link opens the same page
+    // (the URL wins over what this browser remembers). The device filter and Reboots are shared
+    // with the Availability pages.
+    const [arrival] = useState(() => fromUrl(new URLSearchParams(window.location.search)));
+    const [saved] = useState(() => ({ ...loadOutagePrefs(settings.clearDefaults), ...arrival }));
     const [filter, setFilter] = useState<OutageStateFilter>(saved.state);
-    const [mapId, setMapId] = useState<number | null>(saved.mapId);
-    const [submaps, setSubmaps] = useState(saved.submaps);
-    const [deviceTypes, setDeviceTypes] = useState<DeviceType[]>(saved.deviceTypes);
+    const [scope, setScope] = useState<FullScope | null>(saved.scope);
     const [minDuration, setMinDuration] = useState(saved.minDuration);
     const [range, setRange] = useState<OutageRange>(saved.range);
     const [hideLongDown, setHideLongDown] = useState(saved.hideLongDown);
@@ -171,15 +211,17 @@ export function OutagesView() {
     // The lane opened into its devices (one at a time).
     const [openLane, setOpenLane] = useState<string | null>(null);
     const { data: maps } = useMaps();
-    const mapOptions = mapsInTreeOrder(maps ?? []);
-    const hasSubmaps = mapId !== null && (maps ?? []).some((m) => m.parent_map_id === mapId);
+    const phone = useMediaQuery('(max-width: 639px)');
+    const [editing, setEditing] = useState(false); // the device filter's dialog
+    const [filtersOpen, setFiltersOpen] = useState(false); // the phone's Filters sheet
+    // The map the filter is narrowed to, when it includes exactly one (the chart groups by its sub-maps).
+    const selectedMapId = scope && scope.include.map_ids.length === 1 ? scope.include.map_ids[0] : null;
 
     const state = filter === 'all' ? undefined : filter;
     const longDownAfter = settings.longDownHours * 3600;
     const longDown = longDownOnly ? ('only' as const) : hideLongDown ? ('hide' as const) : undefined;
     const shared = {
-        ...(mapId !== null ? { mapId, submaps } : {}),
-        deviceTypes,
+        scope,
         minDuration,
         range,
         ...(longDown ? { longDown, longDownAfter } : {}),
@@ -191,7 +233,7 @@ export function OutagesView() {
         : lanePick.type !== null
           ? { deviceTypes: [lanePick.type] }
           : lanePick.map_id !== null
-            ? { mapId: lanePick.map_id, submaps: lanePick.map_id !== mapId }
+            ? { mapId: lanePick.map_id, submaps: lanePick.map_id !== selectedMapId }
             : {};
     const listWindow = lanePick ? { from: lanePick.from, to: lanePick.to, overlap: true } : bar ? { from: bar.start, to: bar.end } : undefined;
     const { data: outages, isLoading } = useOutages(state, { ...shared, ...laneGroup, window: listWindow });
@@ -204,14 +246,20 @@ export function OutagesView() {
     const { go, menu } = useShowOnMap();
 
     useEffect(
-        () => saveOutagePrefs({ state: filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
-        [filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed],
+        () => saveOutagePrefs({ state: filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed }),
+        [filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
+    // The URL follows the range, state and device filter. Opened from the menu (no query string),
+    // this puts the remembered ones in, so a copied link opens the same page.
+    useEffect(() => setQuery(urlQuery(range, filter, scope)), [range, filter, scope]);
+    useEffect(() => {
+        document.title = 'Outages';
+    }, []);
 
     // A narrowed-to bar belongs to the chart it was picked from: any filter change redraws the
     // chart, so it lets the bar go rather than leave the list on a slice that's moved.
-    const filterKey = JSON.stringify([filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown, longDownOnly, longDownAfter]);
+    const filterKey = JSON.stringify([filter, scope, minDuration, range, hideLongDown, longDownOnly, longDownAfter]);
     useEffect(() => setBar(null), [filterKey]);
     // Likewise a lane's stretch, and both when the chart is redrawn another way.
     useEffect(() => setLanePick(null), [filterKey, colourBy, chartView]);
@@ -228,34 +276,28 @@ export function OutagesView() {
         if (!hideLongDown) setLongDownOnly(false);
     }, [hideLongDown]);
 
-    const rangeLabel = OUTAGE_RANGES.find((r) => r.value === range)?.label ?? range;
+    const rangeLabel = sentence(rangeWords(range));
+    // A legend entry narrows the filter to that map branch (with its sub-maps) or that type,
+    // keeping the rest of it.
     const pickGroup = (g: OutageHistogramGroup) => {
         if (g.map_id !== null) {
-            setMapId(g.map_id);
-            setSubmaps(true);
+            const s = toCombination(scope);
+            setScope(cleanScope({ ...s, include: { ...s.include, map_ids: [g.map_id], submaps: true } }));
         } else if (g.type !== null) {
-            setDeviceTypes([g.type]);
+            setScope(onlyType(scope, g.type));
         }
     };
-
-    // A remembered map that has since been deleted (or is no longer visible) would filter to
-    // nothing with no option selected - drop back to every map.
-    useEffect(() => {
-        if (maps && mapId !== null && !maps.some((m) => m.id === mapId)) setMapId(null);
-    }, [maps, mapId]);
 
     // Clear: back to the Clear defaults - the user's own (settings gear), else My Mate's (last 24
     // hours, any map, any type, short outages shown, all outages) - like the Devices page's Clear.
     // The histogram's colour and collapse are layout, not filters, so they stay. Only offered
     // while something differs from those defaults.
-    const current: OutageFilters = { state: filter, mapId, submaps, deviceTypes, minDuration, range, hideLongDown };
+    const current: OutageFilters = { state: filter, scope, minDuration, range, hideLongDown };
     const defaults = settings.clearDefaults;
     const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null || longDownOnly;
     const clearFilters = () => {
         setRange(defaults.range);
-        setMapId(defaults.mapId);
-        setSubmaps(defaults.submaps);
-        setDeviceTypes(defaults.deviceTypes);
+        setScope(defaults.scope);
         setMinDuration(defaults.minDuration);
         setFilter(defaults.state);
         setHideLongDown(defaults.hideLongDown);
@@ -408,104 +450,61 @@ export function OutagesView() {
               }
             : {};
 
-    const mapName = mapId !== null ? maps?.find((m) => m.id === mapId)?.name : undefined;
-    const typeNames = DEVICE_TYPE_OPTIONS.filter((o) => deviceTypes.includes(o.value)).map((o) => o.label.toLowerCase());
+    const filterText = scope ? describeScope(scope, maps) : null;
     const emptyNote = [
         filter !== 'all' ? (filter === 'open' ? 'ongoing' : 'resolved') : null,
-        bar ? `started ${windowLabel(bar)}` : rangeLabel.toLowerCase(),
-        mapName ? `on ${mapName}${hasSubmaps && submaps ? ' or its sub-maps' : ''}` : null,
-        typeNames.length > 0 && typeNames.length < DEVICE_TYPE_OPTIONS.length ? typeNames.join(' / ') : null,
+        bar ? `started ${windowLabel(bar)}` : rangeWords(range),
+        filterText,
         minDuration > 0 ? `${minDuration / 60} min or longer` : null,
         longDownOnly ? `down the whole range for over ${fmtHours(settings.longDownHours)}` : null,
     ]
         .filter(Boolean)
         .join(', ');
 
+    const ranges = <Segments label="Range" options={OUTAGE_RANGES} value={range} onChange={setRange} />;
+    const shortSelect = (
+        <select
+            value={minDuration}
+            onChange={(e) => setMinDuration(Number(e.target.value))}
+            aria-label="Hide short outages"
+            title="Hide resolved outages shorter than this (ongoing ones always show)"
+            className={`${ctl} pr-2`}
+        >
+            <option value={0}>Show short outages</option>
+            {MIN_DURATION_OPTIONS.map((m) => (
+                <option key={m} value={m * 60}>
+                    Hide under {m} min
+                </option>
+            ))}
+        </select>
+    );
+    const longDownToggle = (
+        <Toggle
+            on={hideLongDown}
+            onChange={setHideLongDown}
+            label="Hide long-term down"
+            title={`Hide devices that were down for the whole range and went down more than ${fmtHours(settings.longDownHours)} ago (the gear sets how long)`}
+        />
+    );
+
     return (
-        <div className="h-full overflow-y-auto p-6 lg:p-8">
-            <div className="animate-rise">
-                <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                        <span className="grid h-9 w-9 place-items-center rounded-xl bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/20">
-                            <Warning weight="light" className="h-5 w-5" />
-                        </span>
-                        <div>
-                            <h1 className="text-base font-bold tracking-tight text-white">Outages</h1>
-                            <p className="text-xs text-white/40">Device down-events with durations, newest first</p>
-                        </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <select value={range} onChange={(e) => setRange(e.target.value as OutageRange)} aria-label="Time range" className={selectCls}>
-                            {OUTAGE_RANGES.map((r) => (
-                                <option key={r.value} value={r.value}>
-                                    {r.label}
-                                </option>
-                            ))}
-                        </select>
-                        {/* Capped: a native select is as wide as its longest option, and map names can be long. */}
-                        <select
-                            value={mapId ?? ''}
-                            onChange={(e) => setMapId(e.target.value === '' ? null : Number(e.target.value))}
-                            title={mapName}
-                            aria-label="Limit to the devices on a map"
-                            className={`${selectCls} max-w-[13rem] truncate`}
-                        >
-                            <option value="">Any map</option>
-                            {mapOptions.map(({ map, depth }) => (
-                                <option key={map.id} value={map.id}>
-                                    {'  '.repeat(depth)}
-                                    {map.name} ({map.device_count})
-                                </option>
-                            ))}
-                        </select>
-                        {hasSubmaps && (
-                            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/60" title="Also show outages for devices on the maps under this one">
-                                <input type="checkbox" checked={submaps} onChange={(e) => setSubmaps(e.target.checked)} className="accent-emerald-500" />
-                                Include sub-maps
-                            </label>
-                        )}
-                        <DeviceTypeFilter value={deviceTypes} onChange={setDeviceTypes} className={selectCls} />
-                        <select
-                            value={minDuration}
-                            onChange={(e) => setMinDuration(Number(e.target.value))}
-                            aria-label="Hide short outages"
-                            title="Hide resolved outages shorter than this (ongoing ones always show)"
-                            className={selectCls}
-                        >
-                            <option value={0}>Show short outages</option>
-                            {MIN_DURATION_OPTIONS.map((m) => (
-                                <option key={m} value={m * 60}>
-                                    Hide under {m} min
-                                </option>
-                            ))}
-                        </select>
-                        <button
-                            type="button"
-                            onClick={() => setHideLongDown((h) => !h)}
-                            aria-pressed={hideLongDown}
-                            title={`Hide devices that were down for the whole range and went down more than ${fmtHours(settings.longDownHours)} ago (the gear sets how long)`}
-                            className={`rounded-lg px-2 py-1.5 text-xs ring-1 transition-colors ${
-                                hideLongDown ? 'bg-emerald-500/10 text-emerald-200 ring-emerald-400/30' : 'bg-white/[0.04] text-white/60 ring-white/10 hover:text-white/85'
-                            }`}
-                        >
-                            Hide long-term down
-                        </button>
-                        <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10">
-                            {(['all', 'open', 'closed'] as OutageStateFilter[]).map((f) => (
-                                <button key={f} onClick={() => setFilter(f)} className={pill(filter === f)}>
-                                    {f === 'all' ? 'All' : f === 'open' ? 'Ongoing' : 'Resolved'}
-                                </button>
-                            ))}
-                        </div>
-                        {filtersActive && (
-                            // Styled as a selected option: it only shows while filters are on.
-                            <button
-                                onClick={clearFilters}
-                                title={`Back to ${describeFilters(defaults, maps)}`}
-                                className={`${pill(true)} hover:bg-white/15`}
-                            >
-                                Clear
+        <div className="h-full overflow-y-auto">
+            <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
+                <header className="flex flex-wrap items-end justify-between gap-3">
+                    <h1 className="text-xl font-semibold tracking-tight text-white">
+                        Outages
+                        <span className="ml-2 text-sm font-normal text-white/45">{rangeWords(range)}</span>
+                    </h1>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        {phone ? (
+                            <button type="button" onClick={() => setFiltersOpen(true)} className={`${ctl} flex min-h-[40px] items-center gap-1.5`}>
+                                <Funnel className="h-4 w-4" /> Filters{scope ? ' · 1' : ''}
                             </button>
+                        ) : (
+                            <>
+                                {filtersActive && <ClearButton onClick={clearFilters} title={`Back to ${describeFilters(defaults, maps)}`} />}
+                                {ranges}
+                            </>
                         )}
                         <div>
                             <button
@@ -514,8 +513,8 @@ export function OutagesView() {
                                 onClick={() => setSettingsOpen((o) => !o)}
                                 aria-label="Outages page settings"
                                 aria-expanded={settingsOpen}
-                                title="Settings: what Clear resets to, and the list's columns"
-                                className={`grid h-7 w-7 place-items-center rounded-lg ring-1 transition-colors ${
+                                title="Settings: what Clear resets to, long-term down and the list's columns"
+                                className={`grid h-8 w-8 place-items-center rounded-full ring-1 transition-colors ${
                                     settingsOpen ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/35' : 'text-white/55 ring-white/10 hover:bg-white/[0.06] hover:text-white/85'
                                 }`}
                             >
@@ -534,6 +533,20 @@ export function OutagesView() {
                         </div>
                     </div>
                 </header>
+
+                {phone ? (
+                    <div className="flex flex-col gap-2.5">
+                        <div className="-mx-4 flex justify-center overflow-x-auto px-4">{ranges}</div>
+                        {filterText && <PhoneFilterLine filterText={filterText} onClear={() => setScope(null)} />}
+                    </div>
+                ) : (
+                    <FilterRow scope={scope} onScope={setScope} onMore={() => setEditing(true)} filterText={filterText}>
+                        <Segments label="Outages" options={STATES} value={filter} onChange={setFilter} />
+                        {shortSelect}
+                        {longDownToggle}
+                        <RebootsToggle on={showReboots} onChange={setShowReboots} />
+                    </FilterRow>
+                )}
 
                 <OutageHistogram
                     data={histogram.data}
@@ -557,7 +570,6 @@ export function OutagesView() {
                     laneDevices={laneDevices.data?.lane === openLane ? laneDevices.data : undefined}
                     laneDevicesLoading={laneDevices.isLoading}
                     showReboots={showReboots}
-                    onShowReboots={setShowReboots}
                 />
 
                 {(bar || lanePick || longDownOnly || (hideLongDown && (longDownCount ?? 0) > 0) || (outages && outages.length >= 500)) && (
@@ -660,6 +672,41 @@ export function OutagesView() {
                 )}
             </div>
             {menu}
+
+            {editing && (
+                <FilterDialog
+                    scope={scope}
+                    onClose={() => setEditing(false)}
+                    onApply={(next) => {
+                        setScope(next);
+                        setEditing(false);
+                    }}
+                />
+            )}
+
+            {phone && filtersOpen && (
+                <Sheet title="Filters" onClose={() => setFiltersOpen(false)}>
+                    <FiltersSheetBody
+                        scope={scope}
+                        onScope={setScope}
+                        onMore={() => setEditing(true)}
+                        showReboots={showReboots}
+                        onReboots={setShowReboots}
+                        onReset={clearFilters}
+                        onDone={() => setFiltersOpen(false)}
+                        doneLabel="Show outages"
+                    >
+                        <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Outages</p>
+                        <Segments label="Outages" options={STATES} value={filter} onChange={setFilter} />
+                        <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Short outages</p>
+                        {shortSelect}
+                        <label className="mt-3 flex min-h-[46px] items-center justify-between text-sm text-white/80">
+                            Hide long-term down
+                            <input type="checkbox" checked={hideLongDown} onChange={(e) => setHideLongDown(e.target.checked)} className="h-5 w-5 accent-emerald-500" />
+                        </label>
+                    </FiltersSheetBody>
+                </Sheet>
+            )}
         </div>
     );
 }

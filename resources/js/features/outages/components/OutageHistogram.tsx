@@ -6,7 +6,7 @@ import type { DeviceType, OutageHistogram as Histogram, OutageHistogramGroup, Ou
 type OutageLanes_Kind = OutageLane['kind'];
 import type { OutageChartView, OutageColourBy } from '../lib/outagePrefs';
 import { REBOOT_COLOUR } from '../../maps/components/UptimeStrip';
-import { KIND_COLOURS, OutageLanes, SILENT_REBOOT_COLOUR, type LanePick } from './OutageLanes';
+import { KIND_COLOURS, OutageLanes, type LanePick } from './OutageLanes';
 
 /**
  * How many devices went down in each slice of the Outages page's range, as stacked bars: each
@@ -18,15 +18,16 @@ import { KIND_COLOURS, OutageLanes, SILENT_REBOOT_COLOUR, type LanePick } from '
  * "Other" is grey with a hatch so it never reads as a real group; "Not on a map" is plain grey.
  *
  * Hover a bar for its counts; click one to narrow the list to that slice (click again to clear);
- * click a legend entry to filter the page to that map or type.
+ * click a legend entry (above the chart, with its notes) to filter the page to that map or type.
  *
  * View: Lanes swaps the bars for OutageLanes (one lane per group, devices down over time) with
  * the same colours, legend and header.
  *
- * Reboots (the toggle, on by default): the header counts them, and under the bars a strip gives
- * each bar's reboots on its own scale (events, not downtime, so never stacked into the bars),
- * amber for the ones no outage explains. Only reboots uptime polling recorded: ping-only devices
- * have none.
+ * Reboots (the page's Reboots switch, shared with the Availability pages): the header counts them,
+ * and under the bars a green strip gives each bar's reboots on its own scale (events, not
+ * downtime, so never stacked into the bars). The ones no outage explains are counted in words
+ * ("not seen down"), not in another colour. Only reboots uptime polling recorded: ping-only
+ * devices have none.
  */
 
 // The house categorical palette (GraphChart's GRAPH_PALETTE, first 7), validated for CVD
@@ -107,7 +108,6 @@ export interface OutageHistogramProps {
     laneDevices: OutageLaneDevices | undefined;
     laneDevicesLoading: boolean;
     showReboots: boolean;
-    onShowReboots: (on: boolean) => void;
 }
 
 export function OutageHistogram(p: OutageHistogramProps) {
@@ -183,16 +183,6 @@ export function OutageHistogram(p: OutageHistogramProps) {
                 </button>
                 {!p.collapsed && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-white/40">
-                    <button
-                        type="button"
-                        className={`flex items-center gap-1.5 ${pill(p.showReboots)}`}
-                        aria-pressed={p.showReboots}
-                        onClick={() => p.onShowReboots(!p.showReboots)}
-                        title="Mark reboots on the chart (devices polled over SNMP; ping-only devices can't report them)"
-                    >
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: p.showReboots ? REBOOT_COLOUR : 'currentColor' }} />
-                        Reboots
-                    </button>
                     <div className="flex items-center gap-1.5">
                         View
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Chart">
@@ -232,6 +222,55 @@ export function OutageHistogram(p: OutageHistogramProps) {
 
             {!p.collapsed && (
                 <div className="px-4 pb-3">
+                    {(groups.length > 0 || (p.showReboots && (bootTotals?.total ?? 0) > 0)) && (
+                        <div className="mb-2.5 flex flex-wrap gap-x-3 gap-y-1">
+                            {groups.filter((g) => g.kind !== 'rebooted').map((g) => {
+                                const pickable = g.map_id !== null || g.type !== null;
+                                const body = (
+                                    <>
+                                        <Swatch fill={colours.get(g.key) ?? NEUTRAL} hatchId={hatchId} other={g.key === 'other'} />
+                                        <span className="max-w-[14rem] truncate">{g.label}</span>
+                                        <span className="tabular-nums text-white/40">{g.devices}</span>
+                                    </>
+                                );
+                                return pickable ? (
+                                    <button
+                                        key={g.key}
+                                        type="button"
+                                        onClick={() => p.onPickGroup(g)}
+                                        title={g.map_id !== null ? `Show only outages on ${g.label.replace(/ \(this map\)$/, '')}` : `Show only ${g.label.toLowerCase()} outages`}
+                                        className="flex items-center gap-1.5 text-[11px] text-white/65 transition-colors hover:text-white"
+                                    >
+                                        {body}
+                                    </button>
+                                ) : (
+                                    <span key={g.key} className="flex items-center gap-1.5 text-[11px] text-white/50">
+                                        {body}
+                                    </span>
+                                );
+                            })}
+                            {p.showReboots && (bootTotals?.total ?? 0) > 0 && (
+                                <>
+                                    <span className="flex items-center gap-1.5 text-[11px] text-white/50">
+                                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: REBOOT_COLOUR }} />
+                                        Reboot
+                                    </span>
+                                    {lanesView && p.openLane !== null && (
+                                        <span className="flex items-center gap-1.5 text-[11px] text-white/50">
+                                            <span className="h-2 w-2 rounded-full" style={{ boxShadow: `inset 0 0 0 1.5px ${REBOOT_COLOUR}` }} />
+                                            Last boot, worked out from uptime
+                                        </span>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
+                    {p.showReboots && (
+                        <p className="-mt-1 mb-2.5 text-[11px] text-white/40">
+                            Reboots come from uptime polling (SNMP, the RouterOS API or an agent); devices that are only pinged show none.
+                            {(bootTotals?.silent ?? 0) > 0 && ' "Not seen down": no outage was recorded, it came back within the ping interval.'}
+                        </p>
+                    )}
                     {lanesView ? (
                         <OutageLanes
                             data={p.lanes}
@@ -328,17 +367,14 @@ export function OutageHistogram(p: OutageHistogramProps) {
                                         {buckets.map((b, i) => {
                                             const n = b.reboots ?? 0;
                                             if (n === 0) return null;
-                                            const silent = b.reboots_silent ?? 0;
                                             const x = M.left + i * slot + (slot - barW) / 2;
                                             const base = HEIGHT + STRIP_H - 2;
                                             const full = 14;
                                             const h = Math.max(3, Math.round((full * n) / maxBoots));
-                                            const hs = silent > 0 ? Math.max(2, Math.round((h * silent) / n)) : 0;
                                             const dim = (p.selectedStart !== null && p.selectedStart !== b.start) || (hover !== null && hover !== i && p.selectedStart === null);
                                             return (
                                                 <g key={`rb-${b.start}`} opacity={dim ? 0.35 : 1}>
-                                                    <rect x={x} y={base - h} width={barW} height={h - hs} rx={1} fill={REBOOT_COLOUR} />
-                                                    {hs > 0 && <rect x={x} y={base - hs} width={barW} height={hs} rx={1} fill={SILENT_REBOOT_COLOUR} />}
+                                                    <rect x={x} y={base - h} width={barW} height={h} rx={1} fill={REBOOT_COLOUR} />
                                                     {slot >= 14 && (
                                                         <text x={x + barW / 2} y={base - h - 2} textAnchor="middle" fontSize={9} fill="rgb(var(--graph-axis))" fillOpacity={0.5}>
                                                             {n}
@@ -422,7 +458,7 @@ export function OutageHistogram(p: OutageHistogramProps) {
                                     ))}
                                 {strip && (hovered.reboots ?? 0) > 0 && (
                                     <div className="mt-1 flex items-center gap-1.5 text-white/65">
-                                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: (hovered.reboots_silent ?? 0) > 0 ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR }} />
+                                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: REBOOT_COLOUR }} />
                                         <span className="min-w-0 flex-1">
                                             {hovered.reboots} reboot{hovered.reboots === 1 ? '' : 's'}
                                             {(hovered.reboots_silent ?? 0) > 0 && <span className="text-amber-200/80">, {hovered.reboots_silent} not seen down</span>}
@@ -439,55 +475,6 @@ export function OutageHistogram(p: OutageHistogramProps) {
                     </div>
                     )}
 
-                    {(groups.length > 0 || (p.showReboots && (bootTotals?.total ?? 0) > 0)) && (
-                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                            {groups.filter((g) => g.kind !== 'rebooted').map((g) => {
-                                const pickable = g.map_id !== null || g.type !== null;
-                                const body = (
-                                    <>
-                                        <Swatch fill={colours.get(g.key) ?? NEUTRAL} hatchId={hatchId} other={g.key === 'other'} />
-                                        <span className="max-w-[14rem] truncate">{g.label}</span>
-                                        <span className="tabular-nums text-white/40">{g.devices}</span>
-                                    </>
-                                );
-                                return pickable ? (
-                                    <button
-                                        key={g.key}
-                                        type="button"
-                                        onClick={() => p.onPickGroup(g)}
-                                        title={g.map_id !== null ? `Show only outages on ${g.label.replace(/ \(this map\)$/, '')}` : `Show only ${g.label.toLowerCase()} outages`}
-                                        className="flex items-center gap-1.5 text-[11px] text-white/65 transition-colors hover:text-white"
-                                    >
-                                        {body}
-                                    </button>
-                                ) : (
-                                    <span key={g.key} className="flex items-center gap-1.5 text-[11px] text-white/50">
-                                        {body}
-                                    </span>
-                                );
-                            })}
-                            {p.showReboots && (bootTotals?.total ?? 0) > 0 && (
-                                <>
-                                    <span className="flex items-center gap-1.5 text-[11px] text-white/50">
-                                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: REBOOT_COLOUR }} />
-                                        Reboot
-                                    </span>
-                                    {(bootTotals?.silent ?? 0) > 0 && (
-                                        <span className="flex items-center gap-1.5 text-[11px] text-white/50" title="No outage recorded: it came back within the ping interval">
-                                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: SILENT_REBOOT_COLOUR }} />
-                                            Reboot, not seen down
-                                        </span>
-                                    )}
-                                    {lanesView && p.openLane !== null && (
-                                        <span className="flex items-center gap-1.5 text-[11px] text-white/50">
-                                            <span className="h-2 w-2 rounded-full" style={{ boxShadow: `inset 0 0 0 1.5px ${REBOOT_COLOUR}` }} />
-                                            Last boot, worked out from uptime
-                                        </span>
-                                    )}
-                                </>
-                            )}
-                        </div>
-                    )}
                 </div>
             )}
         </section>

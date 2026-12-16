@@ -781,7 +781,7 @@ export interface Outage {
 }
 
 /** Outages page time ranges (App\Support\OutageWindow::RANGES). */
-export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '1w' | '2w' | '1mo' | '2mo' | '3mo' | '6mo';
+export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '7d' | '30d' | '90d' | '6mo';
 
 /** A histogram segment: a map branch, a device type, "other" or "none" (not on a map). */
 export interface OutageHistogramGroup {

@@ -110,6 +110,19 @@ of commit subjects.
   strip on both pages.
 - A **6h** range on the Availability page, map availability reports and a device's Events tab
   (5-minute slices).
+- The Outages page now uses the Availability pages' controls and layout: range pills, Clear and the
+  settings gear in the header; device-type chips and More filters, then All / Ongoing / Resolved,
+  short outages, Hide long-term down and Reboots in one row; the legend and notes above the chart.
+  The full device filter replaces the map, Include sub-maps and device-type dropdowns, and is shared
+  with the Availability pages (so is the Reboots switch); a saved map or type filter carries over.
+  With one map in the filter the chart still groups by its sub-maps. Ranges are 1h, 2h, 4h, 6h,
+  12h, 24h, 7d, 30d, 90d and 6mo: 1 week, 1 month and 3 months are now 7d, 30d and 90d, and the
+  2-week and 2-month ranges are gone (a saved one moves to the next longer range). The range, state
+  and device filter are in the URL. Reboots are green everywhere, as on the Availability pages
+  ("not seen down" is still said on hover and in the header), and on the Lanes view the dots sit on
+  each lane's top edge instead of in a band above it. On a phone the options move into a Filters
+  sheet. The outage API takes the same `scope` filter as the Availability API; the old range names
+  still work.
 
 ## [2.3.0] - 2026-12-10
 

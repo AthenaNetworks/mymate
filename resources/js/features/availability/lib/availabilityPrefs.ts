@@ -132,6 +132,16 @@ export function writePrefs(p: AvailabilityPagePrefs): void {
     }
 }
 
+/** This browser's choices, URL aside: for the Outages page, which shares the device filter and Reboots. */
+export function sharedPrefs(): AvailabilityPagePrefs {
+    return fromStorage();
+}
+
+/** Change some of this browser's choices, keeping the rest (the Outages page's device filter and Reboots). */
+export function writeShared(patch: Partial<Pick<AvailabilityPagePrefs, 'scope' | 'showReboots'>>): void {
+    writePrefs({ ...fromStorage(), ...patch });
+}
+
 /** Whether a URL already names any of the choices it can carry. */
 export function urlHasPrefs(params: URLSearchParams): boolean {
     return params.has('range') || params.has('submaps') || params.has('scope');

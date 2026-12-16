@@ -1,10 +1,12 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
+import type { FullScope } from '../../../lib/scope';
 import type { DeviceType, Outage, OutageHistogram, OutageLaneDevices, OutageLanes, OutageRange } from '../../../types';
 
 export type OutageQuery = {
     state?: 'open' | 'closed';
-    mapId?: number; // only devices on this map...
+    scope?: FullScope | null; // the device filter shared with the Availability pages (null / absent = every device)
+    mapId?: number; // and only devices on this map (a lane picked in the chart)...
     submaps?: boolean; // ...and its sub-maps (default true)
     deviceTypes?: DeviceType[]; // any of these types (empty/absent = every type)
     minDuration?: number; // seconds: hide resolved outages shorter than this
@@ -26,6 +28,7 @@ const viewerTz = (): string => {
 function filterParams(q: OutageQuery): Record<string, string | number | string[]> {
     const params: Record<string, string | number | string[]> = {};
     if (q.state) params.state = q.state;
+    if (q.scope) params.scope = JSON.stringify(q.scope);
     if (q.mapId !== undefined) {
         params.map_id = q.mapId;
         params.submaps = q.submaps === false ? 0 : 1;

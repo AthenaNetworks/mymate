@@ -24,18 +24,16 @@ import type { DeviceType, OutageLane, OutageLaneDevices, OutageLanes as Lanes, O
  * each a thin bar split into down, parent down and maintenance, on the same time axis. A device's
  * name opens its Events tab at the nearest range; "and N more" lists the whole lane below.
  *
- * Reboots (the Reboots toggle): a dot per slice in a band along the top of each lane, bigger for
- * more, amber when no outage explains one (back within the ping interval). Hover says which;
- * clicking opens the device's Events tab when it's one device, else lists that slice. The Kind
- * view adds a "Rebooted, not seen down" lane, drawn as dots only. An opened lane's devices show
- * each reboot over their bar; a hollow dot is the last boot worked out from uptime.
+ * Reboots (the Reboots toggle): a green dot per slice on the top edge of each lane, bigger for
+ * more, as on the Availability pages' strips. Hover says which, and which no outage explains
+ * (back within the ping interval: "not seen down"); clicking opens the device's Events tab when
+ * it's one device, else lists that slice. The Kind view adds a "Rebooted, not seen down" lane,
+ * drawn as dots only. An opened lane's devices show each reboot over their bar; a hollow dot is
+ * the last boot worked out from uptime.
  */
 
-/** A reboot no outage explains (back within the ping interval). */
-export const SILENT_REBOOT_COLOUR = '#f59e0b';
-
-/** Down / parent down / maintenance, in the availability strips' colours (UptimeStrip). */
-export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8', rebooted: SILENT_REBOOT_COLOUR } as const;
+/** Down / parent down / maintenance, in the availability strips' colours (UptimeStrip); reboots are green everywhere. */
+export const KIND_COLOURS = { down: '#f43f5e', parent: '#fbbf24', maintenance: '#38bdf8', rebooted: REBOOT_COLOUR } as const;
 const KIND_WORDS = { down: 'Down', parent: 'Parent down', maintenance: 'In maintenance' } as const;
 
 /** The device page's Events tab range nearest to (and not shorter than) an Outages range. */
@@ -50,10 +48,9 @@ function eventRangeFor(range: OutageRange | undefined): EventRange {
             return '12h';
         case '24h':
             return '24h';
-        case '1w':
+        case '7d':
             return '7d';
-        case '2w':
-        case '1mo':
+        case '30d':
             return '30d';
         default:
             return range === undefined ? '7d' : '90d';
@@ -75,7 +72,7 @@ export interface LanePick {
 }
 
 const LANE_H = 26;
-const DOT_H = 9; // the reboot band above each lane
+const DOT_ZONE = 9; // a press this close to a lane's top edge, over a reboot dot, is about the reboot
 const NEUTRAL = '#7b828c';
 
 /** A reboot dot's radius for this many reboots in a slice. */
@@ -176,9 +173,7 @@ export function OutageLanes({
         () => new Map(lanes.map((l) => [l.key, new Map((l.reboots ?? []).map(([i, n, silent, ids]) => [i, { n, silent, ids }]))])),
         [lanes],
     );
-    // The band goes on every lane (so they line up) when anything rebooted.
-    const band = showReboots && (data?.reboots?.total ?? 0) > 0 ? DOT_H : 0;
-    const svgH = band + LANE_H;
+    const svgH = LANE_H;
 
     // One device: its Events tab. Several: list that slice, as clicking a stretch does.
     const onReboot = (lane: OutageLane, i: number) => {
@@ -212,8 +207,8 @@ export function OutageLanes({
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         const i = pointerSlice(e);
-        // A press on a reboot dot (the band, or anywhere on the rebooted lane) is about that reboot.
-        const onDot = (lane.kind === 'rebooted' || e.clientY - e.currentTarget.getBoundingClientRect().top < band) && boots.get(lane.key)?.has(i) === true;
+        // A press on a reboot dot (the lane's top edge, or anywhere on the rebooted lane) is about that reboot.
+        const onDot = showReboots && (lane.kind === 'rebooted' || e.clientY - e.currentTarget.getBoundingClientRect().top < DOT_ZONE) && boots.get(lane.key)?.has(i) === true;
         setDrag({ key: lane.key, a: i, b: i, band: onDot });
     };
     const onUp = (lane: OutageLane) => {
@@ -289,7 +284,7 @@ export function OutageLanes({
                                     onPointerUp={() => onUp(lane)}
                                     onPointerCancel={() => setDrag(null)}
                                 >
-                                    <g transform={band ? `translate(0 ${band})` : undefined}>
+                                    <g>
                                     <rect width={width} height={LANE_H} rx={4} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />
                                     {nowMs < toMs && <rect x={xOf(nowMs)} width={Math.max(0, width - xOf(nowMs))} height={LANE_H} fill="rgb(var(--graph-axis))" fillOpacity={0.04} />}
                                     {lane.cells.map(([i, n]) => {
@@ -331,18 +326,19 @@ export function OutageLanes({
                                         );
                                     })}
                                     </g>
-                                    {/* Reboot dots: in the band, or across the middle of the rebooted lane. Keyboard: Tab to one, Enter. */}
+                                    {/* Reboot dots: on the top edge, or across the middle of the rebooted lane. Keyboard: Tab to one, Enter. */}
                                     {laneBoots.map(([i, n, silent, ids]) => {
                                         const cx = (xOf(edges[i]) + xOf(edges[i + 1])) / 2;
-                                        const cy = rebooted ? band + LANE_H / 2 : band / 2;
+                                        const r = dotR(n, rebooted);
+                                        const cy = rebooted ? LANE_H / 2 : r + 1;
                                         const one = ids.length === 1 ? (data?.names[ids[0]] ?? `#${ids[0]}`) : null;
                                         return (
                                             <circle
                                                 key={`boot-${i}`}
                                                 cx={cx}
                                                 cy={cy}
-                                                r={dotR(n, rebooted)}
-                                                fill={silent > 0 ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR}
+                                                r={r}
+                                                fill={REBOOT_COLOUR}
                                                 tabIndex={0}
                                                 role="button"
                                                 aria-label={`${lane.label}: ${n} reboot${n === 1 ? '' : 's'} ${fmtSpan(edges[i], edges[i + 1])}${silent > 0 ? `, ${silent} not seen down` : ''}. ${one ? `Open ${one}'s events` : 'List them'}`}
@@ -439,7 +435,7 @@ export function OutageLanes({
                     {hoverBoots && (
                         <div className={hoverCell ? 'mt-1' : ''}>
                             <div className="flex items-center gap-1.5 text-white/75">
-                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: hoverBoots.silent > 0 ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR }} />
+                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: REBOOT_COLOUR }} />
                                 {hoverBoots.n} reboot{hoverBoots.n === 1 ? '' : 's'}: {hoverBoots.ids.map((id) => data?.names[id] ?? `#${id}`).join(', ')}
                                 {hoverBoots.ids.length >= 4 ? ', …' : ''}
                             </div>
@@ -522,7 +518,7 @@ function LaneDeviceRows({
                                 })}
                                 {dots > 0 &&
                                     (d.reboots ?? []).map(([at, hint, estimated]) => {
-                                        const colour = !estimated && hint === 'silent' ? SILENT_REBOOT_COLOUR : REBOOT_COLOUR;
+                                        const colour = REBOOT_COLOUR;
                                         return (
                                             <circle
                                                 key={at}

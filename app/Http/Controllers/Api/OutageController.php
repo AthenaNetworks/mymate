@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\DeviceType;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ScopeRules;
 use App\Http\Resources\OutageResource;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
 use App\Support\DeviceReboots;
+use App\Support\DeviceScope;
 use App\Support\Intervals;
 use App\Support\MapTree;
 use App\Support\OutageKinds;
@@ -33,6 +35,10 @@ use Illuminate\Validation\Rule;
  *  - `device_id` (one device), `state=open|closed`
  *  - `map_id` (devices placed on that map, plus its sub-maps unless `submaps=0`)
  *  - `device_types[]` (router, switch, ap, server, internet, unknown - any of them)
+ *  - `scope` (the alert include / except shape, as JSON: ScopeRules::fromQuery): the device filter
+ *    the Availability pages share. It narrows on top of `map_id` / `device_types`, which stay for
+ *    older callers. With no `map_id`, a scope that includes exactly one map groups the histogram
+ *    and lanes by that map's sub-maps, as `map_id` does.
  *  - `min_duration` seconds: hide resolved outages shorter than this (ongoing ones always show)
  *  - `long_down=hide|only` with a `range`: leave out (or show only) outages that were down for the
  *    whole range and started more than `long_down_after` seconds ago (default a day), so devices
@@ -94,9 +100,16 @@ class OutageController extends Controller
         'server' => 'Server', 'internet' => 'Internet', 'unknown' => 'Unknown',
     ];
 
+    /**
+     * The scopes resolved so far in this request (applyScope()).
+     *
+     * @var array<string, array{ids: array<int>|null, except: array<int>|null}>
+     */
+    private array $scopeParts = [];
+
     public function index(Request $request): AnonymousResourceCollection
     {
-        $v = $request->validate([
+        $v = $this->validated($request, [
             ...$this->filterRules(),
             'device_id' => ['sometimes', 'integer'],
             'from' => ['sometimes', 'date', 'required_with:to'],
@@ -154,7 +167,7 @@ class OutageController extends Controller
      */
     public function histogram(Request $request): JsonResponse
     {
-        $v = $request->validate([
+        $v = $this->validated($request, [
             ...$this->filterRules(),
             'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
             'group_by' => ['sometimes', 'string', Rule::in(['map', 'type'])],
@@ -175,7 +188,7 @@ class OutageController extends Controller
         }
 
         $deviceIds = $rows->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
         [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
 
         // Reboots per bar: [all, silent].
@@ -231,7 +244,7 @@ class OutageController extends Controller
      */
     public function longDown(Request $request): JsonResponse
     {
-        $v = $request->validate([
+        $v = $this->validated($request, [
             ...$this->filterRules(),
             'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
         ]);
@@ -263,7 +276,7 @@ class OutageController extends Controller
      */
     public function lanes(Request $request): JsonResponse
     {
-        $v = $request->validate($this->laneRules());
+        $v = $this->validated($request, $this->laneRules());
         [$window, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
         $slices = count($edges) - 1;
         $deviceIds = array_keys($spans);
@@ -297,7 +310,7 @@ class OutageController extends Controller
             $everyone = count(array_unique([...$this->candidateDevices($v), ...$deviceIds]));
             $size = array_map(fn () => $everyone, $groups);
         } else {
-            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
             [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
             $groups = array_map(fn (array $g) => $g + ['kind' => null], $groups);
             $keyOf = fn (int $id): string => isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other';
@@ -310,7 +323,7 @@ class OutageController extends Controller
             $size = [];
             if ($groups !== []) {
                 $all = $this->candidateDevices($v);
-                foreach ($this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v, $request) as $g) {
+                foreach ($this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v) as $g) {
                     $key = isset($named[$g['key']]) ? $g['key'] : 'other';
                     $size[$key] = ($size[$key] ?? 0) + 1;
                 }
@@ -343,7 +356,7 @@ class OutageController extends Controller
 
         // Reboots per lane, per slice: [slice, reboots, of them silent].
         $boots = $this->rebootsFor($v, $edges[0], $edges[$slices], $now);
-        $bootLaneOf = $groupBy === 'kind' ? null : $this->groupsOf(array_keys($boots), $groupBy, $v, $request);
+        $bootLaneOf = $groupBy === 'kind' ? null : $this->groupsOf(array_keys($boots), $groupBy, $v);
         $bootMarks = [];
         $bootTotals = [0, 0];
         $rebootedOnly = [];
@@ -424,7 +437,7 @@ class OutageController extends Controller
      */
     public function laneDevices(Request $request): JsonResponse
     {
-        $v = $request->validate([...$this->laneRules(), 'lane' => ['required', 'string', 'max:64']]);
+        $v = $this->validated($request, [...$this->laneRules(), 'lane' => ['required', 'string', 'max:64']]);
         [, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
         $lane = $v['lane'];
         $from = $edges[0];
@@ -446,7 +459,7 @@ class OutageController extends Controller
             $members = array_keys(array_filter($kinds, fn (array $split) => ($split[$kind] ?? []) !== []));
         } else {
             $deviceIds = array_keys($spans);
-            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v, $request);
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
             [$named] = $this->rankGroups($deviceIds, $groupOf);
             $members = array_values(array_filter($deviceIds, fn (int $id) => (isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other') === $lane));
         }
@@ -681,11 +694,71 @@ class OutageController extends Controller
      * @param  array<string, mixed>  $v
      * @return array<int, array{key: string, label: string, map_id: ?int, type: ?string}>
      */
-    private function groupsOf(array $deviceIds, string $groupBy, array $v, Request $request): array
+    private function groupsOf(array $deviceIds, string $groupBy, array $v): array
     {
-        return $groupBy === 'type'
-            ? $this->typeGroups($deviceIds)
-            : $this->mapGroups($deviceIds, isset($v['map_id']) ? (int) $v['map_id'] : null, $request->boolean('submaps', true));
+        if ($groupBy === 'type') {
+            return $this->typeGroups($deviceIds);
+        }
+        [$selected, $withSubmaps] = $this->selectedMap($v);
+
+        return $this->mapGroups($deviceIds, $selected, $withSubmaps);
+    }
+
+    /**
+     * The map the page is narrowed to, for grouping by map branch: `map_id` (with `submaps`, on
+     * by default), else the one map a scope includes (with its `submaps`), else none.
+     *
+     * @param  array<string, mixed>  $v
+     * @return array{0: ?int, 1: bool}
+     */
+    private function selectedMap(array $v): array
+    {
+        if (isset($v['map_id'])) {
+            return [(int) $v['map_id'], (bool) ($v['submaps'] ?? true)];
+        }
+        $include = $v['scope']['include'] ?? null;
+        if (is_array($include) && count($include['map_ids'] ?? []) === 1) {
+            return [(int) $include['map_ids'][0], (bool) ($include['submaps'] ?? false)];
+        }
+
+        return [null, true];
+    }
+
+    /**
+     * Validate the request and add its device filter (`scope`, as JSON in the query) as `scope`.
+     *
+     * @param  array<string, mixed>  $rules
+     * @return array<string, mixed>
+     */
+    private function validated(Request $request, array $rules): array
+    {
+        $v = $request->validate($rules);
+        $v['scope'] = ScopeRules::fromQuery($request);
+
+        return $v;
+    }
+
+    /**
+     * Narrow a query to the devices a scope covers, on $column (a device id). The scope is resolved
+     * once per request; an "everything except" scope filters by the short list it leaves out.
+     *
+     * @param  Builder<\Illuminate\Database\Eloquent\Model>  $query
+     * @param  array<string, mixed>|null  $scope
+     */
+    private function applyScope(Builder $query, ?array $scope, string $column): void
+    {
+        if ($scope === null) {
+            return;
+        }
+        $key = (string) json_encode($scope);
+        ['ids' => $ids, 'except' => $except] = $this->scopeParts[$key] ??= DeviceScope::resolveParts($scope);
+        if ($except !== null) {
+            if ($except !== []) {
+                $query->whereIntegerNotInRaw($column, $except);
+            }
+        } elseif ($ids !== null) {
+            $query->whereIntegerInRaw($column, $ids);
+        }
     }
 
     /**
@@ -721,7 +794,7 @@ class OutageController extends Controller
     }
 
     /**
-     * Every device the page's map and device-type filters let in (whether or not it had an
+     * Every device the page's map, device-type and scope filters let in (whether or not it had an
      * outage), through the Device visibility scope.
      *
      * @param  array<string, mixed>  $v
@@ -737,6 +810,7 @@ class OutageController extends Controller
         if (! empty($v['device_types'])) {
             $query->whereIn('device_type', array_values(array_unique($v['device_types'])));
         }
+        $this->applyScope($query, $v['scope'] ?? null, 'id');
         // Long-term down devices hidden: out of the lanes' sizes too. Shown alone: only them.
         $longDown = $v['long_down'] ?? null;
         if ($longDown !== null && isset($v['range'])) {
@@ -814,6 +888,8 @@ class OutageController extends Controller
         if (! empty($v['device_types'])) {
             $query->whereHas('device', fn (Builder $d) => $d->whereIn('device_type', array_values(array_unique($v['device_types']))));
         }
+
+        $this->applyScope($query, $v['scope'] ?? null, 'device_id');
 
         $minDuration = (int) ($v['min_duration'] ?? 0);
         if ($minDuration > 0) {

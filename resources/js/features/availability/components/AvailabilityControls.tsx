@@ -87,9 +87,9 @@ export function SortSelect<T extends string>({ options, value, onChange }: { opt
 }
 
 /** Puts every choice on the page back to its default; shown only when something differs. */
-export function ClearButton({ onClick }: { onClick: () => void }) {
+export function ClearButton({ onClick, title }: { onClick: () => void; title?: string }) {
     return (
-        <button type="button" onClick={onClick} title="Put the range, filter and every choice on this page back to the defaults" className="rounded-full px-3 py-1 text-xs text-white/60 ring-1 ring-white/10 hover:text-white/90">
+        <button type="button" onClick={onClick} title={title ?? 'Put the range, filter and every choice on this page back to the defaults'} className="rounded-full px-3 py-1 text-xs text-white/60 ring-1 ring-white/10 hover:text-white/90">
             Clear
         </button>
     );
@@ -199,7 +199,11 @@ export function outagesNote(parent: number, reboots: number): string | undefined
     );
 }
 
-/** The phone's Filters sheet body, the same on both pages. */
+/**
+ * The phone's Filters sheet body, the same on every page that has it: the device filter, then the
+ * page's own sections (sub-maps and sort on the availability pages, `children` on Outages), then
+ * Reboots and the page's switches.
+ */
 export function FiltersSheetBody<S extends string>({
     scope,
     onScope,
@@ -215,21 +219,23 @@ export function FiltersSheetBody<S extends string>({
     onReset,
     onDone,
     doneLabel,
+    children,
 }: {
     scope: FullScope | null;
     onScope: (s: FullScope | null) => void;
     onMore: () => void;
-    submaps: ReactNode;
-    sorts: { value: S; label: string }[];
-    sort: S;
-    onSort: (s: S) => void;
+    submaps?: ReactNode;
+    sorts?: { value: S; label: string }[];
+    sort?: S;
+    onSort?: (s: S) => void;
     showReboots: boolean;
     onReboots: (on: boolean) => void;
-    hideFull: boolean;
-    onHideFull: (on: boolean) => void;
+    hideFull?: boolean;
+    onHideFull?: (on: boolean) => void;
     onReset: () => void;
     onDone: () => void;
     doneLabel: string;
+    children?: ReactNode; // the page's own sections, after the device filter
 }) {
     const more = moreCount(scope);
     return (
@@ -243,28 +249,39 @@ export function FiltersSheetBody<S extends string>({
                 Maps, devices and exceptions
                 <span className="text-xs text-white/45">{more > 0 ? `${more} set` : 'None'} ›</span>
             </button>
-            <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sub-maps</p>
-            {submaps}
-            <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sort</p>
-            {sorts.map((s) => (
-                <button
-                    key={s.value}
-                    type="button"
-                    onClick={() => onSort(s.value)}
-                    className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 text-left text-sm ${sort === s.value ? 'bg-emerald-500/10 text-white' : 'text-white/80'}`}
-                >
-                    {s.label}
-                    {sort === s.value && <span className="text-xs text-emerald-300">Selected</span>}
-                </button>
-            ))}
+            {submaps && (
+                <>
+                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sub-maps</p>
+                    {submaps}
+                </>
+            )}
+            {sorts && onSort && (
+                <>
+                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sort</p>
+                    {sorts.map((s) => (
+                        <button
+                            key={s.value}
+                            type="button"
+                            onClick={() => onSort(s.value)}
+                            className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 text-left text-sm ${sort === s.value ? 'bg-emerald-500/10 text-white' : 'text-white/80'}`}
+                        >
+                            {s.label}
+                            {sort === s.value && <span className="text-xs text-emerald-300">Selected</span>}
+                        </button>
+                    ))}
+                </>
+            )}
+            {children}
             <label className="mt-3 flex min-h-[46px] items-center justify-between text-sm text-white/80">
                 Reboots
                 <input type="checkbox" checked={showReboots} onChange={(e) => onReboots(e.target.checked)} className="h-5 w-5 accent-emerald-500" />
             </label>
-            <label className="flex min-h-[46px] items-center justify-between text-sm text-white/80">
-                Hide 100% uptime
-                <input type="checkbox" checked={hideFull} onChange={(e) => onHideFull(e.target.checked)} className="h-5 w-5 accent-emerald-500" />
-            </label>
+            {onHideFull && (
+                <label className="flex min-h-[46px] items-center justify-between text-sm text-white/80">
+                    Hide 100% uptime
+                    <input type="checkbox" checked={hideFull === true} onChange={(e) => onHideFull(e.target.checked)} className="h-5 w-5 accent-emerald-500" />
+                </label>
+            )}
             <div className="mt-3 flex gap-2.5">
                 <button type="button" onClick={onReset} className="min-h-[46px] flex-1 rounded-xl bg-white/[0.06] text-sm text-white/75">
                     Reset
