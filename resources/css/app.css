@@ -4,6 +4,10 @@
 @source '../../storage/framework/views/*.php';
 @source '../js/**/*.{ts,tsx}';
 
+/* A short screen (a phone, or a small laptop window): the main menu tightens its rows and spacing,
+   and its drawer drops the map legend and server box, so it fits without scrolling. */
+@custom-variant short (@media (max-height: 860px));
+
 @theme {
     /* Premium geometric grotesk (Ethereal Glass vibe) - not Inter/Roboto. */
     --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
@@ -688,6 +692,22 @@
 }
 :root[data-contrast='high'] .mm-navrail li > button {
     height: 100%;
+}
+/* The menu is in sections, each with its own list: the sections share the column's spare height by
+   how many rows they hold, so the rows above still grow to 44px together. */
+:root[data-contrast='high'] .mm-navrail .mm-navsections {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 10px;
+}
+:root[data-contrast='high'] .mm-navrail .mm-navsection {
+    flex: var(--nav-rows, 1) 1 auto;
+    min-height: 0;
+}
+:root[data-contrast='high'] .mm-nav-heading {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
 }
 :root[data-contrast='high'] .mm-legend-keys {
     gap: 6px 14px;
