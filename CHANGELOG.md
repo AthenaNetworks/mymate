@@ -30,6 +30,13 @@ of commit subjects.
   everything behind a device, or an address range. Devices added or taken off by hand are never
   moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
   the list and change their kind at once.
+- Discovery ranges can put devices at a site: choose a site on a scan range (beside its map) and
+  devices added from that range's results are put there. The most specific range with a site
+  wins, so a tower's /24 inside a region's /16 goes to the tower. The Add dialog can pick another
+  site, or none. A range's editor also counts the devices already in it that are at no site and
+  puts them there in one click; devices at another site, or taken off one by hand, stay put. The
+  Sites list and each site's page show the ranges that feed it. A later CSV import can still move
+  a device placed this way. New migration: `subnets.site_id`.
 - Devices without a site: a new tab on the Sites page lists every device at no site, with the
   router or address range Site health groups it with and the maps it's on, sortable by any column.
   Tick devices, or a whole group at once, and put them at a site or make a new site from them. A

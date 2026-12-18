@@ -3,6 +3,7 @@ import { apiClient } from '../../../lib/apiClient';
 import type { Subnet, SubnetFill, SubnetPlacement } from '../../../types';
 import { subnetKeys } from './getSubnets';
 import { candidateKeys } from './getCandidates';
+import { sitesKeys } from '../../sites/api/sites';
 
 export interface UpdateSubnetInput {
     id: number;
@@ -11,6 +12,7 @@ export interface UpdateSubnetInput {
     scan_interval_s?: number;
     cidr?: string;
     map_id?: number | null;
+    site_id?: number | null;
     placement?: SubnetPlacement;
     placement_fill?: SubnetFill;
 }
@@ -24,7 +26,8 @@ export function useUpdateSubnet() {
         },
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: subnetKeys.all });
-            qc.invalidateQueries({ queryKey: candidateKeys.all }); // a range's map decides where its hosts get added
+            qc.invalidateQueries({ queryKey: candidateKeys.all }); // a range's map and site decide where its hosts get added
+            qc.invalidateQueries({ queryKey: sitesKeys.all }); // the Sites page lists each site's ranges
         },
     });
 }

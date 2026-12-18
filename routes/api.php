@@ -548,6 +548,8 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::apiResource('subnets', SubnetController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::post('subnets/{subnet}/scan', [SubnetController::class, 'scan'])
         ->middleware('throttle:10,1')->name('subnets.scan');
+    Route::get('subnets/{subnet}/site-devices', [SubnetController::class, 'siteDevices'])->name('subnets.site-devices');
+    Route::post('subnets/{subnet}/site-devices', [SubnetController::class, 'applySite'])->name('subnets.site-devices.apply');
     Route::get('discovery-candidates', [DiscoveryCandidateController::class, 'index'])
         ->name('discovery-candidates.index');
     Route::post('discovery-candidates/{candidate}/approve', [DiscoveryCandidateController::class, 'approve'])

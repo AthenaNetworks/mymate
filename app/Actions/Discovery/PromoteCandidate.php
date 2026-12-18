@@ -36,9 +36,12 @@ class PromoteCandidate
 
     /**
      * $placement overrides where a new device goes (the Add dialog's choices); anything left out
-     * comes from the candidate's subnet, then the defaults.
+     * comes from the candidate's subnet, then the defaults. A site picked there is the operator's
+     * own choice, so it's recorded as by hand; a null site_id there means "no site", whatever the
+     * range says. A site that comes from the scan range is recorded as "discovery", which a later
+     * CSV import may still correct.
      *
-     * @param  array{map_id?: int|null, placement?: string|null, placement_fill?: string|null}  $placement
+     * @param  array{map_id?: int|null, placement?: string|null, placement_fill?: string|null, site_id?: int|null}  $placement
      */
     public function __invoke(DiscoveryCandidate $candidate, array $placement = []): Device
     {
@@ -72,7 +75,7 @@ class PromoteCandidate
                     'credential_id' => $candidate->matched_credential_id,
                     'ssh_credential_id' => $candidate->matched_ssh_credential_id,
                     'place_on_map' => false, // placed below, on its subnet's map
-                ];
+                ] + $this->site($candidate, $placement);
 
                 try {
                     // A nested DB::transaction() becomes a SAVEPOINT - a unique-violation
@@ -106,6 +109,25 @@ class PromoteCandidate
         PollInterfacesJob::dispatch($device->id);
 
         return $device;
+    }
+
+    /**
+     * The site a newly added device starts at: the Add dialog's choice, else the most specific scan
+     * range with a site (Subnet::siteFor). Nothing at all when neither says.
+     *
+     * @param  array{site_id?: int|null}  $override
+     * @return array{site_id?: int|null, site_source?: string|null}
+     */
+    private function site(DiscoveryCandidate $candidate, array $override): array
+    {
+        if (array_key_exists('site_id', $override)) {
+            return $override['site_id'] === null
+                ? []
+                : ['site_id' => $override['site_id'], 'site_source' => 'manual'];
+        }
+        $siteId = Subnet::siteFor($candidate->ip, $candidate->agent_id);
+
+        return $siteId === null ? [] : ['site_id' => $siteId, 'site_source' => 'discovery'];
     }
 
     /**

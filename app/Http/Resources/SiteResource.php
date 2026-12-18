@@ -27,6 +27,8 @@ class SiteResource extends JsonResource
             // The Sites page list: the address blocks the devices are in, and how they got here
             // (manual, suggested, import, nearest => count).
             'blocks' => $this->when(array_key_exists('block_summary', $this->resource->getAttributes()), fn () => $this->block_summary),
+            // The discovery ranges whose new devices are put here: [{id, cidr, label}].
+            'ranges' => $this->when(array_key_exists('range_summary', $this->resource->getAttributes()), fn () => $this->range_summary),
             'sources' => $this->when(array_key_exists('source_summary', $this->resource->getAttributes()), fn () => $this->source_summary),
         ];
     }

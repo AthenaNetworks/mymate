@@ -9,6 +9,7 @@ use App\Http\Requests\Site\UpdateSiteRequest;
 use App\Http\Resources\SiteResource;
 use App\Models\Device;
 use App\Models\Site;
+use App\Models\Subnet;
 use App\Support\SiteGroups;
 use App\Support\Upstreams;
 use Illuminate\Http\JsonResponse;
@@ -46,7 +47,10 @@ class SiteController extends Controller
             $src = $d->site_source ?? 'unknown';
             $sources[$d->site_id][$src] = ($sources[$d->site_id][$src] ?? 0) + 1;
         }
+        // ...and the discovery ranges that put new devices at each site.
+        $ranges = Subnet::query()->whereNotNull('site_id')->orderBy('cidr')->get(['id', 'cidr', 'label', 'site_id'])->groupBy('site_id');
         foreach ($sites as $site) {
+            $site->setAttribute('range_summary', ($ranges[$site->id] ?? collect())->map(fn (Subnet $s) => ['id' => $s->id, 'cidr' => $s->cidr, 'label' => $s->label])->values()->all());
             $b = $blocks[$site->id] ?? [];
             arsort($b);
             $site->setAttribute('block_summary', array_map(fn (string $k) => $k.'.x', array_slice(array_keys($b), 0, 3)));

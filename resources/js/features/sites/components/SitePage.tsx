@@ -5,6 +5,7 @@ import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
 import { openDevicePage } from '../../device-page/lib/location';
+import { setView } from '../../../lib/shellStore';
 import { useSlowDevices } from '../../alerts/api/alertEvents';
 import {
     SOURCE_LABEL,
@@ -199,6 +200,7 @@ function UsedBy({ site, deviceIds }: { site: SiteRow; deviceIds: number[] }) {
     const slowHere = slow?.devices.filter((d) => ids.has(d.device_id)) ?? [];
     const placed = site.latitude !== null && site.longitude !== null;
     const row = 'flex flex-col gap-0.5';
+    const ranges = site.ranges ?? [];
     return (
         <section className={`${card} flex flex-col gap-3`}>
             <h2 className="text-sm font-bold text-white">Used by</h2>
@@ -219,6 +221,23 @@ function UsedBy({ site, deviceIds }: { site: SiteRow; deviceIds: number[] }) {
                         {d.name ?? d.mgmt_ip}: +{Math.round(d.excess_ms)} ms{d.reason === 'wan_busy' ? ' (WAN busy)' : ''}
                     </button>
                 ))}
+            </div>
+            <div className={row}>
+                <p className="text-sm text-white/85">Discovery</p>
+                <p className="text-xs text-white/55">
+                    {ranges.length
+                        ? `Devices added from ${ranges.length === 1 ? 'this scan range' : 'these scan ranges'} are put here:`
+                        : 'No scan range puts the devices it finds here. Choose this site on a range in Discovery.'}
+                </p>
+                {ranges.map((r) => (
+                    <p key={r.id} className="text-xs">
+                        <span className="font-mono text-emerald-300/80">{r.cidr}</span>
+                        {r.label ? <span className="text-white/45"> {r.label}</span> : null}
+                    </p>
+                ))}
+                <button type="button" onClick={() => setView('discovery')} className="self-start text-xs text-sky-300/80 hover:text-sky-200">
+                    Open Discovery
+                </button>
             </div>
         </section>
     );

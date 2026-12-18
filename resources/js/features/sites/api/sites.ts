@@ -7,7 +7,7 @@ import type { DeviceStatus, DeviceType } from '../../../types';
 // refreshes the map's site markers too.
 
 /** How a device got to its site. */
-export type SiteSource = 'manual' | 'suggested' | 'import' | 'nearest';
+export type SiteSource = 'manual' | 'suggested' | 'import' | 'nearest' | 'discovery';
 
 export interface SiteRow {
     id: number;
@@ -22,6 +22,8 @@ export interface SiteRow {
     devices_down?: number;
     /** The address blocks the devices are in, most first ("10.4.x"). */
     blocks?: string[];
+    /** The discovery ranges whose new devices are put here. */
+    ranges?: { id: number; cidr: string; label: string | null }[];
     /** How the devices got here: source => count. */
     sources?: Partial<Record<SiteSource | 'unknown', number>>;
 }
@@ -289,4 +291,5 @@ export const SOURCE_LABEL: Record<SiteSource, string> = {
     suggested: 'Suggestion',
     import: 'CSV import',
     nearest: 'Nearest site',
+    discovery: 'Discovery range',
 };

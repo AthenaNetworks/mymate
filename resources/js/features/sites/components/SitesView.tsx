@@ -149,7 +149,7 @@ function SitesList() {
         return (sites ?? []).filter(
             (s) =>
                 (!kind || s.kind === kind) &&
-                (!needle || [s.name, s.address, s.external_ref, ...(s.blocks ?? [])].some((v) => v?.toLowerCase().includes(needle))),
+                (!needle || [s.name, s.address, s.external_ref, ...(s.blocks ?? []), ...(s.ranges ?? []).map((r) => r.cidr)].some((v) => v?.toLowerCase().includes(needle))),
         );
     }, [sites, q, kind]);
 
@@ -256,7 +256,12 @@ function SitesList() {
                                         <button type="button" onClick={() => openSites({ page: 'site', id: s.id })} className="text-left font-semibold text-white hover:text-emerald-300">
                                             {s.name}
                                         </button>
-                                        {!!s.blocks?.length && <div className="font-mono text-xs text-white/45">{s.blocks.join(', ')}</div>}
+                                        {!!s.ranges?.length && (
+                                            <div className="font-mono text-xs text-emerald-300/70" title="Discovery ranges: devices added from these are put here">
+                                                {s.ranges.map((r) => r.cidr).join(', ')}
+                                            </div>
+                                        )}
+                                        {!!s.blocks?.length && <div className="font-mono text-xs text-white/45" title="Where this site's devices are, from their addresses">{s.blocks.join(', ')}</div>}
                                     </td>
                                     <td className={td}>{kindLabel(kinds, s.kind)}</td>
                                     <td className={`${td} text-right tabular-nums`}>{s.device_count ?? 0}</td>
