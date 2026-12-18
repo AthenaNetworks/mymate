@@ -20,6 +20,10 @@ of commit subjects.
   Nothing uses them yet: they are the groundwork for alerts that fire when a connection is worse
   than it usually is. Run `mymate:baselines:build` to build them now; settings are under
   `mymate.baselines` (`MYMATE_BASELINES_*`).
+- Port speed history: every time a port comes up at a different speed (1000 to 100 Mb/s, say),
+  My Mate records the old speed, the new one and when, in `interface_speed_changes`. A port that
+  reads no speed while it's down isn't counted as a change, so flapping ports don't fill it up,
+  and 1000 → down → 100 is recorded as one change. Existing ports start with their current speed.
 
 ## [2.3.0] - 2026-12-10
 
