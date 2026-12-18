@@ -7,6 +7,7 @@ use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\Link;
 use App\Models\NetworkInterface;
+use App\Support\SpeedHistory;
 use App\Support\Upstreams;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -108,7 +109,7 @@ final class ConnectionHealth
     private function targets(callable $scope): array
     {
         $wan = NetworkInterface::query()
-            ->whereRaw('description ~* ?', [$this->wanPattern()])
+            ->whereRaw('description ~* ?', [self::wanPattern()])
             ->select('device_id');
 
         $query = Device::query()
@@ -133,7 +134,7 @@ final class ConnectionHealth
         $ids = array_keys($targets);
         $own = NetworkInterface::query()
             ->whereIntegerInRaw('device_id', $ids)
-            ->whereRaw('description ~* ?', [$this->wanPattern()])
+            ->whereRaw('description ~* ?', [self::wanPattern()])
             ->get(['id', 'device_id', 'name', 'speed_mbps', 'oper_status']);
         foreach ($own as $if) {
             $out[$if->device_id][] = self::port($if, true);
@@ -408,12 +409,13 @@ final class ConnectionHealth
     }
 
     /**
-     * The busiest WAN port per device over the window, with its speed and usual peak.
+     * The busiest WAN port per device over the window, with its speed and usual peak. Also used by
+     * site_health, to tell a site whose WAN is full from a slow segment inside it.
      *
      * @param  array<int, list<array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
      * @return array<int, array{port: string, interface_id: int, device_id: int, peak_bps: float, speed_mbps: int|null, usual_peak_bps: float|null, saturated: bool}>
      */
-    private function traffic(array $wanPorts, CarbonInterface $from, CarbonInterface $to): array
+    public function traffic(array $wanPorts, CarbonInterface $from, CarbonInterface $to): array
     {
         $portIds = [];
         foreach ($wanPorts as $ports) {
@@ -489,26 +491,12 @@ final class ConnectionHealth
             return [];
         }
 
-        $since = self::ts($now->copy()->subDays(self::SPEED_HISTORY_DAYS));
-        // The fastest speed seen in the period, counting the speed in effect when it started.
-        $best = DB::select(<<<'SQL'
-            SELECT interface_id, max(new_speed_mbps) AS best,
-                max(changed_at) FILTER (WHERE changed_at >= ?) AS last_change
-            FROM (
-                SELECT interface_id, new_speed_mbps, changed_at FROM interface_speed_changes
-                WHERE interface_id = ANY (?::bigint[]) AND changed_at >= ?
-                UNION ALL
-                SELECT DISTINCT ON (interface_id) interface_id, new_speed_mbps, changed_at FROM interface_speed_changes
-                WHERE interface_id = ANY (?::bigint[]) AND changed_at < ?
-                ORDER BY interface_id, changed_at DESC
-            ) h
-            GROUP BY interface_id
-        SQL, [$since, '{'.implode(',', array_keys($ports)).'}', $since, '{'.implode(',', array_keys($ports)).'}', $since]);
+        $best = SpeedHistory::fastestSince(array_keys($ports), $now->copy()->subDays(self::SPEED_HISTORY_DAYS));
 
         $out = [];
-        foreach ($best as $row) {
-            $port = $ports[(int) $row->interface_id];
-            $was = (int) $row->best;
+        foreach ($best as $interfaceId => $row) {
+            $port = $ports[$interfaceId];
+            $was = $row['best'];
             $is = (int) $port['speed_mbps'];
             if ($is >= $was) {
                 continue;
@@ -519,7 +507,7 @@ final class ConnectionHealth
                 'interface_id' => $port['id'],
                 'speed_mbps' => $is,
                 'usual_speed_mbps' => $was,
-                'changed_at' => $row->last_change,
+                'changed_at' => $row['last_change'],
                 'history_days' => self::SPEED_HISTORY_DAYS,
             ];
             $out["device:{$port['device_id']}:iface:{$port['id']}:speed"] = new ActiveAlert(
@@ -614,7 +602,7 @@ final class ConnectionHealth
         return $v >= 1e9 ? number_format($v / 1e9, 2).' Gbps' : (string) (int) round($v / 1e6).' Mbps';
     }
 
-    private function wanPattern(): string
+    public static function wanPattern(): string
     {
         return (string) config('mymate.baselines.wan_pattern', '^\s*wan[0-9]*([^[:alnum:]]|$)');
     }

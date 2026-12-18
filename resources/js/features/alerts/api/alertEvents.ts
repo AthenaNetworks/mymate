@@ -57,3 +57,28 @@ export function useAckAlertEvent() {
         onSuccess: () => qc.invalidateQueries({ queryKey: ['alert-events'] }),
     });
 }
+
+/** A device site health found slower than the rest of its site but didn't alert on. */
+export interface SlowDevice {
+    device_id: number;
+    name: string | null;
+    mgmt_ip: string | null;
+    site: string;
+    excess_ms: number; // how much more it has slowed than the rest of the site
+    p10_ms: number;
+    usual_p10_ms: number;
+    reason: 'alone' | 'wan_busy'; // nothing around it slow too, or the site's WAN was full
+}
+
+/** Site health's "slow to answer" list, from the condition's last run. */
+export function useSlowDevices(enabled: boolean) {
+    return useQuery({
+        queryKey: ['site-health', 'slow'],
+        queryFn: async (): Promise<{ at: string | null; devices: SlowDevice[] }> => {
+            const { data } = await apiClient.get<{ data: { at: string | null; devices: SlowDevice[] } }>('/site-health/slow');
+            return data.data;
+        },
+        enabled,
+        refetchInterval: 60000,
+    });
+}

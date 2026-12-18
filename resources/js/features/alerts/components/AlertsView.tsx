@@ -13,7 +13,8 @@ import {
     type MaintenanceWindowInput,
 } from '../api/maintenanceWindows';
 import { useAlertTransports, useSaveAlertTransport, useDeleteAlertTransport, useTestTransport, type AlertTransportInput } from '../api/alertTransports';
-import { useAlertEvents, useAckAlertEvent, useTrialAlertEvents } from '../api/alertEvents';
+import { useAlertEvents, useAckAlertEvent, useSlowDevices, useTrialAlertEvents } from '../api/alertEvents';
+import { openDevicePage } from '../../device-page/lib/location';
 import { AlertGraphs, hasAlertGraphs } from './AlertGraphs';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
@@ -25,13 +26,13 @@ import type { AlertConditionType, AlertEvent, AlertPolicy, AlertPolicyParams, Al
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
 // the same setting; the one-shot events (upgrade/backup failed, new discovery) have nothing to
 // sustain - they stay true until something else changes them.
-const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health'];
+const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health'];
 
 // connection_health's thresholds, as the server defaults them (ConnectionHealth::DEFAULTS).
 const HEALTH_DEFAULTS = {
@@ -81,6 +82,55 @@ function ConnectionHealthFields({ params, onChange }: { params: AlertPolicyParam
                         max={f.max}
                         step={f.step}
                         value={params[f.key] ?? HEALTH_DEFAULTS[f.key]}
+                        onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}
+                        className={numberInput}
+                    />
+                </label>
+            ))}
+        </>
+    );
+}
+
+// site_health's settings, as the server defaults them (SiteHealth::DEFAULTS).
+const SITE_DEFAULTS = {
+    restart_count: 2,
+    restart_hours: 24,
+    segment_margin_ms: 5,
+    segment_margin_pct: 25,
+} as const;
+
+type SiteKey = keyof typeof SITE_DEFAULTS;
+
+const SITE_FIELDS: { key: SiteKey; label: string; hint: string; min: number; max: number; step: string }[] = [
+    { key: 'restart_count', label: 'Restarts', hint: 'this many restarts or more counts (upgrades left out)', min: 1, max: 50, step: '1' },
+    { key: 'restart_hours', label: 'Restarts within (hours)', hint: 'over this many hours', min: 1, max: 168, step: '1' },
+    { key: 'segment_margin_ms', label: 'Segment margin (ms)', hint: 'slowed at least this much more than the rest of the site', min: 0, max: 1000, step: '1' },
+    { key: 'segment_margin_pct', label: 'Segment margin (% of usual)', hint: 'or this share of its usual median, whichever is more', min: 0, max: 1000, step: '1' },
+];
+
+/** site_health: what counts as restarting, and how much slower than the rest of the site is slow. */
+function SiteHealthFields({ params, onChange }: { params: AlertPolicyParams; onChange: (p: AlertPolicyParams) => void }) {
+    return (
+        <>
+            <p className="px-1 text-[11px] text-white/35">
+                Watches switches, access points, servers and the rest inside each site (routers and internet devices are
+                Connection health's): devices that keep restarting, uplinks that negotiated slower than they were, and
+                segments where a device and the devices behind it are slower than the rest of the site. A device slow on
+                its own goes on the "Slow to answer" list instead. A site is the devices' Site, else everything behind one
+                router, else their address block. Try it as a trial run first.
+            </p>
+            {SITE_FIELDS.map((f) => (
+                <label key={f.key} className="flex items-center justify-between gap-3 text-sm text-white/70">
+                    <span>
+                        {f.label}
+                        <span className="mt-0.5 block text-[11px] text-white/35">{f.hint}</span>
+                    </span>
+                    <input
+                        type="number"
+                        min={f.min}
+                        max={f.max}
+                        step={f.step}
+                        value={params[f.key] ?? SITE_DEFAULTS[f.key]}
                         onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}
                         className={numberInput}
                     />
@@ -221,8 +271,12 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                 value={form.condition}
                 onChange={(e) => {
                     const condition = e.target.value as AlertConditionType;
-                    // A new connection health policy starts as a trial, held for 20 min like the backtests.
-                    const health = condition === 'connection_health' && !initial ? { shadow: true, duration_minutes: 20 } : {};
+                    // A new connection or site health policy starts as a trial, held like the backtests (20 / 30 min).
+                    const health =
+                        initial ? {}
+                        : condition === 'connection_health' ? { shadow: true, duration_minutes: 20 }
+                        : condition === 'site_health' ? { shadow: true, duration_minutes: 30 }
+                        : {};
                     setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold, ...health } }));
                 }}
             >
@@ -412,6 +466,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             {form.condition === 'connection_health' && (
                 <ConnectionHealthFields params={form.params ?? {}} onChange={(params) => set('params', params)} />
             )}
+            {form.condition === 'site_health' && <SiteHealthFields params={form.params ?? {}} onChange={(params) => set('params', params)} />}
             {SUSTAINABLE_CONDITIONS.includes(form.condition) && (
                 <SustainedField
                     value={form.params?.duration_minutes ?? 0}
@@ -710,6 +765,10 @@ function policyTriggers(p: AlertPolicy): string[] {
             out.push(`Loss from ${t.loss_pct ?? HEALTH_DEFAULTS.loss_pct}%`);
             out.push(`${t.flap_drops ?? HEALTH_DEFAULTS.flap_drops} drops = flapping`);
             break;
+        case 'site_health':
+            out.push(`${t.restart_count ?? SITE_DEFAULTS.restart_count} restarts in ${t.restart_hours ?? SITE_DEFAULTS.restart_hours} h`);
+            out.push(`Segments ${t.segment_margin_ms ?? SITE_DEFAULTS.segment_margin_ms} ms slower than the site`);
+            break;
     }
     if (p.condition === 'interface_down' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
         const ports = interfaceFilterSummary(t.interfaces);
@@ -907,6 +966,8 @@ const CAUSE_LABEL: Record<string, string> = {
     flapping: 'flapping',
     port_speed: 'port speed',
     failover: 'failover',
+    restarting: 'restarting',
+    segment: 'slow segment',
 };
 
 /**
@@ -989,6 +1050,51 @@ function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
     );
 }
 
+/**
+ * Site health's "slow to answer" list: devices slower than the rest of their site with nothing
+ * around them slow too (their own reply delay, most likely), or at a site whose WAN was full. Not
+ * alerted on: a list to look through, not a page.
+ */
+function SlowDevices({ enabled }: { enabled: boolean }) {
+    const { data } = useSlowDevices(enabled);
+    const devices = data?.devices ?? [];
+    return (
+        <section className={card}>
+            <h2 className="text-sm font-bold text-white">Slow to answer</h2>
+            <p className="mb-3 text-[11px] text-white/35">
+                Slower than the rest of their site, with nothing around them slow too, so not alerted: often a device's own
+                reply delay (a busy management CPU, a printer waking up).
+                {data?.at ? ` Checked ${relativeTime(data.at)}.` : ''}
+            </p>
+            {devices.length === 0 ? (
+                <p className="text-xs text-white/40">{data?.at ? 'Nothing slow right now.' : 'Waiting for the first check.'}</p>
+            ) : (
+                <div className="space-y-1">
+                    {devices.slice(0, 25).map((d) => (
+                        <button
+                            key={d.device_id}
+                            onClick={() => openDevicePage(d.device_id)}
+                            title="Open the device page"
+                            className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-white/[0.03]"
+                        >
+                            <span className="min-w-0 flex-1 truncate text-white/75">
+                                {d.name ?? `device ${d.device_id}`}
+                                {d.mgmt_ip && <span className="ml-1 text-white/35">{d.mgmt_ip}</span>}
+                                <span className="ml-1.5 text-white/35">{d.site}</span>
+                            </span>
+                            {d.reason === 'wan_busy' && <span className="shrink-0 text-[10px] text-amber-300/80" title="The site's WAN was full, which slows everything behind it">WAN busy</span>}
+                            <span className="shrink-0 font-mono tabular-nums text-white/60" title={`Fastest ${d.p10_ms} ms, usually ${d.usual_p10_ms} ms`}>
+                                +{d.excess_ms} ms
+                            </span>
+                        </button>
+                    ))}
+                    {devices.length > 25 && <p className="px-1 text-[11px] text-white/35">and {devices.length - 25} more</p>}
+                </div>
+            )}
+        </section>
+    );
+}
+
 export function AlertsView() {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
@@ -997,6 +1103,7 @@ export function AlertsView() {
     const { data: events } = useAlertEvents();
     const onTrial = (policies ?? []).some((p) => p.params?.shadow);
     const { data: trialEvents } = useTrialAlertEvents(onTrial);
+    const siteHealthOn = (policies ?? []).some((p) => p.condition === 'site_health' && p.enabled);
     const [policyDetails, togglePolicyDetails] = usePolicyDetails();
     const delPolicy = useDeleteAlertPolicy();
     const delTransport = useDeleteAlertTransport();
@@ -1068,6 +1175,8 @@ export function AlertsView() {
                 </section>
 
                 {onTrial && <TrialEvents events={trialEvents} />}
+
+                {siteHealthOn && <SlowDevices enabled={siteHealthOn} />}
 
                 {/* Policies */}
                 <section className={card}>

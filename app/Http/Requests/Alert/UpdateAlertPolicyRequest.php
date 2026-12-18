@@ -42,6 +42,11 @@ class UpdateAlertPolicyRequest extends FormRequest
             'params.loss_ratio' => ['nullable', 'numeric', 'min:1', 'max:1000'],
             'params.flap_drops' => ['nullable', 'integer', 'min:2', 'max:30'],
             'params.upstream_grace_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            // site_health: restarts that count, and how far slower than the rest of the site (see SiteHealth::DEFAULTS).
+            'params.restart_count' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'params.restart_hours' => ['nullable', 'integer', 'min:1', 'max:168'],
+            'params.segment_margin_ms' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'params.segment_margin_pct' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.

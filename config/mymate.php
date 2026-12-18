@@ -598,6 +598,14 @@ return [
         'wan_pattern' => env('MYMATE_BASELINES_WAN_PATTERN', '^\s*wan[0-9]*([^[:alnum:]]|$)'),
     ],
 
+    // Site health alerts (site_health): which devices count as one site. A device's Site comes
+    // first, then topology (everything behind one router), then this address block guess for
+    // devices topology doesn't place: auto (10.N.x.x for 10/8, a.b.c.x otherwise), a prefix
+    // length (16, 24 ...), or off.
+    'site_health' => [
+        'block' => env('MYMATE_SITE_BLOCK', 'auto'),
+    ],
+
     // Syslog receiver (FR-41, see SYSLOG.md). The `mymate:syslog` daemon reads these at start.
     // 5514 so it never needs root; Docker publishes 514 to it, the .deb unit binds 514 itself.
     'syslog' => [

@@ -497,7 +497,8 @@ export type AlertConditionType =
     | 'optical_power'
     | 'poll_failed'
     | 'syslog_match'
-    | 'connection_health';
+    | 'connection_health'
+    | 'site_health';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -722,6 +723,11 @@ export interface AlertPolicyParams {
     loss_ratio?: number;
     flap_drops?: number;
     upstream_grace_minutes?: number;
+    // site_health: restarts that count, and how much slower than the rest of the site.
+    restart_count?: number;
+    restart_hours?: number;
+    segment_margin_ms?: number;
+    segment_margin_pct?: number;
 }
 
 export interface AlertPolicy {

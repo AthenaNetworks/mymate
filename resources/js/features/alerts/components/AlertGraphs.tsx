@@ -10,8 +10,8 @@ import { parseUtc } from '../../../lib/parseUtc';
 import type { AlertEvent } from '../../../types';
 
 /**
- * The small graphs under a connection health alert: latency and loss on the device, and the
- * traffic on its WAN port, from a few hours before the breach to an hour after it cleared, with
+ * The small graphs under a connection or site health alert: latency and loss on the device, and the
+ * traffic on its WAN port or uplink, from a few hours before the breach to an hour after it cleared, with
  * the breach shaded and the usual figures and limits the alert was judged against drawn as lines.
  * Everything comes from the device history endpoint and the alert's own evidence.
  */
@@ -52,7 +52,8 @@ function readEvidence(e: AlertEvent): Evidence {
     let port: Evidence['port'] = null;
     if (speedAlert && e.device_id !== null && num(ev.interface_id) !== null) {
         port = {
-            deviceId: e.device_id,
+            // An uplink's port can be on the upstream's end of the link.
+            deviceId: num(ev.port_device_id) ?? e.device_id,
             interfaceId: num(ev.interface_id) as number,
             name: String(ev.port ?? 'WAN port'),
             speedMbps: num(ev.speed_mbps),
@@ -78,9 +79,9 @@ function readEvidence(e: AlertEvent): Evidence {
     };
 }
 
-/** Whether an alert has graphs to show. */
+/** Whether an alert has graphs to show. A restart has nothing to draw. */
 export function hasAlertGraphs(e: AlertEvent): boolean {
-    return e.condition === 'connection_health' && e.device_id !== null;
+    return (e.condition === 'connection_health' || e.condition === 'site_health') && e.device_id !== null && e.cause !== 'restarting';
 }
 
 /** The current minute, ticking while `live`. */
@@ -190,6 +191,8 @@ export function AlertGraphs({ event }: { event: AlertEvent }) {
 
     const stepMs = (r: HistoryResult | undefined) => (r ? r.step * 1000 : 60_000);
     const portOnOther = ev.port !== null && ev.port.deviceId !== event.device_id;
+    const site = event.condition === 'site_health';
+    const segment = event.cause === 'segment'; // latency against the rest of the site: no port to show
 
     return (
         <div className="mt-1.5 space-y-2 rounded-xl bg-white/[0.02] px-3 py-2.5 ring-1 ring-white/[0.06]">
@@ -218,8 +221,11 @@ export function AlertGraphs({ event }: { event: AlertEvent }) {
                     </Graph>
                 </>
             )}
-            {ev.port ? (
-                <Graph title={`WAN traffic, ${ev.port.name}`} note={portOnOther ? 'on the router at the other end of the link' : null}>
+            {segment ? null : ev.port ? (
+                <Graph
+                    title={`${site ? 'Uplink' : 'WAN'} traffic, ${ev.port.name}`}
+                    note={portOnOther ? (site ? 'on the upstream end of the link' : 'on the router at the other end of the link') : null}
+                >
                     {traffic.isError ? (
                         <Failed error={traffic.error} />
                     ) : (

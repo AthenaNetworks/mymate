@@ -336,6 +336,10 @@ class EvaluateAlerts
                 $policy->params ?? [],
                 fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
             ),
+            AlertCondition::SiteHealth => app(SiteHealth::class)(
+                $policy->params ?? [],
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+            ),
         };
     }
 

@@ -23,6 +23,7 @@ enum AlertCondition: string
     case PollFailed = 'poll_failed';       // SNMP / API polling stopped working while the device answers ping
     case SyslogMatch = 'syslog_match';     // a received syslog message matched a rule (FR-42)
     case ConnectionHealth = 'connection_health'; // an internet connection is worse than it usually is
+    case SiteHealth = 'site_health';             // inside a site: restarts, uplink speed drops, slow segments
 
     public function label(): string
     {
@@ -42,6 +43,7 @@ enum AlertCondition: string
             self::PollFailed => 'Polling failing (SNMP / API) while up',
             self::SyslogMatch => 'Syslog message matches',
             self::ConnectionHealth => 'Connection health (latency / loss above usual)',
+            self::SiteHealth => 'Site health (restarts, uplink speed, slow segments)',
         };
     }
 }

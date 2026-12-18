@@ -52,6 +52,17 @@ of commit subjects.
   internet device's traffic is taken from the router port at the other end of its link. "Device
   graphs" opens the device page's Graphs tab on the same stretch of time. The alert events API now
   also gives each alert's `device_id` and `breach_started_at`.
+- Site health alerts (new condition `site_health`): problems inside a site, behind its router. It
+  watches switches, access points, servers and the rest, and reports a device that restarted twice
+  or more in 24 hours (restarts during a firmware upgrade don't count; devices that restart with
+  the switch above them are listed under its alert), an uplink that negotiated slower than it was
+  in the last 30 days, and a slow segment: a device and the devices behind it (or two or more
+  devices on one switch) that have slowed more than the rest of their site. A device that is slow
+  on its own, or a site whose WAN is full, isn't alerted: it goes on the new "Slow to answer" list on
+  the Alerts page (`GET /api/site-health/slow`). A site is the devices' Site, else everything behind
+  one router, else their address block (`MYMATE_SITE_BLOCK`: auto, a prefix length, or off). The
+  thresholds are policy settings; a new policy starts as a trial run held 30 minutes. The alert
+  graphs show these alerts too (latency for a slow segment, traffic for an uplink).
 
 ### Fixed
 - Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power

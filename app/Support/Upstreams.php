@@ -26,10 +26,11 @@ final class Upstreams
     public static function build(): self
     {
         $self = new self;
-        $devices = Device::query()->get(['id', 'parent_device_id', 'device_type']);
+        // Plain rows: hydrating ~1,000 models cost more than the rest of the build.
+        $devices = Device::query()->toBase()->get(['id', 'parent_device_id', 'device_type']);
 
         $neighbours = [];
-        foreach (Link::query()->get(['a_device_id', 'b_device_id']) as $l) {
+        foreach (Link::query()->toBase()->get(['a_device_id', 'b_device_id']) as $l) {
             $a = (int) $l->a_device_id;
             $b = (int) $l->b_device_id;
             if ($a !== $b) {
@@ -41,8 +42,8 @@ final class Upstreams
         // Orient the links: BFS from the internet devices first, then from routers, then anything left.
         $depth = [];
         $seeds = [
-            $devices->where('device_type', DeviceType::Internet)->pluck('id')->all(),
-            $devices->where('device_type', DeviceType::Router)->pluck('id')->all(),
+            $devices->where('device_type', DeviceType::Internet->value)->pluck('id')->all(),
+            $devices->where('device_type', DeviceType::Router->value)->pluck('id')->all(),
             $devices->pluck('id')->all(),
         ];
         foreach ($seeds as $seed) {
