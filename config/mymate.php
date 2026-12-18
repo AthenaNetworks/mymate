@@ -579,6 +579,25 @@ return [
         ],
     ],
 
+    // Baselines: each device's and each WAN port's usual figures, rebuilt nightly by
+    // `mymate:baselines:build`. The connection health alerts compare live windows with them.
+    'baselines' => [
+        // Server time to rebuild at (HH:MM). Off-peak for the fleet; the run itself is ~20 s.
+        'at' => env('MYMATE_BASELINES_AT', '09:15'),
+        // Days of raw ping samples a device baseline covers. Needs to fit in history.retention_days.
+        'days' => (int) env('MYMATE_BASELINES_DAYS', 7),
+        // Answered ping sweeps a device needs in that window to get a baseline (1440 = a day of
+        // one-minute samples), so a device added yesterday isn't judged against an afternoon.
+        'min_samples' => (int) env('MYMATE_BASELINES_MIN_SAMPLES', 1440),
+        // Days of hourly traffic rollup a WAN port's daily peak covers, and the fewest days with
+        // traffic data it needs.
+        'peak_days' => (int) env('MYMATE_BASELINES_PEAK_DAYS', 30),
+        'min_peak_days' => (int) env('MYMATE_BASELINES_MIN_PEAK_DAYS', 3),
+        // A port is a WAN port when its description matches this (Postgres regex, case-insensitive):
+        // "wan", "WAN - isp1 - Spectrum", "wan2 - metronet", "WAN3 (DHCP)" all match; "wanted" doesn't.
+        'wan_pattern' => env('MYMATE_BASELINES_WAN_PATTERN', '^\s*wan[0-9]*([^[:alnum:]]|$)'),
+    ],
+
     // Syslog receiver (FR-41, see SYSLOG.md). The `mymate:syslog` daemon reads these at start.
     // 5514 so it never needs root; Docker publishes 514 to it, the .deb unit binds 514 itself.
     'syslog' => [
