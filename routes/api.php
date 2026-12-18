@@ -47,6 +47,8 @@ use App\Http\Controllers\Api\ScopePreviewController;
 use App\Http\Controllers\Api\SensorController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SiteController;
+use App\Http\Controllers\Api\SiteKindController;
+use App\Http\Controllers\Api\SiteSuggestionController;
 use App\Http\Controllers\Api\SiteLinkController;
 use App\Http\Controllers\Api\SsoSettingController;
 use App\Http\Controllers\Api\SubnetController;
@@ -525,6 +527,17 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // inherit their site's coordinates on the geo map, so a whole tower places at once.
     Route::apiResource('sites', SiteController::class)
         ->only(['index', 'show', 'store', 'update', 'destroy']);
+    // The Sites page: a site's devices, adding/removing them by hand, and finding ones to add.
+    Route::get('sites/{site}/devices', [SiteController::class, 'devices'])->name('sites.devices');
+    Route::post('sites/{site}/devices', [SiteController::class, 'addDevices'])->name('sites.devices.add');
+    Route::post('sites/{site}/devices/remove', [SiteController::class, 'removeDevices'])->name('sites.devices.remove');
+    Route::get('sites/{site}/candidates', [SiteController::class, 'candidates'])->name('sites.candidates');
+    // Sites to create from the groupings Site health makes (admin-only, reads too).
+    Route::get('site-suggestions', [SiteSuggestionController::class, 'index'])->name('site-suggestions.index');
+    Route::post('site-suggestions/apply', [SiteSuggestionController::class, 'apply'])->name('site-suggestions.apply');
+    // Site kinds, defined by admins in Settings.
+    Route::post('site-kinds/order', [SiteKindController::class, 'order'])->name('site-kinds.order');
+    Route::apiResource('site-kinds', SiteKindController::class)->only(['index', 'store', 'update', 'destroy']);
 
     // Auto-discovery: authorized scan ranges + the candidate review queue.
     Route::apiResource('subnets', SubnetController::class)->only(['index', 'store', 'update', 'destroy']);

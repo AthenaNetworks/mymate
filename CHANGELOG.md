@@ -24,6 +24,18 @@ of commit subjects.
   show no date.
 - Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
   before) and on shared wallboards (on, as before, now drawn as paused).
+- Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,
+  which until now only a CSV import could do. Each site has its own page with its details, what
+  it's used for (the geo map, Site health) and its devices, and devices can be added by search,
+  everything behind a device, or an address range. Devices added or taken off by hand are never
+  moved by a later CSV import, nearest-site pass or suggestion.
+- Suggested sites: the Sites page offers the groupings Site health already makes (the devices
+  behind each router, then the address range they share) as sites to create, named from the
+  router. Several can be merged into one site, and devices that lean towards an existing site are
+  offered to it. Nothing changes until you create them.
+- Site kinds are now defined in Settings > Sites: add, rename, reorder and remove them (Other, and
+  any kind a site still is, can't be removed). They start as Tower, Cabinet, POP, Office, Data
+  center and Other; existing sites keep their kind. The CSV import accepts a kind's name or key.
 
 ## [2.3.0] - 2026-12-10
 

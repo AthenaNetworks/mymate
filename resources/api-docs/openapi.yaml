@@ -1861,6 +1861,218 @@ paths:
       description: Admin only. Devices keep their own pins; their site link is cleared.
       responses:
         "204": { description: Deleted. }
+  /sites/{site}/devices:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Sites]
+      summary: The devices at a site
+      description: A restricted operator sees only devices on their maps.
+      responses:
+        "200":
+          description: Devices, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteDevice" } } }
+    post:
+      tags: [Sites]
+      summary: Put devices at a site by hand
+      description: >-
+        Admin only. The devices are marked site_source manual, so a CSV import, the nearest-site
+        pass or a suggestion never moves them. A device at another site moves here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_ids]
+              properties: { device_ids: { type: array, items: { type: integer }, maxItems: 2000 } }
+      responses:
+        "200":
+          description: How many were assigned.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { assigned: { type: integer } } } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /sites/{site}/devices/remove:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    post:
+      tags: [Sites]
+      summary: Take devices off a site by hand
+      description: >-
+        Admin only. Only devices at this site are changed. They keep site_source manual with no
+        site, so nothing automatic (suggestions, the nearest-site pass) puts them back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_ids]
+              properties: { device_ids: { type: array, items: { type: integer }, maxItems: 2000 } }
+      responses:
+        "200":
+          description: How many were removed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { removed: { type: integer } } } } }
+  /sites/{site}/candidates:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Sites]
+      summary: Find devices to add to a site
+      description: Give one of q, behind or cidr. Internet devices are left out. At most 200 rows; meta.total counts them all.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Name, alias or address contains" }
+        - { name: behind, in: query, schema: { type: integer }, description: "A device id: it and everything behind it (topology)" }
+        - { name: cidr, in: query, schema: { type: string, example: 10.122.0.0/16 }, description: "An IPv4 range" }
+      responses:
+        "200":
+          description: Devices, with where they are now.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteDevice" }
+                        - type: object
+                          properties:
+                            site: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                            here: { type: boolean, description: "Already at this site" }
+                            grouping: { type: string, nullable: true, description: "The grouping Site health puts it in when it has no site" }
+                  meta: { type: object, properties: { total: { type: integer } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-suggestions:
+    get:
+      tags: [Sites]
+      summary: Suggested sites
+      description: >-
+        Admin only. The groupings Site health makes (everything behind one router, then the
+        address block) for devices with no site, largest first. Devices taken off a site by hand
+        are left out. A grouping that leans towards an existing site is offered as found_by site.
+      responses:
+        "200":
+          description: Suggestions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteSuggestion" } } }
+        "403": { description: Not an admin. }
+  /site-suggestions/apply:
+    post:
+      tags: [Sites]
+      summary: Create sites from suggestions
+      description: >-
+        Admin only. Each item creates one site from one or more suggestion keys (several are
+        merged). An item with a site:{id} key adds the devices to that site instead, and its name
+        and kind are ignored. Only devices still without a site are placed, marked site_source
+        suggested. All or nothing: a new site with no name fails the whole call.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sites]
+              properties:
+                sites:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [keys]
+                    properties:
+                      name: { type: string, nullable: true }
+                      kind: { type: string, nullable: true }
+                      keys: { type: array, items: { type: string }, example: ["router:1007", "block:10.13"] }
+      responses:
+        "200":
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      created: { type: integer }
+                      assigned: { type: integer }
+                      sites: { type: array, items: { type: integer } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-kinds:
+    get:
+      tags: [Sites]
+      summary: Site kinds
+      description: In the order they're listed, with how many sites are each kind.
+      responses:
+        "200":
+          description: Kinds.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteKind" } } }
+    post:
+      tags: [Sites]
+      summary: Add a site kind
+      description: Admin only. The key is made from the label. Labels are unique, ignoring case.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label], properties: { label: { type: string, maxLength: 40 } } }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/SiteKind" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-kinds/order:
+    post:
+      tags: [Sites]
+      summary: Set the order of the site kinds
+      description: Admin only. The keys given come first, in that order; the rest keep their order after them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [keys], properties: { keys: { type: array, items: { type: string } } } }
+      responses:
+        "204": { description: Saved. }
+  /site-kinds/{siteKind}:
+    parameters: [ { name: siteKind, in: path, required: true, schema: { type: integer } } ]
+    patch:
+      tags: [Sites]
+      summary: Rename a site kind
+      description: Admin only. The key stays the same, so every site of this kind shows the new name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label], properties: { label: { type: string, maxLength: 40 } } }
+      responses:
+        "200":
+          description: Renamed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/SiteKind" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Sites]
+      summary: Remove a site kind
+      description: Admin only. Other can't be removed, nor a kind any site is.
+      responses:
+        "204": { description: Removed. }
+        "422": { description: Other, or in use. }
 
   /site-links/{siteLink}:
     parameters: [ { name: siteLink, in: path, required: true, schema: { type: integer } } ]
@@ -3506,7 +3718,7 @@ components:
       properties:
         id: { type: integer }
         name: { type: string }
-        kind: { type: string, enum: [tower, cabinet, pop, other] }
+        kind: { type: string, description: "A site kind's key (see /site-kinds), eg tower, office, other." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         address: { type: string, nullable: true }
@@ -3514,12 +3726,58 @@ components:
         note: { type: string, nullable: true }
         device_count: { type: integer }
         devices_down: { type: integer }
+        blocks: { type: array, items: { type: string }, description: "List only: the address blocks the devices are in, most first, eg 10.4.x." }
+        sources:
+          type: object
+          additionalProperties: { type: integer }
+          description: "List only: how the devices got here (manual, suggested, import, nearest) => count."
+    SiteKind:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { type: string, maxLength: 16, description: "What sites.kind holds. Made from the label when the kind is created; never changes." }
+        label: { type: string, maxLength: 40 }
+        sort: { type: integer }
+        site_count: { type: integer }
+    SiteDevice:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+        mgmt_ip: { type: string, nullable: true }
+        device_type: { type: string, enum: [router, switch, ap, server, internet, unknown] }
+        status: { type: string, enum: [up, down, unknown] }
+        site_source: { type: string, nullable: true, enum: [manual, suggested, import, nearest, null] }
+    SiteSuggestion:
+      type: object
+      properties:
+        key: { type: string, example: "router:1007", description: "router:{id}, block:{block} or site:{id}" }
+        found_by: { type: string, enum: [router, block, site], description: "site: most of these devices lean towards an existing site" }
+        name: { type: string, nullable: true, description: "From the router's name, or the existing site's name; null for an address block." }
+        site: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+        router: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+        blocks: { type: array, items: { type: string } }
+        device_count: { type: integer }
+        devices_down: { type: integer }
+        types: { type: object, additionalProperties: { type: integer } }
+        sample: { type: array, items: { type: string } }
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              mgmt_ip: { type: string, nullable: true }
+              device_type: { type: string }
+              status: { type: string }
     SiteWrite:
       type: object
       required: [name]
       properties:
         name: { type: string, maxLength: 255 }
-        kind: { type: string, enum: [tower, cabinet, pop, other] }
+        kind: { type: string, description: "A site kind's key (see /site-kinds). Default other." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90 }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         address: { type: string, nullable: true, maxLength: 255 }

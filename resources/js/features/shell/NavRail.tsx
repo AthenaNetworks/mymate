@@ -1,4 +1,4 @@
-import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
+import { MapTrifold, GlobeHemisphereWest, Buildings, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
 import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollapsed, type View } from '../../lib/shellStore';
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
@@ -7,6 +7,7 @@ import { useCurrentUser } from '../auth/api/auth';
 const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'map', label: 'Map', icon: MapTrifold },
     { id: 'geo', label: 'Geo map', icon: GlobeHemisphereWest },
+    { id: 'sites', label: 'Sites', icon: Buildings },
     { id: 'dashboard', label: 'Dashboard', icon: SquaresFour },
     { id: 'devices', label: 'Devices', icon: ListDashes },
     { id: 'discovery', label: 'Discovery', icon: MagnifyingGlass },
