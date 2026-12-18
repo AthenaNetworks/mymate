@@ -29,6 +29,19 @@ of commit subjects.
   with `GET /api/alert-events?shadow=only`. An alert keeps the mode it started in. Alerts can also
   now carry the numbers behind them, what the problem looks like, and the upstream alert they're
   grouped under, for the connection health alerts to come.
+- Connection health alerts (new condition `connection_health`): an internet connection that's
+  worse than it usually is. It watches internet devices and devices with a port described "WAN...",
+  against each one's nightly baseline, and reports latency up (the fastest pings of the last
+  10 minutes well over their usual spread), loss (3% or more over the last hour and at least 10× the
+  usual, 5% is critical), flapping (3 drops of a minute or more in 30 minutes) and a WAN port that
+  negotiated slower than it was in the last 30 days. Each alert says what it saw, the usual figures,
+  the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
+  speed. The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page
+  has a Trial run checkbox for any policy and lists what policies on trial would have sent.
+
+### Fixed
+- Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power
+  policy, for example, reset it to Rx, below, -25 dBm.
 
 ## [2.3.0] - 2026-12-10
 

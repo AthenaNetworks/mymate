@@ -496,7 +496,8 @@ export type AlertConditionType =
     | 'agent_down'
     | 'optical_power'
     | 'poll_failed'
-    | 'syslog_match';
+    | 'syslog_match'
+    | 'connection_health';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -710,6 +711,16 @@ export interface AlertPolicyParams {
     min_count?: number;
     quiet_minutes?: number;
     notify_recovery?: boolean;
+    // Trial run: record the alerts as shadow events, deliver nothing.
+    shadow?: boolean;
+    // connection_health: how far above usual counts.
+    latency_margin_ms?: number;
+    latency_margin_pct?: number;
+    latency_ratio?: number;
+    loss_pct?: number;
+    loss_critical_pct?: number;
+    loss_ratio?: number;
+    flap_drops?: number;
 }
 
 export interface AlertPolicy {

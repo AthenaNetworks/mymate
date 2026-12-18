@@ -2,6 +2,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { AlertEvent } from '../../../types';
 
+/**
+ * What the policies on trial would have sent (shadow events). Only fetched while a policy is on
+ * trial; they never show in the ordinary list or the nav badge.
+ */
+export function useTrialAlertEvents(enabled: boolean) {
+    return useQuery({
+        queryKey: ['alert-events', 'trial'],
+        queryFn: async (): Promise<AlertEvent[]> => {
+            const { data } = await apiClient.get<{ data: AlertEvent[] }>('/alert-events', { params: { shadow: 'only' } });
+            return data.data;
+        },
+        enabled,
+        refetchInterval: 60000,
+    });
+}
+
 export function useAlertEvents() {
     return useQuery({
         queryKey: ['alert-events'],

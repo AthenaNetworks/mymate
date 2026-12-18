@@ -33,6 +33,14 @@ class UpdateAlertPolicyRequest extends FormRequest
             'params.duration_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
             // Try a policy out: record its alerts as shadow events, deliver nothing.
             'params.shadow' => ['nullable', 'boolean'],
+            // connection_health: how far above usual counts (see ConnectionHealth::DEFAULTS).
+            'params.latency_margin_ms' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'params.latency_margin_pct' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'params.latency_ratio' => ['nullable', 'numeric', 'min:1', 'max:20'],
+            'params.loss_pct' => ['nullable', 'numeric', 'min:0.1', 'max:100'],
+            'params.loss_critical_pct' => ['nullable', 'numeric', 'min:0.1', 'max:100'],
+            'params.loss_ratio' => ['nullable', 'numeric', 'min:1', 'max:1000'],
+            'params.flap_drops' => ['nullable', 'integer', 'min:2', 'max:30'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.

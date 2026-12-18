@@ -11,6 +11,7 @@ export const ALERT_CONDITIONS: { value: AlertConditionType; label: string }[] = 
     { value: 'low_throughput', label: 'Low link throughput' },
     { value: 'interface_down', label: 'Interface / port down' },
     { value: 'high_metric', label: 'High device metric (CPU / memory / temperature)' },
+    { value: 'connection_health', label: 'Connection health (latency / loss above usual)' },
     { value: 'optical_power', label: 'Fibre optical power (SFP Rx / Tx)' },
     { value: 'upgrade_failed', label: 'Upgrade failed' },
     { value: 'backup_failed', label: 'Config backup failed' },

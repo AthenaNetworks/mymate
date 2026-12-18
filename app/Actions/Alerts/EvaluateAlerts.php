@@ -157,7 +157,8 @@ class EvaluateAlerts
         $open = AlertEvent::withShadow()->where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->get()->keyBy('dedupe_key');
 
-        foreach ($active as $key => $message) {
+        foreach ($active as $key => $item) {
+            [$message, $evidence, $cause] = ActiveAlert::split($item);
             // Maintenance window: freeze this device's alerts - don't fire or promote while
             // it's suppressed (its existing events, if any, stay as they are).
             if ($this->coveredByMaintenance($key, $guard)) {
@@ -174,6 +175,8 @@ class EvaluateAlerts
                         'dedupe_key' => $key,
                         'status' => 'firing',
                         'message' => $message,
+                        'evidence' => $evidence,
+                        'cause' => $cause,
                         'shadow' => $shadow,
                         'breach_started_at' => now(),
                         'fired_at' => now(),
@@ -186,6 +189,8 @@ class EvaluateAlerts
                         'dedupe_key' => $key,
                         'status' => 'pending',
                         'message' => $message,
+                        'evidence' => $evidence,
+                        'cause' => $cause,
                         'shadow' => $shadow,
                         'breach_started_at' => now(),
                     ]);
@@ -198,13 +203,14 @@ class EvaluateAlerts
             if ($event->status === 'pending'
                 && $event->breach_started_at !== null
                 && $event->breach_started_at->copy()->addMinutes($durationMin)->isPast()) {
-                $event->update(['status' => 'firing', 'message' => $message, 'fired_at' => now()]);
+                // The numbers as they are when it fires are the ones the notification states.
+                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'fired_at' => now()]);
                 $this->sender->send($policy, $event);
             } elseif ($event->status === 'resolving') {
                 // Re-breached before the recovery window elapsed - it never really recovered.
                 // Revert to firing; no new down notification (dedupe - same ongoing outage)
                 // and no recovery notification (it didn't actually resolve).
-                $event->update(['status' => 'firing', 'message' => $message, 'recovery_started_at' => null]);
+                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'recovery_started_at' => null]);
             }
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
         }
@@ -260,7 +266,7 @@ class EvaluateAlerts
 
     /**
      * @param  array<int>|null  $scope  targeting: null = fleet-wide, else the in-scope device ids
-     * @return array<string, string> dedupe_key => human message
+     * @return array<string, string|ActiveAlert> dedupe_key => human message, or message + evidence + cause
      */
     private function activeConditions(AlertPolicy $policy, ?array $scope): array
     {
@@ -289,6 +295,10 @@ class EvaluateAlerts
             AlertCondition::OpticalPower => $this->opticalPower($policy->params ?? [], $scope),
             AlertCondition::PollFailed => $this->failedPolls($scope),
             AlertCondition::SyslogMatch => $this->syslogMatches($policy, $scope),
+            AlertCondition::ConnectionHealth => app(ConnectionHealth::class)(
+                $policy->params ?? [],
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+            ),
         };
     }
 
@@ -493,9 +503,9 @@ class EvaluateAlerts
      * entries (`device:{id}...`) are affected; link/discovery keys have no single owning device
      * and are left untouched.
      *
-     * @param  array<string, string>  $active
+     * @param  array<string, string|ActiveAlert>  $active
      * @param  array<int, bool>  $claimed
-     * @return array<string, string>
+     * @return array<string, string|ActiveAlert>
      */
     private function dropClaimedDevices(array $active, array $claimed): array
     {

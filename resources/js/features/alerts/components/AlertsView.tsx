@@ -13,24 +13,78 @@ import {
     type MaintenanceWindowInput,
 } from '../api/maintenanceWindows';
 import { useAlertTransports, useSaveAlertTransport, useDeleteAlertTransport, useTestTransport, type AlertTransportInput } from '../api/alertTransports';
-import { useAlertEvents, useAckAlertEvent } from '../api/alertEvents';
+import { useAlertEvents, useAckAlertEvent, useTrialAlertEvents } from '../api/alertEvents';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope';
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
+import type { AlertConditionType, AlertEvent, AlertPolicy, AlertPolicyParams, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
 // the same setting; the one-shot events (upgrade/backup failed, new discovery) have nothing to
 // sustain - they stay true until something else changes them.
-const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down'];
+const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health'];
+
+// connection_health's thresholds, as the server defaults them (ConnectionHealth::DEFAULTS).
+const HEALTH_DEFAULTS = {
+    latency_margin_ms: 5,
+    latency_margin_pct: 25,
+    latency_ratio: 1.3,
+    loss_pct: 3,
+    loss_critical_pct: 5,
+    loss_ratio: 10,
+    flap_drops: 3,
+} as const;
+
+type HealthKey = keyof typeof HEALTH_DEFAULTS;
+
+const HEALTH_FIELDS: { key: HealthKey; label: string; hint: string; min: number; max: number; step: string }[] = [
+    { key: 'latency_margin_ms', label: 'Latency margin (ms)', hint: 'at least this far over the usual p90', min: 0, max: 1000, step: '1' },
+    { key: 'latency_margin_pct', label: 'Latency margin (% of usual)', hint: 'or this share of the usual median, whichever is more', min: 0, max: 1000, step: '1' },
+    { key: 'latency_ratio', label: 'Latency ratio', hint: 'and the fastest pings at least this many times their usual', min: 1, max: 20, step: '0.1' },
+    { key: 'loss_pct', label: 'Loss (%)', hint: 'lost / sent over the last hour', min: 0.1, max: 100, step: '0.5' },
+    { key: 'loss_critical_pct', label: 'Critical loss (%)', hint: 'marked critical from here', min: 0.1, max: 100, step: '0.5' },
+    { key: 'loss_ratio', label: 'Loss ratio', hint: 'and at least this many times the usual loss', min: 1, max: 1000, step: '1' },
+    { key: 'flap_drops', label: 'Drops for flapping', hint: 'in 30 min, each a minute or more', min: 2, max: 30, step: '1' },
+];
+
+/** connection_health: how far above each connection's usual figures counts, and what it watches. */
+function ConnectionHealthFields({ params, onChange }: { params: AlertPolicyParams; onChange: (p: AlertPolicyParams) => void }) {
+    return (
+        <>
+            <p className="px-1 text-[11px] text-white/35">
+                Watches internet devices and devices with a port described "WAN...", against each one's usual figures
+                from the nightly baseline: latency over the last 10 min, loss over the last hour, drops in the last 30
+                min, and WAN ports that negotiated slower than they were. Down devices are left to "Device down". Try
+                it as a trial run first.
+            </p>
+            {HEALTH_FIELDS.map((f) => (
+                <label key={f.key} className="flex items-center justify-between gap-3 text-sm text-white/70">
+                    <span>
+                        {f.label}
+                        <span className="mt-0.5 block text-[11px] text-white/35">{f.hint}</span>
+                    </span>
+                    <input
+                        type="number"
+                        min={f.min}
+                        max={f.max}
+                        step={f.step}
+                        value={params[f.key] ?? HEALTH_DEFAULTS[f.key]}
+                        onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}
+                        className={numberInput}
+                    />
+                </label>
+            ))}
+        </>
+    );
+}
 
 const numberInput =
     'w-24 rounded-xl bg-white/[0.03] px-3 py-2 text-right text-sm tabular-nums text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60';
@@ -119,6 +173,8 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
         name: initial?.name ?? '',
         condition: initial?.condition ?? 'device_down',
         params: {
+            // Everything saved first, so a setting this form doesn't list isn't lost on save.
+            ...initial?.params,
             threshold: initial?.params?.threshold ?? DEFAULT_THRESHOLD[initial?.condition ?? 'device_down'] ?? 90,
             duration_minutes: initial?.params?.duration_minutes ?? 0,
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
@@ -161,7 +217,9 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                 value={form.condition}
                 onChange={(e) => {
                     const condition = e.target.value as AlertConditionType;
-                    setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold } }));
+                    // A new connection health policy starts as a trial, held for 20 min like the backtests.
+                    const health = condition === 'connection_health' && !initial ? { shadow: true, duration_minutes: 20 } : {};
+                    setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold, ...health } }));
                 }}
             >
                 {ALERT_CONDITIONS.map((c) => (
@@ -347,6 +405,9 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     </p>
                 </>
             )}
+            {form.condition === 'connection_health' && (
+                <ConnectionHealthFields params={form.params ?? {}} onChange={(params) => set('params', params)} />
+            )}
             {SUSTAINABLE_CONDITIONS.includes(form.condition) && (
                 <SustainedField
                     value={form.params?.duration_minutes ?? 0}
@@ -416,6 +477,20 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     succeeds. One alert per device - a device that keeps failing won't re-notify each run.
                 </p>
             )}
+            <label className="flex items-start gap-2 px-1 text-sm text-white/70">
+                <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={form.params?.shadow ?? false}
+                    onChange={(e) => set('params', { ...form.params, shadow: e.target.checked })}
+                />
+                <span>
+                    Trial run
+                    <span className="mt-0.5 block text-[11px] text-white/35">
+                        Records what it would have sent, but sends nothing and stays out of the alert list.
+                    </span>
+                </span>
+            </label>
             <div>
                 <p className="mb-1 px-1 text-[11px] font-medium text-white/45">Deliver via</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -627,12 +702,17 @@ function policyTriggers(p: AlertPolicy): string[] {
             break;
         case 'syslog_match':
             return syslogRuleSummary(t);
+        case 'connection_health':
+            out.push(`Loss from ${t.loss_pct ?? HEALTH_DEFAULTS.loss_pct}%`);
+            out.push(`${t.flap_drops ?? HEALTH_DEFAULTS.flap_drops} drops = flapping`);
+            break;
     }
     if (p.condition === 'interface_down' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
         const ports = interfaceFilterSummary(t.interfaces);
         if (ports) out.push(ports.charAt(0).toUpperCase() + ports.slice(1));
     }
     if (SUSTAINABLE_CONDITIONS.includes(p.condition) && minutes > 0) out.push(`For ${minutes} min`);
+    if (t.shadow) out.push('Trial run: sends nothing');
     return out;
 }
 
@@ -816,12 +896,52 @@ function MaintenanceSection({ isAdmin }: { isAdmin: boolean }) {
     );
 }
 
+const CAUSE_LABEL: Record<string, string> = {
+    provider: 'provider',
+    saturated: 'saturated',
+    path_change: 'path change',
+    flapping: 'flapping',
+    port_speed: 'port speed',
+};
+
+/** What the policies on trial would have sent, so they can be judged before they go live. */
+function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
+    return (
+        <section className={card}>
+            <h2 className="text-sm font-bold text-white">Trial runs</h2>
+            <p className="mb-3 text-[11px] text-white/35">What the policies on trial would have sent. Nothing here was delivered.</p>
+            {!events || events.length === 0 ? (
+                <p className="text-xs text-white/40">Nothing yet.</p>
+            ) : (
+                <div className="space-y-1.5">
+                    {events.slice(0, 30).map((e) => (
+                        <div key={e.id} className="flex items-start gap-2 text-xs">
+                            <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'resolved' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                            <span className="min-w-0 flex-1 text-white/75">
+                                {e.message}
+                                <span className="ml-1.5 text-white/35">
+                                    {e.policy_name}
+                                    {e.cause ? ` · ${CAUSE_LABEL[e.cause] ?? e.cause}` : ''}
+                                    {e.resolved_at ? ` · cleared ${relativeTime(e.resolved_at)}` : ''}
+                                </span>
+                            </span>
+                            <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </section>
+    );
+}
+
 export function AlertsView() {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
     const { data: transports } = useAlertTransports();
     const { data: events } = useAlertEvents();
+    const onTrial = (policies ?? []).some((p) => p.params?.shadow);
+    const { data: trialEvents } = useTrialAlertEvents(onTrial);
     const [policyDetails, togglePolicyDetails] = usePolicyDetails();
     const delPolicy = useDeleteAlertPolicy();
     const delTransport = useDeleteAlertTransport();
@@ -881,6 +1001,8 @@ export function AlertsView() {
                         </div>
                     )}
                 </section>
+
+                {onTrial && <TrialEvents events={trialEvents} />}
 
                 {/* Policies */}
                 <section className={card}>
