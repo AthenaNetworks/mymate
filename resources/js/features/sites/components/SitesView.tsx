@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Buildings, Plus } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import { kindLabel, SOURCE_LABEL, useSaveSite, useSiteKinds, useSitesPage, useSiteSuggestions, type SiteRow, type SiteSource } from '../api/sites';
+import { kindLabel, SOURCE_LABEL, useSaveSite, useSetSitesKind, useSiteKinds, useSitesPage, useSiteSuggestions, type SiteRow, type SiteSource } from '../api/sites';
 import { card, field, openSites, primaryBtn, quietBtn, td, th, useSitesRoute } from '../lib/ui';
 import { SiteSuggestionsList } from './SiteSuggestionsList';
 import { SitePage } from './SitePage';
@@ -148,6 +148,28 @@ function SitesList() {
 
     const waiting = suggestions?.filter((s) => s.found_by !== 'site').length ?? 0;
 
+    // Admins tick sites to change their kind at once. Ticks survive filtering, so a search can
+    // narrow the list and add to what's already ticked; sites that went away drop out.
+    const [picked, setPicked] = useState<Set<number>>(() => new Set());
+    const pickedIds = useMemo(() => (sites ?? []).filter((s) => picked.has(s.id)).map((s) => s.id), [sites, picked]);
+    const shownPicked = shown.filter((s) => picked.has(s.id)).length;
+    const allShown = shown.length > 0 && shownPicked === shown.length;
+    const toggle = (id: number) =>
+        setPicked((prev) => {
+            const next = new Set(prev);
+            if (!next.delete(id)) next.add(id);
+            return next;
+        });
+    const toggleShown = () =>
+        setPicked((prev) => {
+            const next = new Set(prev);
+            for (const s of shown) {
+                if (allShown) next.delete(s.id);
+                else next.add(s.id);
+            }
+            return next;
+        });
+
     return (
         <div className="space-y-4">
             {isAdmin && waiting > 0 && (
@@ -176,6 +198,10 @@ function SitesList() {
                 </label>
             </div>
 
+            {isAdmin && pickedIds.length > 0 && (
+                <BulkKindBar siteIds={pickedIds} hidden={pickedIds.length - shownPicked} onClear={() => setPicked(new Set())} />
+            )}
+
             {isLoading ? (
                 <p className="text-xs text-white/45">Loading sites…</p>
             ) : !sites?.length ? (
@@ -190,6 +216,16 @@ function SitesList() {
                     <table className="w-full min-w-[760px] border-separate border-spacing-0 bg-white/[0.02]">
                         <thead>
                             <tr className="[&>th]:border-b [&>th]:border-white/10">
+                                {isAdmin && (
+                                    <th scope="col" className={`${th} w-10`}>
+                                        <PickBox
+                                            checked={allShown}
+                                            mixed={shownPicked > 0 && !allShown}
+                                            onChange={toggleShown}
+                                            label={allShown ? 'Untick every site shown' : 'Tick every site shown'}
+                                        />
+                                    </th>
+                                )}
                                 <th scope="col" className={`${th} w-[32%]`}>Site</th>
                                 <th scope="col" className={`${th} w-[13%]`}>Kind</th>
                                 <th scope="col" className={`${th} w-[9%] text-right`}>Devices</th>
@@ -200,7 +236,15 @@ function SitesList() {
                         </thead>
                         <tbody>
                             {shown.map((s) => (
-                                <tr key={s.id} className="[&>td]:border-b [&>td]:border-white/[0.05] last:[&>td]:border-b-0 hover:bg-white/[0.02]">
+                                <tr
+                                    key={s.id}
+                                    className={`[&>td]:border-b [&>td]:border-white/[0.05] last:[&>td]:border-b-0 hover:bg-white/[0.02] ${picked.has(s.id) ? 'bg-emerald-500/[0.05]' : ''}`}
+                                >
+                                    {isAdmin && (
+                                        <td className={td}>
+                                            <PickBox checked={picked.has(s.id)} onChange={() => toggle(s.id)} label={`Tick ${s.name}`} />
+                                        </td>
+                                    )}
                                     <td className={td}>
                                         <button type="button" onClick={() => openSites({ page: 'site', id: s.id })} className="text-left font-semibold text-white hover:text-emerald-300">
                                             {s.name}
@@ -228,5 +272,68 @@ function SitesList() {
                 </div>
             )}
         </div>
+    );
+}
+
+function PickBox({ checked, mixed = false, onChange, label }: { checked: boolean; mixed?: boolean; onChange: () => void; label: string }) {
+    const ref = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (ref.current) ref.current.indeterminate = mixed;
+    }, [mixed]);
+    return (
+        <input
+            ref={ref}
+            type="checkbox"
+            checked={checked}
+            onChange={onChange}
+            aria-label={label}
+            className="h-4 w-4 cursor-pointer rounded accent-emerald-500 [color-scheme:dark]"
+        />
+    );
+}
+
+/** What to do with the ticked sites: for now, give them all one kind. */
+function BulkKindBar({ siteIds, hidden, onClear }: { siteIds: number[]; hidden: number; onClear: () => void }) {
+    const { data: kinds } = useSiteKinds();
+    const setKind = useSetSitesKind();
+    const [kind, setKindKey] = useState('');
+    const n = siteIds.length;
+
+    function apply() {
+        if (!kind) return;
+        setKind.mutate(
+            { siteIds, kind },
+            {
+                onSuccess: (updated) => {
+                    pushToast({ title: `${updated} ${updated === 1 ? 'site is' : 'sites are'} now ${kindLabel(kinds, kind)}`, tone: 'up' });
+                    setKindKey('');
+                    onClear();
+                },
+                onError: (err) => pushToast({ title: 'Couldn\'t change the kind', detail: validationMessage(err), tone: 'down' }),
+            },
+        );
+    }
+
+    return (
+        <section
+            aria-label="Ticked sites"
+            className="flex flex-wrap items-center gap-3 rounded-2xl bg-emerald-500/[0.07] px-4 py-3 ring-1 ring-emerald-400/20"
+        >
+            <p className="text-sm font-semibold text-white">
+                {n} {n === 1 ? 'site' : 'sites'} ticked
+                {hidden > 0 && <span className="ml-1 text-xs font-normal text-white/55">({hidden} not shown by the search)</span>}
+            </p>
+            <label className="flex items-center gap-2 text-xs text-white/55">
+                Change kind to
+                <select value={kind} onChange={(e) => setKindKey(e.target.value)} className={`${field} w-44 py-1.5`}>
+                    <option value="" disabled>Choose a kind</option>
+                    {kinds?.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
+                </select>
+            </label>
+            <button type="button" onClick={apply} disabled={!kind || setKind.isPending} className={primaryBtn}>
+                {setKind.isPending ? 'Saving…' : 'Apply'}
+            </button>
+            <button type="button" onClick={onClear} className={`${quietBtn} ml-auto`}>Clear</button>
+        </section>
     );
 }

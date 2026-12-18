@@ -27,6 +27,30 @@ class SiteDevicesApiTest extends TestCase
             ->assertJsonPath('data.0.sources', ['suggested' => 2, 'manual' => 1]);
     }
 
+    public function test_several_sites_get_one_kind(): void
+    {
+        $this->actingAsUser();
+        $a = Site::factory()->create(['kind' => 'other']);
+        $b = Site::factory()->create(['kind' => 'other']);
+        $c = Site::factory()->create(['kind' => 'other']);
+
+        $this->postJson('/api/sites/kind', ['site_ids' => [$a->id, $b->id, 999999], 'kind' => 'tower'])
+            ->assertOk()->assertJsonPath('data.updated', 2);
+        $this->assertSame(['tower', 'tower', 'other'], [$a->fresh()->kind, $b->fresh()->kind, $c->fresh()->kind]);
+
+        $this->postJson('/api/sites/kind', ['site_ids' => [$a->id], 'kind' => 'no-such-kind'])->assertUnprocessable();
+        $this->postJson('/api/sites/kind', ['site_ids' => [], 'kind' => 'tower'])->assertUnprocessable();
+    }
+
+    public function test_only_admins_change_kinds_in_bulk(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $site = Site::factory()->create(['kind' => 'other']);
+
+        $this->postJson('/api/sites/kind', ['site_ids' => [$site->id], 'kind' => 'tower'])->assertForbidden();
+        $this->assertSame('other', $site->fresh()->kind);
+    }
+
     public function test_devices_are_listed_added_and_removed_by_hand(): void
     {
         $this->actingAsUser();

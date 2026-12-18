@@ -28,7 +28,8 @@ of commit subjects.
   which until now only a CSV import could do. Each site has its own page with its details, what
   it's used for (the geo map, Site health) and its devices, and devices can be added by search,
   everything behind a device, or an address range. Devices added or taken off by hand are never
-  moved by a later CSV import, nearest-site pass or suggestion.
+  moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
+  the list and change their kind at once.
 - Suggested sites: the Sites page offers the groupings Site health already makes (the devices
   behind each router, then the address range they share) as sites to create, named from the
   router. Several can be merged into one site, and devices that lean towards an existing site are

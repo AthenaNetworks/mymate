@@ -1918,6 +1918,28 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { data: { type: object, properties: { removed: { type: integer } } } } }
+  /sites/kind:
+    post:
+      tags: [Sites]
+      summary: Give several sites one kind
+      description: Admin only. Ids that aren't sites are skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [site_ids, kind]
+              properties:
+                site_ids: { type: array, items: { type: integer }, maxItems: 5000 }
+                kind: { type: string, description: "A site kind's key" }
+      responses:
+        "200":
+          description: How many sites changed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { updated: { type: integer } } } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /sites/{site}/candidates:
     parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
     get:

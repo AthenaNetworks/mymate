@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 
 /**
  * Sites: the physical locations gear lives at. Read is open to any operator; writes are
@@ -70,6 +71,19 @@ class SiteController extends Controller
         $site->update($request->validated());
 
         return new SiteResource($site->loadCount('devices'));
+    }
+
+    /** Give several sites one kind, from the Sites list's selection. */
+    public function setKind(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'site_ids' => ['required', 'array', 'min:1', 'max:5000'],
+            'site_ids.*' => ['integer'],
+            'kind' => ['required', 'string', Rule::exists('site_kinds', 'key')],
+        ]);
+        $n = Site::query()->whereIn('id', $data['site_ids'])->update(['kind' => $data['kind'], 'updated_at' => now()]);
+
+        return response()->json(['data' => ['updated' => $n]]);
     }
 
     /** The devices at a site, compact, for its page. Restricted operators see only their own. */

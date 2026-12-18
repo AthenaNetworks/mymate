@@ -161,6 +161,16 @@ export function useSaveSite() {
     });
 }
 
+/** Give several sites one kind. Resolves to how many changed. */
+export function useSetSitesKind() {
+    const done = useInvalidateSites();
+    return useMutation({
+        mutationFn: async ({ siteIds, kind }: { siteIds: number[]; kind: string }): Promise<number> =>
+            (await apiClient.post<{ data: { updated: number } }>('/sites/kind', { site_ids: siteIds, kind })).data.data.updated,
+        onSuccess: done,
+    });
+}
+
 export function useDeleteSite() {
     const done = useInvalidateSites();
     return useMutation({

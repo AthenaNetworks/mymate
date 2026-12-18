@@ -527,7 +527,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // inherit their site's coordinates on the geo map, so a whole tower places at once.
     Route::apiResource('sites', SiteController::class)
         ->only(['index', 'show', 'store', 'update', 'destroy']);
-    // The Sites page: a site's devices, adding/removing them by hand, and finding ones to add.
+    // The Sites page: several sites' kind at once, a site's devices, adding/removing them by
+    // hand, and finding ones to add.
+    Route::post('sites/kind', [SiteController::class, 'setKind'])->name('sites.kind');
     Route::get('sites/{site}/devices', [SiteController::class, 'devices'])->name('sites.devices');
     Route::post('sites/{site}/devices', [SiteController::class, 'addDevices'])->name('sites.devices.add');
     Route::post('sites/{site}/devices/remove', [SiteController::class, 'removeDevices'])->name('sites.devices.remove');
