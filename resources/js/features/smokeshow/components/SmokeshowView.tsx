@@ -319,7 +319,7 @@ function Show({
         body = (
             <div className={prefs.layout === 'compact' ? 'grid gap-3 lg:grid-cols-2 min-[1900px]:grid-cols-3' : 'space-y-3'}>
                 {shown.map((d) => (
-                    <SmokeCard key={d.id} device={d} range={range} compact={prefs.layout === 'compact'} top={shared} onTop={onTop} onZoom={zoom} />
+                    <SmokeCard key={d.id} device={d} range={range} compact={prefs.layout === 'compact'} top={shared} lossColumns={prefs.lossColumns} onTop={onTop} onZoom={zoom} />
                 ))}
             </div>
         );
@@ -415,6 +415,15 @@ function Show({
                         className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 max-sm:min-h-11 ${prefs.sameScale ? 'bg-white/10 text-white/90 ring-white/15' : 'text-white/50 ring-white/10 hover:text-white/80'}`}
                     >
                         Same scale
+                    </button>
+                    <button
+                        type="button"
+                        aria-pressed={prefs.lossColumns}
+                        onClick={() => setPrefs({ lossColumns: !prefs.lossColumns })}
+                        title="Show a faint column behind each step with packet loss"
+                        className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 max-sm:min-h-11 ${prefs.lossColumns ? 'bg-white/10 text-white/90 ring-white/15' : 'text-white/50 ring-white/10 hover:text-white/80'}`}
+                    >
+                        Loss columns
                     </button>
                     <div className="hidden lg:block">
                         <Segments<SmokeLayout>

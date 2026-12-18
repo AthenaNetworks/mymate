@@ -17,6 +17,7 @@ export function SmokeCard({
     range,
     compact,
     top,
+    lossColumns,
     onTop,
     onZoom,
 }: {
@@ -24,6 +25,7 @@ export function SmokeCard({
     range: GraphRange;
     compact: boolean;
     top: number | null; // the shared y axis maximum, or null for its own
+    lossColumns: boolean;
     onTop: (deviceId: number, top: number | null) => void;
     onZoom: (fromMs: number, toMs: number) => void;
 }) {
@@ -71,7 +73,7 @@ export function SmokeCard({
                     {!smoke && <span aria-hidden>&nbsp;</span>}
                 </div>
             </div>
-            <SmokeChart data={smoke} from={range.from * 1000} to={range.to * 1000} height={height} top={top} label={`Latency and packet loss for ${device.name}`} message={message} onZoom={onZoom} />
+            <SmokeChart data={smoke} from={range.from * 1000} to={range.to * 1000} height={height} top={top} lossColumns={lossColumns} label={`Latency and packet loss for ${device.name}`} message={message} onZoom={onZoom} />
         </section>
     );
 }

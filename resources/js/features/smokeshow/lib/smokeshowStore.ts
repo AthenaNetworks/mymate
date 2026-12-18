@@ -32,6 +32,7 @@ export const RANGES: { key: string; seconds: number }[] = [
 export interface SmokePrefs {
     layout: SmokeLayout;
     sameScale: boolean;
+    lossColumns: boolean; // a faint column behind each step with packet loss
     perPage: number;
     sort: SmokeSort;
     range: string;
@@ -43,7 +44,7 @@ export interface SmokeState {
 }
 
 export const STORAGE_KEY = 'mymate.smokeshow.v1';
-const DEFAULT_PREFS: SmokePrefs = { layout: 'rows', sameScale: false, perPage: 5, sort: 'worst', range: '24h' };
+const DEFAULT_PREFS: SmokePrefs = { layout: 'rows', sameScale: false, lossColumns: true, perPage: 5, sort: 'worst', range: '24h' };
 const NAME_MAX = 80;
 const LIST_MAX = 500;
 
@@ -98,6 +99,7 @@ export function readState(): SmokeState {
         prefs: {
             layout: p.layout === 'compact' ? 'compact' : DEFAULT_PREFS.layout,
             sameScale: p.sameScale === true,
+            lossColumns: p.lossColumns !== false, // on unless turned off, so older saved prefs keep them
             perPage: PAGE_SIZES.includes(p.perPage as number) ? (p.perPage as number) : DEFAULT_PREFS.perPage,
             sort: SORTS.some((s) => s.value === p.sort) ? (p.sort as SmokeSort) : DEFAULT_PREFS.sort,
             range: RANGES.some((x) => x.key === p.range) ? (p.range as string) : DEFAULT_PREFS.range,

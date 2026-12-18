@@ -26,6 +26,7 @@ interface Props {
     to: number;
     height: number;
     top?: number | null; // the y axis maximum, when graphs share one
+    lossColumns?: boolean; // the faint column behind each step with loss (the block on the 0 line stays)
     label: string;
     message?: string | null; // drawn over an empty plot
     onZoom: (fromMs: number, toMs: number) => void;
@@ -47,7 +48,7 @@ function band(steps: SmokeStep[], x: (t: number) => string, y: (v: number) => st
     return d;
 }
 
-export function SmokeChart({ data, from, to, height: H, top, label, message, onZoom }: Props) {
+export function SmokeChart({ data, from, to, height: H, top, lossColumns = true, label, message, onZoom }: Props) {
     const wrapRef = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(0);
     const [drag, setDrag] = useState<{ x0: number; x1: number } | null>(null);
@@ -150,7 +151,7 @@ export function SmokeChart({ data, from, to, height: H, top, label, message, onZ
                     {paths && (
                         <g clipPath={`url(#${clipId})`}>
                             <path d={paths.down} style={{ fill: DOWN }} fillOpacity={0.2} />
-                            {paths.columns.map((d, i) => (d ? <path key={i} d={d} style={{ fill: LOSS_BANDS[i].color }} fillOpacity={0.2} /> : null))}
+                            {lossColumns && paths.columns.map((d, i) => (d ? <path key={i} d={d} style={{ fill: LOSS_BANDS[i].color }} fillOpacity={0.2} /> : null))}
                             <path d={paths.outer} style={{ fill: axis(0.12) }} />
                             <path d={paths.whole} style={{ fill: axis(0.18) }} />
                             <path d={paths.half} style={{ fill: axis(0.24) }} />
