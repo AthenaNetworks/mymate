@@ -129,6 +129,11 @@ class AlertShadowAndDetailTest extends TestCase
             'message' => 'switch latency up', 'fired_at' => now(), 'root_event_id' => $root->id,
         ]);
 
+        $agent = AlertEvent::create([
+            'alert_policy_id' => $policy->id, 'dedupe_key' => 'agent:5', 'status' => 'firing',
+            'message' => 'agent down', 'fired_at' => now(),
+        ]);
+
         $root->refresh();
         $this->assertSame('provider', $root->cause);
         // jsonb keeps its own key order, so compare without it
@@ -139,7 +144,11 @@ class AlertShadowAndDetailTest extends TestCase
         $this->actingAsUser();
         $this->getJson('/api/alert-events')->assertOk()
             ->assertJsonFragment(['id' => $root->id, 'cause' => 'provider', 'root_event_id' => null])
-            ->assertJsonFragment(['id' => $child->id, 'root_event_id' => $root->id, 'cause' => null, 'evidence' => null]);
+            ->assertJsonFragment(['id' => $child->id, 'root_event_id' => $root->id, 'cause' => null, 'evidence' => null])
+            // the device it's about, read from the key, for the alert's graphs
+            ->assertJsonFragment(['id' => $root->id, 'device_id' => 1])
+            ->assertJsonFragment(['id' => $child->id, 'device_id' => 2])
+            ->assertJsonFragment(['id' => $agent->id, 'device_id' => null]);
 
         // deleting the root leaves the grouped alert standing on its own
         $root->delete();

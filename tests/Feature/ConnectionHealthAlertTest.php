@@ -198,6 +198,7 @@ class ConnectionHealthAlertTest extends TestCase
         $this->assertSame(['loss'], $event->evidence['signals']);
         $this->assertSame('critical', $event->evidence['loss']['level']);
         $this->assertEqualsWithDelta(6.67, $event->evidence['loss']['pct'], 0.01);
+        $this->assertEqualsWithDelta(3.0, $event->evidence['loss']['limit_pct'], 0.001); // 3%, as 10x usual is only 0.5%
         $this->assertSame('provider', $event->cause);
         $this->assertStringContainsString('loss 6.7% over 60 min', $event->message);
     }
@@ -249,6 +250,9 @@ class ConnectionHealthAlertTest extends TestCase
             $event = $events["device:{$d->id}:health"];
             $this->assertSame('saturated', $event->cause);
             $this->assertSame('ether1', $event->evidence['traffic']['port']);
+            // the port's graph is on the router, also for the internet device that borrows it
+            $this->assertSame($port->id, $event->evidence['traffic']['interface_id']);
+            $this->assertSame($router->id, $event->evidence['traffic']['device_id']);
             $this->assertTrue($event->evidence['traffic']['saturated']);
             $this->assertStringContainsString('WAN traffic 95 Mbps of 100 Mbps', $event->message);
         }

@@ -763,12 +763,14 @@ export interface AlertEvent {
     policy_name: string | null;
     condition: string | null;
     status: 'firing' | 'resolved';
+    device_id: number | null; // the device the alert is about; null for agents and the like
     message: string;
     cause: string | null; // e.g. provider, saturated, path_change, flapping, port_speed, failover
     evidence: Record<string, unknown> | null; // the numbers behind the alert, for its graphs
     root_event_id: number | null; // the upstream alert this one is grouped under
     shadow: boolean; // recorded by a policy on trial, never delivered
     delivered: boolean;
+    breach_started_at: string | null;
     fired_at: string;
     resolved_at: string | null;
     acknowledged_at: string | null;

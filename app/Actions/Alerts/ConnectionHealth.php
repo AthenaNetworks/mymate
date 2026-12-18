@@ -125,7 +125,7 @@ final class ConnectionHealth
      * off). Ports with no speed and no description still count for traffic.
      *
      * @param  array<int, Device>  $targets
-     * @return array<int, list<array{id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>
+     * @return array<int, list<array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>
      */
     private function wanPorts(array $targets): array
     {
@@ -175,11 +175,12 @@ final class ConnectionHealth
         return $out;
     }
 
-    /** @return array{id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool} */
+    /** @return array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool} */
     private static function port(NetworkInterface $if, bool $own): array
     {
         return [
             'id' => (int) $if->id,
+            'device_id' => (int) $if->device_id,
             'name' => (string) $if->name,
             'speed_mbps' => $if->speed_mbps !== null && (int) $if->speed_mbps > 0 ? (int) $if->speed_mbps : null,
             'oper_status' => $if->oper_status,
@@ -191,7 +192,7 @@ final class ConnectionHealth
      * Latency, loss and flapping, one event per device.
      *
      * @param  array<int, Device>  $targets
-     * @param  array<int, list<array{id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
+     * @param  array<int, list<array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
      * @param  array<string, float>  $p
      * @return array<string, ActiveAlert>
      */
@@ -275,12 +276,14 @@ final class ConnectionHealth
             if ($b !== null && $r->loss !== null && (int) $r->loss_n >= self::MIN_LOSS_SAMPLES) {
                 $loss = (float) $r->loss;
                 $usual = (float) $b->loss_pct;
+                $limit = max($p['loss_pct'], $p['loss_ratio'] * $usual);
                 $evidence['loss'] = [
                     'pct' => round($loss, 2),
                     'samples' => (int) $r->loss_n,
                     'usual_pct' => round($usual, 3),
+                    'limit_pct' => round($limit, 2),
                 ];
-                if ($loss >= $p['loss_pct'] && $loss >= $p['loss_ratio'] * $usual) {
+                if ($loss >= $limit) {
                     $signals[] = 'loss';
                     $evidence['loss']['level'] = $loss >= $p['loss_critical_pct'] ? 'critical' : 'warning';
                 }
@@ -407,8 +410,8 @@ final class ConnectionHealth
     /**
      * The busiest WAN port per device over the window, with its speed and usual peak.
      *
-     * @param  array<int, list<array{id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
-     * @return array<int, array{port: string, peak_bps: float, speed_mbps: int|null, usual_peak_bps: float|null, saturated: bool}>
+     * @param  array<int, list<array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
+     * @return array<int, array{port: string, interface_id: int, device_id: int, peak_bps: float, speed_mbps: int|null, usual_peak_bps: float|null, saturated: bool}>
      */
     private function traffic(array $wanPorts, CarbonInterface $from, CarbonInterface $to): array
     {
@@ -444,6 +447,9 @@ final class ConnectionHealth
                     || ($usualPeak !== null && $usualPeak > 0 && $peak >= 0.9 * $usualPeak);
                 $row = [
                     'port' => $port['name'],
+                    // Where its graph lives: an internet device's port is on the router at the other end.
+                    'interface_id' => $port['id'],
+                    'device_id' => $port['device_id'],
                     'peak_bps' => round($peak),
                     'speed_mbps' => $port['speed_mbps'],
                     'usual_peak_bps' => $usualPeak === null ? null : round($usualPeak),
@@ -466,7 +472,7 @@ final class ConnectionHealth
      * the speed history. A port that is down is interface_down's business.
      *
      * @param  array<int, Device>  $targets
-     * @param  array<int, list<array{id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
+     * @param  array<int, list<array{id: int, device_id: int, name: string, speed_mbps: int|null, oper_status: string|null, own: bool}>>  $wanPorts
      * @return array<string, ActiveAlert>
      */
     private function speedDrops(array $targets, array $wanPorts, CarbonInterface $now): array

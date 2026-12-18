@@ -45,6 +45,13 @@ of commit subjects.
   still takes it in. If the upstream recovers and the device doesn't, the device's alert is sent
   then. A router that gets worse while one of its internet connections is down is reported as a
   failover. The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
+- Connection health alerts have graphs: the graph button on an alert in the Recent or Trial runs
+  list opens small latency, packet loss and WAN traffic graphs, from three hours before the alert to
+  an hour after it cleared (live while it's firing). The breach is shaded, and the device's usual
+  latency and loss, the limits it was judged against and the port speed are drawn as lines. An
+  internet device's traffic is taken from the router port at the other end of its link. "Device
+  graphs" opens the device page's Graphs tab on the same stretch of time. The alert events API now
+  also gives each alert's `device_id` and `breach_started_at`.
 
 ### Fixed
 - Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power

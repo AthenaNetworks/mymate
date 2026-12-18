@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Eye, EyeSlash, Plus, PencilSimple, Trash, PaperPlaneTilt, Wrench } from '@phosphor-icons/react';
+import { Bell, ChartLine, Eye, EyeSlash, Plus, PencilSimple, Trash, PaperPlaneTilt, Wrench } from '@phosphor-icons/react';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
@@ -14,6 +14,7 @@ import {
 } from '../api/maintenanceWindows';
 import { useAlertTransports, useSaveAlertTransport, useDeleteAlertTransport, useTestTransport, type AlertTransportInput } from '../api/alertTransports';
 import { useAlertEvents, useAckAlertEvent, useTrialAlertEvents } from '../api/alertEvents';
+import { AlertGraphs, hasAlertGraphs } from './AlertGraphs';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope';
@@ -925,8 +926,36 @@ function foldGrouped(events: AlertEvent[]): { event: AlertEvent; behind: number 
         .map((event) => ({ event, behind: behind.get(event.id) ?? 0 }));
 }
 
+/** Which alerts have their graphs open. */
+function useOpenGraphs(): [Set<number>, (id: number) => void] {
+    const [open, setOpen] = useState<Set<number>>(() => new Set());
+    const toggle = (id: number) =>
+        setOpen((cur) => {
+            const next = new Set(cur);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    return [open, toggle];
+}
+
+function GraphsToggle({ event, open, onToggle }: { event: AlertEvent; open: boolean; onToggle: () => void }) {
+    if (!hasAlertGraphs(event)) return null;
+    return (
+        <button
+            onClick={onToggle}
+            aria-expanded={open}
+            title={open ? 'Hide the graphs' : 'Show latency, loss and WAN traffic around this alert'}
+            className={`shrink-0 rounded-md p-0.5 transition-colors ${open ? 'bg-emerald-500/10 text-emerald-300' : 'text-white/40 hover:bg-white/5 hover:text-white/80'}`}
+        >
+            <ChartLine weight="bold" className="h-3.5 w-3.5" />
+        </button>
+    );
+}
+
 /** What the policies on trial would have sent, so they can be judged before they go live. */
 function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
+    const [openGraphs, toggleGraphs] = useOpenGraphs();
     return (
         <section className={card}>
             <h2 className="text-sm font-bold text-white">Trial runs</h2>
@@ -936,18 +965,22 @@ function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
             ) : (
                 <div className="space-y-1.5">
                     {foldGrouped(events).slice(0, 30).map(({ event: e, behind }) => (
-                        <div key={e.id} className="flex items-start gap-2 text-xs">
-                            <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'resolved' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                            <span className="min-w-0 flex-1 text-white/75">
-                                {e.message}
-                                <span className="ml-1.5 text-white/35">
-                                    {e.policy_name}
-                                    {e.cause ? ` · ${CAUSE_LABEL[e.cause] ?? e.cause}` : ''}
-                                    {behind > 0 ? ` · +${behind} behind it` : ''}
-                                    {e.resolved_at ? ` · cleared ${relativeTime(e.resolved_at)}` : ''}
+                        <div key={e.id}>
+                            <div className="flex items-start gap-2 text-xs">
+                                <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'resolved' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                                <span className="min-w-0 flex-1 text-white/75">
+                                    {e.message}
+                                    <span className="ml-1.5 text-white/35">
+                                        {e.policy_name}
+                                        {e.cause ? ` · ${CAUSE_LABEL[e.cause] ?? e.cause}` : ''}
+                                        {behind > 0 ? ` · +${behind} behind it` : ''}
+                                        {e.resolved_at ? ` · cleared ${relativeTime(e.resolved_at)}` : ''}
+                                    </span>
                                 </span>
-                            </span>
-                            <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                                <GraphsToggle event={e} open={openGraphs.has(e.id)} onToggle={() => toggleGraphs(e.id)} />
+                                <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                            </div>
+                            {openGraphs.has(e.id) && <AlertGraphs event={e} />}
                         </div>
                     ))}
                 </div>
@@ -969,6 +1002,7 @@ export function AlertsView() {
     const delTransport = useDeleteAlertTransport();
     const testTransport = useTestTransport();
     const ack = useAckAlertEvent();
+    const [openGraphs, toggleGraphs] = useOpenGraphs();
 
     const [addingPolicy, setAddingPolicy] = useState(false);
     const [editingPolicy, setEditingPolicy] = useState<number | null>(null);
@@ -998,31 +1032,35 @@ export function AlertsView() {
                     ) : (
                         <div className="space-y-1.5">
                             {foldGrouped(events).slice(0, 12).map(({ event: e, behind }) => (
-                                <div key={e.id} className="flex items-center gap-2 text-xs">
-                                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'firing' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
-                                    <span className="min-w-0 flex-1 truncate text-white/75">{e.message}</span>
-                                    {behind > 0 && (
-                                        <span className="shrink-0 text-white/40" title="Alerts grouped under this one, not sent on their own">
-                                            +{behind} behind it
-                                        </span>
-                                    )}
-                                    {e.acknowledged_at ? (
-                                        <button
-                                            onClick={() => ack.mutate(e.id)}
-                                            title={`Acknowledged${e.acknowledged_by_name ? ` by ${e.acknowledged_by_name}` : ''} - click to clear`}
-                                            className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/25"
-                                        >
-                                            ✓ ack{e.acknowledged_by_name ? ` · ${e.acknowledged_by_name.split(' ')[0]}` : ''}
-                                        </button>
-                                    ) : e.status === 'firing' ? (
-                                        <button
-                                            onClick={() => ack.mutate(e.id)}
-                                            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white/45 ring-1 ring-white/10 transition hover:text-white/80"
-                                        >
-                                            Ack
-                                        </button>
-                                    ) : null}
-                                    <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                                <div key={e.id}>
+                                    <div className="flex items-center gap-2 text-xs">
+                                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'firing' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
+                                        <span className="min-w-0 flex-1 truncate text-white/75">{e.message}</span>
+                                        {behind > 0 && (
+                                            <span className="shrink-0 text-white/40" title="Alerts grouped under this one, not sent on their own">
+                                                +{behind} behind it
+                                            </span>
+                                        )}
+                                        {e.acknowledged_at ? (
+                                            <button
+                                                onClick={() => ack.mutate(e.id)}
+                                                title={`Acknowledged${e.acknowledged_by_name ? ` by ${e.acknowledged_by_name}` : ''} - click to clear`}
+                                                className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/25"
+                                            >
+                                                ✓ ack{e.acknowledged_by_name ? ` · ${e.acknowledged_by_name.split(' ')[0]}` : ''}
+                                            </button>
+                                        ) : e.status === 'firing' ? (
+                                            <button
+                                                onClick={() => ack.mutate(e.id)}
+                                                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white/45 ring-1 ring-white/10 transition hover:text-white/80"
+                                            >
+                                                Ack
+                                            </button>
+                                        ) : null}
+                                        <GraphsToggle event={e} open={openGraphs.has(e.id)} onToggle={() => toggleGraphs(e.id)} />
+                                        <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                                    </div>
+                                    {openGraphs.has(e.id) && <AlertGraphs event={e} />}
                                 </div>
                             ))}
                         </div>

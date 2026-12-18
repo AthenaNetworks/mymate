@@ -3626,8 +3626,21 @@ components:
         policy_name: { type: string, nullable: true }
         condition: { type: string, nullable: true }
         status: { type: string }
+        device_id: { type: integer, nullable: true, description: "The device the alert is about; null for agent, probe and other non-device alerts." }
         message: { type: string, nullable: true }
+        cause:
+          type: string
+          nullable: true
+          description: "Likely cause, for conditions that name one: provider, saturated, path_change, flapping, port_speed, failover."
+        evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: "The figures behind the alert (connection health: the window and usual latency/loss, drops, WAN port traffic with its interface_id and device_id)."
+        root_event_id: { type: integer, nullable: true, description: "The upstream alert this one is grouped under." }
+        shadow: { type: boolean, description: "Recorded by a policy on trial; never delivered." }
         delivered: { type: boolean }
+        breach_started_at: { type: string, format: date-time, nullable: true }
         fired_at: { type: string, format: date-time, nullable: true }
         resolved_at: { type: string, format: date-time, nullable: true }
         acknowledged_at: { type: string, format: date-time, nullable: true }
