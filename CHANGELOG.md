@@ -24,6 +24,11 @@ of commit subjects.
   My Mate records the old speed, the new one and when, in `interface_speed_changes`. A port that
   reads no speed while it's down isn't counted as a change, so flapping ports don't fill it up,
   and 1000 → down → 100 is recorded as one change. Existing ports start with their current speed.
+- Try an alert policy out before it notifies anyone: set `shadow` in a policy's params and its
+  alerts are recorded as usual but never sent, announced, or shown with the real alerts. List them
+  with `GET /api/alert-events?shadow=only`. An alert keeps the mode it started in. Alerts can also
+  now carry the numbers behind them, what the problem looks like, and the upstream alert they're
+  grouped under, for the connection health alerts to come.
 
 ## [2.3.0] - 2026-12-10
 

@@ -752,6 +752,10 @@ export interface AlertEvent {
     condition: string | null;
     status: 'firing' | 'resolved';
     message: string;
+    cause: string | null; // e.g. provider, saturated, path_change, flapping, port_speed
+    evidence: Record<string, unknown> | null; // the numbers behind the alert, for its graphs
+    root_event_id: number | null; // the upstream alert this one is grouped under
+    shadow: boolean; // recorded by a policy on trial, never delivered
     delivered: boolean;
     fired_at: string;
     resolved_at: string | null;

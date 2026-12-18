@@ -30,6 +30,9 @@ class SendAlert
 
     public function send(AlertPolicy $policy, AlertEvent $event): void
     {
+        if ($event->shadow) {
+            return; // a policy on trial: recorded, never delivered
+        }
         $delivered = false;
         $queued = false;
         $text = $this->firingText($event);
@@ -71,6 +74,9 @@ class SendAlert
      */
     public function sendRecovery(AlertPolicy $policy, AlertEvent $event): void
     {
+        if ($event->shadow) {
+            return;
+        }
         $message = $this->recoveryText($event);
         $context = $this->webhookContext('alert.resolved', $policy, $event);
 

@@ -141,6 +141,9 @@ class EvaluateAlerts
         // the original behaviour.
         $durationMin = max(0, (int) ($policy->params['duration_minutes'] ?? 0));
         $notifyRecovery = (bool) ($policy->params['notify_recovery'] ?? true);
+        // A policy on trial records its events as shadow events: same lifecycle, never delivered,
+        // announced or listed with the real alerts. An event keeps the mode it started in.
+        $shadow = (bool) ($policy->params['shadow'] ?? false);
         if ($policy->condition === AlertCondition::SyslogMatch) {
             // A syslog rule has its own burst settings (min_count, quiet_minutes) instead of the
             // sustained gate, and a log line going quiet isn't news unless asked for.
@@ -151,7 +154,7 @@ class EvaluateAlerts
         // Open events: `pending` = breaching but not yet sustained; `firing` = notified and
         // still (or recently) active; `resolving` = condition cleared, waiting out the
         // recovery window before it's treated as a real recovery.
-        $open = AlertEvent::where('alert_policy_id', $policy->id)
+        $open = AlertEvent::withShadow()->where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->get()->keyBy('dedupe_key');
 
         foreach ($active as $key => $message) {
@@ -171,6 +174,7 @@ class EvaluateAlerts
                         'dedupe_key' => $key,
                         'status' => 'firing',
                         'message' => $message,
+                        'shadow' => $shadow,
                         'breach_started_at' => now(),
                         'fired_at' => now(),
                     ]);
@@ -182,6 +186,7 @@ class EvaluateAlerts
                         'dedupe_key' => $key,
                         'status' => 'pending',
                         'message' => $message,
+                        'shadow' => $shadow,
                         'breach_started_at' => now(),
                     ]);
                 }

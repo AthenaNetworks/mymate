@@ -31,6 +31,8 @@ class StoreAlertPolicyRequest extends FormRequest
             'params.metric' => ['nullable', Rule::in(['cpu', 'mem', 'temp', 'latency', 'loss'])],
             // Sustained-duration gate, honoured by every condition, in minutes. 0 = instant.
             'params.duration_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            // Try a policy out: record its alerts as shadow events, deliver nothing.
+            'params.shadow' => ['nullable', 'boolean'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.
