@@ -20,7 +20,7 @@ export function SitesView() {
 
     return (
         <div className="h-full overflow-y-auto p-6 lg:p-8">
-            <div className="animate-rise mx-auto max-w-6xl space-y-5">
+            <div className="animate-rise space-y-5">
                 <Header />
                 <Tabs current={route.page} />
                 {route.page === 'suggested' ? <SiteSuggestionsList /> : <SitesList />}

@@ -107,7 +107,7 @@ export function SitePage({ siteId }: { siteId: number }) {
 function Shell({ children }: { children: React.ReactNode }) {
     return (
         <div className="h-full overflow-y-auto p-6 lg:p-8">
-            <div className="animate-rise mx-auto max-w-6xl space-y-5">{children}</div>
+            <div className="animate-rise space-y-5">{children}</div>
         </div>
     );
 }
