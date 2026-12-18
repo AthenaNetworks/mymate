@@ -6,14 +6,19 @@ import { LOSS_BANDS, lossBand, type SmokeData, type SmokeStep } from '../lib/smo
 
 /**
  * A Smokeping-style graph: the median latency as a line coloured by packet loss, over grey smoke
- * that's darkest where most readings fell, with a red column where nothing answered. Everything is
- * a handful of combined paths, not a shape per step. It shares the device page's crosshair, so
- * hovering one graph reads the same moment on all of them.
+ * that's darkest where most readings fell, with a red column where nothing answered. A step with
+ * any loss also gets a faint column and a block on the 0 line in its loss colour, easy to spot.
+ * Everything is a handful of combined paths, not a shape per step. It shares the device page's
+ * crosshair, so hovering one graph reads the same moment on all of them.
  */
 
 const PAD = { t: 8, r: 8, b: 22, l: 56 };
 const axis = (a: number) => `rgb(var(--graph-axis) / ${a})`;
 const DOWN = '#f43f5e';
+/** The loss markers: the narrowest a column and a block are drawn, and the block's height, in px. */
+const COLUMN_MIN = 5;
+const BLOCK_MIN = 3;
+const BLOCK_H = 6;
 
 interface Props {
     data: SmokeData | null;
@@ -69,16 +74,31 @@ export function SmokeChart({ data, from, to, height: H, top, label, message, onZ
         const x = (t: number) => (PAD.l + ((t - from) / span) * plotW).toFixed(1);
         const y = (v: number) => (PAD.t + (1 - Math.min(v, yMax) / yMax) * plotH).toFixed(1);
         const medians = LOSS_BANDS.map(() => '');
+        // A step with loss also gets a faint column and a block on the 0 line in its loss colour,
+        // a few pixels wide at least: a step can be a pixel wide, and its dash of line is easy to miss.
+        const columns = LOSS_BANDS.map(() => '');
+        const blocks = LOSS_BANDS.map(() => '');
+        const stepW = (stepMs / span) * plotW;
+        const base = PAD.t + plotH;
         let down = '';
         for (const s of steps) {
-            if (s.median !== null) medians[lossBand(s.loss ?? 0)] += `M${x(s.t)} ${y(s.median)}H${x(s.t + stepMs)}`;
-            else if (s.loss !== null) down += `M${x(s.t)} ${PAD.t}H${x(s.t + stepMs)}V${PAD.t + plotH}H${x(s.t)}Z`;
+            const band = lossBand(s.loss ?? 0);
+            if (s.median !== null) medians[band] += `M${x(s.t)} ${y(s.median)}H${x(s.t + stepMs)}`;
+            else if (s.loss !== null) down += `M${x(s.t)} ${PAD.t}H${x(s.t + stepMs)}V${base}H${x(s.t)}Z`;
+            if (!s.loss) continue;
+            const mid = PAD.l + ((s.t + stepMs / 2 - from) / span) * plotW;
+            const col = Math.max(stepW, COLUMN_MIN);
+            const blk = Math.max(stepW, BLOCK_MIN);
+            if (s.median !== null) columns[band] += `M${(mid - col / 2).toFixed(1)} ${PAD.t}h${col.toFixed(1)}V${base}h${(-col).toFixed(1)}Z`;
+            blocks[band] += `M${(mid - blk / 2).toFixed(1)} ${base - BLOCK_H}h${blk.toFixed(1)}v${BLOCK_H}h${(-blk).toFixed(1)}Z`;
         }
         return {
             outer: band(steps, x, y, stepMs, 'low', 'high'),
             whole: band(steps, x, y, stepMs, 'min', 'max'),
             half: band(steps, x, y, stepMs, 'q1', 'q3'),
             medians,
+            columns,
+            blocks,
             down,
         };
     }, [data, from, span, plotW, plotH, yMax]);
@@ -130,10 +150,12 @@ export function SmokeChart({ data, from, to, height: H, top, label, message, onZ
                     {paths && (
                         <g clipPath={`url(#${clipId})`}>
                             <path d={paths.down} style={{ fill: DOWN }} fillOpacity={0.2} />
+                            {paths.columns.map((d, i) => (d ? <path key={i} d={d} style={{ fill: LOSS_BANDS[i].color }} fillOpacity={0.2} /> : null))}
                             <path d={paths.outer} style={{ fill: axis(0.12) }} />
                             <path d={paths.whole} style={{ fill: axis(0.18) }} />
                             <path d={paths.half} style={{ fill: axis(0.24) }} />
                             {paths.medians.map((d, i) => (d ? <path key={i} d={d} fill="none" style={{ stroke: LOSS_BANDS[i].color }} strokeWidth={2.4} /> : null))}
+                            {paths.blocks.map((d, i) => (d ? <path key={i} d={d} style={{ fill: LOSS_BANDS[i].color }} /> : null))}
                         </g>
                     )}
                     {drag && <rect x={Math.min(drag.x0, drag.x1)} y={PAD.t} width={Math.abs(drag.x1 - drag.x0)} height={plotH} style={{ fill: axis(0.12), stroke: axis(0.3) }} />}
