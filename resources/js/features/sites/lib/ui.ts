@@ -13,8 +13,8 @@ export const quietBtn =
 export const th = 'px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-white/45';
 export const td = 'px-3 py-2 align-top text-sm text-white/80';
 
-/** Where the Sites page is: the list, the suggestions, or one site. */
-export type SitesRoute = { page: 'list' } | { page: 'suggested' } | { page: 'site'; id: number };
+/** Where the Sites page is: the list, the suggestions, devices without a site, or one site. */
+export type SitesRoute = { page: 'list' } | { page: 'suggested' } | { page: 'unsited' } | { page: 'site'; id: number };
 
 function subscribe(cb: () => void) {
     window.addEventListener('popstate', cb);
@@ -27,13 +27,15 @@ function subscribe(cb: () => void) {
 
 export function useSitesRoute(): SitesRoute {
     const path = useSyncExternalStore(subscribe, () => window.location.pathname);
-    const m = path.replace(/\/+$/, '').match(/^\/sites\/(suggested|\d+)$/i);
+    const m = path.replace(/\/+$/, '').match(/^\/sites\/(suggested|unsited|\d+)$/i);
     if (!m) return { page: 'list' };
-    return m[1].toLowerCase() === 'suggested' ? { page: 'suggested' } : { page: 'site', id: Number(m[1]) };
+    const sub = m[1].toLowerCase();
+    if (sub === 'suggested' || sub === 'unsited') return { page: sub };
+    return { page: 'site', id: Number(m[1]) };
 }
 
 export function openSites(to: SitesRoute = { page: 'list' }): void {
-    navigateTo(to.page === 'list' ? '/sites' : to.page === 'suggested' ? '/sites/suggested' : `/sites/${to.id}`);
+    navigateTo(to.page === 'site' ? `/sites/${to.id}` : to.page === 'list' ? '/sites' : `/sites/${to.page}`);
 }
 
 /** "3 switches, 2 APs, 4 other" from type counts. */

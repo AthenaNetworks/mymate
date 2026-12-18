@@ -525,6 +525,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
 
     // Sites: physical locations (towers, fiber cabinets, POPs) devices sit at. Devices
     // inherit their site's coordinates on the geo map, so a whole tower places at once.
+    // Devices at no site, for the Sites page's third tab. Before the resource, so "unsited"
+    // isn't read as a site id.
+    Route::get('sites/unsited', [SiteController::class, 'unsited'])->name('sites.unsited');
     Route::apiResource('sites', SiteController::class)
         ->only(['index', 'show', 'store', 'update', 'destroy']);
     // The Sites page: several sites' kind at once, a site's devices, adding/removing them by

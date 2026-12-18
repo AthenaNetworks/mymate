@@ -77,6 +77,24 @@ export interface SiteSuggestion {
     devices: { id: number; name: string; mgmt_ip: string | null; device_type: DeviceType; status: DeviceStatus }[];
 }
 
+/** A device at no site, with where Site health thinks it belongs and the maps it's on. */
+export interface UnsitedDevice extends SiteDevice {
+    /** Taken off a site by hand: nothing automatic puts it back. */
+    manual: boolean;
+    group: {
+        key: string;
+        kind: 'router' | 'block' | 'site';
+        /** The router's name, the block ("10.4"), or the site's name. */
+        label: string;
+        /** For a site grouping: behind a device there (topology), or most of its block is there. */
+        via: 'topology' | 'block' | 'site' | null;
+        site_id: number | null;
+    } | null;
+    /** Its address block, "10.4.x". */
+    block: string | null;
+    maps: { id: number; name: string }[];
+}
+
 export interface ApplyItem {
     name?: string | null;
     kind?: string | null;
@@ -90,6 +108,7 @@ export const sitesKeys = {
     devices: (id: number) => [...sitesKeys.all, 'devices', id] as const,
     candidates: (id: number, by: string, value: string) => [...sitesKeys.all, 'candidates', id, by, value] as const,
     suggestions: () => [...sitesKeys.all, 'suggestions'] as const,
+    unsited: () => [...sitesKeys.all, 'unsited'] as const,
     kinds: () => ['site-kinds'] as const,
 };
 
@@ -139,6 +158,15 @@ export function useSiteSuggestions(enabled: boolean) {
     });
 }
 
+/** Devices at no site. Admin-only on the server, so only ask when the operator is one. */
+export function useUnsitedDevices(enabled: boolean) {
+    return useQuery({
+        queryKey: sitesKeys.unsited(),
+        enabled,
+        queryFn: async (): Promise<UnsitedDevice[]> => (await apiClient.get<{ data: UnsitedDevice[] }>('/sites/unsited')).data.data,
+    });
+}
+
 function useInvalidateSites() {
     const qc = useQueryClient();
     return () => {
@@ -185,6 +213,16 @@ export function useAddSiteDevices(siteId: number) {
     const done = useInvalidateSites();
     return useMutation({
         mutationFn: async (deviceIds: number[]): Promise<number> =>
+            (await apiClient.post<{ data: { assigned: number } }>(`/sites/${siteId}/devices`, { device_ids: deviceIds })).data.data.assigned,
+        onSuccess: done,
+    });
+}
+
+/** Put devices at a site by hand, the site chosen at call time (the unsited list's Move). */
+export function useMoveDevicesToSite() {
+    const done = useInvalidateSites();
+    return useMutation({
+        mutationFn: async ({ siteId, deviceIds }: { siteId: number; deviceIds: number[] }): Promise<number> =>
             (await apiClient.post<{ data: { assigned: number } }>(`/sites/${siteId}/devices`, { device_ids: deviceIds })).data.data.assigned,
         onSuccess: done,
     });

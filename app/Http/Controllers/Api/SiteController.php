@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\DeviceType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Site\StoreSiteRequest;
 use App\Http\Requests\Site\UpdateSiteRequest;
@@ -14,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
@@ -84,6 +86,46 @@ class SiteController extends Controller
         $n = Site::query()->whereIn('id', $data['site_ids'])->update(['kind' => $data['kind'], 'updated_at' => now()]);
 
         return response()->json(['data' => ['updated' => $n]]);
+    }
+
+    /**
+     * Devices at no site, for the Sites page. Each carries the grouping Site health puts it in
+     * (behind a router, an address block, or leaning towards a site it isn't at yet) and the maps
+     * it's on. Devices taken off a site by hand come too, flagged manual, so the page can show
+     * them on request. Admin only, like the suggestions: it lists the whole fleet.
+     */
+    public function unsited(Request $request): JsonResponse
+    {
+        abort_unless($request->user()?->isAdmin(), 403);
+
+        $devices = Device::query()->whereNull('site_id')->where('device_type', '!=', DeviceType::Internet->value)
+            ->orderBy('name')->get(['id', 'name', 'alias', 'mgmt_ip', 'device_type', 'status', 'site_source']);
+        $maps = [];
+        foreach (DB::table('device_map_positions as p')->join('maps as m', 'm.id', '=', 'p.map_id')
+            ->join('devices as d', 'd.id', '=', 'p.device_id')->whereNull('d.site_id')
+            ->orderBy('m.name')->get(['p.device_id', 'm.id', 'm.name']) as $row) {
+            $maps[$row->device_id][] = ['id' => (int) $row->id, 'name' => (string) $row->name];
+        }
+        $groups = SiteGroups::build(Upstreams::build(), 'auto');
+
+        return response()->json(['data' => $devices->map(function (Device $d) use ($groups, $maps) {
+            $key = $groups->of($d->id);
+            $kind = $key !== null ? explode(':', $key, 2)[0] : null;
+
+            return $this->deviceRow($d) + [
+                'manual' => $d->site_source === 'manual',
+                'group' => $key === null ? null : [
+                    'key' => $key,
+                    'kind' => $kind, // router | block | site
+                    'label' => $groups->label($key),
+                    // How a device leans towards a site: behind something there, or its block mostly is.
+                    'via' => $groups->sourceOf($d->id),
+                    'site_id' => $kind === 'site' ? (int) substr($key, 5) : null,
+                ],
+                'block' => ($b = SiteGroups::block((string) $d->mgmt_ip, 'auto')) !== null ? $b.'.x' : null,
+                'maps' => $maps[$d->id] ?? [],
+            ];
+        })]);
     }
 
     /** The devices at a site, compact, for its page. Restricted operators see only their own. */

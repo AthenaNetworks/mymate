@@ -3,16 +3,17 @@ import { Buildings, Plus } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import { kindLabel, SOURCE_LABEL, useSaveSite, useSetSitesKind, useSiteKinds, useSitesPage, useSiteSuggestions, type SiteRow, type SiteSource } from '../api/sites';
+import { kindLabel, SOURCE_LABEL, useSaveSite, useSetSitesKind, useSiteKinds, useSitesPage, useSiteSuggestions, useUnsitedDevices, type SiteRow, type SiteSource } from '../api/sites';
 import { card, field, openSites, primaryBtn, quietBtn, td, th, useSitesRoute } from '../lib/ui';
 import { SiteSuggestionsList } from './SiteSuggestionsList';
 import { SitePage } from './SitePage';
+import { UnsitedDevicesList } from './UnsitedDevicesList';
 
 /**
  * The Sites page: the places devices are at. A site gives its devices one location on the
  * geo map, and Site health compares each device with the others at its site.
  * /sites lists them, /sites/suggested offers new ones from the groupings Site health already
- * makes, and /sites/{id} is one site.
+ * makes, /sites/unsited lists the devices at no site, and /sites/{id} is one site.
  */
 export function SitesView() {
     const route = useSitesRoute();
@@ -23,7 +24,7 @@ export function SitesView() {
             <div className="animate-rise space-y-5">
                 <Header />
                 <Tabs current={route.page} />
-                {route.page === 'suggested' ? <SiteSuggestionsList /> : <SitesList />}
+                {route.page === 'suggested' ? <SiteSuggestionsList /> : route.page === 'unsited' ? <UnsitedDevicesList /> : <SitesList />}
             </div>
         </div>
     );
@@ -98,10 +99,11 @@ function NewSiteForm({ onDone }: { onDone: () => void }) {
     );
 }
 
-function Tabs({ current }: { current: 'list' | 'suggested' }) {
+function Tabs({ current }: { current: 'list' | 'suggested' | 'unsited' }) {
     const isAdmin = useIsAdmin();
     const { data: sites } = useSitesPage();
     const { data: suggestions } = useSiteSuggestions(isAdmin);
+    const { data: unsited } = useUnsitedDevices(isAdmin);
     const tab = (active: boolean) =>
         `-mb-px border-b-2 px-3 py-2 text-sm transition ${active ? 'border-emerald-400 font-semibold text-white' : 'border-transparent text-white/60 hover:text-white'}`;
     return (
@@ -115,6 +117,11 @@ function Tabs({ current }: { current: 'list' | 'suggested' }) {
                     {suggestions !== undefined && (
                         <span className="ml-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">{suggestions.length}</span>
                     )}
+                </button>
+            )}
+            {isAdmin && (
+                <button type="button" aria-current={current === 'unsited' ? 'page' : undefined} onClick={() => openSites({ page: 'unsited' })} className={tab(current === 'unsited')}>
+                    Devices without a site <span className="text-white/45">{unsited ? unsited.filter((d) => !d.manual).length : ''}</span>
                 </button>
             )}
         </nav>

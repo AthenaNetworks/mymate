@@ -1918,6 +1918,42 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { data: { type: object, properties: { removed: { type: integer } } } } }
+  /sites/unsited:
+    get:
+      tags: [Sites]
+      summary: Devices at no site
+      description: >-
+        Admin only. Every device with no site (internet devices left out), with the grouping Site
+        health puts it in and the maps it's on. Devices taken off a site by hand are included with
+        manual true.
+      responses:
+        "200":
+          description: Devices without a site.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteDevice" }
+                        - type: object
+                          properties:
+                            manual: { type: boolean, description: "Taken off a site by hand" }
+                            group:
+                              type: object
+                              nullable: true
+                              properties:
+                                key: { type: string, example: "router:42" }
+                                kind: { type: string, enum: [router, block, site] }
+                                label: { type: string, description: "The router's name, the block, or the site's name" }
+                                via: { type: string, nullable: true, enum: [site, topology, block], description: "How it was grouped" }
+                                site_id: { type: integer, nullable: true, description: "For kind site: the site it leans towards" }
+                            block: { type: string, nullable: true, example: "10.4.x" }
+                            maps: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "403": { description: Not an admin }
   /sites/kind:
     post:
       tags: [Sites]

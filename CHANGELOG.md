@@ -30,6 +30,11 @@ of commit subjects.
   everything behind a device, or an address range. Devices added or taken off by hand are never
   moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
   the list and change their kind at once.
+- Devices without a site: a new tab on the Sites page lists every device at no site, with the
+  router or address range Site health groups it with and the maps it's on, sortable by any column.
+  Tick devices, or a whole group at once, and put them at a site or make a new site from them. A
+  device whose group is mostly at a site already can be moved there in one click. Devices taken
+  off a site by hand are hidden unless you ask for them.
 - Suggested sites: the Sites page offers the groupings Site health already makes (the devices
   behind each router, then the address range they share) as sites to create, named from the
   router. Several can be merged into one site, and devices that lean towards an existing site are

@@ -93,7 +93,7 @@ const VIEW_TO_PATH: Record<View, string> = {
     backups: '/backups',
     settings: '/settings',
     import: '/import',
-    sites: '/sites', // also /sites/suggested and /sites/{id}, see SITES_PAGE
+    sites: '/sites', // also /sites/suggested, /sites/unsited and /sites/{id}, see SITES_PAGE
 };
 
 // The full device page (/devices/{id}, /devices/{id}/ports/{ifId}) carries ids in its path,
@@ -105,8 +105,8 @@ const DEVICE_PAGE = /^\/devices\/\d+(\/ports\/\d+)?$/;
 // old links still open it.
 const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 
-// The Sites page's sub-pages: the suggestions list and one site's page.
-const SITES_PAGE = /^\/sites\/(suggested|\d+)$/;
+// The Sites page's sub-pages: the suggestions, devices without a site, and one site's page.
+const SITES_PAGE = /^\/sites\/(suggested|unsited|\d+)$/;
 
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
