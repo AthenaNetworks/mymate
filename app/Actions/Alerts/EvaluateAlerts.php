@@ -157,8 +157,17 @@ class EvaluateAlerts
         $open = AlertEvent::withShadow()->where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->get()->keyBy('dedupe_key');
 
-        foreach ($active as $key => $item) {
-            [$message, $evidence, $cause] = ActiveAlert::split($item);
+        // An alert grouped under a bigger one upstream (connection_health) is recorded and linked
+        // to it, but not sent on its own: the root alert speaks for it. Roots are handled first so
+        // their events exist by the time the alerts under them look for them.
+        $active = array_map(ActiveAlert::from(...), $active);
+        $roots = array_filter($active, fn (ActiveAlert $a) => $a->rootKey === null);
+        $active = $roots + array_diff_key($active, $roots);
+
+        foreach ($active as $key => $alert) {
+            $message = $alert->message;
+            $evidence = $alert->evidenceOrNull();
+            $cause = $alert->cause;
             // Maintenance window: freeze this device's alerts - don't fire or promote while
             // it's suppressed (its existing events, if any, stay as they are).
             if ($this->coveredByMaintenance($key, $guard)) {
@@ -166,10 +175,13 @@ class EvaluateAlerts
             }
 
             $event = $open->get($key);
+            $rootId = $alert->rootKey === null ? null : $open->get($alert->rootKey)?->id;
+            $grouped = $rootId !== null;
+            $hold = max($durationMin, $alert->holdMinutes);
 
             if ($event === null) {
                 // First sighting of this breach.
-                if ($durationMin === 0) {
+                if ($hold === 0) {
                     $fired = AlertEvent::create([
                         'alert_policy_id' => $policy->id,
                         'dedupe_key' => $key,
@@ -177,40 +189,56 @@ class EvaluateAlerts
                         'message' => $message,
                         'evidence' => $evidence,
                         'cause' => $cause,
+                        'root_event_id' => $rootId,
                         'shadow' => $shadow,
                         'breach_started_at' => now(),
                         'fired_at' => now(),
                     ]);
-                    $this->sender->send($policy, $fired);
+                    if (! $grouped) {
+                        $this->sender->send($policy, $fired);
+                    }
+                    $open->put($key, $fired);
                 } else {
                     // Start the clock - don't notify yet.
-                    AlertEvent::create([
+                    $open->put($key, AlertEvent::create([
                         'alert_policy_id' => $policy->id,
                         'dedupe_key' => $key,
                         'status' => 'pending',
                         'message' => $message,
                         'evidence' => $evidence,
                         'cause' => $cause,
+                        'root_event_id' => $rootId,
                         'shadow' => $shadow,
                         'breach_started_at' => now(),
-                    ]);
+                    ]));
                 }
 
                 continue;
             }
 
+            // The alert upstream cleared (or never fired) while this one goes on: it's news now.
+            $detached = $event->root_event_id !== null && ! $grouped;
+            if ($event->root_event_id !== $rootId) {
+                $event->update(['root_event_id' => $rootId]);
+            }
+
             // Sustained long enough -> promote pending to firing + notify.
             if ($event->status === 'pending'
                 && $event->breach_started_at !== null
-                && $event->breach_started_at->copy()->addMinutes($durationMin)->isPast()) {
+                && $event->breach_started_at->copy()->addMinutes($hold)->isPast()) {
                 // The numbers as they are when it fires are the ones the notification states.
                 $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'fired_at' => now()]);
-                $this->sender->send($policy, $event);
+                if (! $grouped) {
+                    $this->sender->send($policy, $event);
+                }
             } elseif ($event->status === 'resolving') {
                 // Re-breached before the recovery window elapsed - it never really recovered.
                 // Revert to firing; no new down notification (dedupe - same ongoing outage)
                 // and no recovery notification (it didn't actually resolve).
                 $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'recovery_started_at' => null]);
+            } elseif ($event->status === 'firing' && $detached && ! $event->delivered) {
+                $event->update(['message' => $message, 'evidence' => $evidence, 'cause' => $cause]);
+                $this->sender->send($policy, $event);
             }
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
         }
@@ -242,7 +270,7 @@ class EvaluateAlerts
             if ($event->status === 'firing') {
                 if ($durationMin === 0) {
                     $event->update(['status' => 'resolved', 'resolved_at' => now()]);
-                    if ($notifyRecovery) {
+                    if ($notifyRecovery && self::wasSentAlone($event)) {
                         $this->sender->sendRecovery($policy, $event);
                     }
                 } else {
@@ -256,12 +284,21 @@ class EvaluateAlerts
             if ($event->recovery_started_at !== null
                 && $event->recovery_started_at->copy()->addMinutes($durationMin)->isPast()) {
                 $event->update(['status' => 'resolved', 'resolved_at' => now()]);
-                if ($notifyRecovery) {
+                if ($notifyRecovery && self::wasSentAlone($event)) {
                     $this->sender->sendRecovery($policy, $event);
                 }
             }
             // Else still within the recovery window - keep waiting.
         }
+    }
+
+    /**
+     * Whether an event was announced on its own, so its recovery should be too. One that only ever
+     * sat under an upstream alert was never sent, and its recovery isn't news either.
+     */
+    private static function wasSentAlone(AlertEvent $event): bool
+    {
+        return $event->root_event_id === null || $event->delivered;
     }
 
     /**

@@ -38,6 +38,13 @@ of commit subjects.
   the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
   speed. The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page
   has a Trial run checkbox for any policy and lists what policies on trial would have sent.
+- Connection health alerts are grouped by upstream: when a device's upstream (its parent, or the
+  internet device it's linked to) is unhealthy too, its alert is listed under the upstream's alert,
+  which names it, instead of being sent on its own. A device with an upstream waits 20 minutes
+  (a policy setting) before it alerts alone, so an upstream that crosses the line a little later
+  still takes it in. If the upstream recovers and the device doesn't, the device's alert is sent
+  then. A router that gets worse while one of its internet connections is down is reported as a
+  failover. The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
 
 ### Fixed
 - Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power

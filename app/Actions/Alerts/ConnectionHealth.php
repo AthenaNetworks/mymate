@@ -7,6 +7,7 @@ use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\Link;
 use App\Models\NetworkInterface;
+use App\Support\Upstreams;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\DB;
  * busiest), path_change (slower with no loss) or provider (losing packets on a quiet link). A
  * port speed drop is its own event per port (`device:{id}:iface:{id}:speed`), because it tends
  * to last for days and shouldn't hide a later latency problem. Down devices are left to
- * device_down. Backtested on production in context/intelligent-latency-loss-monitor.md.
+ * device_down. A device whose upstream is unhealthy too is grouped under the upstream's alert
+ * (see group()). Backtested on production in context/intelligent-latency-loss-monitor.md.
  */
 final class ConnectionHealth
 {
@@ -54,6 +56,7 @@ final class ConnectionHealth
         'loss_critical_pct' => 5.0,
         'loss_ratio' => 10.0,
         'flap_drops' => 3,
+        'upstream_grace_minutes' => 20,
     ];
 
     /** Answered samples a window needs before it is judged (a window is one sample a minute). */
@@ -77,7 +80,7 @@ final class ConnectionHealth
         }
         $wanPorts = $this->wanPorts($targets);
 
-        return $this->health($targets, $wanPorts, $p, $now)
+        return $this->group($this->health($targets, $wanPorts, $p, $now), $targets, $p)
             + $this->speedDrops($targets, $wanPorts, $now);
     }
 
@@ -309,6 +312,96 @@ final class ConnectionHealth
         }
 
         return $out;
+    }
+
+    /**
+     * Upstream grouping. A device whose upstream (explicit parent, or the internet device its link
+     * leads to) is unhealthy too is most likely suffering from that upstream: its alert is put under
+     * the highest unhealthy ancestor's, which lists it, and isn't sent on its own. So a sick provider
+     * makes one alert, not one for the provider's IP and another for the router behind it.
+     *
+     * A device with upstreams holds at least `upstream_grace_minutes` before it fires alone, so an
+     * upstream that crosses the line a little later still takes it in. And a device that is worse
+     * while one of its upstreams is down is most likely running on its other connection: cause
+     * failover.
+     *
+     * @param  array<string, ActiveAlert>  $alerts  the health alerts, keyed device:{id}:health
+     * @param  array<int, Device>  $targets
+     * @param  array<string, float>  $p
+     * @return array<string, ActiveAlert>
+     */
+    private function group(array $alerts, array $targets, array $p): array
+    {
+        if ($alerts === []) {
+            return [];
+        }
+        $up = Upstreams::build();
+        $unhealthy = [];
+        foreach (array_keys($alerts) as $key) {
+            $unhealthy[self::deviceId($key)] = true;
+        }
+        $grace = (int) $p['upstream_grace_minutes'];
+
+        // Upstreams that are down, by name, for the failover cause.
+        $upIds = [];
+        foreach (array_keys($unhealthy) as $id) {
+            array_push($upIds, ...$up->of($id));
+        }
+        $down = $upIds === [] ? collect() : Device::query()
+            ->whereIntegerInRaw('id', array_unique($upIds))
+            ->where('status', DeviceStatus::Down)
+            ->get(['id', 'name', 'mgmt_ip'])->keyBy('id');
+
+        $out = [];
+        $behind = [];
+        foreach ($alerts as $key => $alert) {
+            $id = self::deviceId($key);
+            $root = $up->highestIn($id, $unhealthy);
+            $hold = $up->of($id) === [] ? 0 : $grace;
+            if ($root !== null) {
+                $behind[$root][] = self::label($targets[$id]);
+                $out[$key] = $alert->with([
+                    'message' => $alert->message.' Upstream '.self::label($targets[$root]).' is unhealthy too.',
+                    'evidence' => $alert->evidence + ['upstream' => ['device_id' => $root, 'name' => $targets[$root]->name]],
+                    'rootKey' => "device:{$root}:health",
+                    'holdMinutes' => $hold,
+                ]);
+
+                continue;
+            }
+            $downUp = array_values(array_filter($up->of($id), fn (int $u) => isset($down[$u])));
+            if ($downUp !== [] && $alert->cause !== 'flapping') {
+                $names = array_map(fn (int $u) => self::label($down[$u]), $downUp);
+                $out[$key] = $alert->with([
+                    'message' => preg_replace('/ Likely cause: .*$/', '', $alert->message)
+                        .' Likely cause: failover, '.implode(', ', $names).(count($names) === 1 ? ' is' : ' are').' down.',
+                    'evidence' => $alert->evidence + ['upstream_down' => $downUp],
+                    'cause' => 'failover',
+                    'holdMinutes' => $hold,
+                ]);
+
+                continue;
+            }
+            $out[$key] = $alert->with(['holdMinutes' => $hold]);
+        }
+
+        // Each root lists what's behind it.
+        foreach ($behind as $root => $names) {
+            $key = "device:{$root}:health";
+            $alert = $out[$key];
+            sort($names);
+            $out[$key] = $alert->with([
+                'message' => $alert->message.' Also affected behind it: '.implode(', ', $names).'.',
+                'evidence' => $alert->evidence + ['behind' => count($names)],
+            ]);
+        }
+
+        return $out;
+    }
+
+    private static function deviceId(string $key): int
+    {
+        return (int) explode(':', $key)[1];
     }
 
     /**

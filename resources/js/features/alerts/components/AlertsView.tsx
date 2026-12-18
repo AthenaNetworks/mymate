@@ -41,6 +41,7 @@ const HEALTH_DEFAULTS = {
     loss_critical_pct: 5,
     loss_ratio: 10,
     flap_drops: 3,
+    upstream_grace_minutes: 20,
 } as const;
 
 type HealthKey = keyof typeof HEALTH_DEFAULTS;
@@ -53,6 +54,7 @@ const HEALTH_FIELDS: { key: HealthKey; label: string; hint: string; min: number;
     { key: 'loss_critical_pct', label: 'Critical loss (%)', hint: 'marked critical from here', min: 0.1, max: 100, step: '0.5' },
     { key: 'loss_ratio', label: 'Loss ratio', hint: 'and at least this many times the usual loss', min: 1, max: 1000, step: '1' },
     { key: 'flap_drops', label: 'Drops for flapping', hint: 'in 30 min, each a minute or more', min: 2, max: 30, step: '1' },
+    { key: 'upstream_grace_minutes', label: 'Upstream grace (min)', hint: 'a device with an upstream waits this long, so a sick upstream can take it in', min: 0, max: 120, step: '1' },
 ];
 
 /** connection_health: how far above each connection's usual figures counts, and what it watches. */
@@ -62,8 +64,9 @@ function ConnectionHealthFields({ params, onChange }: { params: AlertPolicyParam
             <p className="px-1 text-[11px] text-white/35">
                 Watches internet devices and devices with a port described "WAN...", against each one's usual figures
                 from the nightly baseline: latency over the last 10 min, loss over the last hour, drops in the last 30
-                min, and WAN ports that negotiated slower than they were. Down devices are left to "Device down". Try
-                it as a trial run first.
+                min, and WAN ports that negotiated slower than they were. A device whose upstream (its parent, or the
+                internet device it's linked to) is unhealthy too is listed under the upstream's alert instead of
+                being sent on its own. Down devices are left to "Device down". Try it as a trial run first.
             </p>
             {HEALTH_FIELDS.map((f) => (
                 <label key={f.key} className="flex items-center justify-between gap-3 text-sm text-white/70">
@@ -902,7 +905,25 @@ const CAUSE_LABEL: Record<string, string> = {
     path_change: 'path change',
     flapping: 'flapping',
     port_speed: 'port speed',
+    failover: 'failover',
 };
+
+/**
+ * Alerts grouped under an upstream alert (root_event_id) are folded into it: the root shows how many
+ * are behind it, and they don't get rows of their own while it's listed.
+ */
+function foldGrouped(events: AlertEvent[]): { event: AlertEvent; behind: number }[] {
+    const listed = new Set(events.map((e) => e.id));
+    const behind = new Map<number, number>();
+    for (const e of events) {
+        if (e.root_event_id !== null && listed.has(e.root_event_id)) {
+            behind.set(e.root_event_id, (behind.get(e.root_event_id) ?? 0) + 1);
+        }
+    }
+    return events
+        .filter((e) => e.root_event_id === null || !listed.has(e.root_event_id))
+        .map((event) => ({ event, behind: behind.get(event.id) ?? 0 }));
+}
 
 /** What the policies on trial would have sent, so they can be judged before they go live. */
 function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
@@ -914,7 +935,7 @@ function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
                 <p className="text-xs text-white/40">Nothing yet.</p>
             ) : (
                 <div className="space-y-1.5">
-                    {events.slice(0, 30).map((e) => (
+                    {foldGrouped(events).slice(0, 30).map(({ event: e, behind }) => (
                         <div key={e.id} className="flex items-start gap-2 text-xs">
                             <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'resolved' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                             <span className="min-w-0 flex-1 text-white/75">
@@ -922,6 +943,7 @@ function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
                                 <span className="ml-1.5 text-white/35">
                                     {e.policy_name}
                                     {e.cause ? ` · ${CAUSE_LABEL[e.cause] ?? e.cause}` : ''}
+                                    {behind > 0 ? ` · +${behind} behind it` : ''}
                                     {e.resolved_at ? ` · cleared ${relativeTime(e.resolved_at)}` : ''}
                                 </span>
                             </span>
@@ -975,10 +997,15 @@ export function AlertsView() {
                         <p className="text-xs text-white/40">No alerts yet.</p>
                     ) : (
                         <div className="space-y-1.5">
-                            {events.slice(0, 12).map((e) => (
+                            {foldGrouped(events).slice(0, 12).map(({ event: e, behind }) => (
                                 <div key={e.id} className="flex items-center gap-2 text-xs">
                                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'firing' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
                                     <span className="min-w-0 flex-1 truncate text-white/75">{e.message}</span>
+                                    {behind > 0 && (
+                                        <span className="shrink-0 text-white/40" title="Alerts grouped under this one, not sent on their own">
+                                            +{behind} behind it
+                                        </span>
+                                    )}
                                     {e.acknowledged_at ? (
                                         <button
                                             onClick={() => ack.mutate(e.id)}

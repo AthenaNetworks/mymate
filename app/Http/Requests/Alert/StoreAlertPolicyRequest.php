@@ -41,6 +41,7 @@ class StoreAlertPolicyRequest extends FormRequest
             'params.loss_critical_pct' => ['nullable', 'numeric', 'min:0.1', 'max:100'],
             'params.loss_ratio' => ['nullable', 'numeric', 'min:1', 'max:1000'],
             'params.flap_drops' => ['nullable', 'integer', 'min:2', 'max:30'],
+            'params.upstream_grace_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.

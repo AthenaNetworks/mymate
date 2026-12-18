@@ -44,7 +44,7 @@ class ConnectionHealthAlertTest extends TestCase
     {
         $policy = AlertPolicy::factory()->create([
             'condition' => AlertCondition::ConnectionHealth,
-            'params' => ['shadow' => true] + $params,
+            'params' => $params + ['shadow' => true],
             'scope' => $scope,
         ]);
         $policy->transports()->attach(AlertTransport::factory()->create());
@@ -320,6 +320,124 @@ class ConnectionHealthAlertTest extends TestCase
         $this->assertEqualsWithDelta(50.0, $event->evidence['latency']['p10_ms'], 0.01);
     }
 
+    /** An internet device on the router's WAN port, linked the way the topology page links them. */
+    private function isp(Device $router, string $name = 'ISP'): Device
+    {
+        $isp = Device::factory()->create(['status' => DeviceStatus::Up, 'device_type' => DeviceType::Internet, 'name' => $name]);
+        Link::create(['a_device_id' => $isp->id, 'b_device_id' => $router->id, 'b_interface_id' => $router->interfaces()->first()->id]);
+
+        return $isp;
+    }
+
+    /** Time passes and the pings keep coming in the same pattern: move them along with the clock. */
+    private function later(int $minutes): void
+    {
+        $this->now = $this->now->copy()->addMinutes($minutes);
+        $this->travelTo($this->now);
+        DB::update('UPDATE ping_samples SET ts = ts + make_interval(mins => ?)', [$minutes]);
+    }
+
+    private function slow(Device $device): void
+    {
+        $this->baseline($device);
+        $this->pings($device, fn (int $i): float => $i <= 10 ? 60.0 : 21.0);
+    }
+
+    public function test_a_router_behind_a_sick_provider_is_grouped_under_it_and_not_sent_on_its_own(): void
+    {
+        $this->policy(['shadow' => false]);
+        $router = $this->router();
+        $isp = $this->isp($router, 'Spectrum');
+        $this->slow($router);
+        $this->slow($isp);
+
+        $this->evaluate();
+
+        $root = AlertEvent::where('dedupe_key', "device:{$isp->id}:health")->sole();
+        $child = AlertEvent::where('dedupe_key', "device:{$router->id}:health")->sole();
+        $this->assertNull($root->root_event_id);
+        $this->assertSame($root->id, $child->root_event_id);
+        $this->assertSame('firing', $root->status);
+        $this->assertStringContainsString('Also affected behind it: Site Router', $root->message);
+        $this->assertSame(1, $root->evidence['behind']);
+        $this->assertStringContainsString('Upstream Spectrum', $child->message);
+        // the router waits out the grace period, and then it's grouped: one message in all
+        $this->assertSame('pending', $child->status);
+        Http::assertSentCount(1);
+
+        $this->later(21);
+        $this->evaluate();
+        $this->assertSame('firing', $child->fresh()->status);
+        Http::assertSentCount(1);
+
+        // both recover: only the root's recovery is sent
+        DB::table('ping_samples')->update(['rtt_ms' => 21.0]);
+        $this->evaluate();
+        $this->assertSame(['resolved', 'resolved'], AlertEvent::orderBy('id')->pluck('status')->all());
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_device_with_upstreams_holds_for_the_grace_period_and_one_without_fires_at_once(): void
+    {
+        $this->policy(['shadow' => false]);
+        $router = $this->router();
+        $this->isp($router); // healthy
+        $this->slow($router);
+        $alone = $this->router(['name' => 'Alone']);
+        $this->slow($alone);
+
+        $this->evaluate();
+
+        $this->assertSame('pending', AlertEvent::where('dedupe_key', "device:{$router->id}:health")->sole()->status);
+        $this->assertSame('firing', AlertEvent::where('dedupe_key', "device:{$alone->id}:health")->sole()->status);
+        Http::assertSentCount(1);
+
+        $this->later(21);
+        $this->evaluate();
+        $this->assertSame('firing', AlertEvent::where('dedupe_key', "device:{$router->id}:health")->sole()->status);
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_grouped_alert_is_sent_once_its_upstream_clears_and_it_carries_on(): void
+    {
+        $this->policy(['shadow' => false, 'upstream_grace_minutes' => 0]);
+        $router = $this->router();
+        $isp = $this->isp($router);
+        $this->slow($router);
+        $this->slow($isp);
+        $this->evaluate();
+        Http::assertSentCount(1); // the ISP's
+        $child = AlertEvent::where('dedupe_key', "device:{$router->id}:health")->sole();
+        $this->assertSame('firing', $child->status);
+        $this->assertNotNull($child->root_event_id);
+
+        DB::table('ping_samples')->where('device_id', $isp->id)->update(['rtt_ms' => 21.0]);
+        $this->evaluate();
+        $this->evaluate(); // and not again on the next pass
+
+        $child->refresh();
+        $this->assertNull($child->root_event_id);
+        $this->assertSame('firing', $child->status);
+        $this->assertStringNotContainsString('Upstream', $child->message);
+        Http::assertSentCount(3); // + the ISP's recovery, + the router on its own
+    }
+
+    public function test_a_router_slower_while_one_of_its_connections_is_down_has_failed_over(): void
+    {
+        $this->policy();
+        $router = $this->router();
+        $isp = $this->isp($router, 'Spectrum');
+        $isp->update(['status' => DeviceStatus::Down]);
+        $this->slow($router);
+
+        $this->evaluate();
+
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame('failover', $event->cause);
+        $this->assertSame([$isp->id], $event->evidence['upstream_down']);
+        $this->assertMatchesRegularExpression('/Likely cause: failover, Spectrum \\([0-9.]+\\) is down\\.$/', $event->message);
+    }
+
     public function test_the_policy_api_accepts_and_checks_the_thresholds(): void
     {
         $this->actingAsUser();
@@ -330,6 +448,7 @@ class ConnectionHealthAlertTest extends TestCase
         $this->postJson('/api/alert-policies', $base + ['params' => [
             'shadow' => true, 'duration_minutes' => 20, 'latency_margin_ms' => 5, 'latency_margin_pct' => 25,
             'latency_ratio' => 1.3, 'loss_pct' => 3, 'loss_critical_pct' => 5, 'loss_ratio' => 10, 'flap_drops' => 3,
+            'upstream_grace_minutes' => 20,
         ]])->assertCreated();
 
         $saved = AlertPolicy::where('condition', 'connection_health')->sole();

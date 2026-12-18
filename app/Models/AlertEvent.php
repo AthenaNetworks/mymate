@@ -29,6 +29,7 @@ class AlertEvent extends Model
     protected $casts = [
         'delivered' => 'boolean',
         'evidence' => 'array',
+        'root_event_id' => 'integer',
         'shadow' => 'boolean',
         'breach_started_at' => 'datetime',
         'fired_at' => 'datetime',
