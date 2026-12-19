@@ -13,6 +13,12 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Right-click an empty part of a map to add something exactly there: a device, an internet
+  object, a static object, a map, a note or an image. These follow the toolbar's order, above
+  Paste note. Before, only notes could be added at the click. The toolbar's buttons are
+  unchanged: they still place a new item in the middle of the view, and a new map at 0,0.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

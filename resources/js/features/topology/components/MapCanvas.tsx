@@ -87,6 +87,10 @@ function sameFace(a: FaceSensorReading[], b: FaceSensorReading[]): boolean {
 
 // Defined at module level so React Flow doesn\'t re-render the whole graph each render.
 const nodeTypes = { device: DeviceNode, portal: MapPortalNode, childmap: ChildMapNode, note: MapNoteNode, image: MapImageNode };
+
+// Add device pre-fills for the toolbar's Internet and Static buttons (and their right-click twins).
+const INTERNET_DEFAULTS: DeviceDialogDefaults = { name: 'Internet', mgmt_ip: '1.1.1.1', device_type: 'internet', poll_method: 'none' };
+const STATIC_DEFAULTS: DeviceDialogDefaults = { name: 'Switch', mgmt_ip: '', device_type: 'switch', poll_method: 'none' };
 const edgeTypes = { util: UtilEdge, mapLink: MapLinkEdge, childLink: ChildLinkEdge };
 
 // Child-map nodes are keyed with this prefix so they never collide with device ids.
@@ -253,8 +257,10 @@ export function MapCanvas() {
     const [linkHover, setLinkHover] = useState<LinkHover | null>(null);
     useEffect(() => setLinkHover(null), [activeMapId]); // a link can be on more than one map
     const [deleteLinkId, setDeleteLinkId] = useState<number | null>(null);
-    const [addChildMap, setAddChildMap] = useState(false); // "Add map" dialog (place a child map)
-    const [addImage, setAddImage] = useState(false); // image library picker (GitHub #53)
+    // "Add map" dialog (place a child map) and the image library picker (GitHub #53). `at` is the
+    // flow position to place at (a right-click on the canvas); without it, the middle of the view.
+    const [addChildMap, setAddChildMap] = useState<{ at?: { x: number; y: number } } | null>(null);
+    const [addImage, setAddImage] = useState<{ at?: { x: number; y: number } } | null>(null);
     const [deleteMapLinkId, setDeleteMapLinkId] = useState<number | null>(null);
     const [editMapLinkId, setEditMapLinkId] = useState<number | null>(null);
     const [detachChildId, setDetachChildId] = useState<number | null>(null); // remove a child-map node from this canvas
@@ -1387,10 +1393,10 @@ export function MapCanvas() {
                                             <button onClick={() => { setDeviceDialog({}); setToolsMenu(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/80 transition-colors hover:bg-white/10">
                                                 <Plus weight="bold" className="h-4 w-4 text-emerald-300" /> Add device
                                             </button>
-                                            <button onClick={() => { setDeviceDialog({ defaults: { name: 'Internet', mgmt_ip: '1.1.1.1', device_type: 'internet', poll_method: 'none' } }); setToolsMenu(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/80 transition-colors hover:bg-white/10">
+                                            <button onClick={() => { setDeviceDialog({ defaults: INTERNET_DEFAULTS }); setToolsMenu(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/80 transition-colors hover:bg-white/10">
                                                 <Globe weight="light" className="h-4 w-4 text-sky-300" /> Add internet object
                                             </button>
-                                            <button onClick={() => { setDeviceDialog({ defaults: { name: 'Switch', mgmt_ip: '', device_type: 'switch', poll_method: 'none' } }); setToolsMenu(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/80 transition-colors hover:bg-white/10">
+                                            <button onClick={() => { setDeviceDialog({ defaults: STATIC_DEFAULTS }); setToolsMenu(false); }} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs text-white/80 transition-colors hover:bg-white/10">
                                                 <Cube weight="light" className="h-4 w-4 text-amber-300" /> Add static object
                                             </button>
                                             <div className="my-1 h-px bg-white/10" />
@@ -1518,7 +1524,7 @@ export function MapCanvas() {
                                 <span className="hidden sm:inline">Add device</span>
                             </button>
                             <button
-                                onClick={() => setDeviceDialog({ defaults: { name: 'Internet', mgmt_ip: '1.1.1.1', device_type: 'internet', poll_method: 'none' } })}
+                                onClick={() => setDeviceDialog({ defaults: INTERNET_DEFAULTS })}
                                 title="Add a generic internet / upstream object - link a device's uplink interface back to it"
                                 className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white/75 transition-colors duration-300 ease-fluid hover:bg-white/10 hover:text-white active:scale-[0.98]"
                             >
@@ -1526,7 +1532,7 @@ export function MapCanvas() {
                                 <span className="hidden md:inline">Internet</span>
                             </button>
                             <button
-                                onClick={() => setDeviceDialog({ defaults: { name: 'Switch', mgmt_ip: '', device_type: 'switch', poll_method: 'none' } })}
+                                onClick={() => setDeviceDialog({ defaults: STATIC_DEFAULTS })}
                                 title="Add a static object with no IP (a dumb switch, patch panel...) - drawn and linked to, never polled"
                                 className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white/75 transition-colors duration-300 ease-fluid hover:bg-white/10 hover:text-white active:scale-[0.98]"
                             >
@@ -1534,7 +1540,7 @@ export function MapCanvas() {
                                 <span className="hidden md:inline">Static</span>
                             </button>
                             <button
-                                onClick={() => setAddChildMap(true)}
+                                onClick={() => setAddChildMap({})}
                                 title="Place another map as a node on this overview, then link them"
                                 className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white/75 transition-colors duration-300 ease-fluid hover:bg-white/10 hover:text-white active:scale-[0.98]"
                             >
@@ -1554,7 +1560,7 @@ export function MapCanvas() {
                                 <span className="hidden md:inline">Add note</span>
                             </button>
                             <button
-                                onClick={() => setAddImage(true)}
+                                onClick={() => setAddImage({})}
                                 title="Place a picture on this map - a logo, a legend, a photo"
                                 className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white/75 transition-colors duration-300 ease-fluid hover:bg-white/10 hover:text-white active:scale-[0.98]"
                             >
@@ -1843,7 +1849,8 @@ export function MapCanvas() {
                     );
                 })()}
 
-            {/* Right-click the empty canvas: paste here (from this map or another), or add a note. */}
+            {/* Right-click the empty canvas: add a device, object, map, note or image right where the click
+                was (the toolbar's adds, in its order), or paste notes there (from this map or another). */}
             {paneMenu !== null &&
                 (() => {
                     const count = noteClip.clipboard?.items.length ?? 0;
@@ -1854,6 +1861,43 @@ export function MapCanvas() {
                             onClose={() => setPaneMenu(null)}
                             items={[
                                 {
+                                    key: 'add-device',
+                                    label: 'Add device here',
+                                    icon: <Plus weight="bold" className="h-4 w-4 text-emerald-300" />,
+                                    onSelect: () => setDeviceDialog({ near: paneMenu.at }),
+                                },
+                                {
+                                    key: 'add-internet',
+                                    label: 'Add internet object here',
+                                    icon: <Globe weight="light" className="h-4 w-4 text-sky-300" />,
+                                    onSelect: () => setDeviceDialog({ defaults: INTERNET_DEFAULTS, near: paneMenu.at }),
+                                },
+                                {
+                                    key: 'add-static',
+                                    label: 'Add static object here',
+                                    icon: <Cube weight="light" className="h-4 w-4 text-amber-300" />,
+                                    onSelect: () => setDeviceDialog({ defaults: STATIC_DEFAULTS, near: paneMenu.at }),
+                                },
+                                {
+                                    key: 'add-map',
+                                    label: 'Add map here',
+                                    icon: <TreeStructure weight="light" className="h-4 w-4 text-indigo-300" />,
+                                    onSelect: () => setAddChildMap({ at: paneMenu.at }),
+                                },
+                                {
+                                    key: 'add-note',
+                                    label: 'Add note here',
+                                    icon: <Note weight="light" className="h-4 w-4 text-amber-300" />,
+                                    onSelect: () => activeMapId !== null && createMapNote.mutate({ mapId: activeMapId, text: 'New note', x: paneMenu.at.x, y: paneMenu.at.y }),
+                                },
+                                {
+                                    key: 'add-image',
+                                    label: 'Add image here',
+                                    icon: <ImageSquare weight="light" className="h-4 w-4 text-sky-300" />,
+                                    onSelect: () => setAddImage({ at: paneMenu.at }),
+                                },
+                                'divider',
+                                {
                                     key: 'paste',
                                     label: count > 1 ? `Paste ${count} notes` : 'Paste note',
                                     icon: <ClipboardText weight="light" className="h-4 w-4 text-sky-300" />,
@@ -1861,12 +1905,6 @@ export function MapCanvas() {
                                     disabled: count === 0,
                                     title: count === 0 ? 'Copy a note first - right-click it, or select it and press ' + shortcut('C') : undefined,
                                     onSelect: () => noteClip.pasteAt(paneMenu.at),
-                                },
-                                {
-                                    key: 'add-note',
-                                    label: 'Add note here',
-                                    icon: <Note weight="light" className="h-4 w-4 text-amber-300" />,
-                                    onSelect: () => activeMapId !== null && createMapNote.mutate({ mapId: activeMapId, text: 'New note', x: paneMenu.at.x, y: paneMenu.at.y }),
                                 },
                             ]}
                         />
@@ -2018,17 +2056,17 @@ export function MapCanvas() {
             {addImage && activeMapId !== null && (
                 <ImageLibraryDialog
                     title="Add an image to this map"
-                    onClose={() => setAddImage(false)}
+                    onClose={() => setAddImage(null)}
                     onPick={(asset) => {
-                        const pos = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+                        const pos = addImage.at ?? screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
                         const width = Math.min(240, Math.max(32, asset.width));
                         createMapImage.mutate({ mapId: activeMapId, image_asset_id: asset.id, x: pos.x - width / 2, y: pos.y, width });
-                        setAddImage(false);
+                        setAddImage(null);
                     }}
                 />
             )}
             {addChildMap && activeMapId !== null && (
-                <AddChildMapDialog mapId={activeMapId} onClose={() => setAddChildMap(false)} />
+                <AddChildMapDialog mapId={activeMapId} at={addChildMap.at} onClose={() => setAddChildMap(null)} />
             )}
 
             {/* Click a manual overview link -> set its medium + label. */}
