@@ -76,6 +76,9 @@ export interface Device {
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
     monitored: boolean; // false = polling paused (no throughput/metrics collected)
+    /** Drawn as paused: polling is off, so `status` is the last reading, frozen. Older servers leave it out. */
+    paused?: boolean;
+    paused_at?: string | null; // when it was paused; null if live or paused before this was recorded
     status: DeviceStatus;
     last_change: string | null;
     map_x: number;

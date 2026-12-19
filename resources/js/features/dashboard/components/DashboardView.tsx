@@ -90,7 +90,7 @@ function SelectionPanel({ total }: { total: number | null }) {
                             onChange={() => toggleDashboardId(d.id)}
                             className="h-4 w-4 shrink-0 accent-emerald-500"
                         />
-                        <StatusDot status={d.status} />
+                        <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                         <span className="min-w-0 flex-1 truncate">{d.name}</span>
                         <span className="shrink-0 font-mono text-[11px] text-white/35">{d.mgmt_ip}</span>
                     </label>

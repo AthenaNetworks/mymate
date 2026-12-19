@@ -28,6 +28,14 @@ class Device extends Model
                 $query->whereIn($query->getModel()->getTable().'.id', $user->visibleDeviceIds());
             }
         });
+
+        // Stamp when a device is paused, and clear it when it's resumed. Every way of pausing
+        // (the device dialog, the bulk edit, the API) saves through the model, so this catches all.
+        static::saving(function (Device $device): void {
+            if ($device->isDirty('monitored')) {
+                $device->paused_at = $device->monitored === false ? now() : null;
+            }
+        });
     }
 
     protected $fillable = [
@@ -48,6 +56,7 @@ class Device extends Model
         'poll_method' => PollMethod::class,
         'status' => DeviceStatus::class,
         'monitored' => 'boolean',
+        'paused_at' => 'datetime',
         'looking_glass' => 'boolean',
         'device_type' => DeviceType::class,
         'upgrade_status' => UpgradeStatus::class,
@@ -144,6 +153,16 @@ class Device extends Model
     public static function countsAsLive(bool $monitored): bool
     {
         return $monitored || (bool) config('mymate.demo.enabled');
+    }
+
+    /**
+     * Whether the console should draw this device as paused: polling is off, so its status is a
+     * frozen leftover rather than a reading. False on a demo install, whose devices are unmonitored
+     * on purpose (see countsAsLive()).
+     */
+    public function displaysAsPaused(): bool
+    {
+        return ! self::countsAsLive((bool) $this->monitored);
     }
 
     /** A static map object: no management IP, so never polled (see scopePollable). */

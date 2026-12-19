@@ -6,6 +6,7 @@ import { DeviceGlyph } from './DeviceGlyph';
 import { linkColor } from '../lib/linkColor';
 import { useDeviceTileMetric, setDeviceTileMetric } from '../../../lib/shellStore';
 import { useDevicePlacedFlash } from '../lib/mapToolsSession';
+import { pausedSince } from '../../../lib/paused';
 
 export type DeviceNodeData = {
     label: string;
@@ -26,6 +27,10 @@ export type DeviceNodeData = {
     latency_good_ms: number | null; // <= good -> green, >= bad -> red, between -> amber
     latency_bad_ms: number | null;
     faceSensors?: FaceSensorReading[]; // custom SNMP readings shown as labels on the card (GitHub #40)
+    // Polling is off, so `status` and the readings are frozen: the card is dimmed, never red, and
+    // shows when it was paused in place of the load bar. Older servers leave these out.
+    paused?: boolean;
+    paused_at?: string | null;
 };
 
 /** Compact a face-sensor value: drop a trailing .0, else one decimal ("22", "21.7", "1024"). */
@@ -114,7 +119,9 @@ const typeMeta: Record<DeviceType, { abbr: string; tint: string }> = {
 export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps) {
     const d = data as unknown as DeviceNodeData;
     const meta = typeMeta[d.device_type] ?? typeMeta.unknown;
-    const down = d.status === 'down';
+    const paused = d.paused === true;
+    // A paused device's "down" is a leftover from before it was paused, not an outage now.
+    const down = !paused && d.status === 'down';
 
     // The internet/upstream object isn't polled for load/cpu/mem - its health is latency.
     // Render a fixed LATENCY readout (rtt + loss) coloured by the device's quality band.
@@ -166,7 +173,9 @@ export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeP
                     ? 'z-10 scale-[1.02] ring-2 ring-emerald-400/90 shadow-[0_0_0_5px_rgba(16,185,129,0.14),0_18px_55px_-12px_rgba(16,185,129,0.55)]'
                     : down
                         ? 'animate-cardpulse ring-rose-500/70 shadow-[0_10px_34px_-10px_rgba(0,0,0,0.7)]'
-                        : 'ring-white/5 shadow-[0_10px_34px_-10px_rgba(0,0,0,0.7)]'
+                        : paused
+                            ? 'opacity-[0.62] ring-white/5'
+                            : 'ring-white/5 shadow-[0_10px_34px_-10px_rgba(0,0,0,0.7)]'
             }`}
         >
             {justPlaced && <span aria-hidden className="animate-placed pointer-events-none absolute inset-0 rounded-[1.25rem]" />}
@@ -179,7 +188,7 @@ export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeP
 
                 <div className="flex items-center gap-2.5">
                     <span
-                        className={`grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-lg ring-1 ${meta.tint}`}
+                        className={`grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-lg ring-1 ${paused ? 'bg-white/5 ring-white/10 grayscale' : meta.tint}`}
                         title={[d.vendor, d.model].filter(Boolean).join(' ') || meta.abbr}
                     >
                         <DeviceGlyph deviceId={Number(id)} vendor={d.vendor} model={d.model} type={d.device_type} icon={d.icon} iconColor={d.icon_color} className="h-5 w-5" />
@@ -188,11 +197,21 @@ export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeP
                         <div className="mm-node-label truncate text-sm font-semibold text-white/90">{d.label}</div>
                         <div className="mm-node-ip truncate text-[11px] tabular-nums text-white/40">{d.mgmt_ip ?? <span className="italic">static object</span>}</div>
                     </div>
-                    <StatusDot status={d.status} className="mt-0.5 self-start" />
+                    <StatusDot status={d.status} paused={paused} pausedAt={d.paused_at} className="mt-0.5 self-start" />
                 </div>
 
                 {/* A static object has no IP, so nothing is measured - no load/latency bar at all. */}
-                {d.mgmt_ip === null ? null : isInternet ? (
+                {d.mgmt_ip === null ? null : paused ? (
+                    /* Paused: nothing is measured, so no bar - when it was paused and its last status. */
+                    <div className="mt-2.5 flex min-w-0 items-center gap-2">
+                        <span className="mm-node-chip shrink-0 rounded bg-slate-300/10 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-slate-200 ring-1 ring-slate-300/25">
+                            PAUSED
+                        </span>
+                        <span className="truncate text-[11px] text-white/60">
+                            {pausedSince(d.paused_at) ? `since ${pausedSince(d.paused_at)} · ` : ''}last seen {d.status}
+                        </span>
+                    </div>
+                ) : isInternet ? (
                     /* Internet/upstream: a fixed LATENCY readout (rtt + optional loss badge),
                        coloured by the device's quality thresholds. No metric cycling. */
                     <div className="mt-2.5 flex items-center gap-2">
@@ -239,7 +258,7 @@ export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeP
                 )}
 
                 {/* Custom SNMP sensor labels on the device face (GitHub #40), Dude-style. */}
-                {d.faceSensors && d.faceSensors.length > 0 && (
+                {!paused && d.faceSensors && d.faceSensors.length > 0 && (
                     <div className="mt-2 space-y-0.5 border-t border-white/5 pt-1.5">
                         {d.faceSensors.slice(0, 4).map((s, i) => (
                             <div key={i} className="truncate text-[10px] leading-tight text-white/55" title={`${s.name}: ${fmtFace(s.value)}${s.unit ?? ''}`}>
