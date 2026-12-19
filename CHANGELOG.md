@@ -13,6 +13,14 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Device-down alerts can follow map links. A new option on a device-down policy, **Use map links
+  when no parent is set**, treats a device with no parent as sitting behind the devices it's
+  linked to on the way to the internet, so when a router goes down the switches and access points
+  linked below it don't each send an alert of their own. A device linked upward more than once (a
+  router on two internet connections, say) is only held back when every way up is down. A parent
+  you set still wins. It's off by default, so existing policies behave as before.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

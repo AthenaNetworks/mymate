@@ -75,6 +75,20 @@ class AlertApiTest extends TestCase
         $this->assertSame(75, (int) $res->json('data.params.threshold'));
     }
 
+    public function test_device_down_policy_persists_use_links(): void
+    {
+        $this->actingAsUser();
+
+        $this->postJson('/api/alert-policies', [
+            'name' => 'Down, via links', 'condition' => 'device_down',
+            'params' => ['suppress_dependent' => true, 'use_links' => true],
+        ])->assertCreated()->assertJsonPath('data.params.use_links', true);
+
+        $this->postJson('/api/alert-policies', [
+            'name' => 'Bad', 'condition' => 'device_down', 'params' => ['use_links' => 'sometimes'],
+        ])->assertStatus(422)->assertJsonValidationErrors('params.use_links');
+    }
+
     public function test_interface_down_policy_persists_its_interface_filter(): void
     {
         $this->actingAsUser();

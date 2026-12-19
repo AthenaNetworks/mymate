@@ -3614,6 +3614,7 @@ components:
             metric: { type: string, enum: [cpu, mem, temp, latency, loss] }
             duration_minutes: { type: integer, minimum: 0, maximum: 1440 }
             suppress_dependent: { type: boolean }
+            use_links: { type: boolean, description: "device_down: with suppress_dependent, a device with no parent takes its upstreams from map links" }
         scope: { $ref: "#/components/schemas/Scope" }
         overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }

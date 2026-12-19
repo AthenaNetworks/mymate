@@ -122,6 +122,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             threshold: initial?.params?.threshold ?? DEFAULT_THRESHOLD[initial?.condition ?? 'device_down'] ?? 90,
             duration_minutes: initial?.params?.duration_minutes ?? 0,
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
+            use_links: initial?.params?.use_links ?? false,
             metric: initial?.params?.metric ?? 'cpu',
             target: initial?.params?.target ?? 'links',
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
@@ -197,6 +198,21 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                             className="mt-1 h-4 w-4 shrink-0 accent-emerald-500"
                             checked={form.params?.suppress_dependent ?? true}
                             onChange={(e) => set('params', { ...form.params, suppress_dependent: e.target.checked })}
+                        />
+                    </label>
+                    <label className="flex items-start justify-between gap-3 text-sm text-white/70">
+                        <span>
+                            Use map links when no parent is set
+                            <span className="mt-0.5 block text-[11px] text-white/35">
+                                A device with no parent counts as behind the devices it's linked to on the way to the internet. Only alerts when every way up is down.
+                            </span>
+                        </span>
+                        <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 shrink-0 accent-emerald-500 disabled:opacity-40"
+                            disabled={!(form.params?.suppress_dependent ?? true)}
+                            checked={form.params?.use_links ?? false}
+                            onChange={(e) => set('params', { ...form.params, use_links: e.target.checked })}
                         />
                     </label>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
@@ -607,6 +623,7 @@ function policyTriggers(p: AlertPolicy): string[] {
         case 'device_down':
             out.push(minutes > 0 ? `After ${minutes} min down` : 'Notifies at once');
             out.push((t.suppress_dependent ?? true) ? 'Suppresses dependents' : 'Alerts dependents too');
+            if ((t.suppress_dependent ?? true) && t.use_links) out.push('Follows map links');
             return out;
         case 'high_util':
             out.push(`Over ${t.threshold ?? 90}%`);
