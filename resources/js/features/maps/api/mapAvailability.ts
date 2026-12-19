@@ -12,6 +12,7 @@ export interface MapAvailabilityOutage {
     duration_s: number;
     cause: string | null;
     parent: boolean; // its parent (or one further up) was down for most of it
+    until_paused?: boolean; // still running when the device was paused: it stops counting there
 }
 
 /**
@@ -38,6 +39,8 @@ export interface MapAvailabilityDevice {
     mgmt_ip: string | null;
     status: string | null;
     monitored: boolean;
+    paused?: boolean; // polling is off: measured up to paused_at (not at all when that's unknown or before the range)
+    paused_at?: string | null;
     map_id: number;
     branch_map_id: number; // the map directly under the report's map that it sits beneath (or that map)
     measured_from: string;
@@ -70,6 +73,7 @@ export interface MapAvailability {
         parent_outages: number;
         reboots: number;
         down_now: number;
+        paused?: number;
         avg_uptime_pct: number | null;
         all_up_pct: number | null;
     };

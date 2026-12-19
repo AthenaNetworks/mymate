@@ -14,6 +14,11 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Availability and Outages treat paused devices as paused. A device paused while it was down
+  used to stay "down now" for good, its open outage growing every day. Now its strip is measured
+  up to the pause and hatched after it, its uptime reads "until paused", it isn't counted as
+  down now (the Down now tiles say how many are paused instead), its outage stops counting at
+  the pause, and it gets the struck-through paused dot.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a

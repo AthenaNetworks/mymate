@@ -16,7 +16,8 @@ export interface OutageSummary {
     outages: number;
     devices: number;
     parent_down: number; // outages that started while something up the device's parent chain was down
-    down_now: number;
+    down_now: number; // paused devices aren't down now
+    paused_down?: number; // paused while down: their outage stops counting at the pause
     longest_down: { device_id: number; name: string; started_at: string; down_s: number } | null;
     recover_median_s: number | null; // resolved outages only
     recover_p90_s: number | null;

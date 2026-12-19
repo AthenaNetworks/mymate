@@ -199,7 +199,11 @@ export function AvailabilityView() {
                                 label="Down now"
                                 value={data.summary.down_now}
                                 tone={data.summary.down_now > 0 ? 'text-rose-300' : 'text-white'}
-                                note={data.summary.down_now > 0 ? `on ${mapsDownNow} map${mapsDownNow === 1 ? '' : 's'}` : undefined}
+                                note={
+                                    [data.summary.down_now > 0 ? `on ${mapsDownNow} map${mapsDownNow === 1 ? '' : 's'}` : null, (data.summary.paused ?? 0) > 0 ? `${data.summary.paused} paused` : null]
+                                        .filter(Boolean)
+                                        .join(' · ') || undefined
+                                }
                             />
                         </div>
 

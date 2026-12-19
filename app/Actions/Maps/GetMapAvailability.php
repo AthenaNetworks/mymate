@@ -29,6 +29,10 @@ use Carbon\CarbonImmutable;
  *  - Time is measured from the latest of the range's start, when the device was added, and the
  *    outage retention cutoff (outages that ended before it may have been pruned), as `measured_from`.
  *  - A device that isn't monitored has no uptime (null) and no strip: the page greys it out.
+ *  - A paused device (DisplaysAsPaused, with a `paused_at`) is measured up to when it was paused:
+ *    an outage still open then stops counting there, it isn't down now, and the time after is
+ *    left out (the page hatches it). Paused before the range, or paused before `paused_at` was
+ *    recorded, it's treated as not monitored.
  *
  * Reboots come from uptime polling (DeviceReboots, as on the Events tab), so a device that's only
  * pinged has none. Each carries a hint: `maintenance` (inside a maintenance window: planned),
@@ -59,7 +63,7 @@ class GetMapAvailability
     public const REBOOT_CAP = 50;
 
     /** The device columns measure() reads. */
-    public const COLUMNS = ['id', 'name', 'alias', 'device_type', 'mgmt_ip', 'status', 'monitored', 'created_at', 'parent_device_id', 'uptime_seconds', 'uptime_at', 'os_version'];
+    public const COLUMNS = ['id', 'name', 'alias', 'device_type', 'mgmt_ip', 'status', 'monitored', 'paused_at', 'created_at', 'parent_device_id', 'uptime_seconds', 'uptime_at', 'os_version'];
 
     /**
      * @param  array<string, mixed>|null  $scope  an optional device filter (the alert scope shape,
@@ -168,7 +172,13 @@ class GetMapAvailability
         $outageIds = array_values(array_unique([...$devices->pluck('id')->all(), ...array_merge([], ...array_values($ancestors))]));
         [$spans, $lists] = $this->outages($outageIds, $fromAt, $toAt);
         $maintenance = OutageKinds::maintenance($devices->pluck('id')->all(), $from, $to);
-        $reboots = $detail ? DeviceReboots::recorded($devices->where('monitored', true)->pluck('id')->all(), $from, $to) : [];
+        $pausedAt = [];
+        foreach ($devices as $d) {
+            if ($d->displaysAsPaused() && $d->paused_at !== null) {
+                $pausedAt[(int) $d->id] = CarbonImmutable::instance($d->paused_at)->getTimestamp();
+            }
+        }
+        $reboots = $detail ? DeviceReboots::recorded($devices->filter(fn (Device $d) => $d->monitored || isset($pausedAt[(int) $d->id]))->pluck('id')->all(), $from, $to) : [];
 
         $rows = [];
         $downSpans = [];
@@ -177,10 +187,14 @@ class GetMapAvailability
             $id = (int) $d->id;
             $added = $d->created_at !== null ? CarbonImmutable::instance($d->created_at)->getTimestamp() : $from;
             $measuredFrom = min($to, max($w['floor'], $added));
-            $window = [[$measuredFrom, $to]];
+            $paused = $d->displaysAsPaused();
+            // Up to when it was paused (all of the range for a device still monitored).
+            $end = isset($pausedAt[$id]) ? max($measuredFrom, min($to, $pausedAt[$id])) : $to;
+            $tracked = $d->monitored || (isset($pausedAt[$id]) && $end > $measuredFrom);
+            $window = [[$measuredFrom, $end]];
             $maint = Intervals::clip($maintenance[$id] ?? [], $from, $to);
 
-            $mine = Intervals::union($spans[$id] ?? []);
+            $mine = Intervals::clip(Intervals::union($spans[$id] ?? []), $from, $end);
             $up = [];
             foreach ($ancestors[$id] ?? [] as $a) {
                 array_push($up, ...($spans[$a] ?? []));
@@ -197,6 +211,8 @@ class GetMapAvailability
                 'mgmt_ip' => $d->mgmt_ip,
                 'status' => $d->status?->value ?? $d->status,
                 'monitored' => (bool) $d->monitored,
+                'paused' => $paused,
+                'paused_at' => $d->paused_at !== null ? self::iso(CarbonImmutable::instance($d->paused_at)->getTimestamp()) : null,
                 'map_id' => null,
                 'branch_map_id' => null,
                 'measured_from' => self::iso($measuredFrom),
@@ -211,12 +227,15 @@ class GetMapAvailability
                 'reboots' => [],
             ];
 
-            if ($d->monitored) {
+            if ($tracked) {
                 $measured = Intervals::subtract($window, $maint);
                 $down = Intervals::intersect($mine, $measured);
                 $measuredS = Intervals::length($measured);
                 $downS = Intervals::length($down);
                 $list = $lists[$id] ?? [];
+                if ($end < $to) {
+                    $list = $this->untilPaused($list, $end);
+                }
                 foreach ($list as &$o) {
                     $o['parent'] = $this->mostlyInside($upstream, max($o['start_ts'], $from), $o['end_ts']);
                 }
@@ -226,7 +245,7 @@ class GetMapAvailability
                 $row['down_s'] = $downS;
                 $row['outage_count'] = count($list);
                 $row['parent_count'] = count(array_filter($list, fn (array $o) => $o['parent']));
-                $row['down_now'] = $list !== [] && end($list)['open'];
+                $row['down_now'] = ! $paused && $list !== [] && end($list)['open'];
                 $ownOut = Intervals::subtract($own, $maint);
                 $parentOut = Intervals::subtract($parent, $maint);
                 $downSpans[$id] = ['own' => $ownOut, 'parent' => $parentOut];
@@ -273,7 +292,8 @@ class GetMapAvailability
      */
     public static function summary(array $rows, array $allDown, array $w): array
     {
-        $monitored = array_values(array_filter($rows, fn (array $r) => $r['monitored'] && $r['uptime_pct'] !== null));
+        // Measured devices: monitored ones, and paused ones over the part of the range before the pause.
+        $monitored = array_values(array_filter($rows, fn (array $r) => $r['uptime_pct'] !== null));
         $span = max(0, $w['to'] - $w['floor']);
         $everyoneDown = Intervals::clip(Intervals::union($allDown), $w['floor'], $w['to']);
 
@@ -285,9 +305,35 @@ class GetMapAvailability
             'parent_outages' => array_sum(array_column($rows, 'parent_count')),
             'reboots' => array_sum(array_column($rows, 'reboot_count')),
             'down_now' => count(array_filter($rows, fn (array $r) => $r['down_now'])),
+            'paused' => count(array_filter($rows, fn (array $r) => $r['paused'] ?? false)),
             'avg_uptime_pct' => $monitored !== [] ? round(array_sum(array_column($monitored, 'uptime_pct')) / count($monitored), 2) : null,
             'all_up_pct' => $monitored !== [] && $span > 0 ? round(100 * ($span - Intervals::length($everyoneDown)) / $span, 2) : null,
         ];
+    }
+
+    /**
+     * A paused device's outages cut at the pause: one that started after it is dropped, and one
+     * still running then (open, or ended later) stops counting there and says `until_paused`.
+     *
+     * @param  list<array<string, mixed>>  $list
+     * @return list<array<string, mixed>>
+     */
+    private function untilPaused(array $list, int $pausedAt): array
+    {
+        $out = [];
+        foreach ($list as $o) {
+            if ($o['start_ts'] >= $pausedAt) {
+                continue;
+            }
+            if ($o['end_ts'] > $pausedAt || $o['open']) {
+                $o['end_ts'] = $pausedAt;
+                $o['duration_s'] = max(0, $pausedAt - $o['start_ts']);
+                $o['until_paused'] = true;
+            }
+            $out[] = $o;
+        }
+
+        return $out;
     }
 
     /**

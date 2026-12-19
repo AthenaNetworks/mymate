@@ -66,6 +66,7 @@ class OutageInsightController extends Controller
         $spans = [];
         $recover = [];
         $downNow = [];
+        $pausedDown = [];
         foreach ($outages as $o) {
             $perDevice[$o['device_id']] = ($perDevice[$o['device_id']] ?? 0) + 1;
             $s = max($o['start'], $from);
@@ -75,6 +76,8 @@ class OutageInsightController extends Controller
             }
             if ($o['open']) {
                 $downNow[$o['device_id']] = min($downNow[$o['device_id']] ?? PHP_INT_MAX, $o['start']);
+            } elseif ($o['paused']) {
+                $pausedDown[$o['device_id']] = true;
             } else {
                 $recover[] = $o['end'] - $o['start'];
             }
@@ -100,6 +103,7 @@ class OutageInsightController extends Controller
             'devices' => count($perDevice),
             'parent_down' => count(array_filter($this->parentDown($outages, $now))),
             'down_now' => count($downNow),
+            'paused_down' => count($pausedDown),
             'longest_down' => $longestId === null ? null : [
                 'device_id' => $longestId,
                 'name' => $names[$longestId] ?? "#{$longestId}",
@@ -146,12 +150,10 @@ class OutageInsightController extends Controller
             $query->where('device_id', (int) $v['device_id']);
         }
         $figures = [];
-        foreach ($query->toBase()->get(['device_id', 'started_at', 'ended_at', 'duration_s']) as $row) {
-            $id = (int) $row->device_id;
-            $start = CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp();
-            $length = $row->ended_at === null ? $now - $start : (int) $row->duration_s;
+        foreach ($this->spansOf($query->toBase()->get(['id', 'device_id', 'started_at', 'ended_at']), $now) as $o) {
+            $id = $o['device_id'];
             $f = $figures[$id] ?? ['n' => 0, 'longest' => 0, 'last' => 0];
-            $figures[$id] = ['n' => $f['n'] + 1, 'longest' => max($f['longest'], $length), 'last' => max($f['last'], $start)];
+            $figures[$id] = ['n' => $f['n'] + 1, 'longest' => max($f['longest'], $o['end'] - $o['start']), 'last' => max($f['last'], $o['start'])];
         }
 
         $w = $this->measureWindow($v['range'], $from, $to);
@@ -394,23 +396,56 @@ class OutageInsightController extends Controller
     }
 
     /**
-     * Outage rows as id => device, start, end (now while open) and open, in unix seconds.
+     * Outage rows as id => device, start, end (now while open) and open, in unix seconds. An outage
+     * still open on a paused device ends at the pause and isn't open (`paused` says so).
      *
      * @param  iterable<\stdClass>  $rows
-     * @return array<int, array{device_id: int, start: int, end: int, open: bool}>
+     * @return array<int, array{device_id: int, start: int, end: int, open: bool, paused: bool}>
      */
     private function spansOf(iterable $rows, int $now): array
     {
+        $rows = collect($rows);
+        $paused = $this->pausedOf($rows->whereNull('ended_at')->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all());
         $out = [];
         foreach ($rows as $row) {
             $start = CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp();
             $open = $row->ended_at === null;
+            $end = $open ? max($start, $now) : CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp();
+            $wasPaused = $open && array_key_exists((int) $row->device_id, $paused);
+            if ($wasPaused) {
+                // Paused while down: it stops at the pause (now, when that wasn't recorded) and isn't ongoing.
+                $end = max($start, min($now, $paused[(int) $row->device_id] ?? $now));
+                $open = false;
+            }
             $out[(int) $row->id] = [
                 'device_id' => (int) $row->device_id,
                 'start' => $start,
-                'end' => $open ? max($start, $now) : CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp(),
+                'end' => $end,
                 'open' => $open,
+                'paused' => $wasPaused,
             ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The paused devices among these (Device::displaysAsPaused): id => when they were paused, in
+     * unix seconds (null when that wasn't recorded).
+     *
+     * @param  list<int>  $deviceIds
+     * @return array<int, int|null>
+     */
+    private function pausedOf(array $deviceIds): array
+    {
+        if ($deviceIds === [] || Device::countsAsLive(false)) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk($deviceIds, 1000) as $chunk) {
+            foreach (Device::query()->toBase()->whereIn('id', $chunk)->where('monitored', false)->get(['id', 'paused_at']) as $d) {
+                $out[(int) $d->id] = $d->paused_at !== null ? CarbonImmutable::parse($d->paused_at, 'UTC')->getTimestamp() : null;
+            }
         }
 
         return $out;

@@ -48,6 +48,7 @@ export function OutageTiles({
                 ) : (
                     'nothing down'
                 )}
+                {(data.paused_down ?? 0) > 0 && ` · ${data.paused_down} paused`}
             </TileButton>
             <TileButton label="Time to recover" value={fmtSpan(data.recover_median_s)}>
                 {data.recover_median_s === null ? 'nothing resolved yet' : `median · 90% back within ${fmtSpan(data.recover_p90_s)}`}

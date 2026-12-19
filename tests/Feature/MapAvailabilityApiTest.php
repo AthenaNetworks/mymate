@@ -27,7 +27,8 @@ class MapAvailabilityApiTest extends TestCase
     private function device(Map $map, array $attrs = [], string $added = '2026-09-01 00:00:00'): Device
     {
         $d = Device::factory()->create($attrs);
-        $d->forceFill(['created_at' => Carbon::parse($added, 'UTC')])->saveQuietly();
+        // Added unmonitored: paused since it was added.
+        $d->forceFill(['created_at' => Carbon::parse($added, 'UTC'), 'paused_at' => $d->monitored ? null : Carbon::parse($added, 'UTC')])->saveQuietly();
         DeviceMapPosition::create(['device_id' => $d->id, 'map_id' => $map->id, 'x' => 0, 'y' => 0]);
 
         return $d;

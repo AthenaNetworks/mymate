@@ -131,7 +131,11 @@ trait FiltersOutages
 
         $state = $v['state'] ?? null;
         if ($state === 'open') {
+            // Still down: a paused device's open outage stopped counting at the pause.
             $query->whereNull('ended_at');
+            if (! Device::countsAsLive(false)) {
+                $query->whereHas('device', fn (Builder $d) => $d->where('monitored', true));
+            }
         } elseif ($state === 'closed') {
             $query->whereNotNull('ended_at');
         }

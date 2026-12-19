@@ -20,6 +20,7 @@ export interface AvailabilityFigures {
     outages: number;
     parent_outages: number;
     down_now: number;
+    paused?: number; // paused devices (never down now)
     cells: AvailabilityCell[];
     reboots: number; // recorded by uptime polling, so only SNMP-polled devices have any
     reboots_silent: number;
@@ -52,6 +53,7 @@ export interface Availability {
         outages: number;
         parent_outages: number;
         down_now: number;
+        paused?: number;
         avg_uptime_pct: number | null;
         all_up_pct: number | null;
         reboots: number;

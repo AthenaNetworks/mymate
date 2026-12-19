@@ -77,6 +77,12 @@ export function fmtUptime(pct: number | null): string {
     return pct >= 100 ? '100%' : `${pct.toFixed(2)}%`;
 }
 
+/** A device's uptime figure in words: "99.50% until paused", "Paused" or "Not monitored" when it has none. */
+export function uptimeText(d: Pick<MapAvailabilityDevice, 'monitored' | 'paused' | 'uptime_pct'>): string {
+    if (d.paused) return d.uptime_pct !== null ? `${fmtUptime(d.uptime_pct)} until paused` : 'Paused';
+    return d.monitored ? fmtUptime(d.uptime_pct) : 'Not monitored';
+}
+
 /** The uptime's text colour: rose under 99%, amber under 99.9%, green at 100%. */
 export function uptimeTone(pct: number | null): string {
     if (pct === null) return 'text-white/40';

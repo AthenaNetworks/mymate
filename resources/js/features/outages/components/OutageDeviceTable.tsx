@@ -4,7 +4,7 @@ import { displayName } from '../../../lib/deviceName';
 import { Axis, useScale, useTicks, useWidth } from '../../device-page/components/eventsChart';
 import { fmtDuration, fmtStamp } from '../../device-page/lib/format';
 import { HoverTip, type Hover } from '../../maps/components/MapAvailabilityView';
-import { RebootLane, UptimeStrip } from '../../maps/components/UptimeStrip';
+import { NowMark, RebootLane, UptimeStrip } from '../../maps/components/UptimeStrip';
 import { fmtUptime, uptimeTone } from '../../maps/lib/availabilityList';
 import type { MapAvailabilityDevice, MapAvailabilityOutage, MapAvailabilityReboot } from '../../maps/api/mapAvailability';
 import type { DeviceSort, OutageDeviceRow, OutageDevices, SortDir } from '../api/outageInsights';
@@ -75,7 +75,7 @@ export function OutageDeviceTable({
                     <button key={d.id} type="button" onClick={() => onOpen(d)} className="rounded-2xl bg-white/[0.02] p-3 text-left ring-1 ring-white/[0.06]">
                         <span className="flex items-center justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-white/90">
-                                {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                                <NowMark device={d} />
                                 <span className="truncate">{displayName(d)}</span>
                                 {d.flapping && <FlapBadge />}
                             </span>
@@ -145,7 +145,7 @@ export function OutageDeviceTable({
                                         <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
                                         <span className="min-w-0">
                                             <span className="flex items-center gap-1.5 text-[13px] text-white/85">
-                                                {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                                                <NowMark device={d} />
                                                 <span className="truncate">{displayName(d)}</span>
                                                 {d.flapping && <FlapBadge />}
                                             </span>
@@ -159,6 +159,7 @@ export function OutageDeviceTable({
                                 <td className={`border-b border-white/[0.04] px-3 py-2 tabular-nums ${d.down_now ? 'text-rose-300' : 'text-white/65'}`}>
                                     {fmtStamp(Date.parse(d.last_started_at))}
                                     {d.down_now && ' · down now'}
+                                    {d.paused && ' · paused'}
                                 </td>
                                 <td className={`border-b border-white/[0.04] px-3 py-2 text-right font-medium tabular-nums ${uptimeTone(d.uptime_pct)}`}>{fmtUptime(d.uptime_pct)}</td>
                                 {/* The strip opens the device's events (its hover card says so); the rest of the row, the panel. */}

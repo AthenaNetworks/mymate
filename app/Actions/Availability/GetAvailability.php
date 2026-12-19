@@ -22,7 +22,7 @@ use Carbon\CarbonImmutable;
  * A device on several maps counts in each of them, and once in the page's summary.
  *
  * Per map: device counts, the average of its monitored devices' uptime (as the map report), total
- * downtime, outages, how many are down now, and the lane: for each slice of the range (the map
+ * downtime, outages, how many are down now (a paused device isn't: `paused` counts those), and the lane: for each slice of the range (the map
  * report's bucket count) how many devices were down in it and how many of the rest were parent
  * down, with the first few of them by name. The page draws that as a share of the map's monitored
  * devices, so a whole-map outage stands full height whatever the map's size.
@@ -171,6 +171,7 @@ class GetAvailability
         $outages = 0;
         $parentOutages = 0;
         $downNow = 0;
+        $paused = 0;
         $uptimes = [];
         $down = [];
         $parent = [];
@@ -197,6 +198,7 @@ class GetAvailability
             $outages += $r['outage_count'];
             $parentOutages += $r['parent_count'];
             $downNow += $r['down_now'] ? 1 : 0;
+            $paused += ($r['paused'] ?? false) ? 1 : 0;
             foreach (array_keys($slices[$id]['own'] ?? []) as $i) {
                 $down[$i] = ($down[$i] ?? 0) + 1;
                 if (count($who[$i] ?? []) < self::NAMES_PER_SLICE) {
@@ -239,6 +241,7 @@ class GetAvailability
             'outages' => $outages,
             'parent_outages' => $parentOutages,
             'down_now' => $downNow,
+            'paused' => $paused,
             'cells' => $cells,
             'reboots' => array_sum(array_column($rebootCells, 1)),
             'reboots_silent' => array_sum(array_column($rebootCells, 2)),

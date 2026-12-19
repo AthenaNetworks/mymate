@@ -31,8 +31,8 @@ import {
 import { REPORT_SUBMAPS, changed, cleared, readPrefs, reportQuery, urlHasPrefs, writePrefs, type AvailabilityPagePrefs } from '../../availability/lib/availabilityPrefs';
 import { useMaps } from '../api/maps';
 import { useMapAvailability, type MapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../api/mapAvailability';
-import { REBOOT_HINTS, SORTS, fmtUptime, hideFullDevices, isFull, sortDevices, uptimeTone, worstFirst } from '../lib/availabilityList';
-import { RebootDot, RebootLane, UptimeStrip } from './UptimeStrip';
+import { REBOOT_HINTS, SORTS, fmtUptime, hideFullDevices, isFull, sortDevices, uptimeText, uptimeTone, worstFirst } from '../lib/availabilityList';
+import { NowMark, RebootDot, RebootLane, UptimeStrip, isMeasured } from './UptimeStrip';
 
 /**
  * The availability report for a map (/maps/{id}-{slug}/availability): every device on the map
@@ -272,7 +272,14 @@ function Summary({ data }: { data: MapAvailability }) {
                 label="Down now"
                 value={s.down_now}
                 tone={s.down_now > 0 ? 'text-rose-300' : 'text-white'}
-                note={downNow.length > 0 ? downNow.slice(0, 2).map((d) => displayName(d)).join(', ') + (downNow.length > 2 ? ` and ${downNow.length - 2} more` : '') : undefined}
+                note={
+                    [
+                        downNow.length > 0 ? downNow.slice(0, 2).map((d) => displayName(d)).join(', ') + (downNow.length > 2 ? ` and ${downNow.length - 2} more` : '') : null,
+                        (s.paused ?? 0) > 0 ? `${s.paused} paused` : null,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ') || undefined
+                }
             />
         </div>
     );
@@ -381,7 +388,7 @@ export function DeviceRow({
                     <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
                     <span className="min-w-0">
                         <span className="flex items-center gap-1.5 truncate text-[13px] text-white/85 hover:text-white">
-                            {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                            <NowMark device={d} />
                             <span className="truncate">{displayName(d)}</span>
                         </span>
                         <span className="block truncate font-mono text-[10px] text-white/40">
@@ -395,13 +402,13 @@ export function DeviceRow({
                 <button
                     type="button"
                     onClick={() => openEvents(d.id, data.range)}
-                    aria-label={`${displayName(d)}: ${d.monitored ? `${fmtUptime(d.uptime_pct)} up` : 'not monitored'}${d.reboot_count > 0 ? `, ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}` : ''}. Open its events`}
-                    title={d.monitored ? undefined : 'Not monitored'}
+                    aria-label={`${displayName(d)}: ${isMeasured(d) ? `${uptimeText(d)} up` : uptimeText(d).toLowerCase()}${d.reboot_count > 0 ? `, ${d.reboot_count} reboot${d.reboot_count === 1 ? '' : 's'}` : ''}. Open its events`}
+                    title={d.paused || !d.monitored ? uptimeText(d) : undefined}
                     className="relative block w-full"
                 >
                     <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} onHover={onHover} />
                     {boots && d.reboots.length > 0 && <RebootLane device={d} from={from} to={to} onHover={onReboot} />}
-                    {!d.monitored && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-white/45">Not monitored</span>}
+                    {!isMeasured(d) && <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-white/45">{uptimeText(d)}</span>}
                 </button>
             </td>
             <td className={`border-b border-white/[0.04] px-4 py-2 text-right font-medium tabular-nums ${uptimeTone(d.uptime_pct)}`}>{fmtUptime(d.uptime_pct)}</td>
@@ -425,11 +432,11 @@ export function HoverTip({ hover }: { hover: Hover }) {
                     </p>
                     <p className="font-mono text-white/55">
                         {fmtStamp(Date.parse(hover.outage.started_at))}
-                        {hover.outage.ended_at ? ` - ${fmtStamp(Date.parse(hover.outage.ended_at))}` : ' - still down'}
+                        {hover.outage.until_paused ? ' - until paused' : hover.outage.ended_at ? ` - ${fmtStamp(Date.parse(hover.outage.ended_at))}` : ' - still down'}
                     </p>
                     <p className="text-white/55">
                         {fmtDuration(hover.outage.duration_s)}
-                        {hover.outage.open ? ' so far' : ''}
+                        {hover.outage.open && !hover.outage.until_paused ? ' so far' : ''}
                         {hover.outage.cause ? ` - ${hover.outage.cause}` : ''}
                     </p>
                     <p className="mt-0.5 text-emerald-300/90">Click to open its events</p>
@@ -482,10 +489,10 @@ export function Cards({ data, devices, onOpen, boots = true }: { data: MapAvaila
                 <button key={d.id} type="button" onClick={() => onOpen(d)} className="rounded-xl bg-white/[0.02] px-3 py-2.5 text-left ring-1 ring-white/[0.06] active:bg-white/[0.04]">
                     <span className="flex items-baseline justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5 text-sm text-white/90">
-                            {d.down_now && <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                            <NowMark device={d} />
                             <span className="truncate">{displayName(d)}</span>
                         </span>
-                        <span className={`text-sm font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{d.monitored ? fmtUptime(d.uptime_pct) : 'Not monitored'}</span>
+                        <span className={`text-sm font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{uptimeText(d)}</span>
                     </span>
                     <span className="relative mb-1.5 mt-2 block">
                         <UptimeStrip device={d} from={from} to={to} buckets={data.bucket_count} height={14} />
@@ -539,7 +546,8 @@ export function DeviceSheet({ data, device, onClose }: { data: MapAvailability; 
         ...device.reboots.map((r) => ({ t: Date.parse(r.at), key: `r${r.at}${r.estimated}`, outage: null, reboot: r })),
     ].sort((a, b) => b.t - a.t);
     const counts = [
-        device.monitored ? `${device.outage_count} outage${device.outage_count === 1 ? '' : 's'}` : 'Not monitored',
+        isMeasured(device) ? `${device.outage_count} outage${device.outage_count === 1 ? '' : 's'}` : uptimeText(device),
+        device.paused && isMeasured(device) ? 'until paused' : null,
         device.reboot_count > 0 ? `${device.reboot_count} reboot${device.reboot_count === 1 ? '' : 's'}` : null,
         device.down_s > 0 ? `${fmtDuration(device.down_s)} down` : null,
     ].filter(Boolean);
@@ -549,7 +557,7 @@ export function DeviceSheet({ data, device, onClose }: { data: MapAvailability; 
             title={
                 <span className="flex items-baseline justify-between gap-3">
                     <span className="truncate">{displayName(device)}</span>
-                    <span className={`tabular-nums ${uptimeTone(device.uptime_pct)}`}>{device.monitored ? fmtUptime(device.uptime_pct) : ''}</span>
+                    <span className={`tabular-nums ${uptimeTone(device.uptime_pct)}`}>{isMeasured(device) ? fmtUptime(device.uptime_pct) : ''}</span>
                 </span>
             }
         >
@@ -570,7 +578,7 @@ export function DeviceSheet({ data, device, onClose }: { data: MapAvailability; 
                                 <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-[2px] ${it.outage.parent ? 'bg-amber-400' : 'bg-rose-500'}`} />
                                 <span className="flex-1 text-white/85">
                                     {fmtStamp(Date.parse(it.outage.started_at))}
-                                    {it.outage.ended_at ? '' : ' - still down'}
+                                    {it.outage.until_paused ? ' - until paused' : it.outage.ended_at ? '' : ' - still down'}
                                 </span>
                                 <span className="shrink-0 text-right text-white/55">
                                     {fmtDuration(it.outage.duration_s)}

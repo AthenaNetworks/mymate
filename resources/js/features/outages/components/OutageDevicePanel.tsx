@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import { X } from '@phosphor-icons/react';
 import { displayName } from '../../../lib/deviceName';
+import { pausedSince } from '../../../lib/paused';
 import { Axis, useScale, useTicks, useWidth } from '../../device-page/components/eventsChart';
 import { fmtDuration, fmtStamp } from '../../device-page/lib/format';
 import { openDevicePage } from '../../device-page/lib/location';
 import { HoverTip, Sheet, type Hover } from '../../maps/components/MapAvailabilityView';
 import { RebootDot, RebootLane, UptimeStrip } from '../../maps/components/UptimeStrip';
-import { REBOOT_HINTS, fmtUptime, uptimeTone } from '../../maps/lib/availabilityList';
+import { REBOOT_HINTS, uptimeText, uptimeTone } from '../../maps/lib/availabilityList';
 import type { MapAvailabilityOutage, MapAvailabilityReboot } from '../../maps/api/mapAvailability';
 import { DEVICE_TYPE_OPTIONS, rangeWords } from '../lib/outagePrefs';
 import { useOutageDevice } from '../api/outageInsights';
@@ -147,13 +148,15 @@ function Body({
             <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-xl bg-white/[0.03] px-3 py-2 ring-1 ring-white/[0.06]">
                     <p className="text-[10px] uppercase tracking-wider text-white/45">Uptime</p>
-                    <p className={`text-lg font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{d.monitored ? fmtUptime(d.uptime_pct) : 'Not monitored'}</p>
+                    <p className={`text-lg font-semibold tabular-nums ${uptimeTone(d.uptime_pct)}`}>{uptimeText(d)}</p>
                     <p className="text-[11px] text-white/45">{rangeWords(range)}</p>
                 </div>
                 <div className="rounded-xl bg-white/[0.03] px-3 py-2 ring-1 ring-white/[0.06]">
                     <p className="text-[10px] uppercase tracking-wider text-white/45">Outages</p>
                     <p className="text-lg font-semibold tabular-nums text-white">{d.outage_count}</p>
-                    <p className="text-[11px] text-white/45">{d.down_s > 0 ? `${fmtDuration(d.down_s)} down` : 'under a minute down'}{d.down_now ? ' · down now' : ''}</p>
+                    <p className="text-[11px] text-white/45">{d.down_s > 0 ? `${fmtDuration(d.down_s)} down` : 'under a minute down'}{d.down_now ? ' · down now' : ''}
+                        {d.paused ? ` · paused${pausedSince(d.paused_at) ? ` since ${pausedSince(d.paused_at)}` : ''}` : ''}
+                    </p>
                 </div>
             </div>
             <div>
@@ -186,7 +189,7 @@ function Body({
                                     <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-[2px] ${it.outage.parent ? 'bg-amber-400' : 'bg-rose-500'}`} />
                                     <span className="flex-1 text-white/80">
                                         {fmtStamp(Date.parse(it.outage.started_at))}
-                                        {it.outage.ended_at ? ` – ${fmtStamp(Date.parse(it.outage.ended_at))}` : ' · still down'}
+                                        {it.outage.until_paused ? ' · until paused' : it.outage.ended_at ? ` – ${fmtStamp(Date.parse(it.outage.ended_at))}` : ' · still down'}
                                     </span>
                                     <span className="shrink-0 text-right text-white/55">
                                         {fmtDuration(it.outage.duration_s)}

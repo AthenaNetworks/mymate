@@ -1,4 +1,6 @@
 import type { CSSProperties, MouseEvent } from 'react';
+import { StatusDot } from '../../../components/StatusDot';
+import type { DeviceStatus } from '../../../types';
 import { MARKER_COLOURS } from '../../device-page/components/eventsChart';
 import type { MapAvailabilityDevice, MapAvailabilityOutage, MapAvailabilityReboot } from '../api/mapAvailability';
 
@@ -6,6 +8,7 @@ import type { MapAvailabilityDevice, MapAvailabilityOutage, MapAvailabilityReboo
 // its parent was down too, sky blue in maintenance (not counted), and grey before it was measured
 // (added later, or outages past the retention period). One SVG per row, drawn from the server's
 // fixed-size buckets, with only the buckets that weren't all up sent - so a big map stays cheap.
+// A paused device's strip is hatched from the pause on: nothing was measured after it.
 
 export const STRIP_COLOURS = {
     up: 'fill-emerald-500/55',
@@ -25,12 +28,34 @@ export const LEGEND: { key: keyof typeof STRIP_COLOURS; label: string; swatch: s
 
 const MIN = 0.5; // a sliver of a bucket still shows, at half a bucket wide
 
+/** The hatch over the time after a device was paused. */
+export const PAUSED_HATCH = 'repeating-linear-gradient(135deg, rgba(148,163,184,0.30) 0 3px, rgba(148,163,184,0.06) 3px 7px)';
+
+/** When a paused device's strip stops (ms, within the range): its pause, or the range's start when that isn't known. Null when not paused. */
+export function pausedFrom(d: Pick<MapAvailabilityDevice, 'paused' | 'paused_at'>, from: number, to: number): number | null {
+    if (!d.paused) return null;
+    const at = d.paused_at ? Date.parse(d.paused_at) : from;
+    return Math.min(to, Math.max(from, Number.isNaN(at) ? from : at));
+}
+
+/** Before a device's name: a struck-through dot when it's paused, a red one when it's down now. */
+export function NowMark({ device }: { device: Pick<MapAvailabilityDevice, 'paused' | 'paused_at' | 'down_now' | 'status'> }) {
+    if (device.paused) return <StatusDot status={(device.status ?? 'unknown') as DeviceStatus} paused pausedAt={device.paused_at} />;
+    return device.down_now ? <span aria-label="Down now" className="h-2 w-2 shrink-0 rounded-full bg-rose-500" /> : null;
+}
+
+/** Whether the device has a measured strip: monitored, or paused partway through the range. */
+export function isMeasured(d: Pick<MapAvailabilityDevice, 'monitored' | 'uptime_pct'>): boolean {
+    return d.monitored || d.uptime_pct !== null;
+}
+
 /** The outage under a moment, if any. */
 export function outageAt(d: MapAvailabilityDevice, t: number, now: number): MapAvailabilityOutage | null {
+    const paused = d.paused && d.paused_at ? Date.parse(d.paused_at) : null;
     for (let i = d.outages.length - 1; i >= 0; i--) {
         const o = d.outages[i];
         const start = Date.parse(o.started_at);
-        const end = o.ended_at ? Date.parse(o.ended_at) : now;
+        const end = o.until_paused && paused !== null ? paused : o.ended_at ? Date.parse(o.ended_at) : now;
         if (t >= start && t < end) return o;
     }
     return null;
@@ -53,6 +78,8 @@ export function UptimeStrip({
 }) {
     const span = Math.max(1, to - from);
     const measured = Math.min(buckets, Math.max(0, ((Date.parse(device.measured_from) - from) / span) * buckets));
+    const pausedAt = pausedFrom(device, from, to);
+    const stop = pausedAt === null ? buckets : ((pausedAt - from) / span) * buckets; // where measuring stopped
 
     const onMove = onHover
         ? (e: MouseEvent<SVGSVGElement>) => {
@@ -63,6 +90,7 @@ export function UptimeStrip({
         : undefined;
 
     return (
+        <span className="relative block">
         <svg
             viewBox={`0 0 ${buckets} 1`}
             preserveAspectRatio="none"
@@ -72,11 +100,12 @@ export function UptimeStrip({
             onMouseMove={onMove}
             onMouseLeave={onHover ? (e) => onHover(null, e) : undefined}
         >
-            {!device.monitored ? (
+            {!isMeasured(device) ? (
                 <rect x={0} y={0} width={buckets} height={1} className={STRIP_COLOURS.unmeasured} />
             ) : (
                 <>
                     <rect x={0} y={0} width={buckets} height={1} className={STRIP_COLOURS.up} />
+                    {stop < buckets && <rect x={stop} y={0} width={buckets - stop} height={1} className={STRIP_COLOURS.unmeasured} />}
                     {measured > 0 && <rect x={0} y={0} width={measured} height={1} className={STRIP_COLOURS.unmeasured} />}
                     {device.buckets.map(([i, down, parent, maint]) => {
                         let x = i;
@@ -96,6 +125,10 @@ export function UptimeStrip({
                 </>
             )}
         </svg>
+        {pausedAt !== null && stop < buckets && (
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 rounded-r-[3px]" style={{ left: `${(stop / buckets) * 100}%`, background: PAUSED_HATCH }} />
+        )}
+        </span>
     );
 }
 
