@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { StatusDot } from '../../../components/StatusDot';
 import { CaretDown, CaretUp } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
@@ -95,7 +96,7 @@ export function UnsitedDevicesList() {
             device: byName,
             address: (a, b) => ipKey(a.mgmt_ip) - ipKey(b.mgmt_ip),
             type: (a, b) => (TYPE_LABEL[a.device_type] ?? a.device_type).localeCompare(TYPE_LABEL[b.device_type] ?? b.device_type),
-            status: (a, b) => a.status.localeCompare(b.status),
+            status: (a, b) => (a.paused ? 'paused' : a.status).localeCompare(b.paused ? 'paused' : b.status),
             // Biggest grouping first, devices on their own last; a router before what's behind it.
             group: (a, b) =>
                 (b.group ? groupSize.get(b.group.key) ?? 0 : -1) - (a.group ? groupSize.get(a.group.key) ?? 0 : -1) ||
@@ -261,7 +262,13 @@ export function UnsitedDevicesList() {
                                     <td className={`${td} font-mono text-xs`}>{d.mgmt_ip}</td>
                                     <td className={td}>{TYPE_LABEL[d.device_type] ?? d.device_type}</td>
                                     <td className={td}>
-                                        <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[d.status] ?? STATUS_TONE.unknown}`}>{STATUS_LABEL[d.status] ?? d.status}</span>
+                                        {d.paused ? (
+                                            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-300/10 px-2 py-0.5 text-xs text-slate-200">
+                                                <StatusDot status={d.status} paused pausedAt={d.paused_at} /> Paused
+                                            </span>
+                                        ) : (
+                                            <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[d.status] ?? STATUS_TONE.unknown}`}>{STATUS_LABEL[d.status] ?? d.status}</span>
+                                        )}
                                     </td>
                                     <td className={td}>
                                         <GroupCell d={d} size={size} siteName={siteName} onMove={(siteId) => moveOne(d, siteId)} moving={move.isPending} />

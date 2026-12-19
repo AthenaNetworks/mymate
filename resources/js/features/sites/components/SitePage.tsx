@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { StatusDot } from '../../../components/StatusDot';
 import { ArrowLeft, Buildings, Trash, X } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
@@ -46,7 +47,9 @@ export function SitePage({ siteId }: { siteId: number }) {
         );
     }
 
-    const down = devices?.filter((d) => d.status === 'down').length ?? 0;
+    // A paused device's "down" is a leftover from before it was paused: counted apart, not as down.
+    const down = devices?.filter((d) => !d.paused && d.status === 'down').length ?? 0;
+    const paused = devices?.filter((d) => d.paused).length ?? 0;
 
     return (
         <Shell>
@@ -61,7 +64,8 @@ export function SitePage({ siteId }: { siteId: number }) {
                     <h1 className="text-lg font-bold tracking-tight text-white">{site.name}</h1>
                     <span className="text-sm text-white/55">
                         {devices?.length ?? site.device_count ?? 0} devices ·{' '}
-                        {down ? <span className="text-rose-300">{down} down</span> : <span className="text-emerald-300">all up</span>}
+                        {down ? <span className="text-rose-300">{down} down</span> : <span className="text-emerald-300">{paused ? 'all live devices up' : 'all up'}</span>}
+                        {paused > 0 && <span className="text-white/55"> · {paused} paused</span>}
                     </span>
                 </div>
                 {isAdmin && (
@@ -418,9 +422,17 @@ function DeviceTable({ siteId, editable }: { siteId: number; editable: boolean }
                                 </td>
                                 <td className={`${td} font-mono text-xs`}>{d.mgmt_ip}</td>
                                 <td className={td}>{TYPE_LABEL[d.device_type] ?? d.device_type}</td>
-                                <td className={`${td} ${d.status === 'down' ? 'text-rose-300' : d.status === 'up' ? 'text-emerald-300' : 'text-white/50'}`}>
-                                    {d.status === 'up' ? 'Up' : d.status === 'down' ? 'Down' : 'Unknown'}
-                                </td>
+                                {d.paused ? (
+                                    <td className={`${td} text-slate-200`}>
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <StatusDot status={d.status} paused pausedAt={d.paused_at} /> Paused
+                                        </span>
+                                    </td>
+                                ) : (
+                                    <td className={`${td} ${d.status === 'down' ? 'text-rose-300' : d.status === 'up' ? 'text-emerald-300' : 'text-white/50'}`}>
+                                        {d.status === 'up' ? 'Up' : d.status === 'down' ? 'Down' : 'Unknown'}
+                                    </td>
+                                )}
                                 <td className={`${td} ${d.site_source === 'manual' ? 'text-white/85' : 'text-white/55'}`}>{d.site_source ? SOURCE_LABEL[d.site_source] : ''}</td>
                                 <td className={td}>
                                     {editable && (

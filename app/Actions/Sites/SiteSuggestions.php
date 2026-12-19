@@ -43,7 +43,7 @@ class SiteSuggestions
             $down = 0;
             foreach ($members as $d) {
                 $types[$d->device_type] = ($types[$d->device_type] ?? 0) + 1;
-                $down += $d->status === 'down' ? 1 : 0;
+                $down += $d->status === 'down' && Device::countsAsLive((bool) $d->monitored) ? 1 : 0; // a paused device's down is stale
                 if (($b = SiteGroups::block((string) $d->mgmt_ip, 'auto')) !== null) {
                     $blocks[$b] = ($blocks[$b] ?? 0) + 1;
                 }
@@ -71,7 +71,7 @@ class SiteSuggestions
                 'sample' => array_slice(array_map(fn ($d) => (string) $d->name, $named), 0, 3),
                 'devices' => array_map(fn ($d) => [
                     'id' => (int) $d->id, 'name' => (string) $d->name, 'mgmt_ip' => $d->mgmt_ip,
-                    'device_type' => $d->device_type, 'status' => $d->status,
+                    'device_type' => $d->device_type, 'status' => $d->status, 'paused' => ! Device::countsAsLive((bool) $d->monitored),
                 ], $members),
             ];
         }
@@ -156,7 +156,7 @@ class SiteSuggestions
     {
         $g = SiteGroups::build(Upstreams::build(), 'auto');
         $devices = Device::query()->withoutGlobalScopes()->toBase()
-            ->get(['id', 'name', 'mgmt_ip', 'device_type', 'status', 'site_id', 'site_source'])->keyBy('id');
+            ->get(['id', 'name', 'mgmt_ip', 'device_type', 'status', 'monitored', 'site_id', 'site_source'])->keyBy('id');
         $groups = [];
         foreach ($devices as $id => $d) {
             if ($d->site_id !== null || $d->site_source === 'manual' || $d->device_type === DeviceType::Internet->value) {

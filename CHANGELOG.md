@@ -22,6 +22,9 @@ of commit subjects.
   dot says when it was paused and what it last showed; the device panel and page say Paused.
   My Mate starts recording when a device is paused with this release, so devices paused earlier
   show no date.
+- The Sites pages show paused devices as paused: a site's device list says Paused with the
+  struck-through dot, and a paused device no longer counts towards a site's down count (on the
+  Sites list, a site's page and the suggested sites). The Sites list shows "+1 paused" beside it.
 - Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
   before) and on shared wallboards (on, as before, now drawn as paused).
 - Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,

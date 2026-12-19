@@ -24,6 +24,7 @@ class SiteResource extends JsonResource
             // Rolled up from the devices at this site, so the map can colour a whole tower red
             // without shipping every device down with it.
             'devices_down' => $this->when(isset($this->devices_down_count), fn () => (int) $this->devices_down_count),
+            'devices_paused' => $this->when(isset($this->devices_paused_count), fn () => (int) $this->devices_paused_count),
             // The Sites page list: the address blocks the devices are in, and how they got here
             // (manual, suggested, import, nearest => count).
             'blocks' => $this->when(array_key_exists('block_summary', $this->resource->getAttributes()), fn () => $this->block_summary),

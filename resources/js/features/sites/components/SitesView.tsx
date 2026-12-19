@@ -265,7 +265,13 @@ function SitesList() {
                                     </td>
                                     <td className={td}>{kindLabel(kinds, s.kind)}</td>
                                     <td className={`${td} text-right tabular-nums`}>{s.device_count ?? 0}</td>
-                                    <td className={`${td} text-right tabular-nums ${s.devices_down ? 'text-rose-300' : 'text-white/45'}`}>{s.devices_down ?? 0}</td>
+                                    <td
+                                        className={`${td} text-right tabular-nums ${s.devices_down ? 'text-rose-300' : 'text-white/45'}`}
+                                        title={s.devices_paused ? `${s.devices_paused} paused, not counted` : undefined}
+                                    >
+                                        {s.devices_down ?? 0}
+                                        {!!s.devices_paused && <span className="ml-1 text-[11px] text-white/40">+{s.devices_paused} paused</span>}
+                                    </td>
                                     <td className={td}>
                                         {s.latitude !== null && s.longitude !== null ? (
                                             <span>{s.address || 'On the map'}</span>

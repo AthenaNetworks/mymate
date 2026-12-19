@@ -51,7 +51,7 @@ class SiteSuggestionsTest extends TestCase
         $this->assertSame(['10.17.x'], $s['blocks']);
         $this->assertSame(['ngi-10.17.1-TH-25948-AMF-Bldg2 LAN', 'Bldg2 SW1', 'Bldg2 AP1'], $s['sample']); // by type; bare addresses left out
         $this->assertCount(4, $s['devices']);
-        $this->assertSame(['id', 'name', 'mgmt_ip', 'device_type', 'status'], array_keys($s['devices'][0]));
+        $this->assertSame(['id', 'name', 'mgmt_ip', 'device_type', 'status', 'paused'], array_keys($s['devices'][0]));
 
         $b = $res->json('data.1');
         $this->assertSame('block', $b['found_by']);

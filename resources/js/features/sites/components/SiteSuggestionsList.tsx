@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
+import { StatusDot } from '../../../components/StatusDot';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
@@ -235,7 +236,11 @@ export function SiteSuggestionsList() {
                                                 <ul className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
                                                     {s.devices.map((d) => (
                                                         <li key={d.id} className="flex min-w-0 items-center gap-2">
-                                                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${d.status === 'down' ? 'bg-rose-400' : d.status === 'up' ? 'bg-emerald-400' : 'bg-white/30'}`} aria-hidden />
+                                                            {d.paused ? (
+                                                                <StatusDot status={d.status} paused className="h-2 w-2" />
+                                                            ) : (
+                                                                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${d.status === 'down' ? 'bg-rose-400' : d.status === 'up' ? 'bg-emerald-400' : 'bg-white/30'}`} aria-hidden />
+                                                            )}
                                                             <button type="button" onClick={() => openDevicePage(d.id)} className="truncate text-left text-white/80 hover:text-emerald-300">{d.name}</button>
                                                             <span className="shrink-0 font-mono text-white/40">{d.mgmt_ip}</span>
                                                         </li>

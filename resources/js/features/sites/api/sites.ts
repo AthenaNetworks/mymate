@@ -20,6 +20,8 @@ export interface SiteRow {
     note: string | null;
     device_count?: number;
     devices_down?: number;
+    /** Paused devices here (polling off): counted apart, never as down. */
+    devices_paused?: number;
     /** The address blocks the devices are in, most first ("10.4.x"). */
     blocks?: string[];
     /** The discovery ranges whose new devices are put here. */
@@ -45,6 +47,9 @@ export interface SiteDevice {
     mgmt_ip: string | null;
     device_type: DeviceType;
     status: DeviceStatus;
+    /** Polling is off, so `status` is the last reading. Older servers leave these out. */
+    paused?: boolean;
+    paused_at?: string | null;
     site_source: SiteSource | null;
 }
 
@@ -76,7 +81,7 @@ export interface SiteSuggestion {
     devices_down: number;
     types: Partial<Record<DeviceType, number>>;
     sample: string[];
-    devices: { id: number; name: string; mgmt_ip: string | null; device_type: DeviceType; status: DeviceStatus }[];
+    devices: { id: number; name: string; mgmt_ip: string | null; device_type: DeviceType; status: DeviceStatus; paused?: boolean }[];
 }
 
 /** A device at no site, with where Site health thinks it belongs and the maps it's on. */

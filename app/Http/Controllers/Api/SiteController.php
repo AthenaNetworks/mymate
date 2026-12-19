@@ -30,9 +30,13 @@ class SiteController extends Controller
 {
     public function index(): AnonymousResourceCollection
     {
+        // A paused device's "down" is a leftover from before it was paused, so it's counted apart, not as
+        // down. A demo install pauses its devices on purpose: there nothing counts as paused.
+        $pausing = ! Device::countsAsLive(false);
         $sites = Site::query()
             ->withCount('devices')
-            ->withCount(['devices as devices_down_count' => fn ($q) => $q->where('status', 'down')])
+            ->withCount(['devices as devices_down_count' => fn ($q) => $q->where('status', 'down')->when($pausing, fn ($q) => $q->where('monitored', true))])
+            ->when($pausing, fn ($q) => $q->withCount(['devices as devices_paused_count' => fn ($q) => $q->where('monitored', false)]))
             ->orderBy('name')
             ->get();
 
@@ -103,7 +107,7 @@ class SiteController extends Controller
         abort_unless($request->user()?->isAdmin(), 403);
 
         $devices = Device::query()->whereNull('site_id')->where('device_type', '!=', DeviceType::Internet->value)
-            ->orderBy('name')->get(['id', 'name', 'alias', 'mgmt_ip', 'device_type', 'status', 'site_source']);
+            ->orderBy('name')->get(['id', 'name', 'alias', 'mgmt_ip', 'device_type', 'status', 'monitored', 'paused_at', 'site_source']);
         $maps = [];
         foreach (DB::table('device_map_positions as p')->join('maps as m', 'm.id', '=', 'p.map_id')
             ->join('devices as d', 'd.id', '=', 'p.device_id')->whereNull('d.site_id')
@@ -136,7 +140,7 @@ class SiteController extends Controller
     public function devices(Site $site): JsonResponse
     {
         return response()->json(['data' => Device::query()->where('site_id', $site->id)->orderBy('name')
-            ->get(['id', 'name', 'alias', 'mgmt_ip', 'device_type', 'status', 'site_source'])
+            ->get(['id', 'name', 'alias', 'mgmt_ip', 'device_type', 'status', 'monitored', 'paused_at', 'site_source'])
             ->map(fn (Device $d) => $this->deviceRow($d))]);
     }
 
@@ -231,6 +235,8 @@ class SiteController extends Controller
             'mgmt_ip' => $d->mgmt_ip,
             'device_type' => $d->device_type?->value ?? $d->device_type,
             'status' => $d->status?->value ?? $d->status,
+            'paused' => $d->displaysAsPaused(),
+            'paused_at' => $d->paused_at?->toIso8601String(),
             'site_source' => $d->site_source,
         ];
     }
