@@ -112,7 +112,7 @@ export function SetParentDialog({ device, onClose }: { device: Device; onClose: 
                             candidates.map((d) => (
                                 <li key={d.id}>
                                     <button type="button" disabled={update.isPending} onClick={() => choose(d.id)} className={row}>
-                                        <StatusDot status={d.status} />
+                                        <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-sm text-white/90">{d.name}</span>
                                             <span className="block truncate text-[11px] text-white/35">

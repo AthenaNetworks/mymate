@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { pausedSince } from '../../../lib/paused';
+import { StatusDot } from '../../../components/StatusDot';
 import { AppWindow, ArrowSquareOut, ArrowsOutCardinal, CaretDown, CaretRight, ClipboardText, MapPin, MapTrifold, X } from '@phosphor-icons/react';
 import { useDeviceSummary } from '../../device-page/api/devicePage';
 import { openDevicePage, showOnMap } from '../../device-page/lib/location';
@@ -46,12 +48,26 @@ export function externalMapsUrl(lat: number, lng: number): string {
 
 export const STATUS_DOT: Record<GeoDevice['status'], string> = { up: 'bg-emerald-400', down: 'bg-rose-500', unknown: 'bg-zinc-500' };
 
+/** A device's state for grouping and counting: paused (status frozen) apart from up, down and unknown. */
+export type GeoState = GeoDevice['status'] | 'paused';
+export const geoState = (d: GeoDevice): GeoState => (d.paused ? 'paused' : d.status);
+
+/** The small status dot in the geo menus; a paused device gets the struck-through dot. */
+export function GeoDot({ d, big = false }: { d: GeoDevice; big?: boolean }) {
+    if (d.paused) return <StatusDot status={d.status} paused pausedAt={d.paused_at} className={big ? '' : 'h-2 w-2'} />;
+    return <span className={`${big ? 'h-2.5 w-2.5' : 'h-2 w-2'} shrink-0 rounded-full ${STATUS_DOT[d.status]}`} />;
+}
+
 /** How long a down device has been down, short: "14m", "2h". Null when not down or unknown. */
 export function downFor(d: GeoDevice): string | null {
-    return d.status === 'down' && d.down_since ? relativeTime(d.down_since).replace(' ago', '') : null;
+    return !d.paused && d.status === 'down' && d.down_since ? relativeTime(d.down_since).replace(' ago', '') : null;
 }
 
 function statusText(d: GeoDevice): string {
+    if (d.paused) {
+        const since = pausedSince(d.paused_at);
+        return `Paused${since ? ` since ${since}` : ''}, last seen ${d.status}`;
+    }
     if (d.status === 'down') return d.down_since ? `Down, ${downFor(d)}` : 'Down';
     return d.status === 'up' ? 'Up' : 'Status unknown';
 }
@@ -106,7 +122,7 @@ function DeviceHeader({ device, big }: { device: GeoDevice; big: boolean }) {
     return (
         <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[device.status]}`} />
+                <GeoDot d={device} />
                 <span className={`truncate font-semibold text-white ${big ? 'text-base' : 'text-[13px]'}`}>{displayName(device)}</span>
             </div>
             <div className={`pl-4 text-white/50 ${big ? 'text-xs' : 'text-[11px]'}`}>{statusText(device)}</div>
