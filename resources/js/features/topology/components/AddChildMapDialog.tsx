@@ -5,9 +5,10 @@ import { useIsAdmin } from '../../auth/api/auth';
 
 /**
  * Place an existing map as a node on the current canvas (GitHub #9) - the building block of a
- * top-level overview map. Excludes the canvas itself and any map already placed here.
+ * top-level overview map. Excludes the canvas itself and any map already placed here. `at` is the
+ * flow position to put it at (a right-click on the canvas); without it, the server's 0,0.
  */
-export function AddChildMapDialog({ mapId, onClose }: { mapId: number; onClose: () => void }) {
+export function AddChildMapDialog({ mapId, at, onClose }: { mapId: number; at?: { x: number; y: number }; onClose: () => void }) {
     const isAdmin = useIsAdmin();
     const { data: maps } = useMaps();
     const add = useAddChildMap();
@@ -72,7 +73,7 @@ export function AddChildMapDialog({ mapId, onClose }: { mapId: number; onClose: 
                                     <button
                                         type="button"
                                         disabled={add.isPending}
-                                        onClick={() => add.mutate({ mapId, childMapId: m.id }, { onSuccess: onClose })}
+                                        onClick={() => add.mutate({ mapId, childMapId: m.id, x: at?.x, y: at?.y }, { onSuccess: onClose })}
                                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ring-1 ring-white/10 transition-colors hover:bg-white/5 disabled:opacity-50"
                                     >
                                         <MapTrifold weight="duotone" className="h-4 w-4 shrink-0 text-indigo-300" />
