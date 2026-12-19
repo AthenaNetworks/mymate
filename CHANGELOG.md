@@ -14,6 +14,16 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
+  up or down it shows is only the last one seen; until now everywhere but the Devices list drew
+  it as if it were live, so a router paused while down stayed red for good. It now gets a
+  struck-through grey dot wherever a status dot appears, and on maps a dimmed card with no red
+  ring, reading "PAUSED · since 4 Nov · last seen down" in place of its load bar. Hovering the
+  dot says when it was paused and what it last showed; the device panel and page say Paused.
+  My Mate starts recording when a device is paused with this release, so devices paused earlier
+  show no date.
+- Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
+  before) and on shared wallboards (on, as before, now drawn as paused).
 - **Outages page, next steps.** Summary tiles above the chart: outages (and how many devices),
   devices down now, time to recover (median and p90), downtime (with reboots, flagging those never
   seen down) and the device with the most outages; click one to jump to the matching list. The

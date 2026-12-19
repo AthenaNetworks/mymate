@@ -62,6 +62,7 @@ use App\Http\Controllers\Api\UpdateCheckController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserGroupController;
 use App\Http\Controllers\Api\WallEmbedSettingController;
+use App\Http\Controllers\Api\PausedDeviceSettingController;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsurePasskeyVerified;
 use App\Http\Middleware\RestrictedAccess;
@@ -126,6 +127,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         // Origins allowed to embed the public wallboard in an iframe (GitHub #15).
         Route::get('settings/wall-embed', [WallEmbedSettingController::class, 'show'])->name('settings.wall-embed.show');
         Route::put('settings/wall-embed', [WallEmbedSettingController::class, 'update'])->name('settings.wall-embed.update');
+        // Whether paused devices show on the Geo page and on shared wallboards.
+        Route::get('settings/paused-devices', [PausedDeviceSettingController::class, 'show'])->name('settings.paused-devices.show');
+        Route::put('settings/paused-devices', [PausedDeviceSettingController::class, 'update'])->name('settings.paused-devices.update');
         // Single sign-on (OpenID Connect / Entra ID). The client secret is write-only.
         Route::get('settings/sso', [SsoSettingController::class, 'show'])->name('settings.sso.show');
         Route::put('settings/sso', [SsoSettingController::class, 'update'])->name('settings.sso.update');
