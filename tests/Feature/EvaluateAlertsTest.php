@@ -680,6 +680,25 @@ class EvaluateAlertsTest extends TestCase
         $this->assertSame(0, AlertEvent::where('status', 'firing')->count());
     }
 
+    public function test_high_util_fires_on_download_over_a_one_port_link(): void
+    {
+        // Router -> Starlink: no port on the Starlink end, so the busy download is only seen as
+        // the router's bps_in. It must still count toward high_util.
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::HighUtil, ['threshold' => 90]);
+        $a = Device::factory()->create();
+        $b = Device::factory()->create();
+        $aIf = NetworkInterface::factory()->for($a)->create(['speed_mbps' => 100, 'bps_out' => 5_000_000, 'bps_in' => 95_000_000]);
+        $link = Link::create([
+            'a_device_id' => $a->id, 'a_interface_id' => $aIf->id,
+            'b_device_id' => $b->id, 'b_interface_id' => null,
+        ]);
+
+        app(EvaluateAlerts::class)();
+
+        $this->assertSame(1, AlertEvent::where('status', 'firing')->where('dedupe_key', "link:{$link->id}")->count());
+    }
+
     public function test_low_throughput_fires_below_the_floor_and_resolves_above_it(): void
     {
         Http::fake();

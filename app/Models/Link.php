@@ -99,16 +99,35 @@ class Link extends Model
         return $this->bw_ba_mbps ?? $this->effAbMbps();
     }
 
-    /** A->B utilisation % (traffic leaving A toward B), vs the A->B effective speed. */
+    /**
+     * A->B utilisation % (traffic leaving A toward B), vs the A->B effective speed. A->B is what
+     * A sends (`bps_out`) and also what B receives (`bps_in`): take the busier of the two, so a
+     * link with a port at one end only (a Starlink or ISP device) still counts both directions.
+     * Same rule as `edgeData.ts` and SiteLinkLiveness, so the alert agrees with the map.
+     */
     public function utilAb(): ?float
     {
-        return $this->utilPercent($this->aInterface?->bps_out, $this->effAbMbps());
+        return $this->utilPercent(
+            $this->maxBps($this->aInterface?->bps_out, $this->bInterface?->bps_in),
+            $this->effAbMbps(),
+        );
     }
 
-    /** B->A utilisation % (traffic leaving B toward A), vs the B->A effective speed. */
+    /** B->A utilisation % (traffic leaving B toward A), vs the B->A effective speed. See utilAb(). */
     public function utilBa(): ?float
     {
-        return $this->utilPercent($this->bInterface?->bps_out, $this->effBaMbps());
+        return $this->utilPercent(
+            $this->maxBps($this->bInterface?->bps_out, $this->aInterface?->bps_in),
+            $this->effBaMbps(),
+        );
+    }
+
+    /** The busier of two readings of one direction, ignoring an end that has none. */
+    private function maxBps(?int $sent, ?int $received): ?int
+    {
+        $vals = array_filter([$sent, $received], fn (?int $v): bool => $v !== null);
+
+        return $vals === [] ? null : max($vals);
     }
 
     /** Higher of the two directions - the figure the edge colours by. Null when no speed. */

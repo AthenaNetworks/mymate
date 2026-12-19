@@ -13,6 +13,11 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Fixed
+- The high-utilisation alert now counts download on a link that has a port at one end only, such
+  as a router to a Starlink or ISP device. Before, only the router's upload was counted, so a
+  saturated download never raised an alert. The map already showed these links correctly.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

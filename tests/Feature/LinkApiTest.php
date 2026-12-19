@@ -333,6 +333,59 @@ class LinkApiTest extends TestCase
         $this->assertEqualsWithDelta(40.0, $link->util(), 0.01);    // busier direction
     }
 
+    public function test_one_port_link_counts_download_from_the_router_end(): void
+    {
+        // Router (A, has a port) -> Starlink (B, ping-only). B->A has no B port to read, so the
+        // router's receive is the download: 300M in / 100M out on a 500 Mbps circuit.
+        $a = Device::factory()->create();
+        $b = Device::factory()->create();
+        $aIf = NetworkInterface::factory()->for($a)->create(['bps_out' => 100_000_000, 'bps_in' => 300_000_000]);
+        $link = Link::create([
+            'a_device_id' => $a->id, 'a_interface_id' => $aIf->id,
+            'b_device_id' => $b->id, 'b_interface_id' => null,
+            'bw_ab_mbps' => 500,
+        ])->load('aInterface', 'bInterface');
+
+        $this->assertEqualsWithDelta(20.0, $link->utilAb(), 0.01); // upload 100M / 500M
+        $this->assertEqualsWithDelta(60.0, $link->utilBa(), 0.01); // download 300M / 500M
+        $this->assertEqualsWithDelta(60.0, $link->util(), 0.01);
+    }
+
+    public function test_one_port_link_counts_download_when_the_port_is_on_the_b_end(): void
+    {
+        // The mirror image: ISP device on A (ping-only), router port on B.
+        $a = Device::factory()->create();
+        $b = Device::factory()->create();
+        $bIf = NetworkInterface::factory()->for($b)->create(['bps_out' => 100_000_000, 'bps_in' => 300_000_000]);
+        $link = Link::create([
+            'a_device_id' => $a->id, 'a_interface_id' => null,
+            'b_device_id' => $b->id, 'b_interface_id' => $bIf->id,
+            'bw_ab_mbps' => 500,
+        ])->load('aInterface', 'bInterface');
+
+        $this->assertEqualsWithDelta(60.0, $link->utilAb(), 0.01); // A->B = what B receives
+        $this->assertEqualsWithDelta(20.0, $link->utilBa(), 0.01); // B->A = what B sends
+        $this->assertEqualsWithDelta(60.0, $link->util(), 0.01);
+    }
+
+    public function test_link_util_takes_the_busier_reading_of_each_direction(): void
+    {
+        // Ports at both ends: a direction is read at both, and the busier one wins (one end's
+        // sample can lag or be missing). Same rule as the map edge and SiteLinkLiveness.
+        $a = Device::factory()->create();
+        $b = Device::factory()->create();
+        $aIf = NetworkInterface::factory()->for($a)->create(['speed_mbps' => 1000, 'bps_out' => 100_000_000, 'bps_in' => null]);
+        $bIf = NetworkInterface::factory()->for($b)->create(['speed_mbps' => 1000, 'bps_out' => null, 'bps_in' => 150_000_000]);
+        $link = Link::create([
+            'a_device_id' => $a->id, 'a_interface_id' => $aIf->id,
+            'b_device_id' => $b->id, 'b_interface_id' => $bIf->id,
+        ])->load('aInterface', 'bInterface');
+
+        $this->assertEqualsWithDelta(15.0, $link->utilAb(), 0.01); // max(100M out, 150M in) / 1G
+        $this->assertNull($link->utilBa());                         // neither end has a B->A reading
+        $this->assertEqualsWithDelta(15.0, $link->util(), 0.01);
+    }
+
     public function test_deletes_a_link(): void
     {
         [$a, $b, $aIf, $bIf] = $this->twoLinkableDevices();
