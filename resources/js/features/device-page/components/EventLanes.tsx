@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import { ArrowCircleDown, Bell, GitCommit, Package, Power, type Icon } from '@phosphor-icons/react';
 import type { DeviceAvailability, DeviceEventType, EventRange } from '../api/devicePage';
 import { fmtDuration, fmtStamp } from '../lib/format';
+import { PAUSED_HATCH } from '../../../lib/paused';
 import { Axis, DOWN, MARKER_COLOURS, MarkerButton, TipCard, groupMarkers, useScale, useTicks, useTip, useWidth, type Group, type MarkerType, type Tip } from './eventsChart';
 
 /**
@@ -80,6 +81,13 @@ export function EventLanes({ data, range, types, deviceId }: { data: DeviceAvail
                                     {axis.map((k) => (
                                         <div key={k.t} className="absolute inset-y-0 w-px bg-white/[0.06]" style={{ left: `${pct(k.t)}%` }} />
                                     ))}
+                                    {lane.type === 'outage' && data.paused && pct(Date.parse(data.measured_to ?? data.from)) < 100 && (
+                                        <div
+                                            className="absolute inset-y-1.5 right-0 rounded"
+                                            style={{ left: `${pct(Date.parse(data.measured_to ?? data.from))}%`, background: PAUSED_HATCH }}
+                                            title="Paused: not pinged or polled"
+                                        />
+                                    )}
                                     {lane.type === 'outage' &&
                                         data.outages.map((o) => {
                                             const t: Tip = { kind: 'outage', key: `o${o.id}`, x: px(Date.parse(o.start)), y, outage: o };

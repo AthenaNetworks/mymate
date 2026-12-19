@@ -1,5 +1,6 @@
 import type { CSSProperties, MouseEvent } from 'react';
 import { StatusDot } from '../../../components/StatusDot';
+import { PAUSED_HATCH } from '../../../lib/paused';
 import type { DeviceStatus } from '../../../types';
 import { MARKER_COLOURS } from '../../device-page/components/eventsChart';
 import type { MapAvailabilityDevice, MapAvailabilityOutage, MapAvailabilityReboot } from '../api/mapAvailability';
@@ -28,8 +29,6 @@ export const LEGEND: { key: keyof typeof STRIP_COLOURS; label: string; swatch: s
 
 const MIN = 0.5; // a sliver of a bucket still shows, at half a bucket wide
 
-/** The hatch over the time after a device was paused. */
-export const PAUSED_HATCH = 'repeating-linear-gradient(135deg, rgba(148,163,184,0.30) 0 3px, rgba(148,163,184,0.06) 3px 7px)';
 
 /** When a paused device's strip stops (ms, within the range): its pause, or the range's start when that isn't known. Null when not paused. */
 export function pausedFrom(d: Pick<MapAvailabilityDevice, 'paused' | 'paused_at'>, from: number, to: number): number | null {

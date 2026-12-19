@@ -19,6 +19,9 @@ of commit subjects.
   up to the pause and hatched after it, its uptime reads "until paused", it isn't counted as
   down now (the Down now tiles say how many are paused instead), its outage stops counting at
   the pause, and it gets the struck-through paused dot.
+- The availability bar on a device's Events tab shows a paused device as paused: green only up
+  to the pause and hatched after it, "up until paused", and "Paused since 4 Nov" in place of
+  "Down now"; an outage running when it was paused stops there.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a

@@ -201,7 +201,7 @@ export function TipCard({ tip, width, offset = 0, pinned, onClose }: { tip: Tip;
                     <p className="pr-4 font-semibold">{tip.outage.open ? `Down for ${fmtDuration(tip.outage.duration_s)} so far` : `Down for ${fmtDuration(tip.outage.duration_s)}`}</p>
                     <p className="font-mono text-white/55">
                         {fmtStamp(Date.parse(tip.outage.started_at))}
-                        {tip.outage.ended_at ? ` - ${fmtStamp(Date.parse(tip.outage.ended_at))}` : ' - still down'}
+                        {tip.outage.until_paused ? ' - until paused' : tip.outage.ended_at ? ` - ${fmtStamp(Date.parse(tip.outage.ended_at))}` : ' - still down'}
                     </p>
                     {tip.outage.cause && <p className="text-white/55">{tip.outage.cause}</p>}
                 </>

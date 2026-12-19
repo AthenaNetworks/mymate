@@ -410,6 +410,39 @@ class DeviceHistoryApiTest extends TestCase
         $this->assertSame([], $q['outages']);
     }
 
+    public function test_availability_of_a_paused_device_stops_at_the_pause(): void
+    {
+        $this->actingAsUser();
+        $device = Device::factory()->create(['created_at' => '2026-09-01 00:00:00']);
+        Outage::create(['device_id' => $device->id, 'started_at' => '2026-09-26 00:34:56']); // down 12h ago, still open
+        $device->forceFill(['monitored' => false, 'paused_at' => '2026-09-26 06:34:56'])->saveQuietly(); // paused 6h ago
+
+        $d = $this->getJson("/api/devices/{$device->id}/availability?range=24h")->assertOk()->json('data');
+        $this->assertTrue($d['paused']);
+        $this->assertSame('2026-09-26T06:34:56Z', $d['paused_at']);
+        $this->assertSame('2026-09-26T06:34:56Z', $d['measured_to']);
+        $this->assertSame(6 * 3600, $d['down_s']); // down to the pause, not to now
+        $this->assertEqualsWithDelta(66.67, $d['uptime_pct'], 0.001); // 12h up of 18h measured
+        $o = $d['outages'][0];
+        $this->assertFalse($o['open']);
+        $this->assertTrue($o['until_paused']);
+        $this->assertSame('2026-09-26T06:34:56Z', $o['end']);
+        $this->assertSame(6 * 3600, $o['duration_s']);
+
+        // paused before the range: nothing measured
+        $device->forceFill(['paused_at' => '2026-09-20 00:00:00'])->saveQuietly();
+        $old = $this->getJson("/api/devices/{$device->id}/availability?range=24h")->json('data');
+        $this->assertNull($old['uptime_pct']);
+        $this->assertSame($old['from'], $old['measured_to']);
+        $this->assertSame([], $old['outages']); // it started after the pause
+
+        // a running device: measured to now
+        $live = Device::factory()->create(['created_at' => '2026-09-01 00:00:00']);
+        $l = $this->getJson("/api/devices/{$live->id}/availability?range=24h")->json('data');
+        $this->assertFalse($l['paused']);
+        $this->assertSame($l['to'], $l['measured_to']);
+    }
+
     public function test_availability_marks_alerts_upgrades_and_reboots_inside_the_range(): void
     {
         $this->actingAsUser();

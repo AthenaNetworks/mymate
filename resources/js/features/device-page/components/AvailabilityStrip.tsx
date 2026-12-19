@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import { CaretDown, CaretRight } from '@phosphor-icons/react';
 import { EVENT_RANGES, useDeviceAvailability, type DeviceAvailability, type DeviceEventType, type EventRange } from '../api/devicePage';
 import { fmtDuration, fmtStamp } from '../lib/format';
+import { PAUSED_HATCH, pausedSince } from '../../../lib/paused';
 import type { EventsView } from '../lib/eventsPrefs';
 import { EventLanes } from './EventLanes';
 import { Axis, DOWN, MARKERS, MARKER_ORDER, MarkerButton, Shape, TipCard, UP, groupMarkers, useScale, useTicks, useTip, useWidth, type Tip } from './eventsChart';
@@ -16,6 +17,8 @@ import { Axis, DOWN, MARKERS, MARKER_ORDER, MarkerButton, Shape, TipCard, UP, gr
  * than SVG: the markers are real buttons (hover on a mouse, tap on a phone, focus from the
  * keyboard), and markers that would sit on top of each other are drawn as one group whose tooltip
  * lists them all.
+ *
+ * A paused device is measured up to its pause; the strip hatches the time after it.
  *
  * Wide screens put the uptime to the right of the chart; phones move it under the legend.
  */
@@ -66,6 +69,8 @@ export function AvailabilityStrip({
 }) {
     const { data, isLoading, isError } = useDeviceAvailability(deviceId, range);
     const downNow = data?.outages.some((o) => o.open) ?? false;
+    const paused = data?.paused ?? false;
+    const since = pausedSince(data?.paused_at);
     const uptime = data?.uptime_pct ?? null;
 
     return (
@@ -118,10 +123,14 @@ export function AvailabilityStrip({
                             <div className="order-last mt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-white/[0.06] pt-3 sm:order-none sm:col-start-2 sm:row-start-1 sm:mt-0 sm:block sm:self-start sm:border-0 sm:pt-5 sm:text-right">
                                 <div className="flex items-baseline gap-1.5 sm:justify-end">
                                     <span className="font-mono text-xl font-medium tabular-nums text-white">{uptime === null ? '-' : uptime >= 100 ? '100%' : `${uptime.toFixed(2)}%`}</span>
-                                    <span className="text-xs text-white/55">up</span>
+                                    <span className="text-xs text-white/55">{paused && uptime !== null ? 'up until paused' : 'up'}</span>
                                 </div>
                                 <p className="text-[11px] text-white/45">
-                                    {downNow ? <span className="font-medium text-rose-300">Down now - </span> : null}
+                                    {paused ? (
+                                        <span className="font-medium text-slate-300">Paused{since ? ` since ${since}` : ''} - </span>
+                                    ) : downNow ? (
+                                        <span className="font-medium text-rose-300">Down now - </span>
+                                    ) : null}
                                     {data.outage_count > 0 ? `${data.outage_count} ${data.outage_count === 1 ? 'outage' : 'outages'}, ${fmtDuration(data.down_s)} down` : 'No outages'}
                                 </p>
                             </div>
@@ -143,6 +152,7 @@ function StripChart({ data, range, deviceId }: { data: DeviceAvailability; range
     const tips = useTip(`${deviceId}-${range}`);
     const groups = useMemo(() => (width > 0 ? groupMarkers(data.markers, (t) => (pct(t) / 100) * width) : []), [data, width, pct]);
     const measuredPct = pct(Date.parse(data.measured_from));
+    const stopPct = data.paused ? pct(Date.parse(data.measured_to ?? data.from)) : 100; // where measuring stopped
     const TIP_Y = 52; // under the strip, over its axis
 
     return (
@@ -158,7 +168,14 @@ function StripChart({ data, range, deviceId }: { data: DeviceAvailability; range
 
                 {/* the strip */}
                 <div ref={trackRef} className={`relative h-6 overflow-hidden rounded-md ${UNMEASURED}`}>
-                    <div className={`absolute inset-y-0 right-0 ${UP}`} style={{ left: `${measuredPct}%` }} />
+                    <div className={`absolute inset-y-0 ${UP}`} style={{ left: `${measuredPct}%`, right: `${100 - Math.max(measuredPct, stopPct)}%` }} />
+                    {data.paused && stopPct < 100 && (
+                        <div
+                            className="absolute inset-y-0 right-0"
+                            style={{ left: `${stopPct}%`, background: PAUSED_HATCH }}
+                            title={`Paused${pausedSince(data.paused_at) ? ` since ${pausedSince(data.paused_at)}` : ''}: not pinged or polled`}
+                        />
+                    )}
                     {data.outages.map((o) => {
                         const t: Tip = { kind: 'outage', key: `o${o.id}`, x: px(Date.parse(o.start)), y: TIP_Y, outage: o };
                         return (
@@ -189,6 +206,11 @@ function StripChart({ data, range, deviceId }: { data: DeviceAvailability; range
                 <span className="inline-flex items-center gap-1.5">
                     <span className={`h-2 w-3.5 rounded-sm ${DOWN}`} /> Down
                 </span>
+                {data.paused && stopPct < 100 && (
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-3.5 rounded-sm ring-1 ring-white/10" style={{ background: PAUSED_HATCH }} /> Paused
+                    </span>
+                )}
                 {measuredPct > 0 && (
                     <span className="inline-flex items-center gap-1.5">
                         <span className={`h-2 w-3.5 rounded-sm ${UNMEASURED} ring-1 ring-white/10`} /> Not monitored yet

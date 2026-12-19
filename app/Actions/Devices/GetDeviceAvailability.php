@@ -17,6 +17,11 @@ use Carbon\CarbonImmutable;
  * device added yesterday isn't charged for the days before it existed (`measured_from`; the
  * strip greys out the part before it). An outage still open counts as down up to now.
  *
+ * A paused device (Device::displaysAsPaused) is measured only up to when it was paused
+ * (`measured_to`; the strip hatches the rest): an outage running then stops counting there and
+ * says `until_paused`, and nothing is open. Paused before the range, or before `paused_at` was
+ * recorded, nothing is measured (uptime null).
+ *
  * Markers come from GetDeviceEvents, so they follow its rules: config changes only when backups
  * are on and the viewer may see them, and the same per-source caps.
  *
@@ -44,6 +49,10 @@ class GetDeviceAvailability
         if ($measuredFrom->greaterThan($to)) {
             $measuredFrom = $to;
         }
+        $paused = $device->displaysAsPaused();
+        $pausedAt = $paused && $device->paused_at !== null ? CarbonImmutable::instance($device->paused_at)->utc() : null;
+        // Where measuring stops: now, or the pause (the start, when that isn't known).
+        $measuredTo = ! $paused ? $to : ($pausedAt === null ? $measuredFrom : $pausedAt->max($measuredFrom)->min($to));
 
         $outages = Outage::where('device_id', $device->id)
             ->where('started_at', '<=', $to)
@@ -55,20 +64,26 @@ class GetDeviceAvailability
         foreach ($outages as $o) {
             $start = CarbonImmutable::instance($o->started_at)->utc();
             $end = $o->ended_at !== null ? CarbonImmutable::instance($o->ended_at)->utc() : null;
+            $cut = $paused && ($end === null || $end->greaterThan($measuredTo));
+            if ($cut && $pausedAt !== null && $start->greaterThanOrEqualTo($pausedAt)) {
+                continue; // after the pause: not measured
+            }
+            $stop = $cut ? ($pausedAt ?? $to)->max($start) : ($end ?? $to);
             $spans[] = [
                 'id' => $o->id,
                 'start' => self::iso($start->max($from)),
-                'end' => self::iso(($end ?? $to)->min($to)),
+                'end' => self::iso($stop->min($to)->max($from)),
                 'started_at' => self::iso($start),
                 'ended_at' => $end !== null ? self::iso($end) : null,
-                'open' => $end === null,
-                'duration_s' => (int) $start->diffInSeconds($end ?? $to, true),
+                'open' => $end === null && ! $cut,
+                'until_paused' => $cut,
+                'duration_s' => (int) $start->diffInSeconds($stop, true),
                 'cause' => $o->cause,
             ];
         }
 
-        $measured = (int) $measuredFrom->diffInSeconds($to, true);
-        $down = $this->downSeconds($spans, $measuredFrom, $to);
+        $measured = (int) $measuredFrom->diffInSeconds($measuredTo, true);
+        $down = $this->downSeconds($spans, $measuredFrom, $measuredTo);
 
         $markers = [];
         foreach ($this->events->all($device, self::MARKER_TYPES, $withBackups, $from, $to) as $e) {
@@ -106,6 +121,9 @@ class GetDeviceAvailability
             'from' => self::iso($from),
             'to' => self::iso($to),
             'measured_from' => self::iso($measuredFrom),
+            'measured_to' => self::iso($measuredTo),
+            'paused' => $paused,
+            'paused_at' => $pausedAt !== null ? self::iso($pausedAt) : null,
             'uptime_pct' => $measured > 0 ? round(100 * max(0, $measured - $down) / $measured, 2) : null,
             'down_s' => $down,
             'outage_count' => count($spans),

@@ -303,7 +303,8 @@ export interface AvailabilityOutage {
     end: string;
     started_at: string; // the real times
     ended_at: string | null;
-    open: boolean;
+    open: boolean; // false for one cut at the pause
+    until_paused?: boolean; // still running when the device was paused: it stops there
     duration_s: number;
     cause: string | null;
 }
@@ -333,6 +334,9 @@ export interface DeviceAvailability {
     from: string;
     to: string;
     measured_from: string; // later than `from` when the device was added inside the range
+    measured_to?: string; // earlier than `to` when the device was paused (the strip hatches the rest)
+    paused?: boolean;
+    paused_at?: string | null;
     uptime_pct: number | null;
     down_s: number;
     outage_count: number;
