@@ -93,6 +93,7 @@ export function sortDevices(devices: Device[], ranks: Map<number, SmokeRank> | u
     const list = [...devices].sort(byName);
     if (sort === 'name' || !ranks) return list;
     const keys = (d: Device): number[] => {
+        if (d.paused) return [2, 0, 0]; // paused: its figures stop at the pause, so it goes last
         const r = ranks.get(d.id);
         if (!r || r.rtt === null) return [1, 0, 0];
         if (sort === 'latency') return [0, -r.rtt, 0];

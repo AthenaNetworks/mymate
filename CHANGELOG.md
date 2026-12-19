@@ -22,6 +22,9 @@ of commit subjects.
   dot says when it was paused and what it last showed; the device panel and page say Paused.
   My Mate starts recording when a device is paused with this release, so devices paused earlier
   show no date.
+- Smokeshow shows a paused device as paused: its graph says when it was paused and hatches
+  the time since (nothing was pinged), "worst first" and the other rankings put it last, and the
+  live "now" figure reads paused rather than no reply.
 - Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
   before) and on shared wallboards (on, as before, now drawn as paused).
 - Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices

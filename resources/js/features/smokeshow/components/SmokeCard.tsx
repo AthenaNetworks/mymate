@@ -6,6 +6,9 @@ import { fmtValue } from '../../device-page/lib/format';
 import type { GraphRange } from '../../device-page/lib/range';
 import { SCOPE_DEVICE_TYPES } from '../../../lib/scope';
 import type { Device } from '../../../types';
+import { StatusDot } from '../../../components/StatusDot';
+import { parseUtc } from '../../../lib/parseUtc';
+import { pausedSince } from '../../../lib/paused';
 import { SMOKE_METRICS, buildSmoke, smokePoints } from '../lib/smoke';
 import { SmokeChart } from './SmokeChart';
 
@@ -43,19 +46,27 @@ export function SmokeCard({
 
     const type = SCOPE_DEVICE_TYPES.find((t) => t.value === device.device_type)?.label;
     const height = compact ? 140 : 170;
+    // Paused: no pings since, so its status is frozen. Say when, and hatch that part of the graph.
+    const paused = device.paused === true;
+    const since = paused ? pausedSince(device.paused_at) : null;
+    const pausedFrom = paused ? (device.paused_at ? parseUtc(device.paused_at) : null) : null;
     const message = isError && !history ? "Couldn't load this graph." : !smoke ? 'Loading...' : smoke.loss === null && smoke.stats === null && !old ? 'No ping history in this range.' : null;
 
     return (
         <section ref={ref} className={`min-w-0 rounded-2xl bg-white/[0.02] p-3 ring-1 ring-white/[0.06] transition-opacity ${old ? 'opacity-60' : ''}`}>
             <div className={`mb-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-1 ${compact ? '' : 'justify-between'}`}>
                 <h3 className="flex min-w-0 max-w-full items-center gap-2 text-[13px] font-semibold text-white/90">
-                    <span aria-hidden className={`h-[7px] w-[7px] shrink-0 rounded-full ${DOT[device.status] ?? 'bg-white/30'}`} />
+                    {paused ? (
+                        <StatusDot status={device.status} paused pausedAt={device.paused_at} />
+                    ) : (
+                        <span aria-hidden className={`h-[7px] w-[7px] shrink-0 rounded-full ${DOT[device.status] ?? 'bg-white/30'}`} />
+                    )}
                     <button type="button" onClick={() => openDevicePage(device.id, null, deviceQuery(range))} title="Open this device's graphs" className="min-w-0 truncate hover:text-emerald-300 max-sm:min-h-9">
                         {device.name}
                     </button>
                     <span className="shrink-0 text-xs font-normal text-white/45">
                         {type}
-                        {device.status === 'down' ? ', down now' : ''}
+                        {paused ? `, paused${since ? ` since ${since}` : ''}` : device.status === 'down' ? ', down now' : ''}
                     </span>
                 </h3>
                 <div className={`flex flex-wrap gap-x-3.5 gap-y-0.5 font-mono text-[11px] tabular-nums text-white/75 ${compact ? 'basis-full' : ''}`}>
@@ -64,7 +75,7 @@ export function SmokeCard({
                             <Figure label="median" title="Average of the median line over the range" value={`${fmtValue(smoke.stats.avg, 'ms')} avg`} />
                             {!compact && <Figure label="max" value={fmtValue(smoke.stats.max, 'ms')} />}
                             {!compact && <Figure label="min" value={fmtValue(smoke.stats.min, 'ms')} />}
-                            {range.live && <Figure label="now" value={smoke.now === null ? 'no reply' : fmtValue(smoke.now, 'ms')} />}
+                            {range.live && <Figure label="now" value={paused ? 'paused' : smoke.now === null ? 'no reply' : fmtValue(smoke.now, 'ms')} />}
                         </>
                     )}
                     {smoke && !smoke.stats && smoke.loss && <span className="text-rose-300">No replies in this range</span>}
@@ -73,7 +84,7 @@ export function SmokeCard({
                     {!smoke && <span aria-hidden>&nbsp;</span>}
                 </div>
             </div>
-            <SmokeChart data={smoke} from={range.from * 1000} to={range.to * 1000} height={height} top={top} lossColumns={lossColumns} label={`Latency and packet loss for ${device.name}`} message={message} onZoom={onZoom} />
+            <SmokeChart data={smoke} from={range.from * 1000} to={range.to * 1000} height={height} top={top} lossColumns={lossColumns} label={`Latency and packet loss for ${device.name}`} message={message} pausedFrom={pausedFrom} pausedLabel={since ? `Paused: not pinged since ${since}` : 'Paused: not pinged'} onZoom={onZoom} />
         </section>
     );
 }

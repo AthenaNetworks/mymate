@@ -29,6 +29,9 @@ interface Props {
     lossColumns?: boolean; // the faint column behind each step with loss (the block on the 0 line stays)
     label: string;
     message?: string | null; // drawn over an empty plot
+    /** A paused device: from here (ms) to the end the plot is hatched, as nothing was pinged. */
+    pausedFrom?: number | null;
+    pausedLabel?: string;
     onZoom: (fromMs: number, toMs: number) => void;
 }
 
@@ -48,11 +51,12 @@ function band(steps: SmokeStep[], x: (t: number) => string, y: (v: number) => st
     return d;
 }
 
-export function SmokeChart({ data, from, to, height: H, top, lossColumns = true, label, message, onZoom }: Props) {
+export function SmokeChart({ data, from, to, height: H, top, lossColumns = true, label, message, pausedFrom = null, pausedLabel, onZoom }: Props) {
     const wrapRef = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(0);
     const [drag, setDrag] = useState<{ x0: number; x1: number } | null>(null);
     const clipId = `smoke-${useId().replace(/:/g, '')}`;
+    const hatchId = `${clipId}-paused`;
 
     useEffect(() => {
         const el = wrapRef.current;
@@ -159,6 +163,27 @@ export function SmokeChart({ data, from, to, height: H, top, lossColumns = true,
                             {paths.blocks.map((d, i) => (d ? <path key={i} d={d} style={{ fill: LOSS_BANDS[i].color }} /> : null))}
                         </g>
                     )}
+                    {pausedFrom !== null && pausedFrom < to && (() => {
+                        // Paused: nothing was pinged from here on, so the gap is marked rather than left blank.
+                        const x0 = PAD.l + ((Math.max(pausedFrom, from) - from) / span) * plotW;
+                        const w = PAD.l + plotW - x0;
+                        return (
+                            <g>
+                                <defs>
+                                    <pattern id={hatchId} width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                                        <rect width={4} height={8} style={{ fill: axis(0.08) }} />
+                                    </pattern>
+                                </defs>
+                                <rect x={x0} y={PAD.t} width={w} height={plotH} fill={`url(#${hatchId})`} />
+                                {pausedFrom > from && <line x1={x0} x2={x0} y1={PAD.t} y2={PAD.t + plotH} strokeDasharray="3 3" style={{ stroke: axis(0.35) }} />}
+                                {pausedLabel && w > 150 && (
+                                    <text x={x0 + w / 2} y={PAD.t + plotH / 2 + 4} textAnchor="middle" fontSize={11} style={{ fill: axis(0.65) }}>
+                                        {pausedLabel}
+                                    </text>
+                                )}
+                            </g>
+                        );
+                    })()}
                     {drag && <rect x={Math.min(drag.x0, drag.x1)} y={PAD.t} width={Math.abs(drag.x1 - drag.x0)} height={plotH} style={{ fill: axis(0.12), stroke: axis(0.3) }} />}
                     <rect
                         x={PAD.l}
