@@ -2711,6 +2711,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Ok" }
         "422": { description: Send failed. }
+  /settings/paused-devices:
+    get:
+      tags: [Settings]
+      summary: Where paused devices show
+      description: Admin only.
+      responses:
+        "200": { description: "{ data: { geo_map: boolean, wallboards: boolean } }" }
+    put:
+      tags: [Settings]
+      summary: Set where paused devices show
+      description: Admin only. Only the keys sent change. Defaults keep paused devices off the Geo page and on shared wallboards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geo_map: { type: boolean }
+                wallboards: { type: boolean }
+      responses:
+        "200": { description: The settings after the change. }
   /settings/backup:
     get:
       tags: [Settings]
@@ -3003,6 +3025,8 @@ components:
         mgmt_ip: { type: string, nullable: true }
         poll_method: { type: string, enum: [snmp, routeros, none] }
         monitored: { type: boolean }
+        paused: { type: boolean, description: "Drawn as paused: polling is off, so status is the last reading, frozen. False on a demo install." }
+        paused_at: { type: string, format: date-time, nullable: true, description: "When it was paused; null if live, or paused before this was recorded." }
         status: { type: string, enum: [up, down, unknown] }
         last_change: { type: string, format: date-time, nullable: true }
         map_x: { type: number, nullable: true }

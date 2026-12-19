@@ -18,6 +18,10 @@ class DeviceResource extends JsonResource
             'ping_source' => $this->ping_source,
             'poll_method' => $this->poll_method->value,
             'monitored' => (bool) $this->monitored,
+            // Drawn as paused (struck-through dot, dimmed card): polling is off, so `status` is the
+            // last reading, frozen. False on a demo install. `paused_at` is null if paused before it was kept.
+            'paused' => $this->displaysAsPaused(),
+            'paused_at' => $this->paused_at,
             'looking_glass' => (bool) $this->looking_glass,
             'status' => $this->status->value,
             'last_change' => $this->last_change,

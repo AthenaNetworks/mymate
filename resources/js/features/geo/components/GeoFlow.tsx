@@ -25,6 +25,7 @@ function deviceData(d: Device) {
         icon: d.icon, icon_color: d.icon_color, vendor: d.vendor, model: d.model,
         util: null, load: null, cpu: d.cpu_pct, mem: d.mem_used_pct, temp: d.temp_c,
         rtt_ms: d.rtt_ms, loss_pct: d.loss_pct, latency_good_ms: d.latency_good_ms, latency_bad_ms: d.latency_bad_ms,
+        paused: d.paused ?? false, paused_at: d.paused_at ?? null,
     };
 }
 
@@ -150,7 +151,7 @@ export function GeoFlow({
             const [lat, lng] = [g[0].geo_latitude as number, g[0].geo_longitude as number];
             const at = project(lat, lng, baseZoom);
             if (g.length > 1 && !expanded.has(k)) {
-                const down = g.filter((d) => d.status === 'down').length;
+                const down = g.filter((d) => !d.paused && d.status === 'down').length;
                 built.push({ id: `stack:${k}`, type: 'stack', position: at, data: { count: g.length, down, names: g.map((d) => d.name), onToggle: () => toggleStack(k) }, draggable: false });
             } else if (g.length > 1) {
                 // Fanned out around the point so each card is reachable.

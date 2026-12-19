@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\SiteLink;
 use App\Support\DeviceGeo;
+use App\Support\PausedDeviceSettings;
 use App\Support\Settings;
 use App\Support\SiteLinkLiveness;
 use App\Support\Visibility;
@@ -57,7 +58,7 @@ class GeoController extends Controller
      * the site's, else the uplink chain) - the fleet is hydrated slim (the handful of columns
      * below) so resolving in one place stays affordable at large fleet sizes. Every device is
      * loaded so uplink inheritance can pass through unmonitored/unplaced parents, but only
-     * monitored, placed devices are emitted (a paused device isn't on the live map).
+     * placed devices are emitted, and paused ones only when Settings > Geo map says to show them.
      *
      * `down_since` is the still-open outage's `started_at` (the precise "went down" moment; a
      * device's `last_change` is overwritten on recovery too, so it can't answer this). Joined from
@@ -85,7 +86,7 @@ class GeoController extends Controller
                 'open', 'open.device_id', '=', 'devices.id',
             )
             ->toBase()
-            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.mgmt_ip', 'devices.device_type', 'devices.status', 'devices.monitored', 'devices.site_id',
+            ->get(['devices.id', 'devices.name', 'devices.alias', 'devices.mgmt_ip', 'devices.device_type', 'devices.status', 'devices.monitored', 'devices.paused_at', 'devices.site_id',
                 'devices.parent_device_id', 'devices.latitude', 'devices.longitude', 'open.down_since']);
 
         $sites = DB::table('sites')->whereNotNull('latitude')->whereNotNull('longitude')
@@ -100,10 +101,14 @@ class GeoController extends Controller
         }
         $geo = DeviceGeo::resolveAll($nodes, $sites);
 
+        // Paused devices are left off unless an admin chose to show them (Settings > Geo map).
+        $showPaused = app(PausedDeviceSettings::class)->showOnGeoMap();
+
         $out = [];
         foreach ($rows as $r) {
             [$lat, $lng] = $geo[(int) $r->id];
-            if ($lat === null || ! Device::countsAsLive((bool) $r->monitored)
+            $paused = ! Device::countsAsLive((bool) $r->monitored);
+            if ($lat === null || ($paused && ! $showPaused)
                 || ($visible !== null && ! isset($visible[(int) $r->id]))) {
                 continue;
             }
@@ -115,6 +120,8 @@ class GeoController extends Controller
                 // device menu copies it, without a request per device.
                 'mgmt_ip' => $r->mgmt_ip,
                 'status' => $r->status,
+                'paused' => $paused,
+                'paused_at' => $r->paused_at !== null ? Carbon::parse($r->paused_at)->toIso8601String() : null,
                 // For the Geo page's filter by type; a device never classified counts as unknown.
                 'device_type' => $r->device_type ?? 'unknown',
                 'site_id' => $r->site_id !== null ? (int) $r->site_id : null,
