@@ -98,44 +98,45 @@ export function LinkSuggestions() {
     const count = shown.length;
 
     return (
-        <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2 px-1">
-                <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/30">
+        <section className="@container space-y-3">
+            {/* In a narrow panel (under 28rem: a phone, or the side column on a mid-size screen) the heading
+                and New / Ignored share the first row and the bulk buttons get a row of their own below;
+                in a wider one all three sit on one row. */}
+            <div className="flex flex-wrap items-center gap-2 px-1">
+                <p className="mr-auto whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.2em] text-white/30">
                     Suggested links{filtering ? ` - ${count} of ${total}` : total > 0 ? ` - ${total}` : ''}
                 </p>
-                <div className="flex items-center gap-2">
-                    {isAdmin && status === 'new' && count > 1 && (
-                        <>
-                            <button
-                                onClick={() => setPending({ action: 'add', ids: shown.map((s) => s.id) })}
-                                disabled={acceptAll.isPending}
-                                className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-emerald-300 ring-1 ring-emerald-400/25 transition-colors duration-300 ease-fluid hover:bg-emerald-500/10 disabled:opacity-40"
-                            >
-                                <CheckCircle weight="bold" className="h-3.5 w-3.5" /> {filtering ? `Add ${count} shown` : 'Add all'}
-                            </button>
-                            <button
-                                onClick={() => setPending({ action: 'ignore', ids: shown.map((s) => s.id) })}
-                                disabled={ignoreAll.isPending}
-                                className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-white/55 ring-1 ring-white/10 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-rose-300 disabled:opacity-40"
-                            >
-                                <Prohibit weight="bold" className="h-3.5 w-3.5" /> {filtering ? `Ignore ${count} shown` : 'Ignore all'}
-                            </button>
-                        </>
-                    )}
-                    <div className="flex items-center gap-1 rounded-full bg-white/5 p-0.5 text-[11px] ring-1 ring-white/10">
-                        {([['New', 'new'], ['Ignored', 'ignored']] as const).map(([label, val]) => (
-                            <button
-                                key={val}
-                                onClick={() => setStatus(val)}
-                                className={
-                                    'rounded-full px-2.5 py-0.5 transition-colors duration-300 ease-fluid ' +
-                                    (status === val ? 'bg-white/10 text-white/90' : 'text-white/40 hover:text-white/70')
-                                }
-                            >
-                                {label}
-                            </button>
-                        ))}
+                {isAdmin && status === 'new' && count > 1 && (
+                    <div className="order-last flex w-full items-center justify-end gap-2 @md:order-none @md:w-auto">
+                        <button
+                            onClick={() => setPending({ action: 'add', ids: shown.map((s) => s.id) })}
+                            disabled={acceptAll.isPending}
+                            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] text-emerald-300 ring-1 ring-emerald-400/25 transition-colors duration-300 ease-fluid hover:bg-emerald-500/10 disabled:opacity-40"
+                        >
+                            <CheckCircle weight="bold" className="h-3.5 w-3.5" /> {filtering ? `Add ${count} shown` : 'Add all'}
+                        </button>
+                        <button
+                            onClick={() => setPending({ action: 'ignore', ids: shown.map((s) => s.id) })}
+                            disabled={ignoreAll.isPending}
+                            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] text-white/55 ring-1 ring-white/10 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-rose-300 disabled:opacity-40"
+                        >
+                            <Prohibit weight="bold" className="h-3.5 w-3.5" /> {filtering ? `Ignore ${count} shown` : 'Ignore all'}
+                        </button>
                     </div>
+                )}
+                <div className="ml-auto flex shrink-0 items-center gap-1 rounded-full @md:ml-0 bg-white/5 p-0.5 text-[11px] ring-1 ring-white/10">
+                    {([['New', 'new'], ['Ignored', 'ignored']] as const).map(([label, val]) => (
+                        <button
+                            key={val}
+                            onClick={() => setStatus(val)}
+                            className={
+                                'rounded-full px-2.5 py-0.5 transition-colors duration-300 ease-fluid ' +
+                                (status === val ? 'bg-white/10 text-white/90' : 'text-white/40 hover:text-white/70')
+                            }
+                        >
+                            {label}
+                        </button>
+                    ))}
                 </div>
             </div>
 
