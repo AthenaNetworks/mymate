@@ -41,6 +41,7 @@ use App\Http\Controllers\Api\OutageController;
 use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\ProbeController;
 use App\Http\Controllers\Api\PublicWallController;
+use App\Http\Controllers\Api\RetentionSettingController;
 use App\Http\Controllers\Api\RouterosUpgradeController;
 use App\Http\Controllers\Api\SecuritySettingController;
 use App\Http\Controllers\Api\ScopePreviewController;
@@ -457,6 +458,8 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Settings: editable engine tunables + credential management.
     Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
+    // Outage and alert event retention: environment-only, shown read-only in Settings > Engine.
+    Route::get('settings/retention', [RetentionSettingController::class, 'show'])->name('settings.retention.show');
     // House default graph style. GET is open to every operator (the Graphs page resolves an
     // inheriting graph against it); the PUT is admin-only via RestrictWritesToAdmins.
     Route::get('settings/graph-style', [GraphSettingController::class, 'show'])->name('settings.graph-style.show');

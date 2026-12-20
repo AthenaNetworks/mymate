@@ -112,6 +112,8 @@ worth knowing about:
 | `MYMATE_DISCOVERY_SCAN_INTERVAL` | `3600` | Default per subnet scan cadence, overridable per subnet |
 | `MYMATE_DISCOVERY_MAX_HOSTS` | `4096` | Most hosts expanded from one subnet, a safety cap |
 | `MYMATE_HISTORY_RETENTION_DAYS` | `14` | How many days of history to keep |
+| `MYMATE_OUTAGES_RETENTION_DAYS` | `0` | Days to keep resolved outages; `0` keeps them forever. Pruned daily, keeping each device's latest. Keep it at least as long as the hourly rollups (`MYMATE_HISTORY_ROLLUP_1H_DAYS`, 400), or map playback shows devices as up during deleted outages |
+| `MYMATE_ALERT_EVENTS_RETENTION_DAYS` | `0` | Days to keep resolved alert events; `0` keeps them forever. Pruned daily |
 | `MYMATE_SNMP_TIMEOUT_US` | `1000000` | SNMP timeout in microseconds, kept short to fail fast |
 | `MYMATE_NEIGHBORS_MAC_TIMEOUT` | `15` | SNMP timeout in seconds for the bridge table and ARP cache walks only, some routers take ~9s to start answering them |
 | `MYMATE_NEIGHBORS_MAC_RETRIES` | `1` | Retries for those walks |
