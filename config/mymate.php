@@ -227,6 +227,10 @@ return [
         'mac_timeout' => (int) env('MYMATE_NEIGHBORS_MAC_TIMEOUT', 15), // seconds
         'mac_retries' => (int) env('MYMATE_NEIGHBORS_MAC_RETRIES', 1),
         'budget' => (int) env('MYMATE_NEIGHBORS_BUDGET', 45), // seconds
+        // Neighbour history: the device page's Neighbors tab keeps every LLDP / CDP / MNDP neighbour a
+        // device reports, with when it was first and last seen. One no longer reported is kept this many
+        // days, so a moved or unplugged cable stays visible for a while; 0 keeps them forever.
+        'history_days' => max(0, (int) env('MYMATE_NEIGHBOR_HISTORY_DAYS', 30)),
     ],
 
     // Site-to-site backhaul liveness (GitHub #94). A link's state is derived from its bound

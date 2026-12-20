@@ -31,8 +31,11 @@ class RestrictedAccess
         'geo.devices', 'geo.backhauls', 'geocode',
     ];
 
-    /** Carve-outs inside an allowed prefix that stay off-limits (config backups carry secrets). */
-    private const DENIED = ['devices.backups'];
+    /**
+     * Carve-outs inside an allowed prefix that stay off-limits: config backups carry secrets, and
+     * a device's neighbour data names devices, addresses and MACs beyond the granted maps.
+     */
+    private const DENIED = ['devices.backups', 'devices.neighbors'];
 
     public function handle(Request $request, Closure $next): Response
     {

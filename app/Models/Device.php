@@ -80,6 +80,7 @@ class Device extends Model
         'latency_bad_ms' => 'integer',
         'upgrade_at' => 'datetime',
         'discovered_at' => 'datetime',
+        'neighbors_read_at' => 'datetime',
         'backup_enabled' => 'boolean',
         'backup_status' => BackupStatus::class,
         'backup_at' => 'datetime',

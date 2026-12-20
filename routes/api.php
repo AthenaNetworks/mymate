@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\DeviceHealthController;
 use App\Http\Controllers\Api\DeviceHistoryController;
 use App\Http\Controllers\Api\DeviceIconController;
+use App\Http\Controllers\Api\DeviceNeighborController;
 use App\Http\Controllers\Api\DiscoverDeviceController;
 use App\Http\Controllers\Api\DiscoveryCandidateController;
 use App\Http\Controllers\Api\FactoryResetController;
@@ -354,6 +355,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
+    // LLDP / CDP / MNDP neighbours (with history), MACs per port and ARP - the Neighbors tab. Not
+    // for restricted operators (RestrictedAccess): it names devices beyond their maps.
+    Route::get('devices/{device}/neighbors', [DeviceNeighborController::class, 'show'])->name('devices.neighbors');
 
     // Topology links (interface-to-interface). Update re-binds either end.
     Route::apiResource('links', LinkController::class)->only(['index', 'store', 'update', 'destroy']);

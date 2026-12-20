@@ -13,6 +13,24 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- A Neighbors tab on the device page lists every LLDP / CDP / MNDP neighbour the device reports,
+  including phones, printers and other things that aren't My Mate devices, with our port, their
+  name, address and port, the My Mate device at the far end and whether that cable is already a
+  link or a suggestion. Neighbours keep a first and last seen time, and "Include neighbors no longer
+  seen" shows ones that have gone or moved port, for `MYMATE_NEIGHBOR_HISTORY_DAYS` (30 by default).
+  The tab also lists the MACs each port has learned, with an IP and device where one is known, and
+  the device's ARP cache. It shows when the tables were last read and, when part of a read fails
+  (eg a RouterOS user without permission for the bridge host table), which part and why. Restricted
+  operators don't get the tab.
+- `php artisan mymate:neighbors:report` lists every device whose neighbours are read (SNMP or the
+  RouterOS API, by this server or an agent) with its ping and polling state, when it was last read
+  cleanly, its neighbour, MAC table and ARP counts, any error, and a state (`ok`, `stale`,
+  `failing`, `down`, `never`), then a summary with the errors grouped. `--state` and `--method`
+  filter it, `--json` prints JSON, and `--fail-on=failing` exits 1 for monitoring. `--device`
+  shows one device in full; add `--read-now` to read it on the spot and see each table's result,
+  and `--save` to record that read as the loop would.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

@@ -28,6 +28,9 @@ use Illuminate\Support\Collection;
  *
  * A neighbour that isn't a My Mate device, or a cable an existing link already covers, is skipped.
  * Each LAG member is its own suggestion, since each is its own cable.
+ *
+ * Every neighbour, matched or not, is also kept as history for the device page's Neighbors tab
+ * (RecordNeighborSightings), along with when LLDP and CDP were last read in full.
  */
 class RecordNeighbors
 {
@@ -37,7 +40,7 @@ class RecordNeighbors
     /** @var array<int, Collection<int, NetworkInterface>> */
     private array $interfaces = [];
 
-    public function __construct(private RecordMacTables $macTables) {}
+    public function __construct(private RecordMacTables $macTables, private RecordNeighborSightings $sightings) {}
 
     /** @return int how many suggestions were added or refreshed */
     public function __invoke(Device $device, NeighborTables $tables): int
@@ -51,9 +54,20 @@ class RecordNeighbors
         $this->recordError($device, $tables->errorSummary());
 
         $n = 0;
+        $seen = [];
         foreach ($tables->parse() as $neighbor) {
-            $n += $this->record($device, $neighbor) ? 1 : 0;
+            $local = $this->localInterface($device->id, $neighbor);
+            $remote = $this->remoteDevice($neighbor);
+            if ($remote !== null && $remote->id === $device->id) {
+                $remote = null; // hearing itself (a loop, or two ports bridged) - not a neighbour
+            }
+            if ($remote !== null) {
+                $far = $this->port($this->interfacesOf($remote->id), $neighbor->remotePorts);
+                $n += $this->suggest($device->id, $local, $remote->id, $far, $neighbor->protocol) ? 1 : 0;
+            }
+            $seen[] = ['neighbor' => $neighbor, 'interface_id' => $local, 'remote_device_id' => $remote?->id];
         }
+        ($this->sightings)($device, $seen, $tables);
 
         LinkSuggestion::where('status', 'new')->where('last_seen_at', '<', now()->subDays(self::STALE_DAYS))->delete();
 
@@ -76,19 +90,6 @@ class RecordNeighbors
             EngineLog::warning('neighbors: read incomplete', ['device_id' => $device->id, 'ip' => $device->mgmt_ip, 'error' => $why]);
         }
         $device->forceFill(['neighbor_error' => $why])->save();
-    }
-
-    private function record(Device $device, Neighbor $nb): bool
-    {
-        $remote = $this->remoteDevice($nb);
-        if ($remote === null || $remote->id === $device->id) {
-            return false;
-        }
-
-        $local = $this->localInterface($device->id, $nb);
-        $far = $this->port($this->interfacesOf($remote->id), $nb->remotePorts);
-
-        return $this->suggest($device->id, $local, $remote->id, $far, $nb->protocol);
     }
 
     /**

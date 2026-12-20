@@ -348,6 +348,82 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Interface" }
+  /devices/{device}/neighbors:
+    parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
+    get:
+      tags: [Devices]
+      summary: A device's neighbours, MAC table and ARP cache
+      description: |
+        The device page's Neighbors tab. LLDP, CDP and MNDP neighbours come from the neighbour
+        history (every neighbour the device has reported, My Mate device or not); a row is `current`
+        when the latest read reported it. The MAC table (by port) and ARP cache are as of the latest
+        read. Not available to restricted operators (403).
+      parameters:
+        - name: history
+          in: query
+          required: false
+          description: Also return neighbours the latest read didn't report (kept for MYMATE_NEIGHBOR_HISTORY_DAYS).
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The device's neighbour data.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      device_id: { type: integer }
+                      supported: { type: boolean, description: "False when nothing can be read: no management IP, no credential, or ping-only." }
+                      read_at: { type: string, format: date-time, nullable: true, description: "When LLDP and CDP were last read in full; a neighbour last seen at or after this is current." }
+                      error: { type: string, nullable: true, description: "The device's neighbor_error: which tables (lldp, cdp, fdb, arp, or read) the last pass couldn't read, and why." }
+                      history: { type: boolean }
+                      history_days: { type: integer }
+                      neighbors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            protocol: { type: string, enum: [lldp, cdp, mndp] }
+                            interface: { type: object, nullable: true, description: "Our port, when matched: id, name, description." }
+                            local_port: { type: string, nullable: true, description: Our port as the device reported it. }
+                            remote_name: { type: string, nullable: true }
+                            remote_chassis_id: { type: string, nullable: true }
+                            remote_ports: { type: array, items: { type: string }, description: "The far port's names, best first." }
+                            remote_ip: { type: string, nullable: true }
+                            device: { type: object, nullable: true, description: "The My Mate device at the far end: id, name." }
+                            link: { type: string, nullable: true, enum: [linked, suggested, ignored], description: Whether this cable is a link or a link suggestion. }
+                            first_seen_at: { type: string, format: date-time }
+                            last_seen_at: { type: string, format: date-time }
+                            current: { type: boolean }
+                      mac_read_at: { type: string, format: date-time, nullable: true }
+                      truncated: { type: boolean, description: True when the MAC table was cut to its first 5000 entries. }
+                      ports:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            interface: { type: object, nullable: true }
+                            macs:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  mac: { type: string }
+                                  vlan: { type: integer, nullable: true }
+                                  ip: { type: string, nullable: true, description: From any device's ARP cache. }
+                                  device: { type: object, nullable: true }
+                      arp:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ip: { type: string }
+                            mac: { type: string }
+                            device: { type: object, nullable: true }
+        "403": { description: Restricted operators can't see neighbour data. }
   /devices/{device}/discover:
     parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
     post:
