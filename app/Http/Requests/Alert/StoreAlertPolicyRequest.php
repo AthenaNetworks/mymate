@@ -33,6 +33,7 @@ class StoreAlertPolicyRequest extends FormRequest
             'params.duration_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
+            'params.use_links' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.
             ...$this->interfaceTargetingRules(),
             // optical_power: which power, which side of the line, and the line itself in dBm

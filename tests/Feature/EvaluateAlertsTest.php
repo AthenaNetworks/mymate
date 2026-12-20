@@ -450,6 +450,119 @@ class EvaluateAlertsTest extends TestCase
         $this->assertSame('firing', $event->fresh()->status);
     }
 
+    /** internet -> router -> switch -> ap, by map links only; nothing has a parent set. */
+    private function linkedChain(): array
+    {
+        $internet = Device::factory()->create(['device_type' => DeviceType::Internet, 'status' => DeviceStatus::Up]);
+        $router = Device::factory()->create(['name' => 'R1', 'device_type' => DeviceType::Router, 'status' => DeviceStatus::Down]);
+        $switch = Device::factory()->create(['name' => 'SW1', 'device_type' => DeviceType::Switch, 'status' => DeviceStatus::Down]);
+        $ap = Device::factory()->create(['name' => 'AP1', 'device_type' => DeviceType::Ap, 'status' => DeviceStatus::Down]);
+        // stored in either direction: links have none
+        Link::create(['a_device_id' => $router->id, 'b_device_id' => $internet->id]);
+        Link::create(['a_device_id' => $router->id, 'b_device_id' => $switch->id]);
+        Link::create(['a_device_id' => $ap->id, 'b_device_id' => $switch->id]);
+
+        return [$internet, $router, $switch, $ap];
+    }
+
+    public function test_map_links_are_ignored_unless_the_policy_uses_them(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown);
+        [, $router, $switch, $ap] = $this->linkedChain();
+
+        app(EvaluateAlerts::class)();
+
+        // No parents set, so each down device alerts on its own, as before.
+        foreach ([$router, $switch, $ap] as $d) {
+            $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$d->id}", 'status' => 'firing']);
+        }
+    }
+
+    public function test_with_use_links_a_device_with_no_parent_is_suppressed_behind_its_linked_upstream(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['use_links' => true]);
+        [, $router, $switch, $ap] = $this->linkedChain();
+
+        app(EvaluateAlerts::class)();
+
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$router->id}", 'status' => 'firing']);
+        $this->assertSame(1, AlertEvent::count(), 'the switch and AP behind the router are collateral');
+        Http::assertSentCount(1);
+
+        // The router comes back but the switch stays down: now the switch is the cause.
+        $router->update(['status' => DeviceStatus::Up]);
+        app(EvaluateAlerts::class)();
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$switch->id}", 'status' => 'firing']);
+        $this->assertDatabaseMissing('alert_events', ['dedupe_key' => "device:{$ap->id}"]);
+    }
+
+    public function test_with_use_links_suppression_still_needs_suppress_dependent(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['suppress_dependent' => false, 'use_links' => true]);
+        [, $router, $switch, $ap] = $this->linkedChain();
+
+        app(EvaluateAlerts::class)();
+
+        $this->assertSame(3, AlertEvent::where('status', 'firing')->count());
+    }
+
+    public function test_with_use_links_a_device_is_collateral_only_when_every_way_up_is_down(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['use_links' => true]);
+        $internet = Device::factory()->create(['device_type' => DeviceType::Internet, 'status' => DeviceStatus::Up]);
+        $r1 = Device::factory()->create(['device_type' => DeviceType::Router, 'status' => DeviceStatus::Down]);
+        $r2 = Device::factory()->create(['device_type' => DeviceType::Router, 'status' => DeviceStatus::Up]);
+        $switch = Device::factory()->create(['device_type' => DeviceType::Switch, 'status' => DeviceStatus::Down]);
+        foreach ([[$r1, $internet], [$r2, $internet], [$switch, $r1], [$switch, $r2]] as [$a, $b]) {
+            Link::create(['a_device_id' => $a->id, 'b_device_id' => $b->id]);
+        }
+
+        app(EvaluateAlerts::class)();
+        // r2 is up, so the switch is reachable another way: its own outage is real.
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$switch->id}", 'status' => 'firing']);
+
+        // Both routers down: the switch's open alert stays open (no false recovery) and nothing new fires for it.
+        $r2->update(['status' => DeviceStatus::Down]);
+        app(EvaluateAlerts::class)();
+        $this->assertSame('firing', AlertEvent::where('dedupe_key', "device:{$switch->id}")->sole()->status);
+        $this->assertSame(1, AlertEvent::where('dedupe_key', "device:{$switch->id}")->count());
+    }
+
+    public function test_with_use_links_an_explicit_parent_still_wins_over_links(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['use_links' => true]);
+        $internet = Device::factory()->create(['device_type' => DeviceType::Internet, 'status' => DeviceStatus::Up]);
+        $router = Device::factory()->create(['device_type' => DeviceType::Router, 'status' => DeviceStatus::Down]);
+        $parent = Device::factory()->create(['device_type' => DeviceType::Switch, 'status' => DeviceStatus::Up]);
+        $switch = Device::factory()->create(['device_type' => DeviceType::Switch, 'status' => DeviceStatus::Down, 'parent_device_id' => $parent->id]);
+        Link::create(['a_device_id' => $router->id, 'b_device_id' => $internet->id]);
+        Link::create(['a_device_id' => $router->id, 'b_device_id' => $switch->id]);
+
+        app(EvaluateAlerts::class)();
+
+        // Its parent is up, so the down router it's also linked to doesn't hide it.
+        $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$switch->id}", 'status' => 'firing']);
+    }
+
+    public function test_with_use_links_a_parentless_parent_takes_its_own_upstream_from_links(): void
+    {
+        Http::fake();
+        $this->policyWithSlack(AlertCondition::DeviceDown, ['use_links' => true]);
+        [, $router, $switch] = $this->linkedChain();
+        $cpe = Device::factory()->create(['status' => DeviceStatus::Down, 'parent_device_id' => $switch->id]);
+
+        app(EvaluateAlerts::class)();
+
+        // cpe -> switch (parent) -> router (link): only the router fires.
+        $this->assertDatabaseMissing('alert_events', ['dedupe_key' => "device:{$cpe->id}"]);
+        $this->assertSame(1, AlertEvent::count());
+    }
+
     public function test_dependency_suppression_can_be_disabled_per_policy(): void
     {
         Http::fake();
