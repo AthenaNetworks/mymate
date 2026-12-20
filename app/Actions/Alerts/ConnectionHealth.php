@@ -36,7 +36,7 @@ use Illuminate\Support\Facades\DB;
  * port speed drop is its own event per port (`device:{id}:iface:{id}:speed`), because it tends
  * to last for days and shouldn't hide a later latency problem. Down devices are left to
  * device_down. A device whose upstream is unhealthy too is grouped under the upstream's alert
- * (see group()). Backtested on production in context/intelligent-latency-loss-monitor.md.
+ * (see group()). The thresholds come from backtests against production ping history.
  */
 final class ConnectionHealth
 {
@@ -536,7 +536,7 @@ final class ConnectionHealth
     }
 
     /**
-     * "BMT Spectrum (10.4.10.1): latency 75 ms, usually 30 ms; loss 6.1% over 60 min (usually
+     * "Branch ISP (203.0.113.1): latency 75 ms, usually 30 ms; loss 6.1% over 60 min (usually
      * 0.1%), critical. WAN traffic 96 Mbps of 100 Mbps. Likely cause: the link is saturated."
      *
      * @param  list<string>  $signals

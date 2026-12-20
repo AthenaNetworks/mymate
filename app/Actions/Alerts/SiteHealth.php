@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The site_health condition: problems inside a site, behind its router. Stage 2 of the connection
- * health work (context/intelligent-latency-loss-monitor.md). It watches switches, access points,
- * servers and the rest (not routers or internet devices, which connection_health covers):
+ * health work. It watches switches, access points, servers and the rest (not routers or internet
+ * devices, which connection_health covers):
  *
  * - restarting: a device that restarted 2+ times in 24 hours (a single restart is often planned;
  *   restarts during a firmware upgrade don't count). Devices that restarted together with a device
@@ -39,7 +39,7 @@ use Illuminate\Support\Facades\DB;
  * Sites come from SiteGroups (the device's Site, then topology, then an address block guess).
  * Replayed on production for 14-18 Dec (30 min hold): 5 slow segments a day, 13 of the 20 on one
  * router that wrongly parents 23 devices from other sites; restarts 1.75 a day after grouping;
- * about 5 devices on the slow to answer list at a time. Notes in context/intelligent-latency-loss-monitor.md.
+ * about 5 devices on the slow to answer list at a time.
  */
 final class SiteHealth
 {
