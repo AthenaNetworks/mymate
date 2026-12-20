@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { isWall } from './wall';
+import { isFleetWide } from './scope';
+import type { AlertScope } from '../types';
 
 /**
  * Tiny dependency-free shell store (same pattern as lib/toast.ts) for the NOC
@@ -67,9 +69,9 @@ type ShellState = {
     mapToolsOrphansOnly: boolean; // map tools device list: only devices on no map at all
     deviceInspectorCollapsed: boolean; // device inspector folded to a slim rail on the right (lg+ only)
     // Dashboard: which devices the card grid shows + the auto-page interval.
-    // `dashboardAll` is a mode flag (not a frozen id list) so new devices auto-appear.
-    dashboardAll: boolean;
-    dashboardIds: number[];
+    // An include / exclude scope, as alert policies use (lib/scope); null = every device, so
+    // new devices appear on their own.
+    dashboardScope: AlertScope | null;
     dashboardCycleS: number;
 };
 
@@ -184,8 +186,7 @@ type Persisted = Pick<
     | 'navCollapsed'
     | 'mapToolsOrphansOnly'
     | 'deviceInspectorCollapsed'
-    | 'dashboardAll'
-    | 'dashboardIds'
+    | 'dashboardScope'
     | 'dashboardCycleS'
 >;
 
@@ -199,6 +200,18 @@ function loadPersisted(): Partial<Persisted> {
     }
 }
 const saved = loadPersisted();
+
+/**
+ * The dashboard's saved selection. Before it was a scope it was "All devices" on or off plus a
+ * list of ticked ids: a saved pick of devices becomes a scope listing them, so the screen keeps
+ * showing the same devices. (Off with nothing ticked showed nothing; it now shows every device.)
+ */
+function initialDashboardScope(): AlertScope | null {
+    if (saved.dashboardScope !== undefined) return saved.dashboardScope;
+    const legacy = saved as { dashboardAll?: boolean; dashboardIds?: number[] };
+    const ids = Array.isArray(legacy.dashboardIds) ? legacy.dashboardIds.filter((id) => Number.isInteger(id)) : [];
+    return legacy.dashboardAll === false && ids.length > 0 ? { type: 'combination', include: { device_ids: ids }, exclude: {} } : null;
+}
 
 /** Whole px within bounds; anything unusable (NaN, a hand-edited string) falls back to the default. */
 export function clampGridSize(n: unknown): number {
@@ -230,8 +243,7 @@ let state: ShellState = {
     navCollapsed: saved.navCollapsed ?? false,
     mapToolsOrphansOnly: saved.mapToolsOrphansOnly ?? false,
     deviceInspectorCollapsed: saved.deviceInspectorCollapsed ?? false,
-    dashboardAll: saved.dashboardAll ?? true,
-    dashboardIds: saved.dashboardIds ?? [],
+    dashboardScope: initialDashboardScope(),
     dashboardCycleS: saved.dashboardCycleS ?? 10,
 };
 const listeners = new Set<() => void>();
@@ -241,13 +253,13 @@ function persist(): void {
     try {
         const {
             selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardScope, dashboardCycleS,
         } = state;
         window.localStorage.setItem(
             STORAGE_KEY,
             JSON.stringify({
                 selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardScope, dashboardCycleS,
             }),
         );
     } catch {
@@ -580,28 +592,15 @@ export function useMapToolsOrphansOnly(): boolean {
     return useSyncExternalStore(subscribe, () => state.mapToolsOrphansOnly);
 }
 
-// Dashboard selection + cadence. Persisted per browser. `dashboardAll`
-// is a mode flag so newly-added devices appear automatically; `dashboardIds` is the
-// explicit pick used when it\'s off (reconciled against the live list in the view).
-export function setDashboardAll(on: boolean): void {
-    if (state.dashboardAll === on) return;
-    state = { ...state, dashboardAll: on };
+// Dashboard selection + cadence. Persisted per browser (a shared, server-stored selection is
+// planned). The selection is a targeting scope; covering every device is stored as null.
+export function setDashboardScope(scope: AlertScope | null): void {
+    state = { ...state, dashboardScope: scope && !isFleetWide(scope) ? scope : null };
     emit();
 }
 
-export function useDashboardAll(): boolean {
-    return useSyncExternalStore(subscribe, () => state.dashboardAll);
-}
-
-export function toggleDashboardId(id: number): void {
-    const has = state.dashboardIds.includes(id);
-    const dashboardIds = has ? state.dashboardIds.filter((d) => d !== id) : [...state.dashboardIds, id];
-    state = { ...state, dashboardIds };
-    emit();
-}
-
-export function useDashboardIds(): number[] {
-    return useSyncExternalStore(subscribe, () => state.dashboardIds);
+export function useDashboardScope(): AlertScope | null {
+    return useSyncExternalStore(subscribe, () => state.dashboardScope);
 }
 
 export function setDashboardCycleS(seconds: number): void {

@@ -11,8 +11,10 @@ const RESULTS = 50;
 const field =
     'w-full rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none ' +
     'transition duration-300 ease-fluid focus:bg-white/[0.05] focus:ring-2 focus:ring-emerald-400/60';
-const box = 'max-h-40 space-y-0.5 overflow-y-auto rounded-lg bg-black/20 p-1 ring-1 ring-white/[0.06]';
-const check = 'h-3.5 w-3.5 rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60';
+const box = 'max-h-40 space-y-0.5 overflow-y-auto rounded-lg bg-black/20 p-1 ring-1 ring-white/[0.06] max-sm:max-h-56';
+// On a phone the rows, pills and boxes grow to finger size (44 px rows, 34 px pills).
+const row = 'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-white/75 hover:bg-white/[0.04] max-sm:min-h-11';
+const check = 'h-3.5 w-3.5 max-sm:h-[18px] max-sm:w-[18px] rounded border-white/20 bg-white/[0.05] text-emerald-500 focus:ring-emerald-400/60';
 const label = 'text-[11px] font-medium uppercase tracking-[0.14em] text-white/35';
 
 type Rule = Required<ScopeRule>;
@@ -22,15 +24,26 @@ type Rule = Required<ScopeRule>;
  * devices by type (any of them), by map (any of them, optionally with their sub-maps) - both
  * together means a device must match each - plus any devices listed by name; then take out
  * anything matching the exclusions. Nothing chosen means every device. A live "Matches N devices"
- * line shows what the scope covers. Always writes the combination shape (App\Support\DeviceScope);
+ * line shows what the scope covers (`preview={false}` leaves it out, for screens that show their
+ * own count; the preview is admin-only). `heading` replaces "Applies to". Always writes the combination shape (App\Support\DeviceScope);
  * an older single-choice scope is converted with the same meaning when it's opened.
  */
-export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: (s: AlertScope) => void }) {
+export function ScopeEditor({
+    scope,
+    onChange,
+    preview: showPreview = true,
+    heading = 'Applies to',
+}: {
+    scope: AlertScope;
+    onChange: (s: AlertScope) => void;
+    preview?: boolean;
+    heading?: string;
+}) {
     const { data: maps } = useMaps();
     const full = toCombination(scope);
     const hasExclusions = full.exclude.device_types.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
     const [showExclude, setShowExclude] = useState(hasExclusions);
-    const { data: preview } = useScopePreview(full);
+    const { data: preview } = useScopePreview(full, showPreview);
 
     const setSide = (side: 'include' | 'exclude', patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });
 
@@ -38,7 +51,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
         <div className="space-y-3 rounded-xl bg-white/[0.02] p-2.5 ring-1 ring-white/[0.06]">
             <div className="space-y-2">
                 <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm text-white/70">Applies to</span>
+                    <span className="text-sm text-white/70">{heading}</span>
                     <span className="text-[11px] text-white/35">Leave everything empty for all devices</span>
                 </div>
                 <RuleEditor rule={full.include} maps={maps} onChange={(p) => setSide('include', p)} verb="include" />
@@ -48,7 +61,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
                 <button
                     type="button"
                     onClick={() => setShowExclude((s) => !s)}
-                    className="flex items-center gap-1.5 text-sm text-white/70 hover:text-white"
+                    className="flex items-center gap-1.5 text-sm text-white/70 hover:text-white max-sm:min-h-11"
                     aria-expanded={showExclude || hasExclusions}
                 >
                     {showExclude || hasExclusions ? <CaretDown className="h-3 w-3" /> : <CaretRight className="h-3 w-3" />}
@@ -63,7 +76,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
                 )}
             </div>
 
-            <PreviewLine preview={preview} />
+            {showPreview && <PreviewLine preview={preview} />}
         </div>
     );
 }
@@ -86,7 +99,7 @@ function RuleEditor({ rule, maps, onChange, verb }: { rule: Rule; maps: NetworkM
                                 type="button"
                                 onClick={() => toggleType(t.value)}
                                 aria-pressed={on}
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 transition-colors ${
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 transition-colors max-sm:h-[34px] max-sm:px-3 max-sm:text-xs ${
                                     on
                                         ? verb === 'include'
                                             ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/30'
@@ -172,7 +185,7 @@ function MapPicker({
                 {shown.map(({ map, depth }) => (
                     <label
                         key={map.id}
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-white/75 hover:bg-white/[0.04]"
+                        className={row}
                         style={{ paddingLeft: `${0.5 + (needle ? 0 : depth) * 0.9}rem` }}
                     >
                         <input type="checkbox" checked={value.includes(map.id)} onChange={() => toggle(map.id)} className={check} />
@@ -183,7 +196,7 @@ function MapPicker({
                 {shown.length === 0 && <p className="px-2 py-1 text-xs text-white/35">No maps match.</p>}
             </div>
             {value.length > 0 && (
-                <label className="flex cursor-pointer items-center gap-2 px-1 text-xs text-white/60" title="Also the devices on every map under the selected ones">
+                <label className="flex cursor-pointer items-center gap-2 px-1 text-xs text-white/60 max-sm:min-h-11 max-sm:text-sm" title="Also the devices on every map under the selected ones">
                     <input type="checkbox" checked={submaps} onChange={(e) => onSubmaps(e.target.checked)} className={check} />
                     Include sub-maps
                     {!anyWithSubmaps && <span className="text-white/30">(none of these has any yet)</span>}
@@ -209,7 +222,7 @@ function DevicePicker({ value, onChange, title }: { value: number[]; onChange: (
         <div className="space-y-1">
             <div className="flex items-baseline justify-between gap-2">
                 <p className={label}>{title}</p>
-                <button type="button" onClick={() => setOpen((o) => !o)} className="text-[11px] text-emerald-300/80 hover:text-emerald-200">
+                <button type="button" onClick={() => setOpen((o) => !o)} className="text-[11px] text-emerald-300/80 hover:text-emerald-200 max-sm:h-9 max-sm:text-sm">
                     {open ? 'Done' : value.length > 0 ? 'Edit' : 'Add devices'}
                 </button>
             </div>
@@ -218,7 +231,7 @@ function DevicePicker({ value, onChange, title }: { value: number[]; onChange: (
                     {value.map((id) => (
                         <span key={id} className="flex items-center gap-1 rounded-full bg-white/[0.05] py-0.5 pl-2 pr-1 text-[11px] text-white/75 ring-1 ring-white/10">
                             {nameOf(id)}
-                            <button type="button" onClick={() => toggle(id)} aria-label={`Remove ${nameOf(id)}`} className="rounded-full p-0.5 text-white/40 hover:bg-white/10 hover:text-white">
+                            <button type="button" onClick={() => toggle(id)} aria-label={`Remove ${nameOf(id)}`} className="rounded-full p-0.5 text-white/40 hover:bg-white/10 hover:text-white max-sm:p-2">
                                 <X className="h-2.5 w-2.5" />
                             </button>
                         </span>
@@ -230,7 +243,7 @@ function DevicePicker({ value, onChange, title }: { value: number[]; onChange: (
                     <input className={field} placeholder="Search devices..." value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
                     <div className={box}>
                         {(page?.data ?? []).map((d) => (
-                            <label key={d.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-white/75 hover:bg-white/[0.04]">
+                            <label key={d.id} className={row}>
                                 <input type="checkbox" checked={value.includes(d.id)} onChange={() => toggle(d.id)} className={check} />
                                 <span className="min-w-0 flex-1 truncate">{d.name}</span>
                                 <span className="shrink-0 font-mono text-[11px] text-white/30">{d.mgmt_ip}</span>

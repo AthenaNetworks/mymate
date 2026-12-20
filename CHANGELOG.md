@@ -13,6 +13,14 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- The dashboard's Edit selection now picks devices the way alert policies do: by device type,
+  by map (optionally with its sub-maps) and by name, with an Except section to leave some out.
+  New devices that match appear on their own, and a selection is no longer limited to 500
+  devices. It opens as a dialog (a sheet along the bottom on a phone), and the header says what
+  the grid is narrowed to. A saved pick of devices carries over; the selection is still kept in
+  each browser. The device list API (`GET /api/devices`) accepts the same `scope`, as JSON.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
