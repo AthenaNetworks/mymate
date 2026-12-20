@@ -20,13 +20,17 @@ export function DashboardSelectionDialog({ total, onClose }: { total: number | n
     const scope = useDashboardScope();
     const cycleS = useDashboardCycleS();
 
-    // Escape closes, regardless of focus.
+    // Escape closes, regardless of focus. Caught in the capture phase and stopped there, so it
+    // closes just the dialog: in wallboard mode the shell's own Esc listener would otherwise
+    // leave wallboard too.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            onClose();
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
     }, [onClose]);
 
     return createPortal(
