@@ -13,6 +13,15 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Changed
+- The main menu is in labelled sections: Network (Dashboard, Devices, Maps, Geo map), Analysis
+  (Graphs, Tools), Monitoring (Alerts, Outages, Syslog) and Admin (Backups, Discovery, Import,
+  Upgrades, Settings). "Map" is now "Maps". On short screens the rows are tighter, and the phone
+  menu shows just the version in place of the map legend and server box.
+
+### Fixed
+- On phones the main menu now scrolls, so the entries at the bottom are no longer cut off.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
