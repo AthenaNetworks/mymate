@@ -13,6 +13,36 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
+  up or down it shows is only the last one seen; until now everywhere but the Devices list drew
+  it as if it were live, so a router paused while down stayed red for good. It now gets a
+  struck-through grey dot wherever a status dot appears, and on maps a dimmed card with no red
+  ring, reading "PAUSED · since 4 Nov · last seen down" in place of its load bar. Hovering the
+  dot says when it was paused and what it last showed; the device panel and page say Paused.
+  My Mate starts recording when a device is paused with this release, so devices paused earlier
+  show no date.
+- Smokeshow shows a paused device as paused: its graph says when it was paused and hatches
+  the time since (nothing was pinged), "worst first" and the other rankings put it last, and the
+  live "now" figure reads paused rather than no reply.
+- Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
+  before) and on shared wallboards (on, as before, now drawn as paused).
+- Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
+  by type, map or name (the same filter alert policies use) and each gets a graph of its median
+  latency, coloured by packet loss, over smoke showing how far the readings spread; a moment of
+  loss also gets a faint column and a block on the zero line in its colour, so it's easy to spot
+  (Loss columns turns the columns off). Sort worst
+  first or by latency, jitter or name; look back 6 hours to 90 days; drag across one graph to
+  zoom them all. It's drawn from the ping history My Mate already keeps. Smokeshows are saved in
+  each browser, and a copied link opens the same graphs for someone else. Smokeshow in
+  the map's toolbar (or L, or the map's right-click menu) opens the graphs for that map's devices.
+- The dashboard's Edit selection now picks devices the way alert policies do: by device type,
+  by map (optionally with its sub-maps) and by name, with an Except section to leave some out.
+  New devices that match appear on their own, and a selection is no longer limited to 500
+  devices. It opens as a dialog (a sheet along the bottom on a phone), and the header says what
+  the grid is narrowed to. A saved pick of devices carries over; the selection is still kept in
+  each browser. The device list API (`GET /api/devices`) accepts the same `scope`, as JSON.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

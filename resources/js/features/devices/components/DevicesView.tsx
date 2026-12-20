@@ -476,7 +476,7 @@ export function DevicesView() {
                                             />
                                         )}
                                         <button onClick={() => openDevicePage(d.id)} title="Open device page" className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
-                                            <StatusDot status={d.status} />
+                                            <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                             <DeviceTypeBadge type={d.device_type} className="h-6 w-7 shrink-0" />
                                             <span className="min-w-0 flex-1">
                                                 <span className="block truncate text-sm font-medium text-white/85">{d.name}</span>

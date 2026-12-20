@@ -20,14 +20,16 @@ const CARD_TONE: Record<DeviceStatus, string> = {
 /** A big, glanceable device card for the dashboard / wallboard. */
 export function DeviceCard({ device }: { device: Device }) {
     const status = device.status;
+    // Paused: polling is off, so its status is frozen. Dimmed, no red or amber ring, and it says Paused.
+    const paused = !!device.paused;
 
     return (
-        <div className={`flex h-full flex-col justify-between gap-3 rounded-2xl bg-white/[0.03] p-4 transition-all duration-500 ease-fluid ${CARD_TONE[status] ?? CARD_TONE.unknown}`}>
+        <div className={`flex h-full flex-col justify-between gap-3 rounded-2xl bg-white/[0.03] p-4 transition-all duration-500 ease-fluid ${paused ? 'opacity-60 ring-1 ring-white/10' : (CARD_TONE[status] ?? CARD_TONE.unknown)}`}>
             <div className="flex items-start justify-between gap-2">
                 <DeviceTypeBadge type={device.device_type} className="h-7 px-2" />
                 <span className="flex items-center gap-1.5 text-xs font-semibold">
-                    <StatusDot status={status} />
-                    <span className={STATUS_TEXT[status] ?? STATUS_TEXT.unknown}>{STATUS_LABEL[status] ?? 'Unknown'}</span>
+                    <StatusDot status={status} paused={paused} pausedAt={device.paused_at} />
+                    <span className={paused ? 'text-slate-200' : (STATUS_TEXT[status] ?? STATUS_TEXT.unknown)}>{paused ? 'Paused' : (STATUS_LABEL[status] ?? 'Unknown')}</span>
                 </span>
             </div>
             <div className="min-w-0">
