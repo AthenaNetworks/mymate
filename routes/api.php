@@ -353,6 +353,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/history', [DeviceHistoryController::class, 'history'])->name('devices.history');
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
+    Route::get('devices/{device}/availability', [DeviceHistoryController::class, 'availability'])->name('devices.availability');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
 
     // Topology links (interface-to-interface). Update re-binds either end.
