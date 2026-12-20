@@ -289,6 +289,115 @@ class LinkSuggestionTest extends TestCase
         $this->postJson("/api/link-suggestions/{$two->id}/restore")->assertOk()->assertJsonPath('data.status', 'new');
     }
 
+    public function test_each_end_carries_the_device_management_ip(): void
+    {
+        $this->actingAsUser();
+        $s = $this->suggestion();
+        Device::whereKey($s->a_device_id)->update(['mgmt_ip' => '10.9.8.7']);
+
+        $this->getJson('/api/link-suggestions')->assertOk()
+            ->assertJsonPath('data.0.a.device_ip', '10.9.8.7')
+            ->assertJsonPath('data.0.b.device_ip', Device::find($s->b_device_id)->mgmt_ip);
+    }
+
+    public function test_accept_all_with_ids_accepts_only_those_still_new(): void
+    {
+        $this->actingAsUser();
+        $one = $this->suggestion();
+        $two = $this->suggestion();
+        $three = $this->suggestion();
+        $ignored = $this->suggestion();
+        $ignored->update(['status' => 'ignored']);
+
+        $this->postJson('/api/link-suggestions/accept-all', ['ids' => [$one->id, $three->id, $ignored->id, 999999]])
+            ->assertOk()->assertJsonPath('data.created', 2);
+
+        $this->assertSame(2, Link::count());
+        $this->assertNull($one->fresh());
+        $this->assertNull($three->fresh());
+        $this->assertSame('new', $two->fresh()->status);
+        $this->assertSame('ignored', $ignored->fresh()->status);
+
+        $this->postJson('/api/link-suggestions/accept-all', ['ids' => []])->assertOk()->assertJsonPath('data.created', 0);
+        $this->assertSame('new', $two->fresh()->status);
+    }
+
+    public function test_accept_all_refuses_ids_that_are_not_a_list_of_integers(): void
+    {
+        $this->actingAsUser();
+        $this->suggestion();
+
+        $this->postJson('/api/link-suggestions/accept-all', ['ids' => 'all'])->assertUnprocessable();
+        $this->postJson('/api/link-suggestions/accept-all', ['ids' => ['x']])->assertUnprocessable();
+        $this->assertSame(0, Link::count());
+    }
+
+    private function pair(string $aName, string $aPort, string $bName, string $bPort): LinkSuggestion
+    {
+        $a = Device::factory()->create(['name' => $aName]);
+        $aIf = $this->iface($a, 1, $aPort);
+        $b = Device::factory()->create(['name' => $bName]);
+        $bIf = $this->iface($b, 1, $bPort);
+
+        return LinkSuggestion::create([
+            'a_device_id' => $a->id, 'a_interface_id' => $aIf->id, 'b_device_id' => $b->id, 'b_interface_id' => $bIf->id,
+            'pair_key' => LinkSuggestion::key($a->id, $aIf->id, $b->id, $bIf->id),
+            'protocol' => 'lldp', 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+    }
+
+    public function test_suggestions_are_sorted_by_device_name_with_the_first_name_on_the_left(): void
+    {
+        $this->actingAsUser();
+        // Stored with the later name as `a`, and seen most recently: neither decides the order.
+        $this->pair('zulu', 'ether10', 'Core', 'ether2')->update(['last_seen_at' => now()->addMinute()]);
+        $this->pair('mike', 'ether1', 'core', 'ether10');
+        $this->pair('bravo', 'sfp1', 'yankee', 'ether1');
+
+        $rows = $this->getJson('/api/link-suggestions')->assertOk()->json('data');
+
+        $this->assertSame(
+            ['bravo sfp1 - yankee ether1', 'Core ether2 - zulu ether10', 'core ether10 - mike ether1'],
+            array_map(fn ($r) => "{$r['a']['device_name']} {$r['a']['interface_name']} - {$r['b']['device_name']} {$r['b']['interface_name']}", $rows),
+        );
+    }
+
+    public function test_ignore_all_ignores_only_the_listed_new_suggestions(): void
+    {
+        $this->actingAsUser();
+        $one = $this->suggestion();
+        $two = $this->suggestion();
+        $three = $this->suggestion();
+
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => [$one->id, $three->id, 999999]])
+            ->assertOk()->assertJsonPath('data.ignored', 2);
+
+        $this->assertSame('ignored', $one->fresh()->status);
+        $this->assertSame('new', $two->fresh()->status);
+        $this->assertSame('ignored', $three->fresh()->status);
+        $this->assertSame(0, Link::count());
+
+        // Already ignored: skipped. Empty list: nothing.
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => [$one->id]])->assertOk()->assertJsonPath('data.ignored', 0);
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => []])->assertOk()->assertJsonPath('data.ignored', 0);
+        $this->assertSame('new', $two->fresh()->status);
+    }
+
+    public function test_ignore_all_needs_a_list_of_ids_and_an_admin(): void
+    {
+        $s = $this->suggestion();
+
+        $this->actingAsUser();
+        $this->postJson('/api/link-suggestions/ignore-all')->assertUnprocessable();
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => 'all'])->assertUnprocessable();
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => ['x']])->assertUnprocessable();
+
+        $this->actingAs(User::factory()->create());
+        $this->postJson('/api/link-suggestions/ignore-all', ['ids' => [$s->id]])->assertForbidden();
+
+        $this->assertSame('new', $s->fresh()->status);
+    }
+
     public function test_a_suggestion_covered_by_a_link_drawn_since_is_hidden(): void
     {
         $this->actingAsUser();

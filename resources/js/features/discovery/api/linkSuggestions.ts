@@ -34,10 +34,19 @@ export function useLinkSuggestionAction(action: Action) {
 export function useAcceptAllLinkSuggestions() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async () => (await apiClient.post<{ data: { created: number } }>('/link-suggestions/accept-all')).data.data,
+        /** The page always sends the ids it shows, so nothing unseen is accepted. */
+        mutationFn: async (ids: number[]) => (await apiClient.post<{ data: { created: number } }>('/link-suggestions/accept-all', { ids })).data.data,
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: linkSuggestionKeys.all });
             qc.invalidateQueries({ queryKey: linkKeys.all });
         },
+    });
+}
+
+export function useIgnoreAllLinkSuggestions() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async (ids: number[]) => (await apiClient.post<{ data: { ignored: number } }>('/link-suggestions/ignore-all', { ids })).data.data,
+        onSuccess: () => qc.invalidateQueries({ queryKey: linkSuggestionKeys.all }),
     });
 }

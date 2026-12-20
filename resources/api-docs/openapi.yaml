@@ -1072,7 +1072,7 @@ paths:
     get:
       tags: [Discovery]
       summary: List suggested links
-      description: Links neighbour discovery (LLDP, CDP, MikroTik MNDP) found between known devices. Ones an existing link already covers are left out. Not available to restricted operators.
+      description: Links neighbour discovery (LLDP, CDP, MikroTik MNDP) found between known devices. Ones an existing link already covers are left out. Sorted by device name then port; in each suggestion `a` is the end whose device name sorts first. Not available to restricted operators.
       parameters:
         - name: status
           in: query
@@ -1091,8 +1091,16 @@ paths:
   /link-suggestions/accept-all:
     post:
       tags: [Discovery]
-      summary: Accept every new suggestion
-      description: Admin only.
+      summary: Accept every new suggestion, or the listed ones
+      description: Admin only. With `ids`, only those suggestions are accepted (any that are gone or no longer new are skipped); an empty list accepts nothing.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: integer }, maxItems: 5000 }
       responses:
         "200":
           description: How many links were drawn.
@@ -1101,6 +1109,29 @@ paths:
               schema:
                 type: object
                 properties: { data: { type: object, properties: { created: { type: integer } } } }
+  /link-suggestions/ignore-all:
+    post:
+      tags: [Discovery]
+      summary: Ignore the listed suggestions
+      description: Admin only. Only the listed suggestions that are still new are ignored; any that are gone or already ignored are skipped. An empty list ignores nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, items: { type: integer }, maxItems: 5000 }
+      responses:
+        "200":
+          description: How many were ignored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: object, properties: { ignored: { type: integer } } } }
+        "422": { description: "`ids` missing or not a list of integers." }
   /link-suggestions/{suggestion}/accept:
     parameters: [ { name: suggestion, in: path, required: true, schema: { type: integer } } ]
     post:
@@ -3248,6 +3279,7 @@ components:
       properties:
         device_id: { type: integer }
         device_name: { type: string }
+        device_ip: { type: string, nullable: true, description: "The device's management IP." }
         interface_id: { type: integer, nullable: true }
         interface_name: { type: string, nullable: true, description: "Null when the port couldn't be matched." }
     LinkSuggestion:

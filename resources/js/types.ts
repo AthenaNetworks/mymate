@@ -937,6 +937,8 @@ export type DiscoveryStatus = 'new' | 'approved' | 'ignored';
 export interface LinkSuggestionEnd {
     device_id: number;
     device_name: string;
+    /** Management IP: not shown, but the Discovery search matches it. */
+    device_ip: string | null;
     interface_id: number | null;
     interface_name: string | null;
 }

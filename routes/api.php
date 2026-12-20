@@ -538,6 +538,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Suggested links from LLDP / CDP / MNDP neighbours (#85).
     Route::get('link-suggestions', [LinkSuggestionController::class, 'index'])->name('link-suggestions.index');
     Route::post('link-suggestions/accept-all', [LinkSuggestionController::class, 'acceptAll'])->name('link-suggestions.accept-all');
+    Route::post('link-suggestions/ignore-all', [LinkSuggestionController::class, 'ignoreAll'])->name('link-suggestions.ignore-all');
     Route::post('link-suggestions/{suggestion}/accept', [LinkSuggestionController::class, 'accept'])->name('link-suggestions.accept');
     Route::post('link-suggestions/{suggestion}/ignore', [LinkSuggestionController::class, 'ignore'])->name('link-suggestions.ignore');
     Route::post('link-suggestions/{suggestion}/restore', [LinkSuggestionController::class, 'restore'])->name('link-suggestions.restore');

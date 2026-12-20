@@ -13,6 +13,22 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Discovery: device and port names in the suggested links open the device (or port) page.
+  Ctrl-click (Cmd-click on a Mac) or middle-click opens it in a new tab.
+- Discovery: a search box on the suggested links filters by device name, port, protocol or a
+  device's management IP; several words must all match. While searching, Accept all becomes
+  "Add N shown" and adds only those (`POST /api/link-suggestions/accept-all` takes optional
+  `ids`). Each suggestion end in the API now includes `device_ip`.
+- Discovery: suggested links can be ignored in bulk with Ignore all (or "Ignore N shown" while
+  searching), via the new `POST /api/link-suggestions/ignore-all`. Add all and Ignore all both
+  ask for confirmation and act only on the suggestions listed.
+
+### Changed
+- Discovery: suggested links are listed by device name and port instead of by when they were last
+  seen, so the list no longer reshuffles every discovery pass. Each row shows the device whose name
+  sorts first on the left.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
