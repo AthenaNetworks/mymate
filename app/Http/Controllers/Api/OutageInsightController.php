@@ -129,8 +129,9 @@ class OutageInsightController extends Controller
      * By device. Sorted by `sort` (outages, downtime, longest, last, uptime, name) and `dir`, paged
      * with `per_page` / `offset`. Each row is a map-report device row (strip, uptime, downtime,
      * outages, reboots: over the whole range, whatever the filters) plus the figures of the
-     * outages in this view: `view_outages`, `longest_s`, `last_started_at`, `flapping`; its maps,
-     * and its parent device when the viewer can see it.
+     * outages in this view that overlap the range (one that began before it counts, at its full
+     * length): `view_outages`, `longest_s`, `last_started_at`, `flapping`; its maps, and its parent
+     * device when the viewer can see it.
      */
     public function devices(Request $request): JsonResponse
     {
@@ -145,12 +146,17 @@ class OutageInsightController extends Controller
         [$window, $now, $from, $to] = $this->times($v);
         $flap = (int) ($v['flap'] ?? self::FLAP);
 
-        $query = $this->inRange($v, $window);
+        // Every outage that overlaps the range, as the downtime and uptime beside them are measured:
+        // one that started before the range and ran into it counts, with its full length.
+        $query = $this->overlapping($v, $window);
         if (isset($v['device_id'])) {
             $query->where('device_id', (int) $v['device_id']);
         }
         $figures = [];
         foreach ($this->spansOf($query->toBase()->get(['id', 'device_id', 'started_at', 'ended_at']), $now) as $o) {
+            if ($o['end'] <= $from) {
+                continue; // open on a device paused before the range: it stopped before the range began
+            }
             $id = $o['device_id'];
             $f = $figures[$id] ?? ['n' => 0, 'longest' => 0, 'last' => 0];
             $figures[$id] = ['n' => $f['n'] + 1, 'longest' => max($f['longest'], $o['end'] - $o['start']), 'last' => max($f['last'], $o['start'])];
@@ -393,6 +399,19 @@ class OutageInsightController extends Controller
     private function inRange(array $v, OutageWindow $window): Builder
     {
         return $this->filtered($v)->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
+    }
+
+    /**
+     * The view's outages that overlap the range: started before its end, and ended after its start or not at all.
+     *
+     * @param  array<string, mixed>  $v
+     * @return Builder<Outage>
+     */
+    private function overlapping(array $v, OutageWindow $window): Builder
+    {
+        return $this->filtered($v)
+            ->where('started_at', '<', $window->to)
+            ->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $window->from));
     }
 
     /**

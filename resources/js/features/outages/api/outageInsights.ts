@@ -30,7 +30,7 @@ export interface OutageSummary {
 
 /** A By device row: the map report's device row (strip, uptime, its outages) plus this view's figures. */
 export interface OutageDeviceRow extends Omit<MapAvailabilityDevice, 'map_id' | 'branch_map_id'> {
-    view_outages: number; // outages in this view (the filters applied); outage_count is all of the range's
+    view_outages: number; // outages in this view (the filters applied) that overlap the range; outage_count is all of the range's
     longest_s: number;
     last_started_at: string;
     flapping: boolean;

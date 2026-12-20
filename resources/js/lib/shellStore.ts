@@ -636,11 +636,15 @@ export function useDashboardCycleS(): number {
 // Keep the store in sync with browser Back/Forward, and normalise the initial URL.
 // Registered at module scope (runs once on import) - not a React effect, so StrictMode
 // can\'t double-register and there\'s no listener to clean up.
+/** Views whose page state lives in the query, kept when the start-up URL is tidied. */
+const KEEPS_QUERY: ReadonlySet<View> = new Set<View>(['graphs', 'availability', 'outages']);
+
 if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
-    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
+    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view,
+    // and so do the Availability and Outages pages (?range=, ?state=, ?scope=, ?view=, ...).
     // A map's availability report keeps its path and query (/maps/{id}-{slug}/availability?range=):
     // the path names the map, so rewriting it to the view's bare /maps lost the report on a reload.
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
@@ -649,7 +653,7 @@ if (typeof window !== 'undefined') {
             ? mapPath(state.activeMapId)
             : state.view === 'mapAvailability'
               ? window.location.pathname + window.location.search
-              : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+              : VIEW_TO_PATH[state.view] + (KEEPS_QUERY.has(state.view) ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }

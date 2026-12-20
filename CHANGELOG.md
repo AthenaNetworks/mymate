@@ -158,6 +158,10 @@ of commit subjects.
   sheet. The outage API takes the same `scope` filter as the Availability API; the old range names
   still work.
 
+### Fixed
+- Escape in a dialog closes just the dialog: one opened from a panel (such as the Outages
+  settings) used to close the panel behind it too.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

@@ -110,6 +110,29 @@ class OutageInsightTest extends TestCase
         $this->getJson('/api/outages/summary')->assertUnprocessable();
     }
 
+    public function test_by_device_counts_an_outage_that_ran_into_the_range_at_its_full_length(): void
+    {
+        $this->actingAsUser();
+        $this->office = Map::factory()->create(['name' => 'Head office']);
+        $nvr = $this->device('nvr', DeviceType::Server);
+        $old = $this->device('old-printer', DeviceType::Unknown);
+        // Began two days back and ran into the range; the downtime beside it is measured over the
+        // range, and Outages / Longest / Last down now count it too (they used to leave it out).
+        Outage::factory()->for($nvr)->create(['started_at' => '2026-11-15 00:00:00', 'ended_at' => '2026-11-17 01:00:00', 'duration_s' => 176400, 'cause' => 'unreachable']);
+        $this->down($nvr, '12:00:00', '12:00:59');
+        // Over before the range began: not in By device at all.
+        Outage::factory()->for($old)->create(['started_at' => '2026-11-14 00:00:00', 'ended_at' => '2026-11-14 01:00:00', 'duration_s' => 3600, 'cause' => 'unreachable']);
+
+        $data = $this->getJson('/api/outages/devices?range=24h&tz=UTC')->assertOk()->json('data');
+        $this->assertSame(1, $data['total']);
+        $row = $data['devices'][0];
+        $this->assertSame('nvr', $row['name']);
+        $this->assertSame(2, $row['view_outages']);
+        $this->assertSame(176400, $row['longest_s']);
+        $this->assertSame('2026-11-17T12:00:00Z', $row['last_started_at']);
+        $this->assertGreaterThan(59, $row['down_s']);
+    }
+
     public function test_by_device_lists_each_device_with_its_figures_and_strip(): void
     {
         $this->actingAsUser();

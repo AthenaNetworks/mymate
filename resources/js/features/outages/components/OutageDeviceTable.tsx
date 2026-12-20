@@ -157,7 +157,7 @@ export function OutageDeviceTable({
                                 <td className="border-b border-white/[0.04] px-3 py-2 text-right tabular-nums text-white/65">{d.down_s > 0 ? fmtDuration(d.down_s) : '-'}</td>
                                 <td className="border-b border-white/[0.04] px-3 py-2 text-right tabular-nums text-white/65">{fmtSpan(d.longest_s)}</td>
                                 <td className={`border-b border-white/[0.04] px-3 py-2 tabular-nums ${d.down_now ? 'text-rose-300' : 'text-white/65'}`}>
-                                    {fmtStamp(Date.parse(d.last_started_at))}
+                                    <span className="whitespace-nowrap">{fmtStamp(Date.parse(d.last_started_at))}</span>
                                     {d.down_now && ' · down now'}
                                     {d.paused && ' · paused'}
                                 </td>

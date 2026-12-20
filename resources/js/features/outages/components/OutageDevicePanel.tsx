@@ -15,6 +15,7 @@ import { useOutageDevice } from '../api/outageInsights';
 import type { OutageRange } from '../../../types';
 import { FlapBadge, asStripDevice } from './OutageDeviceTable';
 import { eventRangeFor, openEvents } from './OutageLanes';
+import { fmtSpan } from './OutageTiles';
 
 /**
  * One device up close, from a row of any list view: its uptime and outages over the page's range,
@@ -192,7 +193,7 @@ function Body({
                                         {it.outage.until_paused ? ' · until paused' : it.outage.ended_at ? ` – ${fmtStamp(Date.parse(it.outage.ended_at))}` : ' · still down'}
                                     </span>
                                     <span className="shrink-0 text-right text-white/55">
-                                        {fmtDuration(it.outage.duration_s)}
+                                        {fmtSpan(it.outage.duration_s)}
                                         {it.outage.parent ? ' · parent down' : ''}
                                         {it.outage.cause && it.outage.cause !== 'unreachable' ? ` · ${it.outage.cause}` : ''}
                                     </span>

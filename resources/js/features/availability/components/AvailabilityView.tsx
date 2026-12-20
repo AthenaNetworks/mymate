@@ -227,7 +227,7 @@ export function AvailabilityView() {
                         <p className="text-[11px] text-white/40">
                             Showing {top.length} map{top.length === 1 ? '' : 's'}
                             {prefs.submaps === 'rolled' ? ' (sub-maps rolled up)' : ''}.{hiddenFull > 0 && ` ${hiddenFull} at 100% are hidden.`}
-                            {hiddenEmpty > 0 && ` ${hiddenEmpty} with no ${data.filtered ? 'matching ' : ''}devices aren't listed.`}
+                            {hiddenEmpty > 0 && ` ${hiddenEmpty} with no ${data.filtered ? 'matching ' : ''}devices ${hiddenEmpty === 1 ? "isn't" : "aren't"} listed.`}
                             {data.summary.on_no_map > 0 && ` ${data.summary.on_no_map} device${data.summary.on_no_map === 1 ? ' is' : 's are'} on no map: counted above, in no lane.`}
                         </p>
                     </>
