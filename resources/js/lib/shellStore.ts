@@ -633,12 +633,12 @@ export function useDashboardCycleS(): number {
     return useSyncExternalStore(subscribe, () => state.dashboardCycleS);
 }
 
-// Keep the store in sync with browser Back/Forward, and normalise the initial URL.
-// Registered at module scope (runs once on import) - not a React effect, so StrictMode
-// can\'t double-register and there\'s no listener to clean up.
 /** Views whose page state lives in the query, kept when the start-up URL is tidied. */
 const KEEPS_QUERY: ReadonlySet<View> = new Set<View>(['graphs', 'availability', 'outages']);
 
+// Keep the store in sync with browser Back/Forward, and normalise the initial URL.
+// Registered at module scope (runs once on import) - not a React effect, so StrictMode
+// can\'t double-register and there\'s no listener to clean up.
 if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
