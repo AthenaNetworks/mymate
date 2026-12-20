@@ -2322,6 +2322,99 @@ paths:
         "403": { description: A restricted operator without the `outages` permission. }
         "422": { description: A missing or unknown range, or an unknown grouping. }
 
+  /availability:
+    get:
+      tags: [Outages]
+      summary: Every map's availability over a range
+      description: |
+        The Availability page: each device measured as a map's availability report measures it
+        (overlapping outages once, open ones running to now, parent down worked out from the parent
+        chain, maintenance left out, measured from when the device was added), then gathered per
+        visible map. Each map has `own` figures (the devices placed on it) and, when it has sub-maps,
+        `rolled` ones (those plus every device below it, each counted once). A device on several maps
+        counts in each, and once in `summary`.
+
+        Each figure set carries `cells`: for each slice of the range with anyone down,
+        `[index, devices down, devices parent down (and not down themselves), up to 4 of their ids]`;
+        `names` turns those ids into names. Slices: 144 for 12h and 24h, 168 for 7d, 180 for 30d and 90d.
+
+        Reboots: each figure set has `reboots` and `reboots_silent` (no outage explains them), and
+        `reboot_cells`: for each slice with any, `[index, reboots, of them silent, of them in
+        maintenance, up to 4 device ids]`. Only reboots the poller recorded (devices polled over
+        SNMP); `summary` has the same two totals.
+
+        `scope` (the include / except shape of `Scope`, as JSON) decides which devices count. It's
+        applied to the devices this viewer can see, so it only narrows. Same access rule as
+        `GET /outages`.
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: ["12h", "24h", "7d", "30d", "90d"], default: "7d" }
+        - name: scope
+          in: query
+          description: 'A `Scope` as JSON, eg `{"exclude":{"device_types":["unknown"]}}`.'
+          schema: { type: string }
+      responses:
+        "200":
+          description: The summary, and every visible map's figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      range: { type: string }
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                      bucket_count: { type: integer }
+                      filtered: { type: boolean }
+                      visible_devices: { type: integer }
+                      summary: { type: object }
+                      maps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            parent_id: { type: integer, nullable: true }
+                            position: { type: integer }
+                            has_children: { type: boolean }
+                            own: { type: object }
+                            rolled: { type: object, nullable: true }
+                      names: { type: object, additionalProperties: { type: string } }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "422": { description: An unknown range, or a scope that isn't valid JSON or a valid scope. }
+  /availability/preview:
+    get:
+      tags: [Outages]
+      summary: How many devices an Availability filter matches
+      description: >-
+        For the Availability page's filter editor: how many of the devices this viewer can see a
+        scope matches, with a few of their names. Any operator who can open the page may ask.
+      parameters:
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      all: { type: boolean, description: "True when no filter was sent." }
+                      count: { type: integer }
+                      total: { type: integer, description: "Every device this viewer can see." }
+                      sample: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "403": { description: A restricted operator without the `outages` permission. }
+
   # ------------------------------------------------------------------ Agents
   /agents:
     get:
@@ -2711,6 +2804,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Ok" }
         "422": { description: Send failed. }
+  /settings/paused-devices:
+    get:
+      tags: [Settings]
+      summary: Where paused devices show
+      description: Admin only.
+      responses:
+        "200": { description: "{ data: { geo_map: boolean, wallboards: boolean } }" }
+    put:
+      tags: [Settings]
+      summary: Set where paused devices show
+      description: Admin only. Only the keys sent change. Defaults keep paused devices off the Geo page and on shared wallboards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geo_map: { type: boolean }
+                wallboards: { type: boolean }
+      responses:
+        "200": { description: The settings after the change. }
   /settings/backup:
     get:
       tags: [Settings]
@@ -3003,6 +3118,8 @@ components:
         mgmt_ip: { type: string, nullable: true }
         poll_method: { type: string, enum: [snmp, routeros, none] }
         monitored: { type: boolean }
+        paused: { type: boolean, description: "Drawn as paused: polling is off, so status is the last reading, frozen. False on a demo install." }
+        paused_at: { type: string, format: date-time, nullable: true, description: "When it was paused; null if live, or paused before this was recorded." }
         status: { type: string, enum: [up, down, unknown] }
         last_change: { type: string, format: date-time, nullable: true }
         map_x: { type: number, nullable: true }

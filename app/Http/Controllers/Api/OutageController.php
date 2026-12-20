@@ -3,14 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\DeviceType;
+use App\Http\Controllers\Concerns\FiltersOutages;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OutageResource;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Support\DeviceReboots;
+use App\Support\Intervals;
+use App\Support\OutageKinds;
 use App\Support\OutageWindow;
-use App\Support\Visibility;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -20,6 +23,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Outage timeline. Newest-first, capped at LIMIT rows with the ongoing ones kept first, so a busy
@@ -29,20 +33,54 @@ use Illuminate\Validation\Rule;
  *  - `device_id` (one device), `state=open|closed`
  *  - `map_id` (devices placed on that map, plus its sub-maps unless `submaps=0`)
  *  - `device_types[]` (router, switch, ap, server, internet, unknown - any of them)
+ *  - `scope` (the alert include / except shape, as JSON: ScopeRules::fromQuery): the device filter
+ *    the Availability pages share. It narrows on top of `map_id` / `device_types`, which stay for
+ *    older callers. With no `map_id`, a scope that includes exactly one map groups the histogram
+ *    and lanes by that map's sub-maps, as `map_id` does.
+ *  - `q`: search - the device's name, alias or management address, or the outage's cause
  *  - `min_duration` seconds: hide resolved outages shorter than this (ongoing ones always show)
+ *  - `long_down=hide|only` with a `range`: leave out (or show only) outages that were down for the
+ *    whole range and started more than `long_down_after` seconds ago (default a day), so devices
+ *    that have been dead for weeks don't crowd out what's happening now. See longDownClause().
  *  - `range` (a preset in OutageWindow, read on the viewer's clock `tz`): outages that started
  *    in it, plus any still ongoing. `from` + `to` instead narrow it to one histogram bar: only
  *    outages that started in that window. With neither, there's no time limit (the nav badge).
  *
  * The histogram counts, per bar of the range, how many distinct devices went down, split by the
- * map branch they're on or by device type (see histogram()).
+ * map branch they're on or by device type (see histogram()), types in network order. The lanes count, for the same groups,
+ * how many devices were down in each quarter of a bar (see lanes()).
+ *
+ * Both also count reboots (DeviceReboots: recorded by uptime polling, so ping-only devices have
+ * none) of every device the map and type filters let in, and how many of them were silent (no
+ * outage explains them). Only recorded reboots are counted; a worked-out last boot is listed for
+ * an opened lane's devices but never counted.
  *
  * A restricted operator only sees outages for devices they can see (the Device visibility
  * scope, via whereHas), like every other device read.
  */
 class OutageController extends Controller
 {
+    use FiltersOutages;
+
     private const LIMIT = 500;
+
+    /** The most rows a CSV export holds. */
+    private const EXPORT_LIMIT = 100000;
+
+    /**
+     * The list's sort orders (`sort`, with `dir`): an SQL expression each, ties broken newest
+     * first. Duration counts an ongoing outage up to now; Device is the name the app shows (alias,
+     * else hostname); IP sorts numerically where it is one; State puts ongoing ones first on desc.
+     */
+    private const SORTS = [
+        'started' => 'started_at',
+        'ended' => 'ended_at',
+        'duration' => 'coalesce(duration_s, extract(epoch from (now() - started_at)))',
+        'device' => "(select lower(coalesce(nullif(d.alias, ''), d.name)) from devices d where d.id = outages.device_id)",
+        'ip' => "(select case when d.mgmt_ip ~ '^[0-9]{1,3}(\\.[0-9]{1,3}){3}$' then d.mgmt_ip::inet end from devices d where d.id = outages.device_id)",
+        'state' => '(ended_at is null)',
+        'cause' => 'lower(cause)',
+    ];
 
     /**
      * Segments in a histogram: up to this many groups are named; past it, the biggest
@@ -51,6 +89,28 @@ class OutageController extends Controller
      */
     private const MAX_GROUPS = 7;
 
+    /** Lanes: each histogram bar is split into this many slices. */
+    private const SLICES_PER_BAR = 4;
+
+    /** Lanes: how many of an opened lane's devices are listed under it. */
+    private const LANE_DEVICES = 8;
+
+    /** Lanes: how many of a slice's devices are named in its tooltip. */
+    private const LANE_SAMPLE = 4;
+
+    /** The Kind lanes, in the order they're drawn. */
+    private const KIND_LABELS = [
+        OutageKinds::DOWN => 'Down',
+        OutageKinds::PARENT => 'Parent down',
+        OutageKinds::MAINTENANCE => 'Maintenance',
+    ];
+
+    /** The Kind lane for reboots no outage of the device explains (drawn only as reboots). */
+    private const REBOOTED_LANE = 'kind:rebooted';
+
+    /** Device type groups are listed in this order: upstream first, then down the network. */
+    private const TYPE_ORDER = ['internet' => 0, 'router' => 1, 'switch' => 2, 'ap' => 3, 'server' => 4, 'unknown' => 5];
+
     private const TYPE_LABELS = [
         'router' => 'Router', 'switch' => 'Switch', 'ap' => 'Access point',
         'server' => 'Server', 'internet' => 'Internet', 'unknown' => 'Unknown',
@@ -58,42 +118,140 @@ class OutageController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $v = $request->validate([
-            ...$this->filterRules(),
-            'device_id' => ['sometimes', 'integer'],
-            'from' => ['sometimes', 'date', 'required_with:to'],
-            'to' => ['sometimes', 'date', 'required_with:from', 'after:from'],
+        $v = $this->validated($request, [
+            ...$this->listRules(),
+            // Paged (the page's list): a page of per_page rows from offset, in `sort` order, with
+            // the total. Without per_page: the newest LIMIT, ongoing first (the nav badge, older pages).
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::LIMIT],
+            'offset' => ['sometimes', 'integer', 'min:0'],
         ]);
 
         $query = $this->filtered($v)
             // The device's maps ride along so the page can jump to one it's on; the Map scope
             // drops any a restricted operator can't open.
-            ->with(['device.mapPositions.map:id,name,parent_map_id'])
-            // Ongoing outages claim the cap first: with a busy range, ones that started before it
-            // (still down, so still listed) would otherwise sort past the 500th row and drop off.
-            ->orderByRaw('(ended_at is null) desc')
-            ->orderByDesc('started_at')
-            ->orderByDesc('id');
+            ->with(['device.mapPositions.map:id,name,parent_map_id']);
 
+        $this->listWindow($query, $v);
+
+        if (isset($v['per_page'])) {
+            $total = (clone $query)->count();
+            $this->sortList($query, $v['sort'] ?? 'started', $v['dir'] ?? 'desc');
+            $rows = $query->offset((int) ($v['offset'] ?? 0))->limit((int) $v['per_page'])->get();
+
+            return OutageResource::collection($rows)->additional(['meta' => ['total' => $total]]);
+        }
+
+        // Ongoing outages claim the cap first: with a busy range, ones that started before it
+        // (still down, so still listed) would otherwise sort past the 500th row and drop off.
+        // Shown newest first whatever the cap kept.
+        $rows = $query->orderByRaw('(ended_at is null) desc')->orderByDesc('started_at')->orderByDesc('id')
+            ->limit(self::LIMIT)->get()
+            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
+            ->values();
+
+        return OutageResource::collection($rows);
+    }
+
+    /**
+     * The list as CSV: every outage the list's filters, window and sort (`sort`, `dir`) match,
+     * up to EXPORT_LIMIT, times on the viewer's clock (`tz`).
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $v = $this->validated($request, $this->listRules());
+        $tz = OutageWindow::validTimezone($v['tz'] ?? null);
+        $query = $this->filtered($v)->with(['device.mapPositions.map:id,name']);
+        $this->listWindow($query, $v);
+        $this->sortList($query, $v['sort'] ?? 'started', $v['dir'] ?? 'desc');
+        $query->limit(self::EXPORT_LIMIT);
+
+        $at = fn ($t) => $t === null ? '' : CarbonImmutable::instance($t)->setTimezone($tz)->format('Y-m-d H:i:s');
+        $name = 'outages-'.CarbonImmutable::now($tz)->format('Ymd-Hi').'.csv';
+
+        return response()->streamDownload(function () use ($query, $at, $tz) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Device', 'IP address', 'Type', "Started ({$tz})", "Ended ({$tz})", 'Duration (s)', 'State', 'Cause', 'Maps'], escape: '');
+            foreach ($query->lazy(500) as $o) {
+                $d = $o->device;
+                $name = $d === null ? "device {$o->device_id}" : (trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name);
+                $maps = $d === null ? [] : $d->mapPositions->map(fn ($p) => $p->map?->name)->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+                $duration = $o->ended_at === null ? CarbonImmutable::now()->getTimestamp() - $o->started_at->getTimestamp() : (int) $o->duration_s;
+                fputcsv($out, [
+                    self::csvSafe($name),
+                    $d?->mgmt_ip ?? '',
+                    $d?->device_type instanceof DeviceType ? $d->device_type->value : (string) ($d?->device_type ?? 'unknown'),
+                    $at($o->started_at),
+                    $at($o->ended_at),
+                    $duration,
+                    $o->ended_at === null ? 'Ongoing' : 'Resolved',
+                    self::csvSafe((string) $o->cause),
+                    self::csvSafe(implode('; ', $maps)),
+                ], escape: '');
+            }
+            fclose($out);
+        }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** A cell a spreadsheet won't run as a formula (CSV injection): a leading =, +, - or @ gets a quote. */
+    private static function csvSafe(string $v): string
+    {
+        return $v !== '' && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'".$v : $v;
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function listRules(): array
+    {
+        return [
+            ...$this->filterRules(),
+            'device_id' => ['sometimes', 'integer'],
+            'from' => ['sometimes', 'date', 'required_with:to'],
+            'to' => ['sometimes', 'date', 'required_with:from', 'after:from'],
+            // with from/to: outages that were down at any point in the window, not just those that
+            // started in it (a stretch picked on the lanes)
+            'overlap' => ['sometimes', 'boolean'],
+            'sort' => ['sometimes', 'string', Rule::in(array_keys(self::SORTS))],
+            'dir' => ['sometimes', 'string', Rule::in(['asc', 'desc'])],
+        ];
+    }
+
+    /**
+     * The list's time window: one device (`device_id`), then `from` / `to` (started in it, or with
+     * `overlap` down at any point in it), else the `range` (started in it, plus any still ongoing).
+     *
+     * @param  Builder<Outage>  $query
+     * @param  array<string, mixed>  $v
+     */
+    private function listWindow(Builder $query, array $v): void
+    {
         $deviceId = (int) ($v['device_id'] ?? 0);
         if ($deviceId > 0) {
             $query->where('device_id', $deviceId);
         }
 
         if (isset($v['from'], $v['to'])) {
-            $query->where('started_at', '>=', CarbonImmutable::parse($v['from'])->utc())
-                ->where('started_at', '<', CarbonImmutable::parse($v['to'])->utc());
+            $from = CarbonImmutable::parse($v['from'])->utc();
+            $to = CarbonImmutable::parse($v['to'])->utc();
+            if (filter_var($v['overlap'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                $query->where('started_at', '<', $to)->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $from));
+            } else {
+                $query->where('started_at', '>=', $from)->where('started_at', '<', $to);
+            }
         } elseif (isset($v['range'])) {
             $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
             $query->where(fn (Builder $q) => $q->where('started_at', '>=', $window->from)->orWhereNull('ended_at'));
         }
+    }
 
-        // Shown newest first whatever the cap kept.
-        $rows = $query->limit(self::LIMIT)->get()
-            ->sortBy(fn (Outage $o) => [-$o->started_at->getTimestamp(), -$o->id])
-            ->values();
-
-        return OutageResource::collection($rows);
+    /**
+     * Order the paged list by one of SORTS. Ended, descending, puts ongoing outages (no end yet)
+     * first; empty values otherwise go last.
+     *
+     * @param  Builder<Outage>  $query
+     */
+    private function sortList(Builder $query, string $sort, string $dir): void
+    {
+        $nulls = $sort === 'ended' && $dir === 'desc' ? 'nulls first' : 'nulls last';
+        $query->orderByRaw(self::SORTS[$sort].' '.$dir.' '.$nulls)->orderByDesc('started_at')->orderByDesc('id');
     }
 
     /**
@@ -108,7 +266,7 @@ class OutageController extends Controller
      */
     public function histogram(Request $request): JsonResponse
     {
-        $v = $request->validate([
+        $v = $this->validated($request, [
             ...$this->filterRules(),
             'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
             'group_by' => ['sometimes', 'string', Rule::in(['map', 'type'])],
@@ -129,27 +287,24 @@ class OutageController extends Controller
         }
 
         $deviceIds = $rows->pluck('device_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $groupOf = $groupBy === 'type'
-            ? $this->typeGroups($deviceIds)
-            : $this->mapGroups($deviceIds, isset($v['map_id']) ? (int) $v['map_id'] : null, $request->boolean('submaps', true));
+        $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
+        [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
 
-        // Rank the groups by how many devices they had over the whole range.
-        $devicesPerGroup = [];
-        foreach ($deviceIds as $id) {
-            $key = $groupOf[$id]['key'];
-            $devicesPerGroup[$key] = ($devicesPerGroup[$key] ?? 0) + 1;
+        // Reboots per bar: [all, silent].
+        $edges = array_map(fn (int $i) => $window->bucketStart($i)->getTimestamp(), range(0, $window->buckets));
+        $now = CarbonImmutable::now()->getTimestamp();
+        $boots = array_fill(0, $window->buckets, [0, 0]);
+        $bootTotals = [0, 0];
+        foreach ($this->rebootsFor($v, $edges[0], $edges[$window->buckets], $now) as $list) {
+            foreach ($list as $b) {
+                $i = self::sliceAt($edges, $b['ts']);
+                $silent = $b['hint'] === DeviceReboots::SILENT ? 1 : 0;
+                $boots[$i][0]++;
+                $boots[$i][1] += $silent;
+                $bootTotals[0]++;
+                $bootTotals[1] += $silent;
+            }
         }
-        arsort($devicesPerGroup);
-        $named = array_slice(array_keys($devicesPerGroup), 0, count($devicesPerGroup) > self::MAX_GROUPS ? self::MAX_GROUPS - 1 : self::MAX_GROUPS);
-        $named = array_flip($named);
-
-        $groups = [];
-        foreach ($deviceIds as $id) {
-            $g = isset($named[$groupOf[$id]['key']]) ? $groupOf[$id] : ['key' => 'other', 'label' => 'Other', 'map_id' => null, 'type' => null];
-            $groups[$g['key']] ??= $g + ['devices' => 0];
-            $groups[$g['key']]['devices']++;
-        }
-        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', -$a['devices'], $a['label']] <=> [$b['key'] === 'other', -$b['devices'], $b['label']]);
 
         $counts = array_fill(0, $window->buckets, []);
         foreach ($rows as $row) {
@@ -169,13 +324,535 @@ class OutageController extends Controller
             'to' => $window->to->toIso8601ZuluString(),
             'bucket_s' => $window->bucketSeconds,
             'groups' => array_values($groups),
+            'reboots' => ['total' => $bootTotals[0], 'silent' => $bootTotals[1]],
             'buckets' => array_map(fn (int $i) => [
                 'start' => $window->bucketStart($i)->toIso8601ZuluString(),
                 'end' => $window->bucketStart($i + 1)->toIso8601ZuluString(),
                 'total' => array_sum($counts[$i]),
                 'counts' => (object) $counts[$i],
+                'reboots' => $boots[$i][0],
+                'reboots_silent' => $boots[$i][1],
             ], range(0, $window->buckets - 1)),
         ]]);
+    }
+
+    /**
+     * How many devices `long_down=hide` leaves out (GET /api/outages/long-down): those down for
+     * the whole range that went down more than `long_down_after` ago, within the page's other
+     * filters. For the "N devices down the whole range" chip above the list.
+     */
+    public function longDown(Request $request): JsonResponse
+    {
+        $v = $this->validated($request, [
+            ...$this->filterRules(),
+            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
+        ]);
+
+        return response()->json(['data' => ['devices' => count($this->longDownDevices($v))]]);
+    }
+
+    /**
+     * The lanes view: for each group of the histogram (map branch or device type, ranked and
+     * capped the same way), how many of its devices were down in each slice of the range. A slice
+     * is a quarter of a histogram bar, so 24 hours is 96 slices of 15 minutes. A device counts in a
+     * slice when any of its outages overlaps it, and an outage still open runs to now.
+     *
+     * `group_by=kind` (lanes only) splits the downtime instead: Down, Parent down (a device up its
+     * parent chain was down too) and Maintenance (inside a window covering it), each moment one
+     * kind (OutageKinds). A device can be in two kind lanes in one slice when its kind changed.
+     *
+     * Each lane also says how many devices the group has (`size`, within the page's map and type
+     * filters; every such device for the kind lanes), its busiest slice (`peak`), and per slice a
+     * few of the devices down, by name, and how many were parent down, for the tooltip. Groups
+     * here rank by devices down at any point in the range, where the histogram ranks by devices
+     * that went down in it.
+     *
+     * Reboots: each lane has `reboots`, sparse [slice, reboots, of them silent, a few device ids], for its group's
+     * devices, including ones that rebooted but never went down (they don't count in `devices`).
+     * A reboot whose group has no lane is only in the `reboots` totals. On the Kind lanes a reboot
+     * goes on the lane of the kind the device was in then (or just before), and one with no
+     * downtime near it on an extra lane, `kind:rebooted` ("Rebooted, not seen down").
+     */
+    public function lanes(Request $request): JsonResponse
+    {
+        $v = $this->validated($request, $this->laneRules());
+        [$window, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
+        $slices = count($edges) - 1;
+        $deviceIds = array_keys($spans);
+
+        // slice => lane key => device id => true
+        $marks = array_fill(0, $slices, []);
+        $mark = function (string $key, int $id, array $intervals) use (&$marks, $edges): void {
+            foreach ($intervals as [$s, $e]) {
+                for ($i = self::sliceAt($edges, $s), $last = self::sliceAt($edges, $e - 1); $i <= $last; $i++) {
+                    $marks[$i][$key][$id] = true;
+                }
+            }
+        };
+
+        if ($groupBy === 'kind') {
+            foreach ($kinds as $id => $split) {
+                foreach ($split as $kind => $intervals) {
+                    $mark("kind:{$kind}", $id, $intervals);
+                }
+            }
+            $groups = [];
+            foreach (self::KIND_LABELS as $kind => $label) {
+                $ids = [];
+                foreach ($marks as $byLane) {
+                    $ids += $byLane["kind:{$kind}"] ?? [];
+                }
+                if ($ids !== []) {
+                    $groups["kind:{$kind}"] = ['key' => "kind:{$kind}", 'label' => $label, 'map_id' => null, 'type' => null, 'kind' => $kind, 'devices' => count($ids)];
+                }
+            }
+            $everyone = count(array_unique([...$this->candidateDevices($v), ...$deviceIds]));
+            $size = array_map(fn () => $everyone, $groups);
+        } else {
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
+            [$named, $groups] = $this->rankGroups($deviceIds, $groupOf);
+            $groups = array_map(fn (array $g) => $g + ['kind' => null], $groups);
+            $keyOf = fn (int $id): string => isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other';
+            foreach ($spans as $id => $intervals) {
+                $mark($keyOf($id), $id, $intervals);
+                $mark('parent', $id, $kinds[$id][OutageKinds::PARENT] ?? []);
+            }
+
+            // How many devices each group has, within the page's map and type filters.
+            $size = [];
+            if ($groups !== []) {
+                $all = $this->candidateDevices($v);
+                foreach ($this->groupsOf(array_values(array_unique([...$all, ...$deviceIds])), $groupBy, $v) as $g) {
+                    $key = isset($named[$g['key']]) ? $g['key'] : 'other';
+                    $size[$key] = ($size[$key] ?? 0) + 1;
+                }
+            }
+        }
+
+        // Per lane, per slice: how many were down, a few of them (names sorted, for the tooltip),
+        // and how many of them were parent down (always 0 on the Kind lanes, which split it out).
+        $names = $this->namesOf($deviceIds);
+        $cells = [];
+        $peak = [];
+        foreach ($marks as $i => $byLane) {
+            $parents = $byLane['parent'] ?? [];
+            unset($byLane['parent']);
+            foreach ($byLane as $key => $ids) {
+                $laneIds = array_keys($ids);
+                usort($laneIds, fn (int $a, int $b) => [mb_strtolower($names[$a] ?? ''), $a] <=> [mb_strtolower($names[$b] ?? ''), $b]);
+                $cells[$key][] = [$i, count($laneIds), array_slice($laneIds, 0, self::LANE_SAMPLE), count(array_intersect_key($ids, $parents))];
+                $peak[$key] = max($peak[$key] ?? 0, count($laneIds));
+            }
+        }
+        $sampled = [];
+        foreach ($cells as $laneCells) {
+            foreach ($laneCells as [, , $ids]) {
+                foreach ($ids as $id) {
+                    $sampled[$id] = $names[$id] ?? "#{$id}";
+                }
+            }
+        }
+
+        // Reboots per lane, per slice: [slice, reboots, of them silent].
+        $boots = $this->rebootsFor($v, $edges[0], $edges[$slices], $now);
+        $bootLaneOf = $groupBy === 'kind' ? null : $this->groupsOf(array_keys($boots), $groupBy, $v);
+        $bootMarks = [];
+        $bootTotals = [0, 0];
+        $rebootedOnly = [];
+        foreach ($boots as $id => $list) {
+            foreach ($list as $b) {
+                $silent = $b['hint'] === DeviceReboots::SILENT ? 1 : 0;
+                $bootTotals[0]++;
+                $bootTotals[1] += $silent;
+                if ($bootLaneOf === null) {
+                    $key = $this->bootKindLane($kinds[$id] ?? [], $b['ts']);
+                    if ($key === self::REBOOTED_LANE) {
+                        $rebootedOnly[$id] = true;
+                    }
+                } else {
+                    $key = isset($named[$bootLaneOf[$id]['key']]) ? $bootLaneOf[$id]['key'] : 'other';
+                }
+                $i = self::sliceAt($edges, $b['ts']);
+                $bootMarks[$key][$i][0] = ($bootMarks[$key][$i][0] ?? 0) + 1;
+                $bootMarks[$key][$i][1] = ($bootMarks[$key][$i][1] ?? 0) + $silent;
+                $bootMarks[$key][$i][2][$id] = true;
+            }
+        }
+        if ($rebootedOnly !== []) {
+            $groups[self::REBOOTED_LANE] = ['key' => self::REBOOTED_LANE, 'label' => 'Rebooted, not seen down', 'map_id' => null, 'type' => null, 'kind' => 'rebooted', 'devices' => count($rebootedOnly)];
+            $size[self::REBOOTED_LANE] = $everyone;
+        }
+        $bootIds = array_keys(array_diff_key($boots, $names));
+        if ($bootIds !== []) {
+            $names += $this->namesOf($bootIds);
+        }
+        $bootCells = [];
+        foreach ($bootMarks as $key => $bySlice) {
+            if (! isset($groups[$key])) {
+                continue; // a group with no lane: only in the totals
+            }
+            ksort($bySlice);
+            foreach ($bySlice as $i => [$n, $silent, $ids]) {
+                $ids = array_keys($ids);
+                usort($ids, fn (int $a, int $b) => [mb_strtolower($names[$a] ?? ''), $a] <=> [mb_strtolower($names[$b] ?? ''), $b]);
+                $sample = array_slice($ids, 0, self::LANE_SAMPLE);
+                $bootCells[$key][] = [$i, $n, $silent, $sample];
+                foreach ($sample as $id) {
+                    $sampled[$id] = $names[$id] ?? "#{$id}";
+                }
+            }
+        }
+
+        $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
+
+        return response()->json(['data' => [
+            'range' => $v['range'],
+            'group_by' => $groupBy,
+            'from' => $window->from->toIso8601ZuluString(),
+            'to' => $window->to->toIso8601ZuluString(),
+            'now' => $iso($now),
+            'reboots' => ['total' => $bootTotals[0], 'silent' => $bootTotals[1]],
+            'bucket_s' => $window->bucketSeconds,
+            'edges' => array_map($iso, $edges),
+            'lanes' => array_values(array_map(fn (array $g) => $g + [
+                'size' => max($size[$g['key']] ?? 0, $g['devices']),
+                'peak' => $peak[$g['key']] ?? 0,
+                'cells' => $cells[$g['key']] ?? [],
+                'reboots' => $bootCells[$g['key']] ?? [],
+            ], $groups)),
+            'names' => (object) $sampled,
+        ]]);
+    }
+
+    /**
+     * The devices of one lane (GET /api/outages/lanes/devices, `lane` = a lane's key), for the
+     * Lanes view's opened lane: the LANE_DEVICES with the most downtime in the range, each with
+     * its downtime split by kind ([start, end, kind] in ISO, kind down / parent / maintenance), and
+     * how many devices the lane has in all. Same filters and grouping as lanes().
+     *
+     * Each device also lists its reboots in the range, [at, hint, estimated]: the recorded ones
+     * and, when the poller missed it, the boot worked out from its last uptime reading. The Kind
+     * view's `kind:rebooted` lane lists the devices with reboots no downtime explains, most first.
+     */
+    public function laneDevices(Request $request): JsonResponse
+    {
+        $v = $this->validated($request, [...$this->laneRules(), 'lane' => ['required', 'string', 'max:64']]);
+        [, $groupBy, $now, $edges, $spans, $kinds] = $this->laneDowntime($v);
+        $lane = $v['lane'];
+        $from = $edges[0];
+        $to = $edges[count($edges) - 1];
+        $bootCount = [];
+
+        if ($groupBy === 'kind' && $lane === self::REBOOTED_LANE) {
+            $kind = 'rebooted';
+            foreach ($this->rebootsFor($v, $from, $to, $now) as $id => $list) {
+                foreach ($list as $b) {
+                    if ($this->bootKindLane($kinds[$id] ?? [], $b['ts']) === self::REBOOTED_LANE) {
+                        $bootCount[$id] = ($bootCount[$id] ?? 0) + 1;
+                    }
+                }
+            }
+            $members = array_keys($bootCount);
+        } elseif ($groupBy === 'kind') {
+            $kind = str_starts_with($lane, 'kind:') ? substr($lane, 5) : '';
+            $members = array_keys(array_filter($kinds, fn (array $split) => ($split[$kind] ?? []) !== []));
+        } else {
+            $deviceIds = array_keys($spans);
+            $groupOf = $this->groupsOf($deviceIds, $groupBy, $v);
+            [$named] = $this->rankGroups($deviceIds, $groupOf);
+            $members = array_values(array_filter($deviceIds, fn (int $id) => (isset($named[$groupOf[$id]['key']]) ? $groupOf[$id]['key'] : 'other') === $lane));
+        }
+
+        $downS = [];
+        foreach ($members as $id) {
+            $downS[$id] = match (true) {
+                $groupBy !== 'kind' => Intervals::length($spans[$id]),
+                $kind === 'rebooted' => Intervals::length($spans[$id] ?? []),
+                default => Intervals::length($kinds[$id][$kind]),
+            };
+        }
+        $devices = Device::query()->whereIn('id', $members)->get(['id', 'name', 'alias', 'device_type', 'uptime_seconds', 'uptime_at'])->keyBy('id');
+        // Most downtime first (on the rebooted lane, most reboots), then by name.
+        $rank = fn (int $id): array => [-($bootCount[$id] ?? 0), -$downS[$id], mb_strtolower((string) ($devices[$id]->name ?? '')), $id];
+        $top = $members;
+        usort($top, fn (int $a, int $b) => $rank($a) <=> $rank($b));
+        $top = array_slice($top, 0, self::LANE_DEVICES);
+        $reboots = $this->deviceReboots(array_intersect_key($devices->all(), array_flip($top)), $from, $to, $now);
+
+        $iso = fn (int $t): string => CarbonImmutable::createFromTimestamp($t, 'UTC')->toIso8601ZuluString();
+        $rows = [];
+        foreach ($top as $id) {
+            $d = $devices[$id] ?? null;
+            if ($d === null) {
+                continue;
+            }
+            $segments = [];
+            foreach ($kinds[$id] ?? [] as $kind => $intervals) {
+                foreach ($intervals as [$s, $e]) {
+                    $segments[] = [$iso($s), $iso($e), $kind];
+                }
+            }
+            usort($segments, fn (array $a, array $b) => strcmp($a[0], $b[0]));
+            $rows[] = [
+                'id' => $id,
+                'name' => $d->name,
+                'alias' => $d->alias,
+                'device_type' => $d->device_type?->value ?? $d->device_type,
+                'down_s' => $downS[$id],
+                'segments' => $segments,
+                'reboots' => $reboots[$id] ?? [],
+            ];
+        }
+
+        return response()->json(['data' => ['lane' => $lane, 'total' => count($members), 'devices' => $rows]]);
+    }
+
+    /**
+     * device id => what the page calls it (the alias, else the name).
+     *
+     * @param  list<int>  $deviceIds
+     * @return array<int, string>
+     */
+    private function namesOf(array $deviceIds): array
+    {
+        $out = [];
+        foreach (array_chunk($deviceIds, 1000) as $chunk) {
+            foreach (Device::query()->whereIn('id', $chunk)->get(['id', 'name', 'alias']) as $d) {
+                $out[(int) $d->id] = trim((string) $d->alias) !== '' ? trim((string) $d->alias) : (string) $d->name;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Recorded reboots, with hints, of every device the page's map and type filters let in.
+     *
+     * @param  array<string, mixed>  $v
+     * @return array<int, list<array{ts: int, hint: string}>>
+     */
+    private function rebootsFor(array $v, int $from, int $to, int $now): array
+    {
+        return DeviceReboots::hinted($this->candidateDevices($v), $from, $to, $now);
+    }
+
+    /**
+     * An opened lane's reboots per device: recorded ones plus the worked-out last boot, oldest
+     * first, each [at (ISO), hint, estimated].
+     *
+     * @param  array<int, Device>  $devices
+     * @return array<int, list<array{0: string, 1: string, 2: bool}>>
+     */
+    private function deviceReboots(array $devices, int $from, int $to, int $now): array
+    {
+        $ids = array_map('intval', array_keys($devices));
+        if ($ids === []) {
+            return [];
+        }
+        $recorded = DeviceReboots::recorded($ids, $from, $to);
+        $outages = OutageKinds::outageSpans($ids, $from - DeviceReboots::AFTER_OUTAGE_S, $to, $now);
+        $maintenance = OutageKinds::maintenance($ids, $from, $to);
+
+        $out = [];
+        foreach ($devices as $id => $d) {
+            $boots = $recorded[$id] ?? [];
+            $estimate = DeviceReboots::lastBoot($d, $boots, $from, $to);
+            if ($estimate !== null) {
+                $boots[] = $estimate;
+                usort($boots, fn (array $a, array $b) => $a['ts'] <=> $b['ts']);
+            }
+            foreach ($boots as $b) {
+                $out[$id][] = [
+                    CarbonImmutable::createFromTimestamp($b['ts'], 'UTC')->toIso8601ZuluString(),
+                    DeviceReboots::hint($b['ts'], $maintenance[$id] ?? [], $outages[$id] ?? []),
+                    $b['estimated'],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The Kind lane a reboot at $t goes on: the kind the device was in then, or up to
+     * AFTER_OUTAGE_S after (maintenance first, then parent down, then down), else the rebooted lane.
+     *
+     * @param  array<string, list<array{0: int, 1: int}>>  $split
+     */
+    private function bootKindLane(array $split, int $t): string
+    {
+        foreach ([OutageKinds::MAINTENANCE, OutageKinds::PARENT, OutageKinds::DOWN] as $kind) {
+            foreach ($split[$kind] ?? [] as [$s, $e]) {
+                if ($t >= $s && $t <= $e + DeviceReboots::AFTER_OUTAGE_S) {
+                    return "kind:{$kind}";
+                }
+            }
+        }
+
+        return self::REBOOTED_LANE;
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function laneRules(): array
+    {
+        return [
+            ...$this->filterRules(),
+            'range' => ['required', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
+            'group_by' => ['sometimes', 'string', Rule::in(['map', 'type', 'kind'])],
+        ];
+    }
+
+    /**
+     * What the lanes are drawn from: the window, its slice edges (each bar split into
+     * SLICES_PER_BAR equal parts, unix seconds), each device's downtime in it (merged; open
+     * outages run to now) and the same downtime split by kind (see OutageKinds).
+     *
+     * @param  array<string, mixed>  $v
+     * @return array{0: OutageWindow, 1: string, 2: int, 3: list<int>, 4: array<int, list<array{0: int, 1: int}>>, 5: array<int, array<string, list<array{0: int, 1: int}>>>}
+     */
+    private function laneDowntime(array $v): array
+    {
+        $window = OutageWindow::for($v['range'], $v['tz'] ?? 'UTC');
+        $groupBy = $v['group_by'] ?? 'map';
+        $now = CarbonImmutable::now()->getTimestamp();
+
+        // Slice edges, in unix seconds: each bar split into SLICES_PER_BAR equal parts.
+        $edges = [];
+        for ($b = 0; $b < $window->buckets; $b++) {
+            $start = $window->bucketStart($b)->getTimestamp();
+            $end = $window->bucketStart($b + 1)->getTimestamp();
+            for ($k = 0; $k < self::SLICES_PER_BAR; $k++) {
+                $edges[] = $start + intdiv(($end - $start) * $k, self::SLICES_PER_BAR);
+            }
+        }
+        $edges[] = $window->to->getTimestamp();
+        $slices = count($edges) - 1;
+
+        $rows = $this->filtered($v)
+            ->where('started_at', '<', $window->to)
+            ->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', $window->from))
+            ->select(['device_id', 'started_at', 'ended_at'])
+            ->toBase()
+            ->get();
+
+        // Each device's downtime in the range, merged; open outages run to now.
+        $windowStart = $edges[0];
+        $windowEnd = min($edges[$slices], $now);
+        $spans = [];
+        foreach ($rows as $row) {
+            $s = max(CarbonImmutable::parse($row->started_at, 'UTC')->getTimestamp(), $windowStart);
+            $e = min($row->ended_at !== null ? CarbonImmutable::parse($row->ended_at, 'UTC')->getTimestamp() : $now, $windowEnd);
+            if ($e > $s) {
+                $spans[(int) $row->device_id][] = [$s, $e];
+            }
+        }
+        $spans = array_map(fn (array $list) => Intervals::union($list), $spans);
+        $deviceIds = array_keys($spans);
+
+        // The same downtime split by kind (down, parent down, maintenance; see OutageKinds): the
+        // Kind lanes are these, and the other lanes' tooltips count the parent down.
+        $kinds = [];
+        if ($deviceIds !== []) {
+            $ancestors = OutageKinds::ancestorsOf($deviceIds);
+            $upstreamIds = array_values(array_unique(array_merge([], ...array_values($ancestors))));
+            $upstreamSpans = OutageKinds::outageSpans($upstreamIds, $windowStart, $windowEnd, $now);
+            $maintenance = OutageKinds::maintenance($deviceIds, $windowStart, $windowEnd);
+            foreach ($spans as $id => $mine) {
+                $up = [];
+                foreach ($ancestors[$id] ?? [] as $a) {
+                    array_push($up, ...($upstreamSpans[$a] ?? []));
+                }
+                $kinds[$id] = OutageKinds::split($mine, Intervals::union($up), Intervals::clip($maintenance[$id] ?? [], $windowStart, $windowEnd));
+            }
+        }
+
+        return [$window, $groupBy, $now, $edges, $spans, $kinds];
+    }
+
+    /** The slice holding instant $t: the last edge at or before it (edges are sorted). */
+    private static function sliceAt(array $edges, int $t): int
+    {
+        $lo = 0;
+        $hi = count($edges) - 2;
+        while ($lo < $hi) {
+            $mid = intdiv($lo + $hi + 1, 2);
+            if ($edges[$mid] <= $t) {
+                $lo = $mid;
+            } else {
+                $hi = $mid - 1;
+            }
+        }
+
+        return $lo;
+    }
+
+    /**
+     * device id => its group, by device type or map branch.
+     *
+     * @param  list<int>  $deviceIds
+     * @param  array<string, mixed>  $v
+     * @return array<int, array{key: string, label: string, map_id: ?int, type: ?string}>
+     */
+    private function groupsOf(array $deviceIds, string $groupBy, array $v): array
+    {
+        if ($groupBy === 'type') {
+            return $this->typeGroups($deviceIds);
+        }
+        [$selected, $withSubmaps] = $this->selectedMap($v);
+
+        return $this->mapGroups($deviceIds, $selected, $withSubmaps);
+    }
+
+    /**
+     * The map the page is narrowed to, for grouping by map branch: `map_id` (with `submaps`, on
+     * by default), else the one map a scope includes (with its `submaps`), else none.
+     *
+     * @param  array<string, mixed>  $v
+     * @return array{0: ?int, 1: bool}
+     */
+    private function selectedMap(array $v): array
+    {
+        if (isset($v['map_id'])) {
+            return [(int) $v['map_id'], (bool) ($v['submaps'] ?? true)];
+        }
+        $include = $v['scope']['include'] ?? null;
+        if (is_array($include) && count($include['map_ids'] ?? []) === 1) {
+            return [(int) $include['map_ids'][0], (bool) ($include['submaps'] ?? false)];
+        }
+
+        return [null, true];
+    }
+
+    /**
+     * Rank the groups by how many devices they have: up to MAX_GROUPS are named; past that the
+     * biggest MAX_GROUPS - 1 are named and the rest go in "Other" (always last). Named groups are
+     * listed biggest first, except device types, which keep TYPE_ORDER.
+     *
+     * @param  list<int>  $deviceIds
+     * @param  array<int, array{key: string, label: string, map_id: ?int, type: ?string}>  $groupOf
+     * @return array{0: array<string, int>, 1: array<string, array<string, mixed>>} [named keys (flipped), groups by key]
+     */
+    private function rankGroups(array $deviceIds, array $groupOf): array
+    {
+        $devicesPerGroup = [];
+        foreach ($deviceIds as $id) {
+            $key = $groupOf[$id]['key'];
+            $devicesPerGroup[$key] = ($devicesPerGroup[$key] ?? 0) + 1;
+        }
+        arsort($devicesPerGroup);
+        $named = array_flip(array_slice(array_keys($devicesPerGroup), 0, count($devicesPerGroup) > self::MAX_GROUPS ? self::MAX_GROUPS - 1 : self::MAX_GROUPS));
+
+        $groups = [];
+        foreach ($deviceIds as $id) {
+            $g = isset($named[$groupOf[$id]['key']]) ? $groupOf[$id] : ['key' => 'other', 'label' => 'Other', 'map_id' => null, 'type' => null];
+            $groups[$g['key']] ??= $g + ['devices' => 0];
+            $groups[$g['key']]['devices']++;
+        }
+        // Device types always come in network order (upstream first); maps biggest first.
+        $typeRank = fn (array $g): int => $g['type'] !== null ? (self::TYPE_ORDER[$g['type']] ?? count(self::TYPE_ORDER)) : 0;
+        uasort($groups, fn ($a, $b) => [$a['key'] === 'other', $typeRank($a), -$a['devices'], $a['label']] <=> [$b['key'] === 'other', $typeRank($b), -$b['devices'], $b['label']]);
+
+        return [$named, $groups];
     }
 
     /**
@@ -197,60 +874,6 @@ class OutageController extends Controller
             ->distinct()
             ->toBase()
             ->get();
-    }
-
-    /** @return array<string, list<mixed>> */
-    private function filterRules(): array
-    {
-        return [
-            'state' => ['sometimes', 'nullable', 'string'],
-            'map_id' => ['sometimes', 'integer'],
-            'submaps' => ['sometimes', 'boolean'],
-            'device_types' => ['sometimes', 'array'],
-            'device_types.*' => ['string', Rule::enum(DeviceType::class)],
-            'min_duration' => ['sometimes', 'integer', 'min:0', 'max:86400'],
-            'range' => ['sometimes', 'string', Rule::in(array_keys(OutageWindow::RANGES))],
-            'tz' => ['sometimes', 'string', 'max:64'],
-        ];
-    }
-
-    /**
-     * The outage query with every filter the list and the histogram share.
-     *
-     * @param  array<string, mixed>  $v
-     * @return Builder<Outage>
-     */
-    private function filtered(array $v): Builder
-    {
-        $query = Outage::query();
-
-        if (Visibility::restrictedUser()) {
-            $query->whereHas('device');
-        }
-
-        $state = $v['state'] ?? null;
-        if ($state === 'open') {
-            $query->whereNull('ended_at');
-        } elseif ($state === 'closed') {
-            $query->whereNotNull('ended_at');
-        }
-
-        if (isset($v['map_id'])) {
-            $mapIds = $this->mapAndDescendants((int) $v['map_id'], (bool) ($v['submaps'] ?? true));
-            $query->whereHas('device.mapPositions', fn (Builder $p) => $p->whereIn('map_id', $mapIds));
-        }
-
-        if (! empty($v['device_types'])) {
-            $query->whereHas('device', fn (Builder $d) => $d->whereIn('device_type', array_values(array_unique($v['device_types']))));
-        }
-
-        $minDuration = (int) ($v['min_duration'] ?? 0);
-        if ($minDuration > 0) {
-            // Ongoing outages always show - they haven't had the chance to be short yet.
-            $query->where(fn (Builder $q) => $q->whereNull('ended_at')->orWhere('duration_s', '>=', $minDuration));
-        }
-
-        return $query;
     }
 
     /**
@@ -351,41 +974,4 @@ class OutageController extends Controller
         return $out;
     }
 
-    /**
-     * The map plus, when asked, every map below it. Read through the Map visibility scope, so a
-     * restricted operator naming a map they can't see gets nothing back (an empty list), never
-     * another map's outages.
-     *
-     * @return list<int>
-     */
-    private function mapAndDescendants(int $mapId, bool $withChildren): array
-    {
-        $parents = Map::query()->pluck('parent_map_id', 'id'); // id => parent id (visible maps only)
-        if (! $parents->has($mapId)) {
-            return [];
-        }
-        if (! $withChildren) {
-            return [$mapId];
-        }
-
-        $children = [];
-        foreach ($parents as $id => $parent) {
-            if ($parent !== null) {
-                $children[(int) $parent][] = (int) $id;
-            }
-        }
-
-        $out = [];
-        $queue = [$mapId];
-        while ($queue !== []) {
-            $id = array_shift($queue);
-            if (isset($out[$id])) {
-                continue; // a parent cycle can't loop forever
-            }
-            $out[$id] = true;
-            array_push($queue, ...($children[$id] ?? []));
-        }
-
-        return array_keys($out);
-    }
 }

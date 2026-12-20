@@ -1,4 +1,4 @@
-import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
+import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Pulse, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
 import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollapsed, type View } from '../../lib/shellStore';
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
@@ -12,6 +12,7 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'discovery', label: 'Discovery', icon: MagnifyingGlass },
     { id: 'graphs', label: 'Graphs', icon: ChartLine },
     { id: 'tools', label: 'Tools', icon: Wrench },
+    { id: 'availability', label: 'Availability', icon: Pulse },
     { id: 'outages', label: 'Outages', icon: Warning },
     { id: 'syslog', label: 'Syslog', icon: Scroll },
     { id: 'alerts', label: 'Alerts', icon: Bell },
@@ -23,7 +24,7 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
 
 /** A page's name as the nav shows it, for the top bar's breadcrumb. The device page sits under Devices. */
 export function viewLabel(view: View): string {
-    const id = view === 'device' ? 'devices' : view;
+    const id = view === 'device' ? 'devices' : view === 'mapAvailability' ? 'map' : view;
     return ITEMS.find((it) => it.id === id)?.label ?? '';
 }
 
@@ -32,10 +33,11 @@ export function viewLabel(view: View): string {
 function NavContent({ outageCount, alertCount, collapsible = false }: { outageCount: number; alertCount: number; collapsible?: boolean }) {
     const view = useView();
     const { data: me } = useCurrentUser();
-    // Outages is hidden from a restricted operator who hasn't been given it (directly or by a group).
+    // Outages (and Availability, which shows the same data) is hidden from a restricted operator who
+    // hasn't been given it (directly or by a group).
     // Syslog isn't open to a restricted operator at all (messages from unassigned senders can't be
     // scoped to their maps).
-    const items = ITEMS.filter((it) => (it.id !== 'outages' || me?.can_view_outages !== false) && (it.id !== 'syslog' || me?.restricted !== true));
+    const items = ITEMS.filter((it) => ((it.id !== 'outages' && it.id !== 'availability') || me?.can_view_outages !== false) && (it.id !== 'syslog' || me?.restricted !== true));
     // This install's version, from the update-check endpoint (VERSION file / MYMATE_VERSION).
     const { data: update } = useUpdateCheck();
     const version = update?.current ? (update.current === 'dev' ? 'dev' : `v${update.current}`) : '';
@@ -59,7 +61,7 @@ function NavContent({ outageCount, alertCount, collapsible = false }: { outageCo
 
             <ul className="space-y-0.5">
                 {items.map((it) => {
-                    const active = view === it.id || (view === 'device' && it.id === 'devices');
+                    const active = view === it.id || (view === 'device' && it.id === 'devices') || (view === 'mapAvailability' && it.id === 'map');
                     const Icon = it.icon;
                     return (
                         <li key={it.id}>

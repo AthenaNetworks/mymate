@@ -3,6 +3,7 @@ import { CaretDown, CaretRight, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds } from '../features/devices/api/getDevices';
 import { useMaps } from '../features/maps/api/maps';
 import { useScopePreview } from '../features/alerts/api/scopePreview';
+import { useAvailabilityPreview } from '../features/availability/api/availability';
 import { SCOPE_DEVICE_TYPES, toCombination } from '../lib/scope';
 import type { AlertScope, DeviceType, NetworkMap, ScopeRule } from '../types';
 
@@ -25,12 +26,26 @@ type Rule = Required<ScopeRule>;
  * line shows what the scope covers. Always writes the combination shape (App\Support\DeviceScope);
  * an older single-choice scope is converted with the same meaning when it's opened.
  */
-export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: (s: AlertScope) => void }) {
+export function ScopeEditor({
+    scope,
+    onChange,
+    heading = 'Applies to',
+    preview: previewFrom = 'admin',
+}: {
+    scope: AlertScope;
+    onChange: (s: AlertScope) => void;
+    heading?: string;
+    // Where the match count comes from: the admin preview (every device), or the Availability
+    // page's, which counts only the devices this viewer can see (any operator may use it).
+    preview?: 'admin' | 'visible';
+}) {
     const { data: maps } = useMaps();
     const full = toCombination(scope);
     const hasExclusions = full.exclude.device_types.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
     const [showExclude, setShowExclude] = useState(hasExclusions);
-    const { data: preview } = useScopePreview(full);
+    const { data: adminPreview } = useScopePreview(full, previewFrom === 'admin');
+    const { data: visiblePreview } = useAvailabilityPreview(full, previewFrom === 'visible');
+    const preview = previewFrom === 'admin' ? adminPreview : visiblePreview;
 
     const setSide = (side: 'include' | 'exclude', patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });
 
@@ -38,7 +53,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
         <div className="space-y-3 rounded-xl bg-white/[0.02] p-2.5 ring-1 ring-white/[0.06]">
             <div className="space-y-2">
                 <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm text-white/70">Applies to</span>
+                    <span className="text-sm text-white/70">{heading}</span>
                     <span className="text-[11px] text-white/35">Leave everything empty for all devices</span>
                 </div>
                 <RuleEditor rule={full.include} maps={maps} onChange={(p) => setSide('include', p)} verb="include" />
@@ -250,6 +265,13 @@ function PreviewLine({ preview }: { preview: ReturnType<typeof useScopePreview>[
     if (preview.all) return <p className="px-1 text-xs text-white/55">Covers all {preview.total} devices.</p>;
     if (preview.count === 0) return <p className="px-1 text-xs text-amber-300/80">Matches no devices.</p>;
     const names = preview.sample.map((d) => d.name).join(', ');
+    if (names === '') {
+        return (
+            <p className="px-1 text-xs text-white/55">
+                Matches <span className="font-semibold text-white/80">{preview.count}</span> of {preview.total} devices
+            </p>
+        );
+    }
     return (
         <p className="px-1 text-xs text-white/55" title={names}>
             Matches <span className="font-semibold text-white/80">{preview.count}</span> of {preview.total} devices

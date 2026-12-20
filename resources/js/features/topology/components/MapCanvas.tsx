@@ -15,7 +15,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, ChartBar, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -73,6 +73,7 @@ import { clearMapFocus, useMapFocusRequest } from '../../../lib/mapFocus';
 import { ATTRIBUTE_LABEL, attributeChanges, clearDeviceAttributeClip, copyDeviceAttribute, useDeviceAttributeClip, type DeviceAttributeClip } from '../../../lib/deviceAttributeClipboard';
 import { bulkErrorMessages, useBulkUpdateDevices } from '../../devices/api/bulkUpdateDevices';
 import { fmtDuration } from '../../device-page/lib/format';
+import { MapAvailabilityButton, openMapAvailability, useCanViewAvailability } from '../../maps/components/MapAvailabilityButton';
 import type { AlertStateChangedPayload, Device, DeviceRebootedPayload, DeviceStatus, FaceSensorReading, InterfaceUtilUpdatedPayload } from '../../../types';
 
 /** Compare two devices' face-sensor label sets by value, so a routine refetch that returns the
@@ -159,6 +160,7 @@ function noteHeading(text: string | undefined): string {
 export function MapCanvas() {
     const isAdmin = useIsAdmin();
     const activeMapId = useActiveMapId();
+    const canViewAvailability = useCanViewAvailability();
     // Only this map's devices, not the fleet (GitHub #22) - everything below that looks a device
     // up in `devices` is looking at something drawn on this canvas.
     const { data: liveDevices, isLoading } = useMapDevices(activeMapId);
@@ -551,6 +553,8 @@ export function MapCanvas() {
                 loss_pct: d.loss_pct,
                 latency_good_ms: d.latency_good_ms,
                 latency_bad_ms: d.latency_bad_ms,
+                paused: d.paused ?? false,
+                paused_at: d.paused_at ?? null,
                 faceSensors: faceSensorsRef.current?.[d.id] ?? [],
             },
         }));
@@ -751,9 +755,10 @@ export function MapCanvas() {
                     c.icon === d.icon && c.icon_color === d.icon_color && c.vendor === d.vendor && c.model === d.model &&
                     c.cpu === d.cpu_pct && c.mem === d.mem_used_pct && c.temp === d.temp_c &&
                     c.rtt_ms === d.rtt_ms && c.loss_pct === d.loss_pct &&
-                    c.latency_good_ms === d.latency_good_ms && c.latency_bad_ms === d.latency_bad_ms
+                    c.latency_good_ms === d.latency_good_ms && c.latency_bad_ms === d.latency_bad_ms &&
+                    c.paused === (d.paused ?? false) && c.paused_at === (d.paused_at ?? null)
                 ) return n;
-                return { ...n, data: { ...n.data, label: displayName(d), status: d.status, device_type: d.device_type, icon: d.icon, icon_color: d.icon_color, vendor: d.vendor, model: d.model, cpu: d.cpu_pct, mem: d.mem_used_pct, temp: d.temp_c, rtt_ms: d.rtt_ms, loss_pct: d.loss_pct, latency_good_ms: d.latency_good_ms, latency_bad_ms: d.latency_bad_ms } };
+                return { ...n, data: { ...n.data, label: displayName(d), status: d.status, device_type: d.device_type, icon: d.icon, icon_color: d.icon_color, vendor: d.vendor, model: d.model, cpu: d.cpu_pct, mem: d.mem_used_pct, temp: d.temp_c, rtt_ms: d.rtt_ms, loss_pct: d.loss_pct, latency_good_ms: d.latency_good_ms, latency_bad_ms: d.latency_bad_ms, paused: d.paused ?? false, paused_at: d.paused_at ?? null } };
             }),
         );
     }, [devices, setNodes]);
@@ -1431,6 +1436,7 @@ export function MapCanvas() {
                     </div>
                     <MapBreadcrumb />
                     <MapSwitcher />
+                    <MapAvailabilityButton />
                     <PlaybackBadge pb={play.pb} />
                     <span className="pointer-events-none hidden rounded-full bg-surface/80 px-3 py-1.5 font-mono text-[11px] tabular-nums text-white/50 ring-1 ring-white/10 backdrop-blur-xl sm:inline-block">
                         {mapDevices.length} nodes - {intraLinks.length} links
@@ -1868,6 +1874,18 @@ export function MapCanvas() {
                                     icon: <Note weight="light" className="h-4 w-4 text-amber-300" />,
                                     onSelect: () => activeMapId !== null && createMapNote.mutate({ mapId: activeMapId, text: 'New note', x: paneMenu.at.x, y: paneMenu.at.y }),
                                 },
+                                ...(canViewAvailability && activeMapId !== null
+                                    ? [
+                                          'divider' as const,
+                                          {
+                                              key: 'availability',
+                                              label: 'Availability report',
+                                              icon: <ChartBar weight="light" className="h-4 w-4 text-emerald-300" />,
+                                              shortcut: 'A',
+                                              onSelect: () => openMapAvailability(activeMapId, mapDetail?.name),
+                                          },
+                                      ]
+                                    : []),
                             ]}
                         />
                     );

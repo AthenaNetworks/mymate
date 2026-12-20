@@ -22,6 +22,7 @@ import type { DeviceStatus } from '../../../types';
 
 type Tab = 'overview' | 'graphs' | 'ports' | 'events' | 'syslog' | 'config';
 
+const PAUSED_BADGE = { label: 'Paused', cls: 'bg-slate-500/10 text-slate-200 ring-slate-300/25' };
 const statusBadge: Record<DeviceStatus, { label: string; cls: string }> = {
     up: { label: 'Operational', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/25' },
     down: { label: 'Down', cls: 'bg-rose-500/15 text-rose-300 ring-rose-400/25' },
@@ -84,7 +85,8 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
         );
     }
 
-    const badge = statusBadge[device.status] ?? statusBadge.unknown;
+    // A paused device's status is a frozen leftover, so the badge says Paused rather than up/down.
+    const badge = device.paused ? PAUSED_BADGE : (statusBadge[device.status] ?? statusBadge.unknown);
     const firstMap = summary?.maps[0]?.id ?? null;
 
     return (
@@ -106,7 +108,7 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                             </p>
                         </div>
                         <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${badge.cls}`}>
-                            <StatusDot status={device.status} /> {badge.label}
+                            <StatusDot status={device.status} paused={device.paused} pausedAt={device.paused_at} /> {badge.label}
                         </span>
                         <div className="flex flex-wrap gap-2">
                             {device.mgmt_ip && (

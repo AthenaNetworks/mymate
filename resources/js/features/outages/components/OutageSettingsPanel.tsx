@@ -1,9 +1,13 @@
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp } from '@phosphor-icons/react';
-import { mapsInTreeOrder } from '../../maps/lib/mapTree';
+import { describeScope } from '../../../lib/scope';
+import { FilterDialog, sentence } from '../../availability/components/AvailabilityControls';
 import {
     BUILT_IN_FILTERS,
     DEFAULT_COLUMNS,
+    FLAP_COUNT_OPTIONS,
+    LONG_DOWN_HOURS_OPTIONS,
     MIN_DURATION_OPTIONS,
     OUTAGE_COLUMNS,
     OUTAGE_RANGES,
@@ -16,7 +20,6 @@ import {
     type OutageStateFormat,
     type OutageTimeFormat,
 } from '../lib/outagePrefs';
-import { DeviceTypeFilter } from './DeviceTypeFilter';
 import type { NetworkMap, OutageRange } from '../../../types';
 
 const selectCls = 'w-full rounded-lg bg-white/[0.04] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 outline-none transition focus:ring-emerald-400/40';
@@ -29,7 +32,8 @@ const pill = (active: boolean, small = false) =>
     }`;
 
 /**
- * The Outages page's settings (the gear): what Clear resets to, and which columns the list shows,
+ * The Outages page's settings (the gear): what Clear resets to, what counts as long-term down
+ * (down the whole range and for at least so many hours) and as flapping, and which columns the list shows,
  * in which order, with Started and Ended as relative times or dates and times. Changes apply at
  * once and are kept in this browser; Done just closes the panel.
  *
@@ -54,8 +58,7 @@ export function OutageSettingsPanel({
 }) {
     const d = settings.clearDefaults;
     const setDefaults = (patch: Partial<OutageFilters>) => onChange({ ...settings, clearDefaults: { ...d, ...patch } });
-    const mapOptions = mapsInTreeOrder(maps);
-    const hasSubmaps = d.mapId !== null && maps.some((m) => m.parent_map_id === d.mapId);
+    const [choosing, setChoosing] = useState(false);
 
     const setColumns = (columns: OutageColumn[]) => onChange({ ...settings, columns });
     const move = (i: number, by: -1 | 1) => {
@@ -110,31 +113,11 @@ export function OutageSettingsPanel({
                             <select value={d.range} onChange={(e) => setDefaults({ range: e.target.value as OutageRange })} className={selectCls}>
                                 {OUTAGE_RANGES.map((r) => (
                                     <option key={r.value} value={r.value}>
-                                        {r.label}
+                                        Last {r.words}
                                     </option>
                                 ))}
                             </select>
                         </label>
-                        <label className={fieldLabel}>
-                            Map
-                            <select
-                                value={d.mapId ?? ''}
-                                onChange={(e) => setDefaults({ mapId: e.target.value === '' ? null : Number(e.target.value) })}
-                                className={`${selectCls} truncate`}
-                            >
-                                <option value="">Any map</option>
-                                {mapOptions.map(({ map, depth }) => (
-                                    <option key={map.id} value={map.id}>
-                                        {'  '.repeat(depth)}
-                                        {map.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                        <div className={fieldLabel}>
-                            Device type
-                            <DeviceTypeFilter value={d.deviceTypes} onChange={(deviceTypes) => setDefaults({ deviceTypes })} className={selectCls} />
-                        </div>
                         <label className={fieldLabel}>
                             Short outages
                             <select value={d.minDuration} onChange={(e) => setDefaults({ minDuration: Number(e.target.value) })} className={selectCls}>
@@ -147,15 +130,31 @@ export function OutageSettingsPanel({
                             </select>
                         </label>
                     </div>
+                    <div className={fieldLabel}>
+                        Devices
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-xs text-white ring-1 ring-white/10">
+                            <span className="min-w-0 truncate" title={d.scope ? sentence(describeScope(d.scope, maps)) : undefined}>
+                                {d.scope ? sentence(describeScope(d.scope, maps)) : 'Every device'}
+                            </span>
+                            <span className="flex shrink-0 gap-3">
+                                {d.scope && (
+                                    <button type="button" className={linkBtn} onClick={() => setDefaults({ scope: null })}>
+                                        Every device
+                                    </button>
+                                )}
+                                <button type="button" className={linkBtn} onClick={() => setChoosing(true)}>
+                                    Choose...
+                                </button>
+                            </span>
+                        </div>
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        {hasSubmaps ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/65">
-                                <input type="checkbox" checked={d.submaps} onChange={(e) => setDefaults({ submaps: e.target.checked })} className="accent-emerald-500" />
-                                Include sub-maps
+                                <input type="checkbox" checked={d.hideLongDown} onChange={(e) => setDefaults({ hideLongDown: e.target.checked })} className="accent-emerald-500" />
+                                Hide long-term down
                             </label>
-                        ) : (
-                            <span />
-                        )}
+                        </div>
                         <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Show">
                             {(['all', 'open', 'closed'] as OutageStateFilter[]).map((f) => (
                                 <button key={f} type="button" aria-pressed={d.state === f} onClick={() => setDefaults({ state: f })} className={pill(d.state === f)}>
@@ -164,6 +163,47 @@ export function OutageSettingsPanel({
                             ))}
                         </div>
                     </div>
+                </div>
+
+                <div className="my-4 h-px bg-white/[0.07]" />
+
+                {/* Long-term down: what "Hide long-term down" leaves out */}
+                <div className="space-y-1.5">
+                    <h3 className={heading}>Long-term down</h3>
+                    <label className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                        Down the whole range and for over
+                        <select
+                            value={settings.longDownHours}
+                            onChange={(e) => onChange({ ...settings, longDownHours: Number(e.target.value) })}
+                            className={`${selectCls} w-auto`}
+                        >
+                            {LONG_DOWN_HOURS_OPTIONS.map((h) => (
+                                <option key={h} value={h}>
+                                    {h === 168 ? 'a week' : h >= 48 ? `${h / 24} days` : `${h} hours`}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <p className="text-[11px] text-white/40">So a short range never hides an outage that only just started.</p>
+                </div>
+
+                <div className="my-4 h-px bg-white/[0.07]" />
+
+                {/* Flapping: By device marks them, Incidents folds their lone outages into one */}
+                <div className="space-y-1.5">
+                    <h3 className={heading}>Flapping</h3>
+                    <label className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                        A device with
+                        <select value={settings.flapCount} onChange={(e) => onChange({ ...settings, flapCount: Number(e.target.value) })} className={`${selectCls} w-auto`}>
+                            {FLAP_COUNT_OPTIONS.map((n) => (
+                                <option key={n} value={n}>
+                                    {n}
+                                </option>
+                            ))}
+                        </select>
+                        or more outages in the range
+                    </label>
+                    <p className="text-[11px] text-white/40">By device marks it; Incidents folds its outages into one row.</p>
                 </div>
 
                 <div className="my-4 h-px bg-white/[0.07]" />
@@ -283,6 +323,16 @@ export function OutageSettingsPanel({
                     </button>
                 </div>
             </section>
+            {choosing && (
+                <FilterDialog
+                    scope={d.scope}
+                    onClose={() => setChoosing(false)}
+                    onApply={(scope) => {
+                        setDefaults({ scope });
+                        setChoosing(false);
+                    }}
+                />
+            )}
         </>,
         document.body,
     );
