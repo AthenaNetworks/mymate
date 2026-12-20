@@ -641,11 +641,15 @@ if (typeof window !== 'undefined') {
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
     // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
+    // A map's availability report keeps its path and query (/maps/{id}-{slug}/availability?range=):
+    // the path names the map, so rewriting it to the view's bare /maps lost the report on a reload.
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : state.view === 'mapAvailability'
+              ? window.location.pathname + window.location.search
+              : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }
