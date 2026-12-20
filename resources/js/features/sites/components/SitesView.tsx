@@ -193,7 +193,7 @@ function SitesList() {
             <div className="flex flex-wrap items-end gap-3">
                 <label className="flex w-72 flex-col gap-1 text-xs text-white/55">
                     Search
-                    <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, address, reference or 10.4.x" className={field} />
+                    <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, address, reference or 10.20.x" className={field} />
                 </label>
                 <label className="flex w-48 flex-col gap-1 text-xs text-white/55">
                     Kind

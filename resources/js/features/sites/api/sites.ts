@@ -22,7 +22,7 @@ export interface SiteRow {
     devices_down?: number;
     /** Paused devices here (polling off): counted apart, never as down. */
     devices_paused?: number;
-    /** The address blocks the devices are in, most first ("10.4.x"). */
+    /** The address blocks the devices are in, most first ("10.20.x"). */
     blocks?: string[];
     /** The discovery ranges whose new devices are put here. */
     ranges?: { id: number; cidr: string; label: string | null }[];
@@ -97,7 +97,7 @@ export interface UnsitedDevice extends SiteDevice {
         via: 'topology' | 'block' | 'site' | null;
         site_id: number | null;
     } | null;
-    /** Its address block, "10.4.x". */
+    /** Its address block, "10.20.x". */
     block: string | null;
     maps: { id: number; name: string }[];
 }
@@ -143,6 +143,8 @@ export function useSiteCandidates(siteId: number, by: CandidateBy, value: string
         queryKey: sitesKeys.candidates(siteId, by, v),
         enabled: v !== '' && (by !== 'q' || v.length >= 2),
         placeholderData: keepPreviousData,
+        // A bad range or address is a 422: show it at once rather than after three retries.
+        retry: false,
         queryFn: async (): Promise<{ data: SiteCandidate[]; meta: { total: number } }> =>
             (await apiClient.get(`/sites/${siteId}/candidates`, { params: { [by]: v } })).data,
     });
