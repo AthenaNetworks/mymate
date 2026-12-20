@@ -56,6 +56,12 @@ Schedule::command('mymate:command-runs:reconcile')->everyMinute()->name('command
 // enforce a bounded retention window for captured output and error text.
 Schedule::command('mymate:command-runs:prune-output')->daily()->name('command-output-prune')->withoutOverlapping();
 
+// Resolved outages and alert events past their retention (MYMATE_OUTAGES_RETENTION_DAYS /
+// MYMATE_ALERT_EVENTS_RETENTION_DAYS). Both default to 0 = keep forever, when these do nothing.
+// The setting only, no filters; --force because nobody is there to answer the prompt.
+Schedule::command('mymate:outages:prune-resolved --force')->daily()->name('outage-prune')->withoutOverlapping();
+Schedule::command('mymate:alerts:prune-resolved --force')->daily()->name('alert-event-prune')->withoutOverlapping();
+
 // Reap silent agents. A connected agent heartbeats via the hub keepalive every ~30s; if an
 // "online" one hasn't been heard from in 90s its socket is dead (e.g. a blackholed link that
 // never sent a TCP close, which the raised /agent proxy timeout would otherwise mask for up to

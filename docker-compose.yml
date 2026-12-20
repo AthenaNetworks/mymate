@@ -33,6 +33,10 @@ services:
       DB_USERNAME: mymate
       DB_PASSWORD: mymate
       REDIS_HOST: redis
+      # Days to keep resolved outages and alert events (pruned daily). Unset or 0 keeps them
+      # forever. Keep outages at least 400 days, the hourly history, so map playback stays right.
+      # MYMATE_OUTAGES_RETENTION_DAYS: "400"
+      # MYMATE_ALERT_EVENTS_RETENTION_DAYS: "365"
       # Leave blank to have one generated and kept in the mymate-state volume.
       REVERB_APP_SECRET: ${REVERB_APP_SECRET:-}
       SANCTUM_STATEFUL_DOMAINS: localhost:9443,localhost,127.0.0.1

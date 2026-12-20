@@ -602,6 +602,21 @@ return [
         'stale_after_seconds' => (int) env('MYMATE_COMMAND_STALE_AFTER_SECONDS', 300),
     ],
 
+    // Resolved outages: how many days to keep them after they end (mymate:outages:prune-resolved,
+    // run daily). 0 = keep forever, the default, so an upgrade never deletes history nobody chose
+    // to lose. Open outages are never pruned. Environment-only on purpose (shown read-only in
+    // Settings > Engine). Keep it at least as long as history.rollup_1h_days, or map playback
+    // shows devices as up during outages that have been deleted.
+    'outages' => [
+        'retention_days' => max(0, (int) env('MYMATE_OUTAGES_RETENTION_DAYS', 0)),
+    ],
+
+    // Resolved alert events: days to keep them after they resolve (mymate:alerts:prune-resolved,
+    // run daily). 0 = keep forever, the default. Pending/firing/resolving events are never pruned.
+    'alerts' => [
+        'events_retention_days' => max(0, (int) env('MYMATE_ALERT_EVENTS_RETENTION_DAYS', 0)),
+    ],
+
     // Device config backups. My Mate is the control plane for the
     // external **Rusted** backup engine (a Go sidecar that captures configs over SSH,
     // versions them in git, and exposes an HTTP API). These are the *defaults* - the
