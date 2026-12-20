@@ -11,9 +11,8 @@ import { UnsitedDevicesList } from './UnsitedDevicesList';
 
 /**
  * The Sites page: the places devices are at. A site gives its devices one location on the
- * geo map, and Site health compares each device with the others at its site.
- * /sites lists them, /sites/suggested offers new ones from the groupings Site health already
- * makes, /sites/unsited lists the devices at no site, and /sites/{id} is one site.
+ * geo map. /sites lists them, /sites/suggested offers new ones from the devices behind each
+ * router, then the address range they share, /sites/unsited lists the devices at no site, and /sites/{id} is one site.
  */
 export function SitesView() {
     const route = useSitesRoute();
@@ -43,7 +42,7 @@ function Header() {
                     <div>
                         <h1 className="text-base font-bold tracking-tight text-white">Sites</h1>
                         <p className="text-xs text-white/45">
-                            The places your devices are at. A site places its devices on the geo map, and Site health compares each device with the others there.
+                            The places your devices are at. A site places its devices on the geo map and groups them in one place.
                         </p>
                     </div>
                 </div>
@@ -185,7 +184,7 @@ function SitesList() {
                         <p className="text-sm font-semibold text-white">
                             {waiting} {waiting === 1 ? 'place' : 'places'} found from your routers and address ranges
                         </p>
-                        <p className="text-xs text-white/55">Site health already groups devices this way. Turn the real places into sites and name them.</p>
+                        <p className="text-xs text-white/55">The devices behind each router, then the address range they share. Turn the real places into sites and name them.</p>
                     </div>
                     <button type="button" onClick={() => openSites({ page: 'suggested' })} className={quietBtn}>Review suggestions</button>
                 </section>

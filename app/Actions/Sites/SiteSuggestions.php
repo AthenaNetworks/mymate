@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * Sites to create, from the groupings Site health already makes (SiteGroups): everything behind
+ * Sites to create, from the groupings SiteGroups makes: everything behind
  * one router, then the address block, for devices that have no site yet. A grouping whose devices
  * lean towards an existing site (a block most of whose placed devices are at it, or devices behind
  * a router that has a site) is offered as "add these to that site" instead.
@@ -132,9 +132,9 @@ class SiteSuggestions
     }
 
     /**
-     * A site name from a router's name: the address prefix ("ngi-10.17.1-") and words like CPE,
-     * LAN or Router taken off, dashes as spaces. "ngi-10.17.1-TH-25948-AMF-Bldg2 LAN" gives
-     * "TH 25948 AMF Bldg2".
+     * A site name from a router's name: the address prefix ("rtr-10.17.1-") and words like CPE,
+     * LAN or Router taken off, dashes as spaces. "rtr-10.17.1-ACME-401-Bldg2 LAN" gives
+     * "ACME 401 Bldg2".
      */
     public static function nameFrom(string $router): string
     {

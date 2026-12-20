@@ -33,8 +33,8 @@ class SiteUnsitedApiTest extends TestCase
     {
         $this->actingAsUser();
         $site = Site::factory()->create(['name' => 'BMT']);
-        $router = $this->device('Reno Router', DeviceType::Router, '10.27.0.1');
-        $this->device('Reno Switch', DeviceType::Switch, '10.27.0.2', $router);
+        $router = $this->device('Lakeside Router', DeviceType::Router, '10.27.0.1');
+        $this->device('Lakeside Switch', DeviceType::Switch, '10.27.0.2', $router);
         $this->device('Alone', DeviceType::Unknown, '192.168.88.1');
         $this->device('Placed', DeviceType::Switch, '10.4.0.1', null, ['site_id' => $site->id]);
         $this->device('Printer', DeviceType::Unknown, '10.4.0.9');
@@ -43,10 +43,10 @@ class SiteUnsitedApiTest extends TestCase
         $rows = $this->rows();
 
         // Devices at a site and internet devices aren't listed.
-        $this->assertEqualsCanonicalizing(['Reno Router', 'Reno Switch', 'Alone', 'Printer'], array_keys($rows));
-        $this->assertSame(['key' => "router:{$router->id}", 'kind' => 'router', 'label' => 'Reno Router', 'via' => 'topology', 'site_id' => null], $rows['Reno Switch']['group']);
-        $this->assertSame("router:{$router->id}", $rows['Reno Router']['group']['key']);
-        $this->assertSame('10.27.x', $rows['Reno Switch']['block']);
+        $this->assertEqualsCanonicalizing(['Lakeside Router', 'Lakeside Switch', 'Alone', 'Printer'], array_keys($rows));
+        $this->assertSame(['key' => "router:{$router->id}", 'kind' => 'router', 'label' => 'Lakeside Router', 'via' => 'topology', 'site_id' => null], $rows['Lakeside Switch']['group']);
+        $this->assertSame("router:{$router->id}", $rows['Lakeside Router']['group']['key']);
+        $this->assertSame('10.27.x', $rows['Lakeside Switch']['block']);
         // On its own: an address block of one still gets a block grouping; the page shows its size.
         $this->assertSame('block', $rows['Alone']['group']['kind']);
         // Most of 10.4.x is at BMT, so the printer leans to it.

@@ -97,7 +97,7 @@ class SiteController extends Controller
     }
 
     /**
-     * Devices at no site, for the Sites page. Each carries the grouping Site health puts it in
+     * Devices at no site, for the Sites page. Each carries the grouping SiteGroups puts it in
      * (behind a router, an address block, or leaning towards a site it isn't at yet) and the maps
      * it's on. Devices taken off a site by hand come too, flagged manual, so the page can show
      * them on request. Admin only, like the suggestions: it lists the whole fleet.
@@ -171,7 +171,7 @@ class SiteController extends Controller
     /**
      * Devices to add to a site: by search (name, alias or address), everything behind a device
      * (topology, the device included), or an IPv4 range. At most 200, each with the site it's at
-     * now and the grouping Site health puts it in.
+     * now and the grouping SiteGroups puts it in.
      */
     public function candidates(Request $request, Site $site): JsonResponse
     {

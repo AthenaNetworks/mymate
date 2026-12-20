@@ -57,7 +57,7 @@ export interface SiteCandidate extends SiteDevice {
     site: { id: number; name: string } | null;
     /** Already at this site. */
     here: boolean;
-    /** The grouping Site health puts it in, when it has no site ("NR Reno CPE", "172.19.11.x"). */
+    /** The grouping it falls in, when it has no site (a router's name, or "10.20.x"). */
     grouping: string | null;
 }
 
@@ -84,7 +84,7 @@ export interface SiteSuggestion {
     devices: { id: number; name: string; mgmt_ip: string | null; device_type: DeviceType; status: DeviceStatus; paused?: boolean }[];
 }
 
-/** A device at no site, with where Site health thinks it belongs and the maps it's on. */
+/** A device at no site, with the grouping it falls in and the maps it's on. */
 export interface UnsitedDevice extends SiteDevice {
     /** Taken off a site by hand: nothing automatic puts it back. */
     manual: boolean;

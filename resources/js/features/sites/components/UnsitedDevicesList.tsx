@@ -171,7 +171,7 @@ export function UnsitedDevicesList() {
     return (
         <div className="space-y-4">
             <p className="max-w-3xl text-sm text-white/60">
-                Devices at no site. Site health still groups them, by the router they're behind or else their address range, so ticking a whole group is
+                Devices at no site. My Mate still groups them, by the router they're behind or else their address range, so ticking a whole group is
                 usually the quickest way to place them.
             </p>
 
@@ -188,7 +188,7 @@ export function UnsitedDevicesList() {
                     </select>
                 </label>
                 <label className="flex w-72 flex-col gap-1 text-xs text-white/55">
-                    Site health groups it with
+                    Grouped with
                     <select value={group} onChange={(e) => setGroup(e.target.value)} className={field}>
                         <option value="">Any grouping</option>
                         <option value="none">On its own</option>
@@ -231,7 +231,7 @@ export function UnsitedDevicesList() {
                             <SortTh col="address" width="w-[11%]" {...sortProps}>Address</SortTh>
                             <SortTh col="type" width="w-[8%]" {...sortProps}>Type</SortTh>
                             <SortTh col="status" width="w-[8%]" {...sortProps}>Status</SortTh>
-                            <SortTh col="group" width="w-[26%]" {...sortProps}>Site health groups it with</SortTh>
+                            <SortTh col="group" width="w-[26%]" {...sortProps}>Grouped with</SortTh>
                             <SortTh col="maps" width="w-[22%]" {...sortProps}>Maps</SortTh>
                         </tr>
                     </thead>

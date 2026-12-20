@@ -10,7 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** Suggested sites: the groupings Site health makes, for devices that have no site yet. */
+/** Suggested sites: the groupings SiteGroups makes, for devices that have no site yet. */
 class SiteSuggestionsTest extends TestCase
 {
     use RefreshDatabase;
@@ -32,46 +32,46 @@ class SiteSuggestionsTest extends TestCase
     {
         $this->actingAsUser();
         $isp = $this->device('ISP', DeviceType::Internet, '203.0.113.1');
-        $router = $this->device('ngi-10.17.1-TH-25948-AMF-Bldg2 LAN', DeviceType::Router, '10.17.1.1', $isp);
+        $router = $this->device('rtr-10.17.1-ACME-401-Bldg2 LAN', DeviceType::Router, '10.17.1.1', $isp);
         $sw = $this->device('Bldg2 SW1', DeviceType::Switch, '10.17.0.71', $router);
         $this->device('Bldg2 AP1', DeviceType::Ap, '10.17.0.81', $sw, ['status' => 'down']);
         $this->device('10.17.7.12', DeviceType::Unknown, '10.17.7.12'); // no topology: joins by its block
-        $this->device('ScreenBeam', DeviceType::Unknown, '172.19.11.26');
-        $this->device('Crestron', DeviceType::Unknown, '172.19.11.51');
+        $this->device('Display adapter', DeviceType::Unknown, '172.31.5.26');
+        $this->device('Room panel', DeviceType::Unknown, '172.31.5.51');
 
         $res = $this->getJson('/api/site-suggestions')->assertOk();
-        $this->assertSame(["router:{$router->id}", 'block:172.19.11'], array_column($res->json('data'), 'key'));
+        $this->assertSame(["router:{$router->id}", 'block:172.31.5'], array_column($res->json('data'), 'key'));
 
         $s = $res->json('data.0');
         $this->assertSame('router', $s['found_by']);
-        $this->assertSame('TH 25948 AMF Bldg2', $s['name']);
+        $this->assertSame('ACME 401 Bldg2', $s['name']);
         $this->assertSame(['id' => $router->id, 'name' => $router->name], $s['router']);
         $this->assertSame(4, $s['device_count']);
         $this->assertSame(1, $s['devices_down']);
         $this->assertSame(['10.17.x'], $s['blocks']);
-        $this->assertSame(['ngi-10.17.1-TH-25948-AMF-Bldg2 LAN', 'Bldg2 SW1', 'Bldg2 AP1'], $s['sample']); // by type; bare addresses left out
+        $this->assertSame(['rtr-10.17.1-ACME-401-Bldg2 LAN', 'Bldg2 SW1', 'Bldg2 AP1'], $s['sample']); // by type; bare addresses left out
         $this->assertCount(4, $s['devices']);
         $this->assertSame(['id', 'name', 'mgmt_ip', 'device_type', 'status', 'paused'], array_keys($s['devices'][0]));
 
         $b = $res->json('data.1');
         $this->assertSame('block', $b['found_by']);
         $this->assertNull($b['name']);
-        $this->assertSame(['172.19.11.x'], $b['blocks']);
+        $this->assertSame(['172.31.5.x'], $b['blocks']);
     }
 
     public function test_devices_with_a_site_or_removed_by_hand_are_left_out_and_leaners_join_their_site(): void
     {
         $this->actingAsUser();
-        $site = Site::create(['name' => 'Reno']);
-        $router = $this->device('NR Reno CPE', DeviceType::Router, '10.27.0.1', null, ['site_id' => $site->id]);
-        $this->device('Reno SW1', DeviceType::Switch, '10.27.0.71', $router, ['site_id' => $site->id]);
-        $new = $this->device('Reno AP9', DeviceType::Ap, '10.27.0.89', $router); // behind a sited router
-        $this->device('Reno printer', DeviceType::Unknown, '10.27.7.20', null, ['site_source' => 'manual']); // taken off by hand
+        $site = Site::create(['name' => 'Lakeside']);
+        $router = $this->device('LS Lakeside CPE', DeviceType::Router, '10.27.0.1', null, ['site_id' => $site->id]);
+        $this->device('Lakeside SW1', DeviceType::Switch, '10.27.0.71', $router, ['site_id' => $site->id]);
+        $new = $this->device('Lakeside AP9', DeviceType::Ap, '10.27.0.89', $router); // behind a sited router
+        $this->device('Lakeside printer', DeviceType::Unknown, '10.27.7.20', null, ['site_source' => 'manual']); // taken off by hand
 
         $s = $this->suggestions();
         $this->assertSame(["site:{$site->id}"], array_keys($s));
         $this->assertSame('site', $s["site:{$site->id}"]['found_by']);
-        $this->assertSame(['id' => $site->id, 'name' => 'Reno'], $s["site:{$site->id}"]['site']);
+        $this->assertSame(['id' => $site->id, 'name' => 'Lakeside'], $s["site:{$site->id}"]['site']);
         $this->assertSame(1, $s["site:{$site->id}"]['device_count']);
 
         $this->postJson('/api/site-suggestions/apply', ['sites' => [['keys' => ["site:{$site->id}"]]]])
@@ -125,7 +125,7 @@ class SiteSuggestionsTest extends TestCase
 
     public function test_names_come_from_the_router_without_the_address_prefix_or_trailing_words(): void
     {
-        $this->assertSame('TH 25948 AMF Bldg2', SiteSuggestions::nameFrom('ngi-10.17.1-TH-25948-AMF-Bldg2 LAN'));
+        $this->assertSame('ACME 401 Bldg2', SiteSuggestions::nameFrom('rtr-10.17.1-ACME-401-Bldg2 LAN'));
         $this->assertSame('NR 38089 MT FernleyWarehouse', SiteSuggestions::nameFrom('NR 38089 MT - FernleyWarehouse CPE'));
         $this->assertSame('BTR AL1', SiteSuggestions::nameFrom('BTR-AL1-Edge-Tmp'));
         $this->assertSame('Deer Park', SiteSuggestions::nameFrom('Deer Park CPE LAN'));

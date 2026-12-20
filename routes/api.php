@@ -537,7 +537,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::post('sites/{site}/devices', [SiteController::class, 'addDevices'])->name('sites.devices.add');
     Route::post('sites/{site}/devices/remove', [SiteController::class, 'removeDevices'])->name('sites.devices.remove');
     Route::get('sites/{site}/candidates', [SiteController::class, 'candidates'])->name('sites.candidates');
-    // Sites to create from the groupings Site health makes (admin-only, reads too).
+    // Sites to create from the groupings SiteGroups makes (admin-only, reads too).
     Route::get('site-suggestions', [SiteSuggestionController::class, 'index'])->name('site-suggestions.index');
     Route::post('site-suggestions/apply', [SiteSuggestionController::class, 'apply'])->name('site-suggestions.apply');
     // Site kinds, defined by admins in Settings.

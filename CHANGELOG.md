@@ -29,7 +29,7 @@ of commit subjects.
   before) and on shared wallboards (on, as before, now drawn as paused).
 - Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,
   which until now only a CSV import could do. Each site has its own page with its details, what
-  it's used for (the geo map, Site health) and its devices, and devices can be added by search,
+  it's used for (the geo map, discovery ranges) and its devices, and devices can be added by search,
   everything behind a device, or an address range. Devices added or taken off by hand are never
   moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
   the list and change their kind at once.
@@ -41,11 +41,11 @@ of commit subjects.
   Sites list and each site's page show the ranges that feed it. A later CSV import can still move
   a device placed this way. New migration: `subnets.site_id`.
 - Devices without a site: a new tab on the Sites page lists every device at no site, with the
-  router or address range Site health groups it with and the maps it's on, sortable by any column.
+  router it's behind (or else the address range it's in) and the maps it's on, sortable by any column.
   Tick devices, or a whole group at once, and put them at a site or make a new site from them. A
   device whose group is mostly at a site already can be moved there in one click. Devices taken
   off a site by hand are hidden unless you ask for them.
-- Suggested sites: the Sites page offers the groupings Site health already makes (the devices
+- Suggested sites: the Sites page offers groupings My Mate finds on its own (the devices
   behind each router, then the address range they share) as sites to create, named from the
   router. Several can be merged into one site, and devices that lean towards an existing site are
   offered to it. Nothing changes until you create them.

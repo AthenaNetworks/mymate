@@ -2017,7 +2017,7 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string }, description: "Name, alias or address contains" }
         - { name: behind, in: query, schema: { type: integer }, description: "A device id: it and everything behind it (topology)" }
-        - { name: cidr, in: query, schema: { type: string, example: 10.122.0.0/16 }, description: "An IPv4 range" }
+        - { name: cidr, in: query, schema: { type: string, example: 10.20.0.0/16 }, description: "An IPv4 range" }
       responses:
         "200":
           description: Devices, with where they are now.
@@ -2035,7 +2035,7 @@ paths:
                           properties:
                             site: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
                             here: { type: boolean, description: "Already at this site" }
-                            grouping: { type: string, nullable: true, description: "The grouping Site health puts it in when it has no site" }
+                            grouping: { type: string, nullable: true, description: "The grouping it falls in when it has no site (the router it is behind, else its address range)" }
                   meta: { type: object, properties: { total: { type: integer } } }
         "422": { $ref: "#/components/responses/ValidationError" }
   /site-suggestions:
@@ -2043,7 +2043,7 @@ paths:
       tags: [Sites]
       summary: Suggested sites
       description: >-
-        Admin only. The groupings Site health makes (everything behind one router, then the
+        Admin only. The groupings My Mate makes (everything behind one router, then the
         address block) for devices with no site, largest first. Devices taken off a site by hand
         are left out. A grouping that leans towards an existing site is offered as found_by site.
       responses:

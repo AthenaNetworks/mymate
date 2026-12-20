@@ -7,7 +7,6 @@ import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
 import { openDevicePage } from '../../device-page/lib/location';
 import { setView } from '../../../lib/shellStore';
-import { useSlowDevices } from '../../alerts/api/alertEvents';
 import {
     SOURCE_LABEL,
     useAddSiteDevices,
@@ -78,7 +77,7 @@ export function SitePage({ siteId }: { siteId: number }) {
             <div className="flex flex-wrap items-start gap-5">
                 <div className="flex w-full flex-col gap-5 lg:w-[340px] lg:shrink-0">
                     <Details key={site.id} site={site} editable={isAdmin} deviceCount={devices?.length ?? 0} />
-                    <UsedBy site={site} deviceIds={devices?.map((d) => d.id) ?? []} />
+                    <UsedBy site={site} />
                 </div>
                 <div className="flex min-w-0 flex-1 basis-[520px] flex-col gap-4">
                     {isAdmin && <AddDevices siteId={site.id} />}
@@ -176,8 +175,8 @@ function Details({ site, editable, deviceCount }: { site: SiteRow; editable: boo
                 </label>
                 <label className={label}>Address<input value={form.address} onChange={set('address')} maxLength={255} className={field} /></label>
                 <div className="flex gap-2">
-                    <label className={`${label} flex-1`}>Latitude<input value={form.latitude} onChange={set('latitude')} inputMode="decimal" placeholder="eg 39.0951" className={field} /></label>
-                    <label className={`${label} flex-1`}>Longitude<input value={form.longitude} onChange={set('longitude')} inputMode="decimal" placeholder="eg -87.4058" className={field} /></label>
+                    <label className={`${label} flex-1`}>Latitude<input value={form.latitude} onChange={set('latitude')} inputMode="decimal" placeholder="eg 40.0000" className={field} /></label>
+                    <label className={`${label} flex-1`}>Longitude<input value={form.longitude} onChange={set('longitude')} inputMode="decimal" placeholder="eg -100.0000" className={field} /></label>
                 </div>
                 {halfPoint ? (
                     <p className="text-xs text-rose-300">Fill in both, or neither.</p>
@@ -198,10 +197,7 @@ function Details({ site, editable, deviceCount }: { site: SiteRow; editable: boo
     );
 }
 
-function UsedBy({ site, deviceIds }: { site: SiteRow; deviceIds: number[] }) {
-    const { data: slow } = useSlowDevices(true);
-    const ids = new Set(deviceIds);
-    const slowHere = slow?.devices.filter((d) => ids.has(d.device_id)) ?? [];
+function UsedBy({ site }: { site: SiteRow }) {
     const placed = site.latitude !== null && site.longitude !== null;
     const row = 'flex flex-col gap-0.5';
     const ranges = site.ranges ?? [];
@@ -211,20 +207,6 @@ function UsedBy({ site, deviceIds }: { site: SiteRow; deviceIds: number[] }) {
             <div className={row}>
                 <p className="text-sm text-white/85">Geo map</p>
                 <p className="text-xs text-white/55">{placed ? 'Places devices without their own pin at the site\'s point.' : 'Needs a point (latitude and longitude) to place the devices.'}</p>
-            </div>
-            <div className={row}>
-                <p className="text-sm text-white/85">Site health</p>
-                <p className="text-xs text-white/55">
-                    {deviceIds.length < 2
-                        ? 'Compares each device with the others here, once there are some.'
-                        : `Compares each device here with the other ${deviceIds.length - 1}. `}
-                    {deviceIds.length >= 2 && (slowHere.length ? '' : 'Nobody here is slow right now.')}
-                </p>
-                {slowHere.map((d) => (
-                    <button key={d.device_id} type="button" onClick={() => openDevicePage(d.device_id)} className="text-left text-xs text-amber-300/90 hover:text-amber-200">
-                        {d.name ?? d.mgmt_ip}: +{Math.round(d.excess_ms)} ms{d.reason === 'wan_busy' ? ' (WAN busy)' : ''}
-                    </button>
-                ))}
             </div>
             <div className={row}>
                 <p className="text-sm text-white/85">Discovery</p>
@@ -304,7 +286,7 @@ function AddDevices({ siteId }: { siteId: number }) {
                     type="search"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    placeholder={by === 'cidr' ? 'eg 10.122.0.0/16' : by === 'behind' ? 'Find the device, then choose "behind it"' : 'Name, alias or address'}
+                    placeholder={by === 'cidr' ? 'eg 10.20.0.0/16' : by === 'behind' ? 'Find the device, then choose "behind it"' : 'Name, alias or address'}
                     aria-label={by === 'cidr' ? 'Address range' : 'Search devices'}
                     className={field}
                 />
@@ -313,7 +295,7 @@ function AddDevices({ siteId }: { siteId: number }) {
 
             {by !== 'behind' || behind ? (
                 <>
-                    {isError && by === 'cidr' && <p className="text-xs text-rose-300">Use a range like 10.122.0.0/16.</p>}
+                    {isError && by === 'cidr' && <p className="text-xs text-rose-300">Use a range like 10.20.0.0/16.</p>}
                     {results.length > 0 && (
                         <>
                             <div className="flex items-center justify-between text-xs text-white/55">

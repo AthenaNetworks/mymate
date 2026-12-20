@@ -75,10 +75,10 @@ class SiteDevicesApiTest extends TestCase
     public function test_candidates_by_search_behind_a_device_or_address_range(): void
     {
         $this->actingAsUser();
-        $site = Site::factory()->create(['name' => 'Sullivan IN']);
+        $site = Site::factory()->create(['name' => 'Hillside']);
         $router = Device::factory()->create(['name' => 'Field1 router', 'device_type' => DeviceType::Router, 'mgmt_ip' => '10.138.1.1']);
         $ap = Device::factory()->create(['name' => 'Field1 AP2', 'device_type' => DeviceType::Ap, 'mgmt_ip' => '10.138.0.22', 'parent_device_id' => $router->id]);
-        $here = Device::factory()->create(['name' => 'Office SW1', 'mgmt_ip' => '10.122.0.11', 'site_id' => $site->id]);
+        $here = Device::factory()->create(['name' => 'Office SW1', 'mgmt_ip' => '10.20.0.11', 'site_id' => $site->id]);
         Device::factory()->create(['name' => 'ISP', 'device_type' => DeviceType::Internet, 'mgmt_ip' => '203.0.113.9']);
 
         $q = $this->getJson("/api/sites/{$site->id}/candidates?q=field1")->assertOk();
@@ -88,12 +88,12 @@ class SiteDevicesApiTest extends TestCase
 
         $this->assertEqualsCanonicalizing([$router->id, $ap->id], array_column($this->getJson("/api/sites/{$site->id}/candidates?behind={$router->id}")->json('data'), 'id'));
 
-        $r = $this->getJson("/api/sites/{$site->id}/candidates?cidr=10.122.0.0/16")->assertOk();
+        $r = $this->getJson("/api/sites/{$site->id}/candidates?cidr=10.20.0.0/16")->assertOk();
         $this->assertSame([$here->id], array_column($r->json('data'), 'id'));
         $this->assertTrue($r->json('data.0.here'));
-        $this->assertSame(['id' => $site->id, 'name' => 'Sullivan IN'], $r->json('data.0.site'));
+        $this->assertSame(['id' => $site->id, 'name' => 'Hillside'], $r->json('data.0.site'));
 
-        $this->getJson("/api/sites/{$site->id}/candidates?cidr=10.122.0.0/40")->assertStatus(422);
+        $this->getJson("/api/sites/{$site->id}/candidates?cidr=10.20.0.0/40")->assertStatus(422);
         $this->getJson("/api/sites/{$site->id}/candidates")->assertOk()->assertJsonCount(0, 'data');
     }
 

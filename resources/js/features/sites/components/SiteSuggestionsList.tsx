@@ -10,7 +10,7 @@ import { card, field, openSites, primaryBtn, quietBtn, td, th, typeSummary } fro
 const PAGE = 25;
 
 /**
- * Suggested sites: the groupings Site health makes on its own (the devices behind each router,
+ * Suggested sites: the groupings My Mate makes on its own (the devices behind each router,
  * then the address range they share), for devices with no site yet. Name the real places and
  * create them; several rows can be merged into one site. A row that leans towards an existing
  * site offers to add its devices to it. Nothing changes until Create.
@@ -90,7 +90,7 @@ export function SiteSuggestionsList() {
     return (
         <div className="space-y-4">
             <p className="max-w-3xl text-xs leading-relaxed text-white/55">
-                These are the groupings Site health makes on its own: the devices behind each router, then the address range they share. Name the real
+                These are the groupings My Mate makes on its own: the devices behind each router, then the address range they share. Name the real
                 places and create them. Nothing changes until you do, and devices taken off a site by hand never come back here.
             </p>
 
