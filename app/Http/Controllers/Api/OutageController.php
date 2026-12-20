@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
 use App\Models\Outage;
+use App\Support\MapTree;
 use App\Support\OutageWindow;
 use App\Support\Visibility;
 use Carbon\CarbonImmutable;
@@ -360,32 +361,6 @@ class OutageController extends Controller
      */
     private function mapAndDescendants(int $mapId, bool $withChildren): array
     {
-        $parents = Map::query()->pluck('parent_map_id', 'id'); // id => parent id (visible maps only)
-        if (! $parents->has($mapId)) {
-            return [];
-        }
-        if (! $withChildren) {
-            return [$mapId];
-        }
-
-        $children = [];
-        foreach ($parents as $id => $parent) {
-            if ($parent !== null) {
-                $children[(int) $parent][] = (int) $id;
-            }
-        }
-
-        $out = [];
-        $queue = [$mapId];
-        while ($queue !== []) {
-            $id = array_shift($queue);
-            if (isset($out[$id])) {
-                continue; // a parent cycle can't loop forever
-            }
-            $out[$id] = true;
-            array_push($queue, ...($children[$id] ?? []));
-        }
-
-        return array_keys($out);
+        return MapTree::withDescendants($mapId, $withChildren);
     }
 }

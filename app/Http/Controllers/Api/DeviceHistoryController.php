@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Devices\GetDeviceAvailability;
 use App\Actions\Devices\GetDeviceEvents;
 use App\Actions\History\GetDeviceHistory;
 use App\Actions\History\GetPortBilling;
@@ -13,6 +14,7 @@ use App\Models\AlertEvent;
 use App\Models\Device;
 use App\Models\Map;
 use App\Models\User;
+use App\Support\DeviceEventRange;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -126,12 +128,29 @@ class DeviceHistoryController extends Controller
             'per_page' => ['sometimes', 'integer', 'min:5', 'max:200'],
             'types' => ['sometimes', 'array'],
             'types.*' => [Rule::in(['outage', 'alert', 'backup', 'upgrade', 'reboot'])],
+            // the Events tab's range (ending now), shared with the availability strip; none = all time
+            'range' => ['sometimes', 'string', Rule::in(array_keys(DeviceEventRange::RANGES))],
         ]);
 
         // config backups are off limits to restricted operators (see RestrictedAccess)
         $withBackups = ! (bool) $request->user()?->isRestricted();
+        [$from, $to] = isset($v['range']) ? DeviceEventRange::window($v['range']) : [null, null];
 
-        return response()->json($get($device, (int) ($v['page'] ?? 1), (int) ($v['per_page'] ?? 50), array_values($v['types'] ?? []), $withBackups));
+        return response()->json($get($device, (int) ($v['page'] ?? 1), (int) ($v['per_page'] ?? 50), array_values($v['types'] ?? []), $withBackups, $from, $to));
+    }
+
+    /**
+     * GET /api/devices/{device}/availability?range=7d - the Events tab's availability strip: when
+     * the device was down over the range, its uptime, and the alerts, config changes, upgrades and
+     * reboots to mark above the strip (see GetDeviceAvailability).
+     */
+    public function availability(Request $request, Device $device, GetDeviceAvailability $get): JsonResponse
+    {
+        $v = $request->validate([
+            'range' => ['sometimes', 'string', Rule::in(array_keys(DeviceEventRange::RANGES))],
+        ]);
+
+        return response()->json(['data' => $get($device, $v['range'] ?? DeviceEventRange::DEFAULT, ! (bool) $request->user()?->isRestricted())]);
     }
 
     /**
