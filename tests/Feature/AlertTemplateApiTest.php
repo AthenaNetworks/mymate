@@ -102,7 +102,7 @@ class AlertTemplateApiTest extends TestCase
 
         $plain = $this->postJson('/api/alert-templates/preview', ['format' => 'plain', 'recovery' => true])->assertOk()->json('data');
         $this->assertNull($plain['html']);
-        $this->assertStringStartsWith('[RESOLVED]', $plain['subject']);
+        $this->assertStringStartsWith('✅ [RESOLVED]', $plain['subject']);
 
         $short = $this->postJson('/api/alert-templates/preview', ['format' => 'short', 'short_max_length' => 40])->assertOk()->json('data');
         $this->assertSame(40, mb_strlen($short['text']));
