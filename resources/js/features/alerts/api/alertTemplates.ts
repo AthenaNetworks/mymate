@@ -56,6 +56,8 @@ export interface TemplatePreviewInput {
     condition: AlertConditionType;
     recovery: boolean;
     format: MessageFormat;
+    /** Whose card or summary to show (Teams' if left out). */
+    transport?: 'teams' | 'discord';
     device_id: number | null;
 }
 
@@ -69,6 +71,8 @@ export interface TemplatePreview {
     fallback: boolean;
     /** Teams formats: the size of the message as sent (Teams takes 28 KB). */
     bytes: number | null;
+    /** Discord formats: the characters it counts (it takes 6,000). */
+    characters: number | null;
     /** Whether this server can draw graphs (it has resvg); otherwise emails link to them. */
     graphs_available: boolean;
     /** Liquid syntax errors by field path (versions.general.alert.body): these block saving. */

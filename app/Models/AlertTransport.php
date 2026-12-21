@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 /**
  * A delivery channel for alerts. `config` (email address / webhook
  * URL) is encrypted at rest and `$hidden`, so it's never serialised to the API.
- * An Email or Teams transport may also have a `format` and a template (see the 2026_12_21 migration);
+ * An Email, Teams or Discord transport may also have a `format` and a template (see the 2026_12_21 migration);
  * `message_options` is not secret.
  */
 class AlertTransport extends Model

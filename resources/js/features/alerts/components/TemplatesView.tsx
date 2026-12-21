@@ -33,13 +33,15 @@ const SHORT_LIMIT = 160;
 const conditionLabel = (k: VersionKey) => (k === 'general' ? 'General' : ALERT_CONDITIONS.find((c) => c.value === k)?.label ?? k);
 const emptyPart = (): AlertTemplatePart => ({ subject: '', body: '', short: '' });
 
-const PREVIEW_NAMES: Record<MessageFormat, string> = {
-    rich: 'Rich email',
-    plain: 'Plain email',
-    short: 'Short (SMS)',
-    card: 'Teams detail',
-    summary: 'Teams summary',
-};
+const PREVIEWS: { name: string; format: MessageFormat; transport?: 'teams' | 'discord' }[] = [
+    { name: 'Rich email', format: 'rich' },
+    { name: 'Plain email', format: 'plain' },
+    { name: 'Short (SMS)', format: 'short' },
+    { name: 'Teams detail', format: 'card', transport: 'teams' },
+    { name: 'Teams summary', format: 'summary', transport: 'teams' },
+    { name: 'Discord detail', format: 'card', transport: 'discord' },
+    { name: 'Discord summary', format: 'summary', transport: 'discord' },
+];
 
 /**
  * The variables a template can use (App\Actions\Alerts\Messages\AlertContext), grouped for the
@@ -396,7 +398,8 @@ function TemplateEditor({
 }) {
     const [version, setVersion] = useState<VersionKey>('general');
     const [which, setWhich] = useState<Which>('alert');
-    const [format, setFormat] = useState<MessageFormat>('rich');
+    const [shown, setShown] = useState(PREVIEWS[0]);
+    const { format, transport } = shown;
     const [device, setDevice] = useState<PickedDevice | null>(null);
     // A General version previews as this kind of alert.
     const [previewKind, setPreviewKind] = useState<AlertConditionType>('device_down');
@@ -455,8 +458,8 @@ function TemplateEditor({
     const condition: AlertConditionType = version === 'general' ? previewKind : version;
     const previewInput = useDebounced(
         useMemo(
-            () => ({ content: draft.content, condition, recovery: which === 'recovery', format, device_id: device?.id ?? null }),
-            [draft.content, condition, which, format, device?.id],
+            () => ({ content: draft.content, condition, recovery: which === 'recovery', format, transport, device_id: device?.id ?? null }),
+            [draft.content, condition, which, format, transport, device?.id],
         ),
         400,
     );
@@ -652,9 +655,9 @@ function TemplateEditor({
                 </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-                {(Object.keys(PREVIEW_NAMES) as MessageFormat[]).map((f) => (
-                    <button key={f} onClick={() => setFormat(f)} className={pill(format === f)}>
-                        {PREVIEW_NAMES[f]}
+                {PREVIEWS.map((p) => (
+                    <button key={p.name} onClick={() => setShown(p)} className={pill(shown === p)}>
+                        {p.name}
                     </button>
                 ))}
                 {version === 'general' && (
@@ -698,17 +701,22 @@ function TemplateEditor({
                 <div className="overflow-hidden rounded-xl ring-1 ring-white/[0.08]">
                     <div className="space-y-0.5 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs">
                         <div className="text-white/45">
-                            {format === 'card' || format === 'summary' ? 'Title' : 'Subject'}: <span className="font-medium text-white">{problems.subject}</span>
+                            {transport ? 'Title' : 'Subject'}: <span className="font-medium text-white">{problems.subject}</span>
                         </div>
                         {problems.bytes !== null && (
                             <div className="text-white/45">
                                 {(problems.bytes / 1000).toFixed(1)} of the 28 KB Teams takes. Graphs that don't fit become buttons. Teams' own look differs a little.
                             </div>
                         )}
+                        {problems.characters !== null && (
+                            <div className="text-white/45">
+                                {problems.characters} of the 6,000 characters Discord takes. Text over that is cut from the end. Discord's own look differs a little.
+                            </div>
+                        )}
                     </div>
                     {problems.html ? (
                         // Sandboxed (no scripts, no same-origin): the HTML is ours, but names in it come from the network.
-                        <iframe title={`${PREVIEW_NAMES[format]} preview`} sandbox="" srcDoc={problems.html} className="h-[640px] w-full bg-white" />
+                        <iframe title={`${shown.name} preview`} sandbox="" srcDoc={problems.html} className="h-[640px] w-full bg-white" />
                     ) : (
                         <pre className="max-h-[640px] overflow-auto bg-black/30 p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-white/85">{problems.text}</pre>
                     )}

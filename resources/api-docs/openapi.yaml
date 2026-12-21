@@ -2206,6 +2206,7 @@ paths:
                 condition: { type: string, description: "An alert policy condition. Default device_down." }
                 recovery: { type: boolean, default: false }
                 format: { type: string, enum: [short, plain, rich, card, summary], default: rich }
+                transport: { type: string, enum: [teams, discord], default: teams, description: "Whose card or summary to show." }
                 device_id: { type: integer, nullable: true }
                 short_max_length: { type: integer, minimum: 40, maximum: 1000, nullable: true }
       responses:
@@ -2222,7 +2223,8 @@ paths:
                       subject: { type: string }
                       text: { type: string }
                       html: { type: string, nullable: true, description: "Rich format, and a likeness of the card for card and summary. Graphs are data: images here, and inline attachments in the email." }
-                      bytes: { type: integer, nullable: true, description: "card and summary: the size of the message as sent (Teams takes 28 KB)." }
+                      bytes: { type: integer, nullable: true, description: "Teams card and summary: the size of the message as sent (Teams takes 28 KB)." }
+                      characters: { type: integer, nullable: true, description: "Discord card and summary: the characters Discord counts (it takes 6000)." }
                       graphs_available: { type: boolean, description: "This server has resvg, so it can draw graphs. Without it, messages link to them." }
                       short: { type: string }
                       short_length: { type: integer, description: "Length of the short line before it is cut." }
@@ -2236,7 +2238,7 @@ paths:
     post:
       tags: [Alerts]
       summary: Send a test alert
-      description: Admin only. Rate limited (6/min). An email or Teams transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
+      description: Admin only. Rate limited (6/min). An email, Teams or Discord transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
       responses:
         "200":
           description: Delivered.
@@ -3774,7 +3776,7 @@ components:
         name: { type: string }
         type: { type: string, enum: [email, slack, teams, messenger, webhook, discord, telegram, pagerduty, nocgenie] }
         enabled: { type: boolean }
-        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "short, plain and rich for email; card and summary for Teams. Null sends the one-line message." }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "short, plain and rich for email; card and summary for Teams and Discord. Null sends the one-line message." }
         alert_template_id: { type: integer, nullable: true, description: "Null uses the built-in template." }
         message_options: { $ref: "#/components/schemas/MessageOptions" }
     MessageOptions:
@@ -3783,6 +3785,7 @@ components:
       properties:
         short_max_length: { type: integer, minimum: 40, maximum: 1000, description: "Short format: cut the line to this length (default 160)." }
         empty_subject: { type: boolean, description: "Short format: send no subject (many email-to-SMS gateways put it in front of the text)." }
+        mention: { type: string, nullable: true, pattern: "^(here|[0-9]{15,22})$", description: "Discord: who a new alert pings, `here` or a role's id. Nobody when left out." }
     AlertTemplateContent:
       type: object
       description: |
@@ -3838,7 +3841,7 @@ components:
             `sustained_minutes`. `alert.dedupe_key` is stable for the life of the
             condition; `message` can change while it fires, so pair on the key. `nocgenie` POSTs
             the same body to `<nocgenie_url>/api/v1/inbound` with the token in `X-NOCgenie-Token`,
-            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack, Messenger and Discord get only the text; Teams gets a card.
+            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack and Messenger get only the text; Teams and Discord get a message of their own.
         enabled: { type: boolean }
         email: { type: string, format: email, description: "Required for type=email." }
         webhook_url: { type: string, format: uri, description: "Required for slack/teams/messenger/webhook/discord." }
@@ -3847,7 +3850,7 @@ components:
         pagerduty_key: { type: string, description: "Required for type=pagerduty." }
         nocgenie_token: { type: string, description: "Required for type=nocgenie. The token from NOCgenie's My Mate integration." }
         nocgenie_url: { type: string, format: uri, description: "type=nocgenie only: a self-hosted NOCgenie. Blank means https://app.nocgenie.com." }
-        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "type=email: short, plain or rich. type=teams: card or summary. Ignored for other types. Null sends the one-line message." }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "type=email: short, plain or rich. type=teams or discord: card or summary. Ignored for other types. Null sends the one-line message." }
         alert_template_id: { type: integer, nullable: true }
         message_options: { $ref: "#/components/schemas/MessageOptions" }
 

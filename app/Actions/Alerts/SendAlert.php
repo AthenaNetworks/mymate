@@ -3,6 +3,8 @@
 namespace App\Actions\Alerts;
 
 use App\Actions\Alerts\Messages\AlertMessages;
+use App\Actions\Alerts\Messages\DiscordMessage;
+use App\Actions\Alerts\Messages\DiscordPost;
 use App\Actions\Alerts\Messages\EmailContent;
 use App\Actions\Alerts\Messages\TeamsCard;
 use App\Enums\TransportType;
@@ -16,6 +18,7 @@ use App\Support\EngineLog;
 use App\Support\MailSettings;
 use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -52,8 +55,8 @@ class SendAlert
 
                     continue;
                 }
-                if ($transport->isFormatted()) {
-                    // Queued: it may draw graphs, and it marks the event delivered itself.
+                if ($this->isQueued($transport)) {
+                    // It may draw graphs or have to wait, and it marks the event delivered itself.
                     DeliverAlertEmailJob::dispatch($transport->id, $event->id, false);
                     $queued = true;
 
@@ -76,7 +79,7 @@ class SendAlert
             }
         }
 
-        // A queued job (NOCgenie, a formatted email) marks the event delivered when it lands;
+        // A queued job (NOCgenie, a formatted message, Discord) marks the event delivered when it lands;
         // don't undo that here.
         if ($delivered || ! $queued) {
             $event->update(['delivered' => $delivered]);
@@ -100,7 +103,7 @@ class SendAlert
 
                     continue;
                 }
-                if ($transport->isFormatted()) {
+                if ($this->isQueued($transport)) {
                     DeliverAlertEmailJob::dispatch($transport->id, $event->id, true);
 
                     continue;
@@ -265,8 +268,7 @@ class SendAlert
             TransportType::Webhook => $this->deliverWebhook($config, $message, extra: $context ?? self::testContext()),
             // NOCgenie takes the same body as the generic Webhook, with its token in a header.
             TransportType::Nocgenie => $this->deliverNocgenie($config, $message, $context ?? self::testContext()),
-            // Discord incoming webhooks want the message under "content", not "text".
-            TransportType::Discord => $this->deliverWebhook($config, $message, key: 'content'),
+            TransportType::Discord => $this->postDiscord($config, DiscordMessage::simple($message, mention: AlertMessages::mention($transport))),
             TransportType::Telegram => $this->deliverTelegram($config, $message),
             TransportType::Pagerduty => $this->deliverPagerduty($config, $message),
         };
@@ -279,20 +281,34 @@ class SendAlert
     public function sendTest(AlertTransport $transport): void
     {
         if ($transport->isFormatted()) {
-            if ($transport->type === TransportType::Teams) {
-                $this->post($transport->config, $this->messages->testTeams($transport));
-            } else {
-                $this->deliverEmail($transport, $this->messages->testEmail($transport));
-            }
+            match ($transport->type) {
+                TransportType::Teams => $this->post($transport->config, $this->messages->testTeams($transport)),
+                TransportType::Discord => $this->discordCard($transport, fn (bool $textLinks) => $this->messages->testDiscord($transport, $textLinks)),
+                default => $this->deliverEmail($transport, $this->messages->testEmail($transport)),
+            };
 
             return;
         }
         $this->deliver($transport, 'My Mate test alert - this transport is working.');
     }
 
+    /**
+     * Whether its alerts go through {@see DeliverAlertEmailJob}: the ones that take a while to
+     * write, and all of Discord's, which limits how fast messages come and says when to try again.
+     */
+    private function isQueued(AlertTransport $transport): bool
+    {
+        return $transport->isFormatted() || $transport->type === TransportType::Discord;
+    }
+
     /** Write one alert with the transport's template, and send it ({@see DeliverAlertEmailJob}). */
     public function deliverFormatted(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
     {
+        if ($transport->type === TransportType::Discord) {
+            $this->deliverDiscord($transport, $policy, $event, $recovery);
+
+            return;
+        }
         $context = $this->messages->context($policy, $event, $recovery);
         if ($transport->type === TransportType::Teams) {
             try {
@@ -309,6 +325,44 @@ class SendAlert
             return;
         }
         $this->deliverEmail($transport, $this->messages->email($transport, $context, $recovery));
+    }
+
+    private function deliverDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
+    {
+        if ($transport->isFormatted()) {
+            $context = $this->messages->context($policy, $event, $recovery);
+            try {
+                $this->discordCard($transport, fn (bool $textLinks) => $this->messages->discord($transport, $context, $recovery, textLinks: $textLinks));
+
+                return;
+            } catch (RequestException $e) {
+                if (! in_array($e->response->status(), [400, 413], true)) {
+                    throw $e;
+                }
+                EngineLog::warning('alert: Discord refused the card, sent the plain message', ['transport_id' => $transport->id, 'error' => OutboundError::reason($e)]);
+            }
+        }
+        $text = $recovery ? $event->message : $this->firingText($event);
+        $this->postDiscord($transport->config, $this->messages->simpleDiscord($transport, $policy, $event, $recovery, $text));
+    }
+
+    /**
+     * Post a card, and once more with its links in the text if Discord refuses it: it turns down the
+     * whole message over one address it doesn't take in a button.
+     *
+     * @param  callable(bool): DiscordPost  $write
+     */
+    private function discordCard(AlertTransport $transport, callable $write): void
+    {
+        $post = $write(false);
+        try {
+            $this->postDiscord($transport->config, $post);
+        } catch (RequestException $e) {
+            if ($e->response->status() !== 400 || ! isset($post->body['components'])) {
+                throw $e;
+            }
+            $this->postDiscord($transport->config, $write(true));
+        }
     }
 
     /**
@@ -339,9 +393,9 @@ class SendAlert
      * @param  array<string, mixed>  $config
      * @param  array<string, mixed>  $extra
      */
-    private function deliverWebhook(array $config, string $message, string $key = 'text', array $extra = []): void
+    private function deliverWebhook(array $config, string $message, array $extra = []): void
     {
-        $this->post($config, [$key => $message] + $extra);
+        $this->post($config, ['text' => $message] + $extra);
     }
 
     /**
@@ -351,7 +405,35 @@ class SendAlert
     private function post(array $config, array $body, int $timeout = 30): void
     {
         $url = (string) ($config['webhook_url'] ?? '');
+        $this->guarded($url, $timeout)->asJson()->post($url, $body)->throw();
+    }
 
+    /**
+     * `wait` makes Discord answer only once the message is saved, and say so if it isn't;
+     * `with_components` makes it show the buttons.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function postDiscord(array $config, DiscordPost $post): void
+    {
+        $url = (string) ($config['webhook_url'] ?? '');
+        $request = $this->guarded($url, 15);
+        $url .= (str_contains($url, '?') ? '&' : '?').'wait=true&with_components=true';
+        if ($post->files === []) {
+            $request->asJson()->post($url, $post->body)->throw();
+
+            return;
+        }
+        $n = 0;
+        foreach ($post->files as $name => $png) {
+            $request->attach('files['.$n++.']', $png, $name, ['Content-Type' => 'image/png']);
+        }
+        $request->post($url, ['payload_json' => json_encode($post->body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)])->throw();
+    }
+
+    /** A request to an operator's webhook URL, to the addresses that were just checked. */
+    private function guarded(string $url, int $timeout): PendingRequest
+    {
         $target = OutboundHostGuard::inspectUrl($url);
         if ($target->isUnresolved()) {
             // A lookup that failed just now, not a bad destination: say that, and nothing is
@@ -362,7 +444,7 @@ class SendAlert
             throw new RuntimeException('Webhook target is not a safe outbound destination.');
         }
 
-        Http::asJson()->timeout($timeout)->withoutRedirecting()->withOptions($target->pinned())->post($url, $body)->throw();
+        return Http::timeout($timeout)->withoutRedirecting()->withOptions($target->pinned());
     }
 
     /** What the Test button sends in place of an alert's structured fields. @return array<string, mixed> */

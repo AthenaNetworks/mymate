@@ -34,11 +34,15 @@ of commit subjects.
   a card, with a red or green title, the graphs, and its links as buttons) or *Summary card* (the
   title, when and where, and two buttons). Teams limits a message to 28 KB, so the graphs are small,
   and one that doesn't fit becomes a button.
+- Better Discord alerts. A Discord transport has the same two formats: *Detail card*, with a red or
+  green bar, full-size graphs and link buttons, and *Summary card*. An optional **Mention** pings a
+  role or `@here` for new alerts; nothing else in an alert can ping anyone. Discord alerts are now
+  sent from the queue, wait when Discord says it's busy, and are retried if it can't be reached.
 - Formatted alert emails are sent from the queue and retried if the mail server can't be reached.
 - A time zone for the times in formatted alert messages (Alerts → Templates).
 
 ### Changed
-- Teams transports without a format now lead with the subject formatted emails use, such as
+- Teams and Discord transports without a format now lead with the subject formatted emails use, such as
   "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
   alert's message below it when that says more.
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Actions\Alerts\Graphs\AlertGraphs;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\BuiltinTemplate;
+use App\Actions\Alerts\Messages\DiscordMessage;
 use App\Actions\Alerts\Messages\EmailContent;
 use App\Actions\Alerts\Messages\EmailMessage;
 use App\Actions\Alerts\Messages\TeamsCard;
@@ -66,13 +67,15 @@ class AlertTemplateController extends Controller
      * firing or resolved, in one format. Answers what would be sent, plus syntax errors and
      * warnings (unknown variables or filters) for the editor.
      */
-    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email, TeamsCard $teams, AlertGraphs $graphs): JsonResponse
+    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email, TeamsCard $teams, DiscordMessage $discord, AlertGraphs $graphs): JsonResponse
     {
         $data = $request->validate([
             'content' => ['nullable', 'array'],
             'condition' => ['nullable', Rule::enum(AlertCondition::class)],
             'recovery' => ['sometimes', 'boolean'],
             'format' => ['sometimes', Rule::enum(MessageFormat::class)],
+            // Whose card: Teams and Discord have formats of the same name.
+            'transport' => ['sometimes', Rule::in(['teams', 'discord'])],
             'device_id' => ['nullable', 'integer', 'exists:devices,id'],
             'short_max_length' => ['nullable', 'integer', 'min:40', 'max:1000'],
         ]);
@@ -86,10 +89,14 @@ class AlertTemplateController extends Controller
         $context = $contexts->sample($condition, $recovery, $device);
         $rendered = $renderer->render($content, $condition->value, $recovery, $context);
         $options = isset($data['short_max_length']) ? ['short_max_length' => $data['short_max_length']] : [];
-        $card = in_array($format, MessageFormat::for(TransportType::Teams), true) ? $teams->build($format, $rendered, $context, $recovery) : null;
-        $out = $card === null
-            ? $email->build($format, $rendered, $options, $recovery, $context)
-            : new EmailContent($rendered->subject, $rendered->subject, view('mail.teams-preview', ['card' => $card['attachments'][0]['content']])->render());
+        $isCard = in_array($format, MessageFormat::for(TransportType::Teams), true);
+        $post = $isCard && ($data['transport'] ?? null) === 'discord' ? $discord->build($format, $rendered, $context, $recovery) : null;
+        $card = $isCard && $post === null ? $teams->build($format, $rendered, $context, $recovery) : null;
+        $out = match (true) {
+            $post !== null => new EmailContent($rendered->subject, $rendered->subject, view('mail.discord-preview', ['post' => $post])->render()),
+            $card !== null => new EmailContent($rendered->subject, $rendered->subject, view('mail.teams-preview', ['card' => $card['attachments'][0]['content']])->render()),
+            default => $email->build($format, $rendered, $options, $recovery, $context),
+        };
         // The preview has no attachments, so its pictures go inside the HTML.
         $html = $out->html;
         foreach ($out->images as $image) {
@@ -101,6 +108,7 @@ class AlertTemplateController extends Controller
             'text' => $out->text,
             'html' => $html,
             'bytes' => $card !== null ? TeamsCard::bytes($card) : null,
+            'characters' => $post !== null ? DiscordMessage::characters($post->body) : null,
             'graphs_available' => $graphs->available(),
             'short' => EmailMessage::cut($rendered->short, EmailMessage::shortMax($options)),
             'short_length' => mb_strlen($rendered->short),

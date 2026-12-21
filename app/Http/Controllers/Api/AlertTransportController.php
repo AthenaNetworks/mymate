@@ -112,7 +112,7 @@ class AlertTransportController extends Controller
     }
 
     /**
-     * The message format fields that were sent. Only email and Teams have formats, so another type
+     * The message format fields that were sent. Only email, Teams and Discord have formats, so another type
      * keeps none, and a transport changed from one type to another drops the old one's.
      *
      * @param  array<string, mixed>  $data

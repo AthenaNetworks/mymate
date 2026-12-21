@@ -10,12 +10,15 @@ use DOMText;
  * A rendered template body (Markdown) as Adaptive Card elements. A card's TextBlock only knows
  * bold, italic, links and lists, so the rest is built from what a card has: headings are larger
  * bold text, a list of "Label: value" lines is a FactSet, a paragraph of nothing but links is a
- * row of buttons, and a graph is an Image.
+ * row of buttons, and a graph is an Image. {@see DiscordMarkdown} is the same for Discord's Markdown.
  */
-final class CardMarkdown
+class CardMarkdown
 {
     /** The label of a "Label: value" list item. */
     private const FACT = '/^([^:*\[\]\\\\\n]{1,30}): (.+)$/s';
+
+    /** A line break inside a paragraph. */
+    protected const BREAK = "\n\n";
 
     /** @var list<array<string, mixed>> */
     private array $body = [];
@@ -26,7 +29,7 @@ final class CardMarkdown
     private bool $separate = false;
 
     /** @param array<string, string> $images picture data by the content id the Markdown names */
-    private function __construct(private array $images) {}
+    final private function __construct(private array $images) {}
 
     /**
      * @param  array<string, string>  $images
@@ -34,7 +37,7 @@ final class CardMarkdown
      */
     public static function convert(string $markdown, array $images = []): array
     {
-        $self = new self($images);
+        $self = new static($images);
         $root = MarkdownOutput::dom($markdown);
         if ($root !== null) {
             $self->blocks($root);
@@ -62,12 +65,24 @@ final class CardMarkdown
         return ['type' => 'TextBlock', 'text' => $text, 'wrap' => true] + $more;
     }
 
+    /** A code block's text. */
+    protected static function code(string $text): string
+    {
+        return str_replace("\n", "\n\n", static::escape($text));
+    }
+
+    /** Where a picture is loaded from. */
+    protected static function picture(string $id, string $png): string
+    {
+        return 'data:image/png;base64,'.base64_encode($png);
+    }
+
     private function blocks(DOMNode $node, array $more = []): void
     {
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMText) {
                 if (trim($child->textContent) !== '') {
-                    $this->add(self::text(self::escape(trim($child->textContent)), $more));
+                    $this->add(self::text(static::escape(trim($child->textContent)), $more));
                 }
 
                 continue;
@@ -80,7 +95,7 @@ final class CardMarkdown
                 $tag === 'p' => $this->paragraph($child, $more),
                 in_array($tag, ['ul', 'ol'], true) => $this->list($child, $tag === 'ol'),
                 (bool) preg_match('/^h[1-6]$/', $tag) => $this->add(self::text($this->inline($child), ['weight' => 'Bolder', 'size' => 'Medium', 'spacing' => 'Medium'])),
-                $tag === 'pre' => $this->add(['type' => 'TextBlock', 'text' => str_replace("\n", "\n\n", self::escape(rtrim($child->textContent))), 'wrap' => true, 'fontType' => 'Monospace']),
+                $tag === 'pre' => $this->add(['type' => 'TextBlock', 'text' => static::code(rtrim($child->textContent)), 'wrap' => true, 'fontType' => 'Monospace']),
                 $tag === 'hr' => $this->separate = true,
                 $tag === 'table' => $this->table($child),
                 default => $this->blocks($child, $tag === 'blockquote' ? ['isSubtle' => true] : $more),
@@ -117,7 +132,7 @@ final class CardMarkdown
     {
         $src = $img->getAttribute('src');
         $data = str_starts_with($src, 'cid:') ? ($this->images[substr($src, 4)] ?? null) : null;
-        $url = $data !== null ? 'data:image/png;base64,'.base64_encode($data) : $src;
+        $url = $data !== null ? static::picture(substr($src, 4), $data) : $src;
         if ($data === null && ! str_starts_with($url, 'https://')) {
             return;
         }
@@ -168,7 +183,7 @@ final class CardMarkdown
         $out = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMText) {
-                $out .= self::escape((string) preg_replace('/\s+/', ' ', $child->textContent));
+                $out .= static::escape((string) preg_replace('/\s+/', ' ', $child->textContent));
 
                 continue;
             }
@@ -178,7 +193,7 @@ final class CardMarkdown
             $tag = strtolower($child->tagName);
             $inner = $tag === 'br' ? '' : $this->inline($child);
             $out .= match (true) {
-                $tag === 'br' => "\n\n",
+                $tag === 'br' => static::BREAK,
                 trim($inner) === '' => '',
                 $tag === 'strong' => '**'.trim($inner).'**',
                 $tag === 'em' => '_'.trim($inner).'_',

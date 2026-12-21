@@ -11,8 +11,8 @@ use App\Support\EngineLog;
 /**
  * Formatted alert messages for transports that have a message format: builds the alert's
  * context, renders the transport's template (or the built-in one) and shapes the result for the
- * transport: {@see EmailMessage} for email, {@see TeamsCard} for Teams. Another chat transport's
- * adapter would sit beside them and reuse the context and the renderer.
+ * transport: {@see EmailMessage} for email, {@see TeamsCard} for Teams, {@see DiscordMessage} for
+ * Discord. Another chat transport's adapter would sit beside them.
  */
 class AlertMessages
 {
@@ -21,6 +21,7 @@ class AlertMessages
         private TemplateRenderer $renderer,
         private EmailMessage $email,
         private TeamsCard $teams,
+        private DiscordMessage $discord,
     ) {}
 
     /** @return array<string, mixed> */
@@ -60,23 +61,68 @@ class AlertMessages
     }
 
     /**
-     * What a Teams transport without a format sends: the subject a formatted email would have,
-     * and the alert's message under it unless that only says the same.
+     * A Discord message in the transport's format. Only a new alert pings its mention.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function discord(AlertTransport $transport, array $context, bool $recovery, string $prefix = '', bool $textLinks = false): DiscordPost
+    {
+        $rendered = $this->renderer->render($transport->template?->content, $context['alert']['kind'] ?? null, $recovery, $context);
+
+        return $this->discord->build(
+            $transport->format,
+            new RenderedMessage($prefix.$rendered->subject, $rendered->markdown, $rendered->short, $rendered->fallback),
+            $context, $recovery, $recovery ? null : self::mention($transport), $textLinks,
+        );
+    }
+
+    /**
+     * What a Teams transport without a format sends ({@see simple()}).
      *
      * @return array<string, mixed>
      */
     public function simpleTeams(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): array
     {
+        return TeamsCard::simple(...$this->simple($policy, $event, $recovery, $text));
+    }
+
+    /** What a Discord transport without a format sends ({@see simple()}). */
+    public function simpleDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): DiscordPost
+    {
+        [$title, $message] = $this->simple($policy, $event, $recovery, $text);
+
+        return DiscordMessage::simple($title, $message, $recovery ? null : self::mention($transport));
+    }
+
+    /** `here`, a role id, or null for nobody. */
+    public static function mention(AlertTransport $transport): ?string
+    {
+        return $transport->message_options['mention'] ?? null;
+    }
+
+    /**
+     * A chat message without a template: the subject a formatted email would have, and the alert's
+     * message under it unless that only says the same.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function simple(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): array
+    {
         try {
             $context = $this->contexts->forEvent($policy, $event, $recovery);
             $title = $this->renderer->render(null, $context['alert']['kind'] ?? null, $recovery, $context)->subject;
         } catch (\Throwable $e) {
-            EngineLog::warning('alert: Teams title failed, sent the message alone', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+            EngineLog::warning('alert: chat title failed, sent the message alone', ['error' => mb_substr($e->getMessage(), 0, 300)]);
 
-            return TeamsCard::simple($recovery ? "✅ Resolved: {$text}" : $text); // never lose the alert to its wording
+            return [$recovery ? "✅ Resolved: {$text}" : $text, '']; // never lose the alert to its wording
         }
 
-        return TeamsCard::simple($title, str_contains($title, $event->message) || $policy->condition === AlertCondition::DeviceDown ? '' : $text);
+        return [$title, str_contains($title, $event->message) || $policy->condition === AlertCondition::DeviceDown ? '' : $text];
+    }
+
+    public function testDiscord(AlertTransport $transport, bool $textLinks = false): DiscordPost
+    {
+        return $this->discord($transport, $this->contexts->sample(AlertCondition::DeviceDown, false), false, '[TEST] ', $textLinks);
     }
 
     /** @return array<string, mixed> */

@@ -469,6 +469,11 @@ const FORMATS: Partial<Record<AlertTransport['type'], { value: MessageFormat | n
         { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
         { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
     ],
+    discord: [
+        { value: 'card', label: 'Detail card', hint: 'The whole template, with full-size graphs and buttons.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
+    ],
 };
 
 const FORMAT_NAME: Record<MessageFormat, string> = { rich: 'rich', plain: 'plain', short: 'short', card: 'detail card', summary: 'summary card' };
@@ -487,12 +492,14 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
         message_options: initial?.message_options ?? null,
     });
     const set = <K extends keyof AlertTransportInput>(k: K, v: AlertTransportInput[K]) => setForm((f) => ({ ...f, [k]: v }));
-    const setOption = (k: 'short_max_length' | 'empty_subject', v: number | boolean | null) =>
+    const setOption = (k: 'short_max_length' | 'empty_subject' | 'mention', v: number | string | boolean | null) =>
         setForm((f) => ({ ...f, message_options: { ...(f.message_options ?? {}), [k]: v } }));
     /** Each type has its own formats: go to the new one's first, or back to what was saved. */
     const setType = (type: AlertTransportInput['type']) =>
         setForm((f) => ({ ...f, type, format: type === initial?.type ? initial.format : (FORMATS[type]?.[0].value ?? null) }));
     const formats = FORMATS[form.type];
+    const mention = form.message_options?.mention ?? null;
+    const [mentionRole, setMentionRole] = useState(mention !== null && mention !== 'here');
     const keepHint = initial ? ' (leave blank to keep)' : '';
     const { data: templates } = useAlertTemplates();
 
@@ -581,6 +588,41 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                                 />{' '}
                                 Leave the subject empty
                             </label>
+                        </>
+                    )}
+                    {form.type === 'discord' && (
+                        <>
+                            <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                                <span>Mention</span>
+                                <select
+                                    className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                                    value={mentionRole ? 'role' : (mention ?? '')}
+                                    onChange={(e) => {
+                                        setMentionRole(e.target.value === 'role');
+                                        setOption('mention', e.target.value === 'here' ? 'here' : null);
+                                    }}
+                                >
+                                    <option value="">Nobody</option>
+                                    <option value="here">@here</option>
+                                    <option value="role">A role</option>
+                                </select>
+                            </label>
+                            {mentionRole && (
+                                <input
+                                    className={field}
+                                    inputMode="numeric"
+                                    placeholder="Role ID (numbers)"
+                                    aria-label="Role ID"
+                                    value={mention ?? ''}
+                                    onChange={(e) => setOption('mention', e.target.value.trim() || null)}
+                                />
+                            )}
+                            {(mentionRole || mention) && (
+                                <p className="px-1 text-[11px] text-white/35">
+                                    Pinged for new alerts and by Test, not for recoveries.
+                                    {mentionRole && ' For the ID, turn on Developer Mode in Discord (User Settings), then right-click the role under Server Settings, Roles.'}
+                                </p>
+                            )}
                         </>
                     )}
                     <p className="px-1 text-[11px] text-white/35">
@@ -958,7 +1000,7 @@ function AlertTemplatesPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsT
                     </span>
                     <div>
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
-                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email and Teams transports</p>
+                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email, Teams and Discord transports</p>
                     </div>
                     <AlertsTabs tab={tab} onChange={onTab} />
                 </header>

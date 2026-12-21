@@ -160,16 +160,16 @@ class AlertTemplateApiTest extends TestCase
             ->assertJsonValidationErrors(['message_options.short_max_length']);
     }
 
-    public function test_formats_are_email_only_for_now(): void
+    public function test_types_without_formats_keep_none(): void
     {
         $this->actingAsUser();
 
         $id = $this->postJson('/api/alert-transports', [
-            'name' => 'Chat', 'type' => 'discord', 'webhook_url' => 'https://discord.example.test/wh', 'format' => 'rich',
+            'name' => 'Chat', 'type' => 'slack', 'webhook_url' => 'https://slack.example.test/wh', 'format' => 'rich',
         ])->assertCreated()->assertJsonPath('data.format', null)->json('data.id');
 
         $email = AlertTransport::factory()->email()->create(['format' => 'rich']);
-        $this->putJson("/api/alert-transports/{$email->id}", ['type' => 'discord', 'webhook_url' => 'https://discord.example.test/wh'])
+        $this->putJson("/api/alert-transports/{$email->id}", ['type' => 'slack', 'webhook_url' => 'https://slack.example.test/wh'])
             ->assertOk()->assertJsonPath('data.format', null);
         $this->assertNotNull($id);
     }

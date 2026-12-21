@@ -13,7 +13,7 @@ enum MessageFormat: string
     case Plain = 'plain'; // full detail as plain text, links written out, no HTML
     case Rich = 'rich';   // HTML with a plain-text copy
 
-    // Microsoft Teams
+    // Microsoft Teams and Discord
     case Card = 'card';       // the whole template as a card, with graphs and buttons
     case Summary = 'summary'; // a small card: the title, when and where, and two buttons
 
@@ -22,7 +22,7 @@ enum MessageFormat: string
     {
         return match ($type) {
             TransportType::Email => [self::Short, self::Plain, self::Rich],
-            TransportType::Teams => [self::Card, self::Summary],
+            TransportType::Teams, TransportType::Discord => [self::Card, self::Summary],
             default => [],
         };
     }
