@@ -695,6 +695,7 @@ export interface AlertPolicyParams {
     threshold?: number;
     duration_minutes?: number;
     suppress_dependent?: boolean;
+    use_links?: boolean; // device_down: devices with no parent are behind their map links
     metric?: DeviceMetricKey;
     target?: 'links' | 'interfaces'; // low_throughput only
     interfaces?: AlertInterfaceFilter;
