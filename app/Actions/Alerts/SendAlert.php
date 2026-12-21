@@ -5,6 +5,7 @@ namespace App\Actions\Alerts;
 use App\Actions\Alerts\Messages\AlertMessages;
 use App\Actions\Alerts\Messages\EmailContent;
 use App\Enums\TransportType;
+use App\Jobs\DeliverAlertEmailJob;
 use App\Jobs\DeliverNocgenieAlertJob;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\HtmlString;
 use RuntimeException;
+use Symfony\Component\Mime\Part\DataPart;
 
 /**
  * Deliver one alert to every enabled transport on its policy.
@@ -37,7 +39,6 @@ class SendAlert
         $queued = false;
         $text = $this->firingText($event);
         $context = $this->webhookContext('alert.firing', $policy, $event);
-        $templateContext = null; // built once, on the first transport with a message format
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
             try {
@@ -50,11 +51,13 @@ class SendAlert
                     continue;
                 }
                 if ($transport->format !== null && $transport->type === TransportType::Email) {
-                    $templateContext ??= $this->messages->context($policy, $event, false);
-                    $this->deliverEmail($transport, $this->messages->email($transport, $templateContext, false));
-                } else {
-                    $this->deliver($transport, $text, $context);
+                    // Queued: it may draw graphs, and it marks the event delivered itself.
+                    DeliverAlertEmailJob::dispatch($transport->id, $event->id, false);
+                    $queued = true;
+
+                    continue;
                 }
+                $this->deliver($transport, $text, $context);
                 $delivered = true;
             } catch (\Throwable $e) {
                 EngineLog::error('alert: transport failed', [
@@ -67,7 +70,8 @@ class SendAlert
             }
         }
 
-        // A queued NOCgenie job marks the event delivered when it lands; don't undo that here.
+        // A queued job (NOCgenie, a formatted email) marks the event delivered when it lands;
+        // don't undo that here.
         if ($delivered || ! $queued) {
             $event->update(['delivered' => $delivered]);
         }
@@ -82,7 +86,6 @@ class SendAlert
     {
         $message = $this->recoveryText($event);
         $context = $this->webhookContext('alert.resolved', $policy, $event);
-        $templateContext = null;
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
             try {
@@ -92,11 +95,11 @@ class SendAlert
                     continue;
                 }
                 if ($transport->format !== null && $transport->type === TransportType::Email) {
-                    $templateContext ??= $this->messages->context($policy, $event, true);
-                    $this->deliverEmail($transport, $this->messages->email($transport, $templateContext, true));
-                } else {
-                    $this->deliver($transport, $message, $context);
+                    DeliverAlertEmailJob::dispatch($transport->id, $event->id, true);
+
+                    continue;
                 }
+                $this->deliver($transport, $message, $context);
             } catch (\Throwable $e) {
                 EngineLog::error('alert: recovery transport failed', [
                     'transport_id' => $transport->id,
@@ -273,6 +276,13 @@ class SendAlert
         $this->deliver($transport, 'My Mate test alert - this transport is working.');
     }
 
+    /** Write one alert with the transport's template, and send it ({@see DeliverAlertEmailJob}). */
+    public function deliverFormatted(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
+    {
+        $context = $this->messages->context($policy, $event, $recovery);
+        $this->deliverEmail($transport, $this->messages->email($transport, $context, $recovery));
+    }
+
     /**
      * An email with a message format: its own subject, and an HTML part for the rich format
      * beside the text one. Through the same mailer as the one-line email.
@@ -281,7 +291,14 @@ class SendAlert
     {
         $to = $transport->config['email'] ?? null;
         $mailer = Mail::mailer($this->mail->apply());
-        $address = fn ($m) => $m->to($to)->subject($content->subject);
+        $address = function ($m) use ($to, $content): void {
+            $m->to($to)->subject($content->subject);
+            foreach ($content->images as $image) {
+                $m->getSymfonyMessage()->addPart(
+                    (new DataPart($image['png'], $image['name'], 'image/png'))->asInline()->setContentId($image['cid']),
+                );
+            }
+        };
 
         if ($content->html !== null) {
             $mailer->send(['html' => new HtmlString($content->html), 'raw' => $content->text], [], $address);

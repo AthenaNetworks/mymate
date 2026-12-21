@@ -58,7 +58,12 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
-{% endif -%}
+{% endif %}
+
+{% graph "latency" %}
+
+{% graph "bandwidth" %}
+
 {% if dependents_count > 0 %}
 ### {{ dependents_count }} dependent {% if dependents_count == 1 %}device{% else %}devices{% endif %} suppressed
 
@@ -85,7 +90,12 @@ LIQUID;
 Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
-{% endif -%}
+{% endif %}
+
+{% graph "latency" %}
+
+{% graph "bandwidth" %}
+
 {% if dependents_count > 0 %}
 ### {{ dependents_up }} of {{ dependents_count }} dependents back up
 {% for d in dependents -%}

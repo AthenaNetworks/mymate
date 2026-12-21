@@ -2,6 +2,7 @@
 
 namespace App\Actions\Alerts\Messages;
 
+use App\Actions\Alerts\Graphs\AlertGraphs;
 use App\Enums\AlertCondition;
 use App\Support\EngineLog;
 use Keepsuit\Liquid\Environment;
@@ -133,6 +134,7 @@ class TemplateRenderer
             ->setStrictFilters(true)
             ->setRethrowErrors(true)
             ->setLazyParsing(false)
+            ->registerTag(GraphTag::class)
             ->setResourceLimits(new ResourceLimits(
                 renderLengthLimit: 100_000,
                 renderScoreLimit: 50_000,
@@ -145,7 +147,7 @@ class TemplateRenderer
 
     private static function oneLine(string $text): string
     {
-        return trim((string) preg_replace('/\s+/u', ' ', $text));
+        return trim((string) preg_replace('/\s+/u', ' ', AlertGraphs::strip($text)));
     }
 
     private static function message(\Throwable $e): string

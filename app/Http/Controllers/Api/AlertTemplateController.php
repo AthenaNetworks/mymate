@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Alerts\Graphs\AlertGraphs;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\BuiltinTemplate;
 use App\Actions\Alerts\Messages\EmailMessage;
@@ -62,7 +63,7 @@ class AlertTemplateController extends Controller
      * firing or resolved, in one format. Answers what would be sent, plus syntax errors and
      * warnings (unknown variables or filters) for the editor.
      */
-    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email): JsonResponse
+    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email, AlertGraphs $graphs): JsonResponse
     {
         $data = $request->validate([
             'content' => ['nullable', 'array'],
@@ -82,12 +83,18 @@ class AlertTemplateController extends Controller
         $context = $contexts->sample($condition, $recovery, $device);
         $rendered = $renderer->render($content, $condition->value, $recovery, $context);
         $options = isset($data['short_max_length']) ? ['short_max_length' => $data['short_max_length']] : [];
-        $out = $email->build($format, $rendered, $options, $recovery);
+        $out = $email->build($format, $rendered, $options, $recovery, $context);
+        // The preview has no attachments, so its pictures go inside the HTML.
+        $html = $out->html;
+        foreach ($out->images as $image) {
+            $html = str_replace("cid:{$image['cid']}", 'data:image/png;base64,'.base64_encode($image['png']), (string) $html);
+        }
 
         return response()->json(['data' => [
             'subject' => $out->subject,
             'text' => $out->text,
-            'html' => $out->html,
+            'html' => $html,
+            'graphs_available' => $graphs->available(),
             'short' => EmailMessage::cut($rendered->short, EmailMessage::shortMax($options)),
             'short_length' => mb_strlen($rendered->short),
             'version' => TemplateContent::pick($content, $condition->value, $recovery)['version'],

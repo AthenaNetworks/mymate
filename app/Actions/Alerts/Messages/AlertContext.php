@@ -6,6 +6,7 @@ use App\Enums\AlertCondition;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\Device;
+use App\Models\Link;
 use App\Support\AlertMessageSettings;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -55,11 +56,13 @@ class AlertContext
                 'sustained_minutes' => $event->breach_started_at !== null ? (int) $event->breach_started_at->diffInMinutes($event->fired_at ?? now()) : 0,
                 'url' => $this->url('/alerts'),
             ],
-            'policy' => ['id' => $policy->id, 'name' => (string) $policy->name],
+            'policy' => ['id' => $policy->id, 'name' => (string) $policy->name, 'threshold' => $policy->params['threshold'] ?? null],
         ];
 
         $context['device'] = $device !== null ? $this->device($device, $tz) : null;
         $context['interface'] = $device !== null ? $this->interface($device, $event->dedupe_key) : null;
+
+        $context['link'] = $this->link($event->dedupe_key);
 
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
@@ -114,9 +117,10 @@ class AlertContext
                 'sustained_minutes' => 3,
                 'url' => $this->url('/alerts'),
             ],
-            'policy' => ['id' => 0, 'name' => 'Device down'],
+            'policy' => ['id' => 0, 'name' => 'Device down', 'threshold' => $condition === AlertCondition::HighUtil ? 90 : null],
+            'link' => null,
             'device' => $devices,
-            'interface' => in_array($condition, [AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::LowThroughput], true) ? ['name' => 'ether2'] : null,
+            'interface' => in_array($condition, [AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::LowThroughput], true) ? ['id' => 0, 'name' => 'ether2'] : null,
             'dependents' => $condition === AlertCondition::DeviceDown ? $deps : [],
             'dependents_count' => $condition === AlertCondition::DeviceDown ? count($deps) : 0,
             'dependents_down' => $condition === AlertCondition::DeviceDown ? count(array_filter($deps, fn ($d) => $d['down'])) : 0,
@@ -216,7 +220,7 @@ class AlertContext
         ];
     }
 
-    /** @return array<string, string>|null */
+    /** @return array{id:int, name:string}|null */
     private function interface(Device $device, string $dedupeKey): ?array
     {
         if (! preg_match('/:iface:(\d+)/', $dedupeKey, $i)) {
@@ -224,7 +228,15 @@ class AlertContext
         }
         $name = $device->interfaces()->whereKey((int) $i[1])->value('name');
 
-        return $name !== null ? ['name' => (string) $name] : null;
+        return $name !== null ? ['id' => (int) $i[1], 'name' => (string) $name] : null;
+    }
+
+    /** The link an alert is about (`link:7`), named by its two ends. @return array{id:int, name:string}|null */
+    private function link(string $dedupeKey): ?array
+    {
+        $link = preg_match('/^link:(\d+)/', $dedupeKey, $m) ? Link::with(['aDevice', 'bDevice'])->find((int) $m[1]) : null;
+
+        return $link === null ? null : ['id' => $link->id, 'name' => $link->aDevice?->name.' to '.$link->bDevice?->name];
     }
 
     /**

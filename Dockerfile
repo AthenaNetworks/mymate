@@ -46,6 +46,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 COPY deploy/cmr /cmr
 RUN ARCH="$(dpkg --print-architecture)" OUT=/cmr-ctrl bash /cmr/fetch-cmr.sh
 
+# --- 2d. resvg (SVG to PNG, for the graphs in alert emails): pinned release, checksum-verified --
+FROM docker.io/library/debian:bookworm-slim AS resvg
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+COPY deploy/resvg /resvg-src
+RUN ARCH="$(dpkg --print-architecture)" OUT=/resvg bash /resvg-src/fetch-resvg.sh
+
 # --- 3. composer (named stage so `COPY --from=composer` works everywhere) -----
 FROM docker.io/library/composer:2 AS composer
 
@@ -59,11 +65,12 @@ FROM docker.io/library/php:8.4.27-fpm-bookworm AS runtime
 # in the base image). mtr-tiny backs the live device trace and the Tools traceroute - the
 # distro package is fine here (unlike fping we need no particular version), and its mtr-packet
 # helper ships with cap_net_raw so traces work without extra privileges. iputils-ping backs
-# the Tools ping (the slim base image has no ping).
+# the Tools ping (the slim base image has no ping). fonts-dejavu-core is for the text on the
+# graphs in alert emails.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
-        nginx supervisor tini postgresql-client procps libcap2-bin ca-certificates git mtr-tiny iputils-ping \
+        nginx supervisor tini postgresql-client procps libcap2-bin ca-certificates git mtr-tiny iputils-ping fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Every My Mate process (php-fpm, Horizon, Reverb, the loop, the scheduler, the agent hub, and the
@@ -106,6 +113,7 @@ RUN composer dump-autoload --optimize --no-dev \
 COPY --from=assets /app/public/build ./public/build
 COPY --from=fping /usr/local/sbin/fping /usr/local/sbin/fping
 RUN setcap cap_net_raw+ep /usr/local/sbin/fping
+COPY --from=resvg /resvg /usr/local/bin/resvg
 
 # Rusted backup engine + its data dirs (the entrypoint generates the config on first start).
 COPY --from=rusted /rusted /usr/local/bin/rusted

@@ -24,6 +24,13 @@ of commit subjects.
   own version per alert kind and separate alert and recovery messages, with a live preview against
   sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
   alert is sent, the built-in one is used so the alert still goes out.
+- Graphs in alert emails. A Rich email shows latency and packet loss around the alert, and the
+  traffic on the port or link it's about (for a device, the link to its upstream), with the alert
+  shaded. They're inside the email, so there's nothing to load from My Mate. Templates place them
+  with `{% graph "latency" %}` and `{% graph "bandwidth" %}`, with an optional window; Plain emails
+  get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
+  DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
+- Formatted alert emails are sent from the queue and retried if the mail server can't be reached.
 - A time zone for the times in formatted alert messages (Alerts → Templates).
 
 ## [2.3.0] - 2026-12-10

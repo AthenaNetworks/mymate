@@ -1,0 +1,416 @@
+<?php
+
+namespace App\Actions\Alerts\Graphs;
+
+use App\Actions\Alerts\Messages\MarkdownSafe;
+use App\Actions\History\HistoryTiers;
+use App\Models\Device;
+use App\Models\Link;
+use App\Models\NetworkInterface;
+use App\Support\Settings;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+
+/**
+ * The graphs a message template asked for with `{% graph %}`: which device and port, which stretch
+ * of time, the readings, and the picture. It only knows about the alert (its template context), not
+ * about email, so another transport can use it too.
+ *
+ *  - latency: pings of the alert's device (for a link alert, its far end), as Smokeping draws them.
+ *  - bandwidth: the port or link the alert is about, otherwise the link to the device's upstream,
+ *    read from the upstream's port where it has one: a device that's down can't be polled.
+ *
+ * It covers the run-up (60 minutes, 30 for a recovery, or the tag's window) and everything since.
+ * After a long outage the run-up grows with it, so it can still be seen.
+ */
+class AlertGraphs
+{
+    public const NAMES = ['latency', 'bandwidth'];
+
+    private const LABELS = ['latency' => 'Latency graph', 'bandwidth' => 'Traffic graph'];
+
+    /** What {% graph %} leaves in a message body. */
+    private const PLACEHOLDER = '/!\[(latency|bandwidth)\]\(graph:\1(?:\?window=(\d+))?\)/';
+
+    /** The most graphs in one message. */
+    private const MAX = 4;
+
+    private const POINTS = 90;
+
+    private const CAPACITY = '#6b7280';
+
+    private const THRESHOLD = '#b91c1c';
+
+    public function __construct(
+        private SvgToPng $png,
+        private HistoryTiers $tiers,
+        private Settings $settings,
+    ) {}
+
+    /** Whether this server can draw pictures (otherwise messages link to the graphs). */
+    public function available(): bool
+    {
+        return $this->png->available();
+    }
+
+    /** Take the graphs out, for a one-line message. */
+    public static function strip(string $text): string
+    {
+        return (string) preg_replace(self::PLACEHOLDER, '', $text);
+    }
+
+    /**
+     * The graphs a message body asks for, by placeholder. A graph with nothing to show (no
+     * readings, no upstream link) is left out.
+     *
+     * @param  array<string, mixed>  $context  the alert's template context
+     * @return array<string, Graph>
+     */
+    public function in(string $markdown, array $context, bool $pictures): array
+    {
+        preg_match_all(self::PLACEHOLDER, $markdown, $found, PREG_SET_ORDER);
+        $out = [];
+        foreach ($found as $m) {
+            if (isset($out[$m[0]]) || count($out) >= self::MAX) {
+                continue;
+            }
+            $graph = $this->graph($m[1], isset($m[2]) ? (int) $m[2] : null, $context, $pictures);
+            if ($graph !== null) {
+                $out[$m[0]] = $graph;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Put the graphs into the body with `$write` (Markdown for one graph), and drop the rest.
+     *
+     * @param  array<string, Graph>  $graphs
+     * @param  callable(Graph): string  $write
+     */
+    public static function place(string $markdown, array $graphs, callable $write): string
+    {
+        return (string) preg_replace_callback(
+            self::PLACEHOLDER, fn ($m) => isset($graphs[$m[0]]) ? $write($graphs[$m[0]]) : '', $markdown,
+        );
+    }
+
+    /** A graph as a plain link. */
+    public static function link(Graph $graph): string
+    {
+        return "[{$graph->label}]({$graph->url})";
+    }
+
+    /** @param array<string, mixed> $context */
+    private function graph(string $name, ?int $window, array $context, bool $pictures): ?Graph
+    {
+        // Several transports can send the same alert: draw it once.
+        $event = (int) ($context['alert']['id'] ?? 0);
+        $key = "alert-graph:{$event}:".($context['alert']['status'] ?? '').":{$name}:".($window ?? 'auto');
+        if ($event > 0 && $pictures && is_array($hit = Cache::get($key))) {
+            return new Graph($name, self::LABELS[$name], $hit['url'], $hit['alt'], base64_decode($hit['png']));
+        }
+
+        $start = $context['alert']['started_at'] ?? null;
+        if (! $start instanceof Carbon) {
+            return null;
+        }
+        $end = $context['alert']['resolved_at'] ?? null;
+        $end = $end instanceof Carbon ? $end->getTimestamp() : null;
+        $start = $start->getTimestamp();
+        $to = max($start + 60, now()->getTimestamp());
+        $runUp = max(60 * ($window ?? ($end !== null ? 30 : 60)), intdiv(($end ?? $to) - $start, 4));
+        // Raw readings only, and never more than a week of them.
+        $from = max($start - $runUp, $to - 7 * 86400, $this->tiers->cutoff('raw')->getTimestamp());
+        if ($from >= $to) {
+            return null;
+        }
+
+        $drawing = $name === 'latency' ? $this->latency($context, $from, $to, $start) : $this->bandwidth($context, $from, $to, $start);
+        if ($drawing === null) {
+            return null;
+        }
+        $png = $pictures ? $this->draw($drawing['svg'], $context, $from, $to, $start, $end) : null;
+        if ($png !== null && $event > 0) {
+            Cache::put($key, ['url' => $drawing['url'], 'alt' => $drawing['alt'], 'png' => base64_encode($png)], 600);
+        }
+
+        return new Graph($name, self::LABELS[$name], $drawing['url'], $drawing['alt'], $png);
+    }
+
+    /**
+     * @param  \Closure(ChartSvg): string  $svg
+     * @param  array<string, mixed>  $context
+     */
+    private function draw(\Closure $svg, array $context, int $from, int $to, int $start, ?int $end): ?string
+    {
+        if (! $this->png->available()) {
+            return null;
+        }
+        // In a big outage the first emails get pictures and the rest links, so mail keeps moving.
+        $draw = fn () => ($this->png)($svg(new ChartSvg(
+            $from, $to, $start, $end, (string) $context['timezone'],
+            (($context['alert']['kind'] ?? null) === 'device_down' ? 'down ' : 'since ').$context['alert']['started_at']->format('H:i'),
+        )));
+        if (($context['alert']['id'] ?? 0) === 0) {
+            return $draw(); // a preview or a test
+        }
+        $limit = (int) config('mymate.alert_graphs.per_minute', 60);
+        if ($limit <= 0) {
+            return null;
+        }
+        $out = null;
+        RateLimiter::attempt('alert-graphs', $limit, function () use ($draw, &$out): void {
+            $out = $draw();
+        });
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{svg: \Closure(ChartSvg): string, url: string, alt: string}|null
+     */
+    private function latency(array $context, int $from, int $to, int $start): ?array
+    {
+        $step = $this->step($from, $to, 'ping.interval', 5);
+        $id = $context['device']['id'] ?? null;
+        if ($id === 0) {
+            $step = max(30, self::even($to - $from));
+            $steps = SampleSeries::latency($from, $to, $step, $start, $context['alert']['resolved_at']?->getTimestamp());
+            $who = $context['device']['name'].' ('.$context['device']['ip'].')';
+        } else {
+            $device = $id !== null ? Device::find($id) : $this->linkOf($context)?->bDevice;
+            if ($device === null) {
+                return null;
+            }
+            $id = $device->id;
+            $who = $device->name.($device->mgmt_ip ? " ({$device->mgmt_ip})" : '');
+            $steps = $this->pings($id, $from, $to, $step);
+        }
+        $medians = array_filter(array_column($steps, 'p50'), fn ($v) => $v !== null);
+        if ($medians === []) {
+            return null;
+        }
+
+        $before = array_filter($steps, fn ($s) => $start >= $s['t'] + $step);
+        $usual = self::median(array_filter(array_column($before ?: $steps, 'p50'), fn ($v) => $v !== null));
+        $loss = max([0, ...array_filter(array_column($before ?: $steps, 'loss'), fn ($v) => $v !== null)]);
+        $alt = "Latency to {$who}: usually about ".ChartSvg::num($usual ?? self::median($medians)).' ms, up to '
+            .ChartSvg::num(max($medians)).' ms'.($loss > 0 ? ', with up to '.round($loss).'% packet loss before the alert' : '').'.';
+
+        return [
+            'svg' => fn (ChartSvg $c) => $c->latency("Latency · {$who}", $steps, $step),
+            'url' => $this->url("/devices/{$id}?tab=graphs&from={$from}&to={$to}"),
+            'alt' => $alt,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{svg: \Closure(ChartSvg): string, url: string, alt: string}|null
+     */
+    private function bandwidth(array $context, int $from, int $to, int $start): ?array
+    {
+        $step = $this->step($from, $to, 'poll.interval', 12);
+        if (($context['device']['id'] ?? null) === 0) {
+            $step = max(30, self::even($to - $from));
+            $steps = SampleSeries::traffic($from, $to, $step, $start, $context['alert']['resolved_at']?->getTimestamp());
+            $port = ['device' => 0, 'id' => 0, 'flip' => false, 'title' => 'Upstream link · gw-01 ether2', 'labels' => ['to device', 'from device'], 'mbps' => 1000];
+        } else {
+            $port = $this->port($context);
+            if ($port === null) {
+                return null;
+            }
+            $steps = $this->rates($port['id'], $from, $to, $step, $port['flip']);
+        }
+        $all = array_filter([...array_column($steps, 'in'), ...array_column($steps, 'out')], fn ($v) => $v !== null);
+        if ($all === []) {
+            return null;
+        }
+
+        $limits = [];
+        $threshold = $context['policy']['threshold'] ?? null;
+        $kind = $context['alert']['kind'] ?? null;
+        if ($port['mbps']) {
+            $limits[] = ['capacity', $port['mbps'] * 1e6, self::CAPACITY];
+            if ($kind === 'high_util' && $threshold) {
+                $limits[] = ['alert at', $port['mbps'] * 1e4 * $threshold, self::THRESHOLD];
+            }
+        }
+        if ($kind === 'low_throughput' && $threshold) {
+            $limits[] = ['alert below', $threshold * 1e6, self::THRESHOLD];
+        }
+        $peak = max($all);
+        $alt = "{$port['title']}: traffic peaked at ".ChartSvg::bps($peak)
+            .($port['mbps'] ? ' ('.round($peak / ($port['mbps'] * 1e4)).'% of its '.ChartSvg::bps($port['mbps'] * 1e6).' capacity)' : '').'.';
+
+        return [
+            'svg' => fn (ChartSvg $c) => $c->traffic($port['title'], $steps, $step, $port['labels'], $limits),
+            'url' => $this->url("/devices/{$port['device']}/ports/{$port['id']}?from={$from}&to={$to}"),
+            'alt' => $alt,
+        ];
+    }
+
+    /**
+     * The port to graph. `flip` swaps in and out, so the first series is what the first label says.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array{device:int, id:int, flip:bool, title:string, labels:array{0:string,1:string}, mbps:?int}|null
+     */
+    private function port(array $context): ?array
+    {
+        if ($link = $this->linkOf($context)) {
+            $if = $link->aInterface ?? $link->bInterface;
+            if ($if === null) {
+                return null;
+            }
+            $isA = $if->id === $link->a_interface_id;
+
+            return [
+                'device' => $if->device_id, 'id' => $if->id, 'flip' => ! $isA,
+                'title' => 'Link · '.$link->aDevice?->name.' to '.$link->bDevice?->name,
+                'labels' => ['back', 'towards '.mb_strimwidth((string) $link->bDevice?->name, 0, 14, '…')],
+                'mbps' => $link->effAbMbps(),
+            ];
+        }
+        if ($id = $context['interface']['id'] ?? null) {
+            $if = NetworkInterface::with('device')->find($id);
+
+            return $if === null ? null : [
+                'device' => $if->device_id, 'id' => $if->id, 'flip' => false,
+                'title' => "Traffic · {$if->device?->name} {$if->name}", 'labels' => ['in', 'out'], 'mbps' => $if->speed_mbps ?: null,
+            ];
+        }
+
+        $device = Device::find($context['device']['id'] ?? null);
+        if ($device === null) {
+            return null;
+        }
+        $links = Link::with(['aInterface.device', 'bInterface.device'])
+            ->where(fn ($q) => $q->where('a_device_id', $device->id)->orWhere('b_device_id', $device->id))
+            ->orderBy('id')->get();
+        $other = fn (Link $l) => $l->a_device_id === $device->id ? $l->b_device_id : $l->a_device_id;
+        // The link to its parent, or its only link: with several and no parent, which is up is a guess.
+        $link = $device->parent_device_id !== null
+            ? $links->first(fn (Link $l) => $other($l) === $device->parent_device_id)
+            : ($links->count() === 1 ? $links->first() : null);
+        if ($link === null) {
+            return null;
+        }
+        [$own, $far] = $link->a_device_id === $device->id ? [$link->aInterface, $link->bInterface] : [$link->bInterface, $link->aInterface];
+        $if = $far ?? $own;
+
+        return $if === null ? null : [
+            'device' => $if->device_id, 'id' => $if->id,
+            'flip' => $far !== null, // what the upstream sends out is what the device gets in
+            'title' => "Upstream link · {$if->device?->name} {$if->name}", 'labels' => ['to device', 'from device'],
+            'mbps' => $link->effAbMbps(),
+        ];
+    }
+
+    /** @param array<string, mixed> $context */
+    private function linkOf(array $context): ?Link
+    {
+        $id = $context['link']['id'] ?? null;
+
+        return $id === null ? null : Link::with(['aDevice', 'bDevice', 'aInterface', 'bInterface'])->find($id);
+    }
+
+    /**
+     * Seconds per point: about 90 of them, and wide enough to hold two readings, but never so wide
+     * (a very long polling interval) that there are only a few left.
+     */
+    private function step(int $from, int $to, string $setting, int $default): int
+    {
+        $span = $to - $from;
+
+        return max(30, self::even($span), min(2 * $this->settings->getInt($setting, $default), intdiv($span, 12)));
+    }
+
+    /** Seconds per point for an even spread. */
+    private static function even(int $span): int
+    {
+        return (int) ceil($span / self::POINTS);
+    }
+
+    /** @return list<array{t:int, min:?float, p10:?float, p50:?float, p90:?float, max:?float, loss:?float}> */
+    private function pings(int $deviceId, int $from, int $to, int $step): array
+    {
+        $rows = DB::select(<<<'SQL'
+            SELECT floor(extract(epoch FROM ts - ?::timestamp) / ?)::int AS i, min(rtt_ms) AS min, max(rtt_ms) AS max, avg(loss_pct) AS loss,
+                   percentile_cont(ARRAY[0.1, 0.5, 0.9]) WITHIN GROUP (ORDER BY rtt_ms) AS p
+            FROM ping_samples WHERE device_id = ? AND ts >= ? AND ts < ? GROUP BY 1
+            SQL, [$this->stamp($from), $step, $deviceId, $this->stamp($from), $this->stamp($to)]);
+        $by = [];
+        foreach ($rows as $r) {
+            $p = $r->p !== null ? array_map(fn ($v) => $v === 'NULL' ? null : (float) $v, explode(',', trim($r->p, '{}'))) : [null, null, null];
+            $by[$r->i] = ['min' => self::f($r->min), 'p10' => $p[0], 'p50' => $p[1], 'p90' => $p[2], 'max' => self::f($r->max), 'loss' => self::f($r->loss)];
+        }
+
+        return $this->grid($from, $to, $step, $by, ['min' => null, 'p10' => null, 'p50' => null, 'p90' => null, 'max' => null, 'loss' => null]);
+    }
+
+    /** @return list<array{t:int, in:?float, out:?float}> bits per second */
+    private function rates(int $interfaceId, int $from, int $to, int $step, bool $flip): array
+    {
+        $rows = DB::select(<<<'SQL'
+            SELECT floor(extract(epoch FROM ts - ?::timestamp) / ?)::int AS i, avg(bps_in) AS a, avg(bps_out) AS b
+            FROM interface_samples WHERE interface_id = ? AND ts >= ? AND ts < ? GROUP BY 1
+            SQL, [$this->stamp($from), $step, $interfaceId, $this->stamp($from), $this->stamp($to)]);
+        $by = [];
+        foreach ($rows as $r) {
+            $by[$r->i] = $flip ? ['in' => self::f($r->b), 'out' => self::f($r->a)] : ['in' => self::f($r->a), 'out' => self::f($r->b)];
+        }
+
+        return $this->grid($from, $to, $step, $by, ['in' => null, 'out' => null]);
+    }
+
+    /**
+     * @param  array<int, array<string, ?float>>  $by
+     * @param  array<string, null>  $blank
+     * @return list<array<string, mixed>>
+     */
+    private function grid(int $from, int $to, int $step, array $by, array $blank): array
+    {
+        $out = [];
+        for ($i = 0; $from + $i * $step < $to; $i++) {
+            $out[] = ['t' => $from + $i * $step] + ($by[$i] ?? $blank);
+        }
+
+        return $out;
+    }
+
+    /** Samples are stored in app time, without a zone. */
+    private function stamp(int $t): string
+    {
+        return Carbon::createFromTimestamp($t, config('app.timezone'))->format('Y-m-d H:i:s');
+    }
+
+    private function url(string $path): string
+    {
+        return rtrim((string) config('app.url'), '/').$path;
+    }
+
+    private static function f(mixed $v): ?float
+    {
+        return $v === null ? null : (float) $v;
+    }
+
+    /** @param array<int, float> $v */
+    private static function median(array $v): ?float
+    {
+        sort($v);
+
+        return $v === [] ? null : $v[intdiv(count($v), 2)];
+    }
+
+    /** A graph as an inline picture that opens it in the app. */
+    public static function picture(Graph $graph, string $src): string
+    {
+        return '[!['.MarkdownSafe::text($graph->alt)."]({$src})]({$graph->url})";
+    }
+}

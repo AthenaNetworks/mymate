@@ -2,6 +2,8 @@
 
 namespace App\Actions\Alerts\Messages;
 
+use App\Actions\Alerts\Graphs\AlertGraphs;
+use App\Actions\Alerts\Graphs\Graph;
 use App\Enums\MessageFormat;
 
 /**
@@ -11,13 +13,21 @@ use App\Enums\MessageFormat;
  *    an optional empty subject (many gateways put the subject in front of the text);
  *  - plain: the subject, and the body as plain text with links written out;
  *  - rich: the body as HTML in a simple email layout, with the plain text as its second part.
+ *
+ * Graphs are pictures inside the rich email (nothing to load from the server, which a mail client
+ * may not reach), and links in the text.
  */
 class EmailMessage
 {
     public const SHORT_MAX_DEFAULT = 160;
 
-    /** @param array<string, mixed> $options the transport's message_options */
-    public function build(MessageFormat $format, RenderedMessage $message, array $options = [], bool $recovery = false): EmailContent
+    public function __construct(private AlertGraphs $graphs) {}
+
+    /**
+     * @param  array<string, mixed>  $options  the transport's message_options
+     * @param  array<string, mixed>  $context  the alert's template context, for its graphs
+     */
+    public function build(MessageFormat $format, RenderedMessage $message, array $options = [], bool $recovery = false, array $context = []): EmailContent
     {
         if ($format === MessageFormat::Short) {
             $max = self::shortMax($options);
@@ -26,7 +36,8 @@ class EmailMessage
             return new EmailContent($subject, self::cut($message->short, $max));
         }
 
-        $text = MarkdownOutput::text($message->markdown);
+        $graphs = $this->graphs->in($message->markdown, $context, $format === MessageFormat::Rich);
+        $text = MarkdownOutput::text(AlertGraphs::place($message->markdown, $graphs, AlertGraphs::link(...)));
         $footer = 'Sent by My Mate · '.rtrim((string) config('app.url'), '/').'/alerts';
         $plain = ($text !== '' ? $text."\n\n" : '').'-- '."\n".$footer;
 
@@ -34,14 +45,27 @@ class EmailMessage
             return new EmailContent($message->subject, $plain);
         }
 
+        $images = [];
+        $body = MarkdownOutput::html(AlertGraphs::place($message->markdown, $graphs, function (Graph $g) use (&$images): string {
+            if ($g->png === null) {
+                return AlertGraphs::link($g);
+            }
+            $cid = 'graph-'.(count($images) + 1).'@mymate';
+            $images[] = ['cid' => $cid, 'name' => "{$g->name}.png", 'png' => $g->png];
+
+            return AlertGraphs::picture($g, "cid:{$cid}");
+        }));
+        // Outlook goes by the width attribute, everything else by the style.
+        $body = str_replace('<img src="cid:graph-', '<img width="550" style="display:block; width:100%; max-width:550px; height:auto; border:0;" src="cid:graph-', $body);
+
         $html = view('mail.alert', [
             'subject' => $message->subject,
-            'body' => MarkdownOutput::html($message->markdown),
+            'body' => $body,
             'recovery' => $recovery,
             'alertsUrl' => rtrim((string) config('app.url'), '/').'/alerts',
         ])->render();
 
-        return new EmailContent($message->subject, $plain, $html);
+        return new EmailContent($message->subject, $plain, $html, $images);
     }
 
     /** @param array<string, mixed> $options */

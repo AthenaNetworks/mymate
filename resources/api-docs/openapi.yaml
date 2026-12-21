@@ -2221,7 +2221,8 @@ paths:
                     properties:
                       subject: { type: string }
                       text: { type: string }
-                      html: { type: string, nullable: true, description: "Rich format only." }
+                      html: { type: string, nullable: true, description: "Rich format only. Graphs are data: images here, and inline attachments in the email." }
+                      graphs_available: { type: boolean, description: "This server has resvg, so it can draw graphs. Without it, messages link to them." }
                       short: { type: string }
                       short_length: { type: integer, description: "Length of the short line before it is cut." }
                       version: { type: string, description: "`general` or the alert kind whose version was used." }

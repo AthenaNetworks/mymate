@@ -37,7 +37,7 @@ class AlertMessages
             $context,
         );
 
-        return $this->email->build($transport->format, $rendered, $transport->message_options ?? [], $recovery);
+        return $this->email->build($transport->format, $rendered, $transport->message_options ?? [], $recovery, $context);
     }
 
     /** What a formatted transport's Test button sends: the sample device-down alert. */
@@ -47,7 +47,7 @@ class AlertMessages
 
         // An SMS gateway mail may have no subject; mark the text instead then.
         return $content->subject !== ''
-            ? new EmailContent('[TEST] '.$content->subject, $content->text, $content->html)
+            ? new EmailContent('[TEST] '.$content->subject, $content->text, $content->html, $content->images)
             : new EmailContent('', EmailMessage::cut('[TEST] '.$content->text, EmailMessage::shortMax($transport->message_options ?? [])));
     }
 }

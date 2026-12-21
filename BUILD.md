@@ -36,6 +36,17 @@ fping --version   # should say 5.5
 fping needs raw socket access to send ICMP. The `setcap` line grants that without making it
 setuid root. Make sure `/usr/local/sbin` is ahead of any distro fping on the worker's PATH.
 
+### resvg (optional)
+
+Alert emails in the Rich format can show graphs. They're drawn as SVG and turned into PNG by
+[resvg](https://github.com/linebender/resvg), using the DejaVu font. Without it the emails link to
+the graphs instead.
+
+```bash
+sudo apt-get install -y fonts-dejavu-core
+sudo OUT=/usr/local/bin/resvg deploy/resvg/fetch-resvg.sh   # ARCH=arm64 on ARM
+```
+
 ## Getting it running
 
 ```bash

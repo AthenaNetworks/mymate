@@ -77,6 +77,7 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
                 hint: 'The maps it is on: name and url',
             },
             { name: 'interface.name', hint: 'The port, for interface alerts' },
+            { name: 'link.name', hint: 'The two ends, for link alerts' },
         ],
     },
     {
@@ -87,6 +88,15 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
             { name: 'dependents_down', hint: 'How many of them are down' },
             { name: 'dependents_up', hint: 'How many of them are up' },
             { name: 'dependents', insert: '{% for d in dependents limit: 25 %}\n- {{ d.name }} ({{ d.ip }}){% if d.down %} · down{% endif %}\n{% endfor %}', hint: 'The list (up to 100): name, ip, down' },
+        ],
+    },
+    {
+        name: 'Graphs',
+        color: 'text-rose-300',
+        vars: [
+            { name: 'latency', insert: '\n\n{% graph "latency" %}\n\n', hint: 'Latency and packet loss around the alert: a picture in a rich email, a link in a plain one' },
+            { name: 'bandwidth', insert: '\n\n{% graph "bandwidth" %}\n\n', hint: 'Traffic on the port or link the alert is about, or on the link to the upstream device' },
+            { name: 'latency, 6 h before', insert: '\n\n{% graph "latency" window: "6h" %}\n\n', hint: 'How far back from the start of the alert it goes: m, h or d. Without a window, 60 minutes (30 for a recovery)' },
         ],
     },
     {
@@ -657,6 +667,11 @@ function TemplateEditor({
             {problems?.fallback && (
                 <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200 ring-1 ring-amber-400/20">
                     This template fails to render, so an alert would use the built-in template. That is what is shown.
+                </p>
+            )}
+            {format === 'rich' && problems?.graphs_available === false && (
+                <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-white/55 ring-1 ring-white/10">
+                    This server can't draw graphs because resvg isn't installed (see BUILD.md), so emails link to them instead.
                 </p>
             )}
             {!problems ? (
