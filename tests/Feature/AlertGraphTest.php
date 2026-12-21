@@ -80,9 +80,10 @@ class AlertGraphTest extends TestCase
     private function pings(Device $device): void
     {
         $rows = [];
-        for ($s = 3900; $s > 0; $s -= 10) {
+        // One a minute, which is how often the poller saves them, and a second late now and then.
+        for ($s = 5400, $i = 0; $s > 0; $s -= ++$i % 4 === 0 ? 61 : 60) {
             $down = $s <= 300;
-            $rows[] = ['device_id' => $device->id, 'ts' => now()->subSeconds($s), 'rtt_ms' => $down ? null : 3 + ($s % 30) / 30, 'loss_pct' => $down ? 100 : 0];
+            $rows[] = ['device_id' => $device->id, 'ts' => now()->subSeconds($s), 'rtt_ms' => $down ? null : 3 + ($s % 7) / 7, 'loss_pct' => $down ? 100 : 0];
         }
         DB::table('ping_samples')->insert($rows);
     }
@@ -261,7 +262,7 @@ class AlertGraphTest extends TestCase
         $this->send(true);
 
         // 35 minutes across 504 units: 3 minutes of outage, not running on to the edge.
-        preg_match('/<rect x="([\d.]+)" y="28" width="([\d.]+)"/', $this->drawer->svgs[0], $m);
+        preg_match('/<rect x="([\d.]+)" y="44" width="([\d.]+)"/', $this->drawer->svgs[0], $m);
         $this->assertEqualsWithDelta(504 * 3 / 35, (float) $m[2], 2);
         $this->assertLessThan(552 - 20, $m[1] + $m[2]);
     }
@@ -297,16 +298,84 @@ class AlertGraphTest extends TestCase
         $this->assertStringNotContainsString('Traffic graph', (string) $this->send()[1]->getTextBody());
     }
 
+    /** The parts of the latency line, as [x where it starts, x where it ends]. @return list<array{float, float}> */
+    private function line(string $svg): array
+    {
+        $parts = [];
+        foreach (ChartSvg::LOSS as $colour) {
+            preg_match('/<path d="([^"]+)" fill="none" stroke="'.$colour.'" stroke-width="2"/', $svg, $d);
+            preg_match_all('/M([\d.]+) [\d.]+L[\d.]+ [\d.]+L([\d.]+) /', $d[1] ?? '', $m, PREG_SET_ORDER);
+            array_push($parts, ...array_map(fn ($p) => [(float) $p[1], (float) $p[2]], $m));
+        }
+        sort($parts);
+
+        return $parts;
+    }
+
+    public function test_readings_once_a_minute_make_an_unbroken_line(): void
+    {
+        $this->pings($this->device);
+        $this->transport('rich', '{% graph "latency" %} {% graph "latency" window: "10m" %} {% graph "latency" window: "1d" %}');
+
+        $this->send();
+
+        $this->assertCount(3, $this->drawer->svgs);
+        foreach ($this->drawer->svgs as $svg) {
+            $parts = $this->line($svg);
+            $this->assertGreaterThan(5, count($parts));
+            foreach (array_slice($parts, 1) as $i => $part) {
+                $this->assertEqualsWithDelta($parts[$i][1], $part[0], 0.11, 'each part starts where the last one ended');
+            }
+        }
+        // The line stops where the outage starts: no step has readings from both sides.
+        preg_match('/<path d="M([\d.]+) 44V188"/', $this->drawer->svgs[0], $mark);
+        $parts = $this->line($this->drawer->svgs[0]);
+        $this->assertEqualsWithDelta((float) $mark[1], end($parts)[1], 0.11);
+    }
+
+    public function test_a_device_that_keeps_dropping_out_shows_its_lost_pings(): void
+    {
+        $rows = [];
+        for ($s = 3900, $i = 0; $s > 0; $s -= 60, $i++) {
+            $lost = $i % 20 >= 13; // seven minutes in every twenty
+            $rows[] = ['device_id' => $this->device->id, 'ts' => now()->subSeconds($s), 'rtt_ms' => $lost ? null : 50, 'loss_pct' => $lost ? 100 : 0, 'jitter_ms' => $lost ? null : 20];
+        }
+        DB::table('ping_samples')->insert($rows);
+        $this->transport('rich', '{% graph "latency" %}');
+
+        $html = (string) $this->send()[0]->getHtmlBody();
+        $svg = $this->drawer->svgs[0];
+
+        $this->assertStringContainsString('fill="#fda4af" fill-opacity="0.35"', $svg); // shaded top to bottom
+        $this->assertStringContainsString('stroke-dasharray="1.5 3"', $svg); // and the line picked up after
+        $this->assertStringContainsString('no reply', $svg);
+        $this->assertMatchesRegularExpression('/with [23]\d% packet loss before the alert/', $html);
+        // The smoke is each reading's own spread: 40 to 60 of a 60 ms axis.
+        $this->assertStringContainsString('V44.0H', $svg);
+        $this->assertStringContainsString('V92.0H', $svg);
+    }
+
+    public function test_a_long_title_fits(): void
+    {
+        $this->pings($this->device);
+        $this->device->update(['name' => 'edge-router-10.20.77-Northern Distribution Yard']);
+        $this->transport('rich', '{% graph "latency" %}');
+
+        $this->send();
+
+        $this->assertStringContainsString('Northern Distribution Yard (10.20.0.2)<', $this->drawer->svgs[0]);
+    }
+
     public function test_a_very_long_polling_interval_still_leaves_a_graph(): void
     {
-        config(['mymate.ping.interval' => 999999]);
+        config(['mymate.ping.history_interval' => 999999]);
         $this->pings($this->device);
         $this->transport('rich', '{% graph "latency" %}');
 
         $this->send();
 
-        // The median line: 65 minutes in 12 steps, less the one that's all outage.
-        $this->assertGreaterThanOrEqual(10, substr_count($this->drawer->svgs[0], 'L'));
+        // The median line: 65 minutes in 10 steps, less the one that's all outage.
+        $this->assertGreaterThanOrEqual(9, substr_count($this->drawer->svgs[0], 'L'));
     }
 
     public function test_the_preview_shows_sample_graphs_inside_the_html(): void
@@ -368,7 +437,7 @@ class AlertGraphTest extends TestCase
         $chart = new ChartSvg(1_800_000_000, 1_800_003_600, 1_800_003_000, null, 'UTC', 'down');
         $out = $png($chart->traffic('Traffic', [['t' => 1_800_000_000, 'in' => 1e6, 'out' => 2e6], ['t' => 1_800_000_060, 'in' => 2e6, 'out' => 2e6]], 60, ['in', 'out']));
 
-        $this->assertSame([1120, 400], array_slice(getimagesizefromstring((string) $out), 0, 2));
+        $this->assertSame([1120, 432], array_slice(getimagesizefromstring((string) $out), 0, 2));
         $this->assertNull($png('not svg'));
     }
 

@@ -128,8 +128,13 @@ class AlertGraphs
         if ($from >= $to) {
             return null;
         }
+        $step = $this->step($name, $to - $from, ($context['device']['id'] ?? null) === 0);
+        if ($start > $from) {
+            // A step begins where the alert does, so none mixes readings from before and after.
+            $from = $start - (int) ceil(($start - $from) / $step) * $step;
+        }
 
-        $drawing = $name === 'latency' ? $this->latency($context, $from, $to, $start) : $this->bandwidth($context, $from, $to, $start);
+        $drawing = $name === 'latency' ? $this->latency($context, $from, $to, $step, $start) : $this->bandwidth($context, $from, $to, $step, $start);
         if ($drawing === null) {
             return null;
         }
@@ -174,12 +179,10 @@ class AlertGraphs
      * @param  array<string, mixed>  $context
      * @return array{svg: \Closure(ChartSvg): string, url: string, alt: string}|null
      */
-    private function latency(array $context, int $from, int $to, int $start): ?array
+    private function latency(array $context, int $from, int $to, int $step, int $start): ?array
     {
-        $step = $this->step($from, $to, 'ping.interval', 5);
         $id = $context['device']['id'] ?? null;
         if ($id === 0) {
-            $step = max(30, self::even($to - $from));
             $steps = SampleSeries::latency($from, $to, $step, $start, $context['alert']['resolved_at']?->getTimestamp());
             $who = $context['device']['name'].' ('.$context['device']['ip'].')';
         } else {
@@ -198,9 +201,10 @@ class AlertGraphs
 
         $before = array_filter($steps, fn ($s) => $start >= $s['t'] + $step);
         $usual = self::median(array_filter(array_column($before ?: $steps, 'p50'), fn ($v) => $v !== null));
-        $loss = max([0, ...array_filter(array_column($before ?: $steps, 'loss'), fn ($v) => $v !== null)]);
+        $losses = array_filter(array_column($before ?: $steps, 'loss'), fn ($v) => $v !== null);
+        $loss = $losses === [] ? 0 : (int) round(array_sum($losses) / count($losses));
         $alt = "Latency to {$who}: usually about ".ChartSvg::num($usual ?? self::median($medians)).' ms, up to '
-            .ChartSvg::num(max($medians)).' ms'.($loss > 0 ? ', with up to '.round($loss).'% packet loss before the alert' : '').'.';
+            .ChartSvg::num(max($medians)).' ms'.($loss > 0 ? ", with {$loss}% packet loss before the alert" : '').'.';
 
         return [
             'svg' => fn (ChartSvg $c) => $c->latency("Latency · {$who}", $steps, $step),
@@ -213,11 +217,9 @@ class AlertGraphs
      * @param  array<string, mixed>  $context
      * @return array{svg: \Closure(ChartSvg): string, url: string, alt: string}|null
      */
-    private function bandwidth(array $context, int $from, int $to, int $start): ?array
+    private function bandwidth(array $context, int $from, int $to, int $step, int $start): ?array
     {
-        $step = $this->step($from, $to, 'poll.interval', 12);
         if (($context['device']['id'] ?? null) === 0) {
-            $step = max(30, self::even($to - $from));
             $steps = SampleSeries::traffic($from, $to, $step, $start, $context['alert']['resolved_at']?->getTimestamp());
             $port = ['device' => 0, 'id' => 0, 'flip' => false, 'title' => 'Upstream link · gw-01 ether2', 'labels' => ['to device', 'from device'], 'mbps' => 1000];
         } else {
@@ -321,27 +323,31 @@ class AlertGraphs
     }
 
     /**
-     * Seconds per point: about 90 of them, and wide enough to hold two readings, but never so wide
-     * (a very long polling interval) that there are only a few left.
+     * Seconds per step: about 90 steps, each wide enough to hold a few readings (a step without any
+     * is a hole in the graph), but never so wide that there are only a few steps left.
      */
-    private function step(int $from, int $to, string $setting, int $default): int
+    private function step(string $name, int $span, bool $sample): int
     {
-        $span = $to - $from;
+        // Latency is saved once per history interval, however often devices are pinged. A traffic
+        // reading is saved at every poll.
+        $readings = $name === 'latency'
+            ? 3 * ($sample ? 60 : max(5, (int) config('mymate.ping.history_interval', 60)))
+            : 2 * ($sample ? 12 : $this->settings->getInt('poll.interval', 12));
 
-        return max(30, self::even($span), min(2 * $this->settings->getInt($setting, $default), intdiv($span, 12)));
+        return max(30, (int) ceil($span / self::POINTS), min($readings, intdiv($span, 10)));
     }
 
-    /** Seconds per point for an even spread. */
-    private static function even(int $span): int
-    {
-        return (int) ceil($span / self::POINTS);
-    }
-
-    /** @return list<array{t:int, min:?float, p10:?float, p50:?float, p90:?float, max:?float, loss:?float}> */
+    /**
+     * A reading is the average of one sweep's pings, and its jitter their spread, so the outermost
+     * smoke is half the jitter either side (as on the Smokeshow page).
+     *
+     * @return list<array{t:int, min:?float, p10:?float, p50:?float, p90:?float, max:?float, loss:?float}>
+     */
     private function pings(int $deviceId, int $from, int $to, int $step): array
     {
         $rows = DB::select(<<<'SQL'
-            SELECT floor(extract(epoch FROM ts - ?::timestamp) / ?)::int AS i, min(rtt_ms) AS min, max(rtt_ms) AS max, avg(loss_pct) AS loss,
+            SELECT floor(extract(epoch FROM ts - ?::timestamp) / ?)::int AS i, avg(loss_pct) AS loss,
+                   min(greatest(0, rtt_ms - coalesce(jitter_ms, 0) / 2)) FILTER (WHERE rtt_ms IS NOT NULL) AS min, max(rtt_ms + coalesce(jitter_ms, 0) / 2) AS max,
                    percentile_cont(ARRAY[0.1, 0.5, 0.9]) WITHIN GROUP (ORDER BY rtt_ms) AS p
             FROM ping_samples WHERE device_id = ? AND ts >= ? AND ts < ? GROUP BY 1
             SQL, [$this->stamp($from), $step, $deviceId, $this->stamp($from), $this->stamp($to)]);
