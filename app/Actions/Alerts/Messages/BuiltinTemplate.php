@@ -17,12 +17,12 @@ final class BuiltinTemplate
     {
         return ['versions' => ['general' => [
             'alert' => [
-                'subject' => '[{{ alert.label }}] {{ alert.subject }}',
+                'subject' => '⚠️ [{{ alert.label }}] {{ alert.subject }}',
                 'body' => self::ALERT_BODY,
                 'short' => '{{ alert.label }} {{ alert.subject }}{% if device.site %} {{ device.site }}{% endif %} {{ alert.started_at | date: "%H:%M" }}{% if dependents_count > 0 %} +{{ dependents_count }} deps{% endif %}',
             ],
             'recovery' => [
-                'subject' => '[RESOLVED] {{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}',
+                'subject' => '✅ [RESOLVED] {{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}',
                 'body' => self::RECOVERY_BODY,
                 'short' => 'RESOLVED {{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
             ],
