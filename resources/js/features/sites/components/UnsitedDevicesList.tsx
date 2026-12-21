@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusDot } from '../../../components/StatusDot';
-import { CaretDown, CaretUp } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
@@ -15,6 +14,7 @@ import {
     type UnsitedDevice,
 } from '../api/sites';
 import { card, field, openSites, primaryBtn, quietBtn, td, th } from '../lib/ui';
+import { SortTh, type Sort } from './SortTh';
 
 /**
  * The Sites page's "Devices without a site" tab: every device at no site, with the grouping Site
@@ -32,7 +32,6 @@ const STATUS_TONE: Record<string, string> = {
 const PAGE = 200;
 
 type SortCol = 'device' | 'address' | 'type' | 'status' | 'group' | 'maps';
-type Sort = { col: SortCol; dir: 'asc' | 'desc' };
 
 const name = (d: UnsitedDevice) => d.alias || d.name;
 
@@ -52,7 +51,7 @@ export function UnsitedDevicesList() {
     const [group, setGroup] = useState('');
     const [map, setMap] = useState('');
     const [withManual, setWithManual] = useState(false);
-    const [sort, setSort] = useState<Sort>({ col: 'group', dir: 'asc' });
+    const [sort, setSort] = useState<Sort<SortCol>>({ col: 'group', dir: 'asc' });
     const [limit, setLimit] = useState(PAGE);
     const [picked, setPicked] = useState<Set<number>>(() => new Set());
 
@@ -386,31 +385,6 @@ function GroupCell({
         <span>
             Address range <span className="font-mono text-white">{g.label}</span>
         </span>
-    );
-}
-
-function SortTh({
-    col,
-    width,
-    sort,
-    onSort,
-    children,
-}: {
-    col: SortCol;
-    width: string;
-    sort: Sort;
-    onSort: (col: SortCol) => void;
-    children: React.ReactNode;
-}) {
-    const active = sort.col === col;
-    const Icon = active && sort.dir === 'desc' ? CaretDown : CaretUp;
-    return (
-        <th scope="col" className={`${th} ${width}`} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-            <button type="button" onClick={() => onSort(col)} className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-white ${active ? 'text-white' : ''}`}>
-                {children}
-                <Icon weight="bold" className={`h-3 w-3 ${active ? '' : 'opacity-0'}`} aria-hidden="true" />
-            </button>
-        </th>
     );
 }
 

@@ -7,6 +7,7 @@ import { kindLabel, SOURCE_LABEL, useSaveSite, useSetSitesKind, useSiteKinds, us
 import { card, field, openSites, primaryBtn, quietBtn, td, th, useSitesRoute } from '../lib/ui';
 import { SiteSuggestionsList } from './SiteSuggestionsList';
 import { SitePage } from './SitePage';
+import { SortTh, type Sort } from './SortTh';
 import { UnsitedDevicesList } from './UnsitedDevicesList';
 
 /**
@@ -135,6 +136,34 @@ function madeFrom(sources: SiteRow['sources']): string {
     return entries.map(([s, n]) => `${n} ${s === 'unknown' ? 'other' : SOURCE_LABEL[s as SiteSource].toLowerCase()}`).join(', ');
 }
 
+type SiteCol = 'site' | 'kind' | 'devices' | 'down' | 'location' | 'made';
+
+/** The columns where the most is the interesting end, so the first click puts it on top. */
+const MOST_FIRST: SiteCol[] = ['devices', 'down'];
+
+const compareText = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+/** Sites with an address, then on the map without one, then an address but no point, then neither. */
+function locationRank(s: SiteRow): number {
+    const point = s.latitude !== null && s.longitude !== null;
+    return point ? (s.address ? 0 : 1) : s.address ? 2 : 3;
+}
+
+function sortSites(rows: SiteRow[], { col, dir }: Sort<SiteCol>, kinds: Parameters<typeof kindLabel>[0]): SiteRow[] {
+    const compare: Record<SiteCol, (a: SiteRow, b: SiteRow) => number> = {
+        site: (a, b) => compareText(a.name, b.name),
+        kind: (a, b) => compareText(kindLabel(kinds, a.kind), kindLabel(kinds, b.kind)),
+        devices: (a, b) => (a.device_count ?? 0) - (b.device_count ?? 0),
+        down: (a, b) => (a.devices_down ?? 0) - (b.devices_down ?? 0) || (a.devices_paused ?? 0) - (b.devices_paused ?? 0),
+        location: (a, b) => locationRank(a) - locationRank(b) || compareText(a.address ?? '', b.address ?? ''),
+        made: (a, b) => compareText(madeFrom(a.sources), madeFrom(b.sources)),
+    };
+    const sign = dir === 'asc' ? 1 : -1;
+    // Sites with nothing in this column stay at the bottom either way round.
+    const blank = (s: SiteRow) => (col === 'made' && madeFrom(s.sources) === '' ? 1 : 0);
+    return [...rows].sort((a, b) => blank(a) - blank(b) || sign * compare[col](a, b) || compareText(a.name, b.name) || a.id - b.id);
+}
+
 function SitesList() {
     const isAdmin = useIsAdmin();
     const { data: sites, isLoading } = useSitesPage();
@@ -142,15 +171,20 @@ function SitesList() {
     const { data: suggestions } = useSiteSuggestions(isAdmin);
     const [q, setQ] = useState('');
     const [kind, setKind] = useState('');
+    const [sort, setSort] = useState<Sort<SiteCol>>({ col: 'site', dir: 'asc' });
+    const onSort = (col: SiteCol) =>
+        setSort((s) => (s.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: MOST_FIRST.includes(col) ? 'desc' : 'asc' }));
+    const sortProps = { sort, onSort };
 
     const shown = useMemo(() => {
         const needle = q.trim().toLowerCase();
-        return (sites ?? []).filter(
+        const rows = (sites ?? []).filter(
             (s) =>
                 (!kind || s.kind === kind) &&
                 (!needle || [s.name, s.address, s.external_ref, ...(s.blocks ?? []), ...(s.ranges ?? []).map((r) => r.cidr)].some((v) => v?.toLowerCase().includes(needle))),
         );
-    }, [sites, q, kind]);
+        return sortSites(rows, sort, kinds);
+    }, [sites, q, kind, sort, kinds]);
 
     const waiting = suggestions?.filter((s) => s.found_by !== 'site').length ?? 0;
 
@@ -232,12 +266,12 @@ function SitesList() {
                                         />
                                     </th>
                                 )}
-                                <th scope="col" className={`${th} w-[32%]`}>Site</th>
-                                <th scope="col" className={`${th} w-[13%]`}>Kind</th>
-                                <th scope="col" className={`${th} w-[9%] text-right`}>Devices</th>
-                                <th scope="col" className={`${th} w-[8%] text-right`}>Down</th>
-                                <th scope="col" className={`${th} w-[18%]`}>Location</th>
-                                <th scope="col" className={`${th} w-[20%]`}>How devices got here</th>
+                                <SortTh col="site" width="w-[32%]" {...sortProps}>Site</SortTh>
+                                <SortTh col="kind" width="w-[13%]" {...sortProps}>Kind</SortTh>
+                                <SortTh col="devices" width="w-[9%]" right {...sortProps}>Devices</SortTh>
+                                <SortTh col="down" width="w-[8%]" right {...sortProps}>Down</SortTh>
+                                <SortTh col="location" width="w-[18%]" {...sortProps}>Location</SortTh>
+                                <SortTh col="made" width="w-[20%]" {...sortProps}>How devices got here</SortTh>
                             </tr>
                         </thead>
                         <tbody>
