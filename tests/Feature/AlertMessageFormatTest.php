@@ -10,11 +10,13 @@ use App\Actions\Alerts\Messages\TemplateRenderer;
 use App\Actions\Alerts\SendAlert;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
+use App\Enums\DeviceType;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\AlertTemplate;
 use App\Models\AlertTransport;
 use App\Models\Device;
+use App\Models\Link;
 use App\Models\Map;
 use App\Models\Site;
 use App\Support\AlertMessageSettings;
@@ -301,6 +303,49 @@ class AlertMessageFormatTest extends TestCase
         $context = app(AlertContext::class)->forEvent($this->policy, $this->event, false);
 
         $this->assertSame(3, $context['dependents_count']);
+    }
+
+    public function test_dependents_held_back_through_map_links_are_listed_when_the_policy_uses_links(): void
+    {
+        $internet = Device::factory()->create(['device_type' => DeviceType::Internet, 'status' => DeviceStatus::Up]);
+        $router = Device::factory()->create(['name' => 'r1', 'device_type' => DeviceType::Router, 'status' => DeviceStatus::Down]);
+        $other = Device::factory()->create(['name' => 'r2', 'device_type' => DeviceType::Router, 'status' => DeviceStatus::Up]);
+        $switch = Device::factory()->create(['name' => 'sw', 'device_type' => DeviceType::Switch, 'status' => DeviceStatus::Down]);
+        $ap = Device::factory()->create(['name' => 'ap', 'device_type' => DeviceType::Unknown, 'status' => DeviceStatus::Down]);
+        $twoWays = Device::factory()->create(['name' => 'two-ways', 'device_type' => DeviceType::Switch, 'status' => DeviceStatus::Down]);
+        $child = Device::factory()->create(['name' => 'child', 'parent_device_id' => $ap->id, 'status' => DeviceStatus::Down]);
+        foreach ([[$router, $internet], [$other, $internet], [$switch, $router], [$ap, $switch], [$twoWays, $router], [$twoWays, $other]] as [$a, $b]) {
+            Link::create(['a_device_id' => $a->id, 'b_device_id' => $b->id]);
+        }
+        $this->event->update(['dedupe_key' => "device:{$router->id}"]);
+        $names = fn (bool $recovery = false) => collect(app(AlertContext::class)->forEvent($this->policy, $this->event, $recovery)['dependents'])->pluck('name')->all();
+
+        $this->assertSame([], $names(), 'no parents set, and links are off by default');
+
+        $this->policy->update(['params' => ['use_links' => true]]);
+        // Not two-ways: it still has r2, so its outage alerts on its own.
+        $this->assertSame(['ap', 'child', 'sw'], $names());
+
+        // With r2 down as well, nothing is left above it.
+        $other->update(['status' => DeviceStatus::Down]);
+        $this->assertSame(['ap', 'child', 'sw', 'two-ways'], $names());
+
+        // The recovery lists the same devices, though the router is up again by then.
+        $router->update(['status' => DeviceStatus::Up]);
+        $this->assertSame(['ap', 'child', 'sw', 'two-ways'], $names(true));
+
+        $this->policy->update(['params' => ['use_links' => true, 'suppress_dependent' => false]]);
+        $this->assertSame([], $names());
+    }
+
+    public function test_with_links_on_a_plain_parent_chain_lists_the_same_dependents(): void
+    {
+        $before = app(AlertContext::class)->forEvent($this->policy, $this->event, false);
+        $this->policy->update(['params' => ['use_links' => true]]);
+        $after = app(AlertContext::class)->forEvent($this->policy, $this->event, false);
+
+        $this->assertSame(3, $before['dependents_count']);
+        $this->assertSame($before['dependents'], $after['dependents']);
     }
 
     public function test_alerts_without_a_device_use_their_message(): void

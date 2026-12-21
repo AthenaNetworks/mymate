@@ -579,7 +579,7 @@ class EvaluateAlerts
         }
 
         if ($suppressDependent && $useLinks) {
-            $hasDownAncestor = $this->cutOffUpstream(Upstreams::build(), $statusById);
+            $hasDownAncestor = Upstreams::build()->cutOff(array_filter($statusById, fn ($s) => $s === DeviceStatus::Down));
         } else {
             // True if any ancestor up the parent chain is down (cycle-guarded).
             $hasDownAncestor = function (int $id) use ($parentById, $statusById): bool {
@@ -619,39 +619,6 @@ class EvaluateAlerts
         }
 
         return $out;
-    }
-
-    /**
-     * For downDevices() with links: a test of whether every way up from a device is cut, i.e.
-     * each of its upstreams is down or cut off itself. A device with no upstream is never cut
-     * off. Memoised across devices, and a loop reads as not cut (so it can only ever let an
-     * alert through, never hide one).
-     *
-     * @param  array<int, DeviceStatus>  $statusById
-     * @return \Closure(int): bool
-     */
-    private function cutOffUpstream(Upstreams $up, array $statusById): \Closure
-    {
-        $memo = [];
-        $cut = function (int $id) use (&$cut, &$memo, $up, $statusById): bool {
-            if (isset($memo[$id])) {
-                return $memo[$id];
-            }
-            $memo[$id] = false; // cycle guard
-            $ups = $up->of($id);
-            if ($ups === []) {
-                return false;
-            }
-            foreach ($ups as $u) {
-                if (($statusById[$u] ?? null) !== DeviceStatus::Down && ! $cut($u)) {
-                    return false; // a way up is still open
-                }
-            }
-
-            return $memo[$id] = true;
-        };
-
-        return $cut;
     }
 
     /**
