@@ -22,7 +22,7 @@ class StoreAlertTransportRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'type' => ['required', Rule::enum(TransportType::class)],
             'enabled' => ['sometimes', 'boolean'],
-            // Message format (email only for now): null = the one-line message older versions send.
+            // Message format (email and Teams, each with its own): null = the one-line message.
             'format' => ['sometimes', 'nullable', Rule::enum(MessageFormat::class)],
             'alert_template_id' => ['sometimes', 'nullable', 'integer', 'exists:alert_templates,id'],
             'message_options' => ['sometimes', 'nullable', 'array:short_max_length,empty_subject'],

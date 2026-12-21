@@ -738,7 +738,8 @@ export interface ScopeCoverage {
 
 export type TransportType = 'email' | 'slack' | 'teams' | 'messenger' | 'webhook' | 'discord' | 'telegram' | 'pagerduty' | 'nocgenie';
 
-export type MessageFormat = 'short' | 'plain' | 'rich';
+/** Email has short, plain and rich; Teams has card and summary. */
+export type MessageFormat = 'short' | 'plain' | 'rich' | 'card' | 'summary';
 
 export interface MessageOptions {
     short_max_length?: number | null;
@@ -750,7 +751,7 @@ export interface AlertTransport {
     name: string;
     type: TransportType;
     enabled: boolean;
-    /** Email only so far; null sends the one-line message. */
+    /** Email and Teams only; null sends the one-line message. */
     format: MessageFormat | null;
     /** null uses the built-in template. */
     alert_template_id: number | null;

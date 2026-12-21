@@ -67,6 +67,8 @@ export interface TemplatePreview {
     short_length: number;
     version: string;
     fallback: boolean;
+    /** Teams formats: the size of the message as sent (Teams takes 28 KB). */
+    bytes: number | null;
     /** Whether this server can draw graphs (it has resvg); otherwise emails link to them. */
     graphs_available: boolean;
     /** Liquid syntax errors by field path (versions.general.alert.body): these block saving. */

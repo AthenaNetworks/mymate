@@ -20,7 +20,7 @@ import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope'
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
+import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, MessageFormat, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 import { TemplatesView } from './TemplatesView';
 import { useAlertTemplates } from '../api/alertTemplates';
@@ -456,6 +456,23 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
     );
 }
 
+/** The message formats of the transport types that have them; `null` is the simple message. */
+const FORMATS: Partial<Record<AlertTransport['type'], { value: MessageFormat | null; label: string; hint: string }[]>> = {
+    email: [
+        { value: 'rich', label: 'Rich (HTML)', hint: 'An HTML email with the details, links and dependents, plus a plain-text copy.' },
+        { value: 'plain', label: 'Plain text', hint: 'The template as plain text, with links written out.' },
+        { value: 'short', label: 'Short (SMS)', hint: 'One short line, for email-to-SMS gateways and pagers. Many gateways put the subject in front of the text.' },
+        { value: null, label: 'One line (original)', hint: 'The original one-line message with the subject "My Mate alert".' },
+    ],
+    teams: [
+        { value: 'card', label: 'Detail card', hint: 'The whole template as a card, with its graphs and buttons.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
+    ],
+};
+
+const FORMAT_NAME: Record<MessageFormat, string> = { rich: 'rich', plain: 'plain', short: 'short', card: 'detail card', summary: 'summary card' };
+
 function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: () => void }) {
     const save = useSaveAlertTransport();
     const [form, setForm] = useState<AlertTransportInput>({
@@ -463,14 +480,19 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
         name: initial?.name ?? '',
         type: initial?.type ?? 'slack',
         enabled: initial?.enabled ?? true,
-        // New email transports start rich; existing ones keep what they have (null = one line).
-        format: initial ? initial.format : 'rich',
+        // A new transport starts with its type's fullest format (see setType); an existing one keeps
+        // what it has (null = the simple message).
+        format: initial?.format ?? null,
         alert_template_id: initial?.alert_template_id ?? null,
         message_options: initial?.message_options ?? null,
     });
     const set = <K extends keyof AlertTransportInput>(k: K, v: AlertTransportInput[K]) => setForm((f) => ({ ...f, [k]: v }));
     const setOption = (k: 'short_max_length' | 'empty_subject', v: number | boolean | null) =>
         setForm((f) => ({ ...f, message_options: { ...(f.message_options ?? {}), [k]: v } }));
+    /** Each type has its own formats: go to the new one's first, or back to what was saved. */
+    const setType = (type: AlertTransportInput['type']) =>
+        setForm((f) => ({ ...f, type, format: type === initial?.type ? initial.format : (FORMATS[type]?.[0].value ?? null) }));
+    const formats = FORMATS[form.type];
     const keepHint = initial ? ' (leave blank to keep)' : '';
     const { data: templates } = useAlertTemplates();
 
@@ -487,7 +509,7 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
     return (
         <div className="space-y-2.5 rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/10">
             <input className={field} placeholder="Transport name" value={form.name} onChange={(e) => set('name', e.target.value)} />
-            <select className={field} value={form.type} onChange={(e) => set('type', e.target.value as AlertTransportInput['type'])}>
+            <select className={field} value={form.type} onChange={(e) => setType(e.target.value as AlertTransportInput['type'])}>
                 <option value="slack">Slack</option>
                 <option value="teams">Microsoft Teams</option>
                 <option value="messenger">Messenger</option>
@@ -499,8 +521,13 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                 <option value="email">Email</option>
             </select>
             {form.type === 'email' && (
+                <input className={field} placeholder={`Email address${keepHint}`} value={form.email ?? ''} onChange={(e) => set('email', e.target.value)} />
+            )}
+            {(form.type === 'slack' || form.type === 'teams' || form.type === 'messenger' || form.type === 'discord' || form.type === 'webhook') && (
+                <input className={field} placeholder={`Incoming webhook URL${keepHint}`} value={form.webhook_url ?? ''} onChange={(e) => set('webhook_url', e.target.value)} />
+            )}
+            {formats && (
                 <>
-                    <input className={field} placeholder={`Email address${keepHint}`} value={form.email ?? ''} onChange={(e) => set('email', e.target.value)} />
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
                         <span>Format</span>
                         <select
@@ -508,10 +535,11 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                             value={form.format ?? 'legacy'}
                             onChange={(e) => set('format', e.target.value === 'legacy' ? null : (e.target.value as AlertTransportInput['format']))}
                         >
-                            <option value="rich">Rich (HTML)</option>
-                            <option value="plain">Plain text</option>
-                            <option value="short">Short (SMS)</option>
-                            <option value="legacy">One line (original)</option>
+                            {formats.map((f) => (
+                                <option key={f.value ?? 'legacy'} value={f.value ?? 'legacy'}>
+                                    {f.label}
+                                </option>
+                            ))}
                         </select>
                     </label>
                     {form.format && (
@@ -556,19 +584,9 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                         </>
                     )}
                     <p className="px-1 text-[11px] text-white/35">
-                        {form.format === 'short'
-                            ? 'One short line, for email-to-SMS gateways and pagers. Many gateways put the subject in front of the text.'
-                            : form.format === 'plain'
-                              ? 'The template as plain text, with links written out.'
-                              : form.format === 'rich'
-                                ? 'An HTML email with the details, links and dependents, plus a plain-text copy.'
-                                : 'The original one-line message with the subject "My Mate alert".'}{' '}
-                        Templates are on the Templates tab.
+                        {formats.find((f) => f.value === (form.format ?? null))?.hint} Templates are on the Templates tab.
                     </p>
                 </>
-            )}
-            {(form.type === 'slack' || form.type === 'teams' || form.type === 'messenger' || form.type === 'discord' || form.type === 'webhook') && (
-                <input className={field} placeholder={`Incoming webhook URL${keepHint}`} value={form.webhook_url ?? ''} onChange={(e) => set('webhook_url', e.target.value)} />
             )}
             {form.type === 'telegram' && (
                 <>
@@ -940,7 +958,7 @@ function AlertTemplatesPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsT
                     </span>
                     <div>
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
-                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email transports</p>
+                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email and Teams transports</p>
                     </div>
                     <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
@@ -1091,7 +1109,7 @@ function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => v
                                         <span className="text-white/35">
                                             {' '}
                                             - {t.type}
-                                            {t.format && ` · ${t.format === 'short' ? 'short' : t.format}`}
+                                            {t.format && ` · ${FORMAT_NAME[t.format]}`}
                                         </span>
                                     </span>
                                     {isAdmin && (

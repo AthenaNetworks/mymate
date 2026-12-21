@@ -31,6 +31,15 @@ final class ChartSvg
     /** Loss colours: none, some, 20% and over. */
     public const LOSS = ['#047857', '#d97706', '#be123c'];
 
+    /** Every colour in a graph, with a few in between for smooth edges, for a small picture. */
+    public const PALETTE = [
+        '#ffffff', '#111827', '#4b5563', '#9ca3af', '#6b7280', '#d1d5db', '#e5e7eb', '#cbd5e1', // text, grid, smoke
+        '#047857', '#d97706', '#be123c', '#82bbab', '#ecbb83', '#df899e', // the latency line
+        '#fda4af', '#fee0e4', '#fef3c7', '#fed7bf', // no reply, the alert, both
+        '#2563eb', '#ea580c', '#d8e2fb', '#fbe1d3', '#d6cad2', '#92b1f5', '#f5ac86', // traffic
+        '#b91c1c', '#991b1b', '#cc8d8d', // limits, the mark
+    ];
+
     /** Behind the steps where every ping was lost. */
     private const LOST = '#fda4af';
 

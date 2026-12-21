@@ -12,8 +12,9 @@ use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
 
 /**
- * Write and send one formatted alert email. Queued, so drawing its graphs and a slow mail server
- * don't hold up checking the rest of the alerts, and retried when the mail server can't be reached.
+ * Write and send one formatted alert: an email, or a Teams card. Queued, so drawing its graphs and a
+ * slow server don't hold up checking the rest of the alerts, and retried when it can't be reached.
+ * (Named for email, which came first: a new name would lose jobs queued across an upgrade.)
  */
 class DeliverAlertEmailJob implements ShouldQueue
 {
@@ -55,7 +56,7 @@ class DeliverAlertEmailJob implements ShouldQueue
 
     public function failed(Throwable $e): void
     {
-        EngineLog::error('alert: email gave up after retrying', [
+        EngineLog::error('alert: formatted message gave up after retrying', [
             'transport_id' => $this->transportId,
             'error' => OutboundError::reason($e),
         ]);

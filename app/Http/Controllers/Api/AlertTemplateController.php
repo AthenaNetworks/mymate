@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Actions\Alerts\Graphs\AlertGraphs;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\BuiltinTemplate;
+use App\Actions\Alerts\Messages\EmailContent;
 use App\Actions\Alerts\Messages\EmailMessage;
+use App\Actions\Alerts\Messages\TeamsCard;
 use App\Actions\Alerts\Messages\TemplateContent;
 use App\Actions\Alerts\Messages\TemplateRenderer;
 use App\Enums\AlertCondition;
 use App\Enums\MessageFormat;
+use App\Enums\TransportType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Alert\AlertTemplateRequest;
 use App\Http\Resources\AlertTemplateResource;
@@ -63,7 +66,7 @@ class AlertTemplateController extends Controller
      * firing or resolved, in one format. Answers what would be sent, plus syntax errors and
      * warnings (unknown variables or filters) for the editor.
      */
-    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email, AlertGraphs $graphs): JsonResponse
+    public function preview(Request $request, TemplateRenderer $renderer, AlertContext $contexts, EmailMessage $email, TeamsCard $teams, AlertGraphs $graphs): JsonResponse
     {
         $data = $request->validate([
             'content' => ['nullable', 'array'],
@@ -83,7 +86,10 @@ class AlertTemplateController extends Controller
         $context = $contexts->sample($condition, $recovery, $device);
         $rendered = $renderer->render($content, $condition->value, $recovery, $context);
         $options = isset($data['short_max_length']) ? ['short_max_length' => $data['short_max_length']] : [];
-        $out = $email->build($format, $rendered, $options, $recovery, $context);
+        $card = in_array($format, MessageFormat::for(TransportType::Teams), true) ? $teams->build($format, $rendered, $context, $recovery) : null;
+        $out = $card === null
+            ? $email->build($format, $rendered, $options, $recovery, $context)
+            : new EmailContent($rendered->subject, $rendered->subject, view('mail.teams-preview', ['card' => $card['attachments'][0]['content']])->render());
         // The preview has no attachments, so its pictures go inside the HTML.
         $html = $out->html;
         foreach ($out->images as $image) {
@@ -94,6 +100,7 @@ class AlertTemplateController extends Controller
             'subject' => $out->subject,
             'text' => $out->text,
             'html' => $html,
+            'bytes' => $card !== null ? TeamsCard::bytes($card) : null,
             'graphs_available' => $graphs->available(),
             'short' => EmailMessage::cut($rendered->short, EmailMessage::shortMax($options)),
             'short_length' => mb_strlen($rendered->short),

@@ -39,6 +39,32 @@ class SvgToPng
         }
     }
 
+    /**
+     * The same picture in a few kilobytes, for a message with a tight size limit: half the pixels
+     * and only the chart's own colours (needs PHP's gd; without it, the full picture).
+     */
+    public function small(string $svg): ?string
+    {
+        $png = ($this)($svg);
+        $full = $png !== null && function_exists('imagecreatefromstring') ? @imagecreatefromstring($png) : false;
+        if ($full === false) {
+            return $png;
+        }
+        [$w, $h] = [intdiv(imagesx($full), 2), intdiv(imagesy($full), 2)];
+        $half = imagecreatetruecolor($w, $h);
+        imagecopyresampled($half, $full, 0, 0, 0, 0, $w, $h, imagesx($full), imagesy($full));
+        // A palette picked from the picture would merge the pale shades, which carry meaning.
+        $small = imagecreate($w, $h);
+        foreach (ChartSvg::PALETTE as $rgb) {
+            imagecolorallocate($small, ...sscanf($rgb, '#%2x%2x%2x'));
+        }
+        imagecopy($small, $half, 0, 0, 0, 0, $w, $h);
+        ob_start();
+        imagepng($small, null, 9);
+
+        return (string) ob_get_clean();
+    }
+
     private function binary(): ?string
     {
         $configured = config('mymate.alert_graphs.resvg');

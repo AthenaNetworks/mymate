@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Actions\Alerts\SendAlert;
 use App\Actions\Alerts\TransportRejected;
+use App\Enums\MessageFormat;
 use App\Enums\TransportType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Alert\StoreAlertTransportRequest;
@@ -111,20 +112,27 @@ class AlertTransportController extends Controller
     }
 
     /**
-     * The message format fields that were sent. Only email has formats so far, so another type
-     * keeps none (and changing a transport away from email clears them).
+     * The message format fields that were sent. Only email and Teams have formats, so another type
+     * keeps none, and a transport changed from one type to another drops the old one's.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
     private function messageFrom(array $data, string $type, ?AlertTransport $current = null): array
     {
-        if ($type !== TransportType::Email->value) {
+        $formats = array_map(fn (MessageFormat $f) => $f->value, MessageFormat::for(TransportType::from($type)));
+        if ($formats === []) {
             return $current === null || $current->format !== null || $current->alert_template_id !== null
                 ? ['format' => null, 'alert_template_id' => null, 'message_options' => null]
                 : [];
         }
         $out = [];
+        if (isset($data['format']) && ! in_array($data['format'], $formats, true)) {
+            throw ValidationException::withMessages(['format' => 'This type of transport has no such format.']);
+        }
+        if ($current?->format !== null && ! in_array($current->format->value, $formats, true)) {
+            $out = ['format' => null, 'message_options' => null];
+        }
         foreach (['format', 'alert_template_id'] as $key) {
             if (array_key_exists($key, $data)) {
                 $out[$key] = $data[$key];

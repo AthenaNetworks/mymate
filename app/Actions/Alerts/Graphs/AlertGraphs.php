@@ -63,12 +63,13 @@ class AlertGraphs
 
     /**
      * The graphs a message body asks for, by placeholder. A graph with nothing to show (no
-     * readings, no upstream link) is left out.
+     * readings, no upstream link) is left out. `$small` draws them in few bytes, for a transport
+     * with a tight limit.
      *
      * @param  array<string, mixed>  $context  the alert's template context
      * @return array<string, Graph>
      */
-    public function in(string $markdown, array $context, bool $pictures): array
+    public function in(string $markdown, array $context, bool $pictures, bool $small = false): array
     {
         preg_match_all(self::PLACEHOLDER, $markdown, $found, PREG_SET_ORDER);
         $out = [];
@@ -76,7 +77,7 @@ class AlertGraphs
             if (isset($out[$m[0]]) || count($out) >= self::MAX) {
                 continue;
             }
-            $graph = $this->graph($m[1], isset($m[2]) ? (int) $m[2] : null, $context, $pictures);
+            $graph = $this->graph($m[1], isset($m[2]) ? (int) $m[2] : null, $context, $pictures, $small);
             if ($graph !== null) {
                 $out[$m[0]] = $graph;
             }
@@ -105,11 +106,11 @@ class AlertGraphs
     }
 
     /** @param array<string, mixed> $context */
-    private function graph(string $name, ?int $window, array $context, bool $pictures): ?Graph
+    private function graph(string $name, ?int $window, array $context, bool $pictures, bool $small): ?Graph
     {
         // Several transports can send the same alert: draw it once.
         $event = (int) ($context['alert']['id'] ?? 0);
-        $key = "alert-graph:{$event}:".($context['alert']['status'] ?? '').":{$name}:".($window ?? 'auto');
+        $key = "alert-graph:{$event}:".($context['alert']['status'] ?? '').":{$name}:".($window ?? 'auto').($small ? ':small' : '');
         if ($event > 0 && $pictures && is_array($hit = Cache::get($key))) {
             return new Graph($name, self::LABELS[$name], $hit['url'], $hit['alt'], base64_decode($hit['png']));
         }
@@ -138,7 +139,7 @@ class AlertGraphs
         if ($drawing === null) {
             return null;
         }
-        $png = $pictures ? $this->draw($drawing['svg'], $context, $from, $to, $start, $end) : null;
+        $png = $pictures ? $this->draw($drawing['svg'], $context, $from, $to, $start, $end, $small) : null;
         if ($png !== null && $event > 0) {
             Cache::put($key, ['url' => $drawing['url'], 'alt' => $drawing['alt'], 'png' => base64_encode($png)], 600);
         }
@@ -150,13 +151,13 @@ class AlertGraphs
      * @param  \Closure(ChartSvg): string  $svg
      * @param  array<string, mixed>  $context
      */
-    private function draw(\Closure $svg, array $context, int $from, int $to, int $start, ?int $end): ?string
+    private function draw(\Closure $svg, array $context, int $from, int $to, int $start, ?int $end, bool $small): ?string
     {
         if (! $this->png->available()) {
             return null;
         }
         // In a big outage the first emails get pictures and the rest links, so mail keeps moving.
-        $draw = fn () => ($this->png)($svg(new ChartSvg(
+        $draw = fn () => $this->png->{$small ? 'small' : '__invoke'}($svg(new ChartSvg(
             $from, $to, $start, $end, (string) $context['timezone'],
             (($context['alert']['kind'] ?? null) === 'device_down' ? 'down ' : 'since ').$context['alert']['started_at']->format('H:i'),
         )));

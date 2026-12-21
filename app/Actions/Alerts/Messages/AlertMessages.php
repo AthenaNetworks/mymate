@@ -6,12 +6,13 @@ use App\Enums\AlertCondition;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\AlertTransport;
+use App\Support\EngineLog;
 
 /**
  * Formatted alert messages for transports that have a message format: builds the alert's
  * context, renders the transport's template (or the built-in one) and shapes the result for the
- * transport. Only email has formats on this branch; a chat transport's adapter would sit beside
- * {@see EmailMessage} and reuse the context and the renderer.
+ * transport: {@see EmailMessage} for email, {@see TeamsCard} for Teams. Another chat transport's
+ * adapter would sit beside them and reuse the context and the renderer.
  */
 class AlertMessages
 {
@@ -19,6 +20,7 @@ class AlertMessages
         private AlertContext $contexts,
         private TemplateRenderer $renderer,
         private EmailMessage $email,
+        private TeamsCard $teams,
     ) {}
 
     /** @return array<string, mixed> */
@@ -38,6 +40,49 @@ class AlertMessages
         );
 
         return $this->email->build($transport->format, $rendered, $transport->message_options ?? [], $recovery, $context);
+    }
+
+    /**
+     * A Teams message in the transport's format.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    public function teams(AlertTransport $transport, array $context, bool $recovery, string $prefix = ''): array
+    {
+        $rendered = $this->renderer->render($transport->template?->content, $context['alert']['kind'] ?? null, $recovery, $context);
+
+        return $this->teams->build(
+            $transport->format,
+            new RenderedMessage($prefix.$rendered->subject, $rendered->markdown, $rendered->short, $rendered->fallback),
+            $context, $recovery,
+        );
+    }
+
+    /**
+     * What a Teams transport without a format sends: the subject a formatted email would have,
+     * and the alert's message under it unless that only says the same.
+     *
+     * @return array<string, mixed>
+     */
+    public function simpleTeams(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): array
+    {
+        try {
+            $context = $this->contexts->forEvent($policy, $event, $recovery);
+            $title = $this->renderer->render(null, $context['alert']['kind'] ?? null, $recovery, $context)->subject;
+        } catch (\Throwable $e) {
+            EngineLog::warning('alert: Teams title failed, sent the message alone', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+
+            return TeamsCard::simple($recovery ? "✅ Resolved: {$text}" : $text); // never lose the alert to its wording
+        }
+
+        return TeamsCard::simple($title, str_contains($title, $event->message) || $policy->condition === AlertCondition::DeviceDown ? '' : $text);
+    }
+
+    /** @return array<string, mixed> */
+    public function testTeams(AlertTransport $transport): array
+    {
+        return $this->teams($transport, $this->contexts->sample(AlertCondition::DeviceDown, false), false, '[TEST] ');
     }
 
     /** What a formatted transport's Test button sends: the sample device-down alert. */

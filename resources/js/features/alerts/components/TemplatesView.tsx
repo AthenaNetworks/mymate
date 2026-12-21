@@ -33,6 +33,14 @@ const SHORT_LIMIT = 160;
 const conditionLabel = (k: VersionKey) => (k === 'general' ? 'General' : ALERT_CONDITIONS.find((c) => c.value === k)?.label ?? k);
 const emptyPart = (): AlertTemplatePart => ({ subject: '', body: '', short: '' });
 
+const PREVIEW_NAMES: Record<MessageFormat, string> = {
+    rich: 'Rich email',
+    plain: 'Plain email',
+    short: 'Short (SMS)',
+    card: 'Teams detail',
+    summary: 'Teams summary',
+};
+
 /**
  * The variables a template can use (App\Actions\Alerts\Messages\AlertContext), grouped for the
  * editor. Clicking one puts `insert` at the cursor of the last field that had focus.
@@ -644,9 +652,9 @@ function TemplateEditor({
                 </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-                {(['rich', 'plain', 'short'] as MessageFormat[]).map((f) => (
+                {(Object.keys(PREVIEW_NAMES) as MessageFormat[]).map((f) => (
                     <button key={f} onClick={() => setFormat(f)} className={pill(format === f)}>
-                        {f === 'rich' ? 'Rich email' : f === 'plain' ? 'Plain email' : 'Short (SMS)'}
+                        {PREVIEW_NAMES[f]}
                     </button>
                 ))}
                 {version === 'general' && (
@@ -669,9 +677,9 @@ function TemplateEditor({
                     This template fails to render, so an alert would use the built-in template. That is what is shown.
                 </p>
             )}
-            {format === 'rich' && problems?.graphs_available === false && (
+            {(format === 'rich' || format === 'card') && problems?.graphs_available === false && (
                 <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-white/55 ring-1 ring-white/10">
-                    This server can't draw graphs because resvg isn't installed (see BUILD.md), so emails link to them instead.
+                    This server can't draw graphs because resvg isn't installed (see BUILD.md), so messages link to them instead.
                 </p>
             )}
             {!problems ? (
@@ -690,12 +698,17 @@ function TemplateEditor({
                 <div className="overflow-hidden rounded-xl ring-1 ring-white/[0.08]">
                     <div className="space-y-0.5 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs">
                         <div className="text-white/45">
-                            Subject: <span className="font-medium text-white">{problems.subject}</span>
+                            {format === 'card' || format === 'summary' ? 'Title' : 'Subject'}: <span className="font-medium text-white">{problems.subject}</span>
                         </div>
+                        {problems.bytes !== null && (
+                            <div className="text-white/45">
+                                {(problems.bytes / 1000).toFixed(1)} of the 28 KB Teams takes. Graphs that don't fit become buttons. Teams' own look differs a little.
+                            </div>
+                        )}
                     </div>
-                    {format === 'rich' && problems.html ? (
+                    {problems.html ? (
                         // Sandboxed (no scripts, no same-origin): the HTML is ours, but names in it come from the network.
-                        <iframe title="Rich email preview" sandbox="" srcDoc={problems.html} className="h-[640px] w-full bg-white" />
+                        <iframe title={`${PREVIEW_NAMES[format]} preview`} sandbox="" srcDoc={problems.html} className="h-[640px] w-full bg-white" />
                     ) : (
                         <pre className="max-h-[640px] overflow-auto bg-black/30 p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-white/85">{problems.text}</pre>
                     )}

@@ -30,9 +30,20 @@ final class MarkdownOutput
      */
     public static function text(string $markdown): string
     {
+        $root = self::dom($markdown);
+        $text = $root !== null ? self::blocks($root) : '';
+        $text = (string) preg_replace("/[ \t]+\n/", "\n", $text);
+        $text = (string) preg_replace("/\n{3,}/", "\n\n", $text);
+
+        return trim($text);
+    }
+
+    /** The body as a DOM tree (one div), for the outputs that aren't HTML. */
+    public static function dom(string $markdown): ?DOMElement
+    {
         $html = self::html($markdown);
         if ($html === '') {
-            return '';
+            return null;
         }
         $doc = new DOMDocument;
         $prev = libxml_use_internal_errors(true);
@@ -40,12 +51,7 @@ final class MarkdownOutput
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
 
-        $root = $doc->getElementsByTagName('div')->item(0);
-        $text = $root !== null ? self::blocks($root) : '';
-        $text = (string) preg_replace("/[ \t]+\n/", "\n", $text);
-        $text = (string) preg_replace("/\n{3,}/", "\n\n", $text);
-
-        return trim($text);
+        return $doc->getElementsByTagName('div')->item(0);
     }
 
     private static function blocks(DOMNode $node): string

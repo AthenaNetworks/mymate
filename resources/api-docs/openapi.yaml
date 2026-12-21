@@ -2205,7 +2205,7 @@ paths:
                 content: { $ref: "#/components/schemas/AlertTemplateContent" }
                 condition: { type: string, description: "An alert policy condition. Default device_down." }
                 recovery: { type: boolean, default: false }
-                format: { type: string, enum: [short, plain, rich], default: rich }
+                format: { type: string, enum: [short, plain, rich, card, summary], default: rich }
                 device_id: { type: integer, nullable: true }
                 short_max_length: { type: integer, minimum: 40, maximum: 1000, nullable: true }
       responses:
@@ -2221,7 +2221,8 @@ paths:
                     properties:
                       subject: { type: string }
                       text: { type: string }
-                      html: { type: string, nullable: true, description: "Rich format only. Graphs are data: images here, and inline attachments in the email." }
+                      html: { type: string, nullable: true, description: "Rich format, and a likeness of the card for card and summary. Graphs are data: images here, and inline attachments in the email." }
+                      bytes: { type: integer, nullable: true, description: "card and summary: the size of the message as sent (Teams takes 28 KB)." }
                       graphs_available: { type: boolean, description: "This server has resvg, so it can draw graphs. Without it, messages link to them." }
                       short: { type: string }
                       short_length: { type: integer, description: "Length of the short line before it is cut." }
@@ -2235,7 +2236,7 @@ paths:
     post:
       tags: [Alerts]
       summary: Send a test alert
-      description: Admin only. Rate limited (6/min). An email transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
+      description: Admin only. Rate limited (6/min). An email or Teams transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
       responses:
         "200":
           description: Delivered.
@@ -3773,7 +3774,7 @@ components:
         name: { type: string }
         type: { type: string, enum: [email, slack, teams, messenger, webhook, discord, telegram, pagerduty, nocgenie] }
         enabled: { type: boolean }
-        format: { type: string, enum: [short, plain, rich], nullable: true, description: "Email only. Null sends the one-line message." }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "short, plain and rich for email; card and summary for Teams. Null sends the one-line message." }
         alert_template_id: { type: integer, nullable: true, description: "Null uses the built-in template." }
         message_options: { $ref: "#/components/schemas/MessageOptions" }
     MessageOptions:
@@ -3837,7 +3838,7 @@ components:
             `sustained_minutes`. `alert.dedupe_key` is stable for the life of the
             condition; `message` can change while it fires, so pair on the key. `nocgenie` POSTs
             the same body to `<nocgenie_url>/api/v1/inbound` with the token in `X-NOCgenie-Token`,
-            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack, Teams, Messenger and Discord get only the text.
+            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack, Messenger and Discord get only the text; Teams gets a card.
         enabled: { type: boolean }
         email: { type: string, format: email, description: "Required for type=email." }
         webhook_url: { type: string, format: uri, description: "Required for slack/teams/messenger/webhook/discord." }
@@ -3846,7 +3847,7 @@ components:
         pagerduty_key: { type: string, description: "Required for type=pagerduty." }
         nocgenie_token: { type: string, description: "Required for type=nocgenie. The token from NOCgenie's My Mate integration." }
         nocgenie_url: { type: string, format: uri, description: "type=nocgenie only: a self-hosted NOCgenie. Blank means https://app.nocgenie.com." }
-        format: { type: string, enum: [short, plain, rich], nullable: true, description: "type=email only (ignored for others). Null sends the one-line message." }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "type=email: short, plain or rich. type=teams: card or summary. Ignored for other types. Null sends the one-line message." }
         alert_template_id: { type: integer, nullable: true }
         message_options: { $ref: "#/components/schemas/MessageOptions" }
 

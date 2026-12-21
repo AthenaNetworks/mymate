@@ -4,6 +4,7 @@ namespace App\Actions\Alerts;
 
 use App\Actions\Alerts\Messages\AlertMessages;
 use App\Actions\Alerts\Messages\EmailContent;
+use App\Actions\Alerts\Messages\TeamsCard;
 use App\Enums\TransportType;
 use App\Jobs\DeliverAlertEmailJob;
 use App\Jobs\DeliverNocgenieAlertJob;
@@ -15,6 +16,7 @@ use App\Support\EngineLog;
 use App\Support\MailSettings;
 use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\HtmlString;
@@ -50,14 +52,18 @@ class SendAlert
 
                     continue;
                 }
-                if ($transport->format !== null && $transport->type === TransportType::Email) {
+                if ($transport->isFormatted()) {
                     // Queued: it may draw graphs, and it marks the event delivered itself.
                     DeliverAlertEmailJob::dispatch($transport->id, $event->id, false);
                     $queued = true;
 
                     continue;
                 }
-                $this->deliver($transport, $text, $context);
+                if ($transport->type === TransportType::Teams) {
+                    $this->post($transport->config, $this->messages->simpleTeams($policy, $event, false, $text));
+                } else {
+                    $this->deliver($transport, $text, $context);
+                }
                 $delivered = true;
             } catch (\Throwable $e) {
                 EngineLog::error('alert: transport failed', [
@@ -94,12 +100,16 @@ class SendAlert
 
                     continue;
                 }
-                if ($transport->format !== null && $transport->type === TransportType::Email) {
+                if ($transport->isFormatted()) {
                     DeliverAlertEmailJob::dispatch($transport->id, $event->id, true);
 
                     continue;
                 }
-                $this->deliver($transport, $message, $context);
+                if ($transport->type === TransportType::Teams) {
+                    $this->post($transport->config, $this->messages->simpleTeams($policy, $event, true, $event->message));
+                } else {
+                    $this->deliver($transport, $message, $context);
+                }
             } catch (\Throwable $e) {
                 EngineLog::error('alert: recovery transport failed', [
                     'transport_id' => $transport->id,
@@ -241,7 +251,7 @@ class SendAlert
                 $m->to($config['email'])->subject('My Mate alert');
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
-            // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).
+            // accepts a {"text": ...} POST - one path for every such URL transport (Teams takes a card instead).
             //  SSRF hardening: re-check the target immediately before sending, send to the
             // addresses that were checked (a second lookup could answer differently - DNS
             // rebinding) and never follow a redirect (a validated public URL could otherwise
@@ -250,7 +260,7 @@ class SendAlert
             // Teams webhooks are Power Automate Workflows now (the Office 365 connectors are
             // retired), and those only post an Adaptive Card. A bare {"text"} is accepted with a
             // 2xx and then fails inside the flow, so nothing arrives (GitHub #84).
-            TransportType::Teams => $this->deliverWebhook($config, $message, extra: self::teamsCard($message)),
+            TransportType::Teams => $this->post($config, TeamsCard::simple($message)),
             // The generic Webhook also gets the structured fields (see webhookContext()).
             TransportType::Webhook => $this->deliverWebhook($config, $message, extra: $context ?? self::testContext()),
             // NOCgenie takes the same body as the generic Webhook, with its token in a header.
@@ -263,13 +273,17 @@ class SendAlert
     }
 
     /**
-     * What the Test button sends: the usual one-line test message, or for an email transport
+     * What the Test button sends: the usual one-line test message, or for a transport
      * with a message format, the sample alert written by its template.
      */
     public function sendTest(AlertTransport $transport): void
     {
-        if ($transport->format !== null && $transport->type === TransportType::Email) {
-            $this->deliverEmail($transport, $this->messages->testEmail($transport));
+        if ($transport->isFormatted()) {
+            if ($transport->type === TransportType::Teams) {
+                $this->post($transport->config, $this->messages->testTeams($transport));
+            } else {
+                $this->deliverEmail($transport, $this->messages->testEmail($transport));
+            }
 
             return;
         }
@@ -280,6 +294,20 @@ class SendAlert
     public function deliverFormatted(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
     {
         $context = $this->messages->context($policy, $event, $recovery);
+        if ($transport->type === TransportType::Teams) {
+            try {
+                $this->post($transport->config, $this->messages->teams($transport, $context, $recovery), timeout: 15);
+            } catch (RequestException $e) {
+                if (! in_array($e->response->status(), [400, 413], true)) {
+                    throw $e;
+                }
+                // It won't take the card (too big, or something in it): the plain one still says it.
+                EngineLog::warning('alert: Teams refused the card, sent the plain message', ['transport_id' => $transport->id, 'error' => OutboundError::reason($e)]);
+                $this->post($transport->config, $this->messages->simpleTeams($policy, $event, $recovery, $event->message), timeout: 15);
+            }
+
+            return;
+        }
         $this->deliverEmail($transport, $this->messages->email($transport, $context, $recovery));
     }
 
@@ -313,6 +341,15 @@ class SendAlert
      */
     private function deliverWebhook(array $config, string $message, string $key = 'text', array $extra = []): void
     {
+        $this->post($config, [$key => $message] + $extra);
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @param  array<string, mixed>  $body
+     */
+    private function post(array $config, array $body, int $timeout = 30): void
+    {
         $url = (string) ($config['webhook_url'] ?? '');
 
         $target = OutboundHostGuard::inspectUrl($url);
@@ -325,30 +362,7 @@ class SendAlert
             throw new RuntimeException('Webhook target is not a safe outbound destination.');
         }
 
-        Http::asJson()->withoutRedirecting()->withOptions($target->pinned())->post($url, [$key => $message] + $extra)->throw();
-    }
-
-    /**
-     * The Workflows "post to a channel when a webhook request is received" envelope: a message
-     * with one Adaptive Card attachment holding the alert text.
-     *
-     * @return array<string, mixed>
-     */
-    private static function teamsCard(string $message): array
-    {
-        return [
-            'type' => 'message',
-            'attachments' => [[
-                'contentType' => 'application/vnd.microsoft.card.adaptive',
-                'contentUrl' => null,
-                'content' => [
-                    '$schema' => 'http://adaptivecards.io/schemas/adaptive-card.json',
-                    'type' => 'AdaptiveCard',
-                    'version' => '1.2',
-                    'body' => [['type' => 'TextBlock', 'text' => $message, 'wrap' => true]],
-                ],
-            ]],
-        ];
+        Http::asJson()->timeout($timeout)->withoutRedirecting()->withOptions($target->pinned())->post($url, $body)->throw();
     }
 
     /** What the Test button sends in place of an alert's structured fields. @return array<string, mixed> */
