@@ -18,6 +18,9 @@ class AlertTransportResource extends JsonResource
             'name' => $this->name,
             'type' => $this->type->value,
             'enabled' => $this->enabled,
+            'format' => $this->format?->value,
+            'alert_template_id' => $this->alert_template_id,
+            'message_options' => $this->message_options,
         ];
     }
 }

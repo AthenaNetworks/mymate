@@ -2,6 +2,8 @@
 
 namespace App\Actions\Alerts;
 
+use App\Actions\Alerts\Messages\AlertMessages;
+use App\Actions\Alerts\Messages\EmailContent;
 use App\Enums\TransportType;
 use App\Jobs\DeliverNocgenieAlertJob;
 use App\Models\AlertEvent;
@@ -14,6 +16,7 @@ use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\HtmlString;
 use RuntimeException;
 
 /**
@@ -26,7 +29,7 @@ class SendAlert
     /** The hosted NOCgenie service; a transport can point at a self-hosted one instead. */
     public const NOCGENIE_URL = 'https://app.nocgenie.com';
 
-    public function __construct(private MailSettings $mail) {}
+    public function __construct(private MailSettings $mail, private AlertMessages $messages) {}
 
     public function send(AlertPolicy $policy, AlertEvent $event): void
     {
@@ -34,6 +37,7 @@ class SendAlert
         $queued = false;
         $text = $this->firingText($event);
         $context = $this->webhookContext('alert.firing', $policy, $event);
+        $templateContext = null; // built once, on the first transport with a message format
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
             try {
@@ -45,7 +49,12 @@ class SendAlert
 
                     continue;
                 }
-                $this->deliver($transport, $text, $context);
+                if ($transport->format !== null && $transport->type === TransportType::Email) {
+                    $templateContext ??= $this->messages->context($policy, $event, false);
+                    $this->deliverEmail($transport, $this->messages->email($transport, $templateContext, false));
+                } else {
+                    $this->deliver($transport, $text, $context);
+                }
                 $delivered = true;
             } catch (\Throwable $e) {
                 EngineLog::error('alert: transport failed', [
@@ -73,6 +82,7 @@ class SendAlert
     {
         $message = $this->recoveryText($event);
         $context = $this->webhookContext('alert.resolved', $policy, $event);
+        $templateContext = null;
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
             try {
@@ -81,7 +91,12 @@ class SendAlert
 
                     continue;
                 }
-                $this->deliver($transport, $message, $context);
+                if ($transport->format !== null && $transport->type === TransportType::Email) {
+                    $templateContext ??= $this->messages->context($policy, $event, true);
+                    $this->deliverEmail($transport, $this->messages->email($transport, $templateContext, true));
+                } else {
+                    $this->deliver($transport, $message, $context);
+                }
             } catch (\Throwable $e) {
                 EngineLog::error('alert: recovery transport failed', [
                     'transport_id' => $transport->id,
@@ -242,6 +257,37 @@ class SendAlert
             TransportType::Telegram => $this->deliverTelegram($config, $message),
             TransportType::Pagerduty => $this->deliverPagerduty($config, $message),
         };
+    }
+
+    /**
+     * What the Test button sends: the usual one-line test message, or for an email transport
+     * with a message format, the sample alert written by its template.
+     */
+    public function sendTest(AlertTransport $transport): void
+    {
+        if ($transport->format !== null && $transport->type === TransportType::Email) {
+            $this->deliverEmail($transport, $this->messages->testEmail($transport));
+
+            return;
+        }
+        $this->deliver($transport, 'My Mate test alert - this transport is working.');
+    }
+
+    /**
+     * An email with a message format: its own subject, and an HTML part for the rich format
+     * beside the text one. Through the same mailer as the one-line email.
+     */
+    public function deliverEmail(AlertTransport $transport, EmailContent $content): void
+    {
+        $to = $transport->config['email'] ?? null;
+        $mailer = Mail::mailer($this->mail->apply());
+        $address = fn ($m) => $m->to($to)->subject($content->subject);
+
+        if ($content->html !== null) {
+            $mailer->send(['html' => new HtmlString($content->html), 'raw' => $content->text], [], $address);
+        } else {
+            $mailer->raw($content->text, $address);
+        }
     }
 
     /**

@@ -8,6 +8,7 @@
     "require": {
         "php": "^8.3",
         "evilfreelancer/routeros-api-php": "^1.7",
+        "keepsuit/liquid": "^0.14.1",
         "laravel/framework": "^13.8",
         "laravel/horizon": "^5.47",
         "laravel/passkeys": "^0.2.1",
