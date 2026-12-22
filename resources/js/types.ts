@@ -496,7 +496,9 @@ export type AlertConditionType =
     | 'agent_down'
     | 'optical_power'
     | 'poll_failed'
-    | 'syslog_match';
+    | 'syslog_match'
+    | 'connection_health'
+    | 'site_health';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -710,6 +712,22 @@ export interface AlertPolicyParams {
     min_count?: number;
     quiet_minutes?: number;
     notify_recovery?: boolean;
+    // Trial run: record the alerts as shadow events, deliver nothing.
+    shadow?: boolean;
+    // connection_health: how far above usual counts.
+    latency_margin_ms?: number;
+    latency_margin_pct?: number;
+    latency_ratio?: number;
+    loss_pct?: number;
+    loss_critical_pct?: number;
+    loss_ratio?: number;
+    flap_drops?: number;
+    upstream_grace_minutes?: number;
+    // site_health: restarts that count, and how much slower than the rest of the site.
+    restart_count?: number;
+    restart_hours?: number;
+    segment_margin_ms?: number;
+    segment_margin_pct?: number;
 }
 
 export interface AlertPolicy {
@@ -751,8 +769,14 @@ export interface AlertEvent {
     policy_name: string | null;
     condition: string | null;
     status: 'firing' | 'resolved';
+    device_id: number | null; // the device the alert is about; null for agents and the like
     message: string;
+    cause: string | null; // e.g. provider, saturated, path_change, flapping, port_speed, failover
+    evidence: Record<string, unknown> | null; // the numbers behind the alert, for its graphs
+    root_event_id: number | null; // the upstream alert this one is grouped under
+    shadow: boolean; // recorded by a policy on trial, never delivered
     delivered: boolean;
+    breach_started_at: string | null;
     fired_at: string;
     resolved_at: string | null;
     acknowledged_at: string | null;

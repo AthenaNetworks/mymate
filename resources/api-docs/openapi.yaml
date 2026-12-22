@@ -2070,6 +2070,40 @@ paths:
               schema:
                 type: object
                 properties: { data: { $ref: "#/components/schemas/AlertEvent" } }
+  /site-health/slow:
+    get:
+      tags: [Alerts]
+      summary: Devices slow to answer
+      description: >-
+        Devices the site_health condition found slower than the rest of their site but didn't alert on:
+        nothing around them was slow too (reason `alone`, most likely their own reply delay), or the site's
+        WAN was full (`wan_busy`). From the condition's last run, kept 15 minutes; empty when no site_health
+        policy is enabled. A restricted operator gets only their own devices.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      at: { type: string, format: date-time, nullable: true }
+                      devices:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device_id: { type: integer }
+                            name: { type: string, nullable: true }
+                            mgmt_ip: { type: string, nullable: true }
+                            site: { type: string }
+                            excess_ms: { type: number, description: "How much more it slowed than the rest of the site." }
+                            p10_ms: { type: number }
+                            usual_p10_ms: { type: number }
+                            reason: { type: string, enum: [alone, wan_busy] }
   /alert-transports:
     get:
       tags: [Alerts]
@@ -3606,7 +3640,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health]
         params:
           type: object
           properties:
@@ -3626,8 +3660,21 @@ components:
         policy_name: { type: string, nullable: true }
         condition: { type: string, nullable: true }
         status: { type: string }
+        device_id: { type: integer, nullable: true, description: "The device the alert is about; null for agent, probe and other non-device alerts." }
         message: { type: string, nullable: true }
+        cause:
+          type: string
+          nullable: true
+          description: "Likely cause, for conditions that name one: provider, saturated, path_change, flapping, port_speed, failover (connection_health); restarting, port_speed, segment (site_health)."
+        evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: "The figures behind the alert (connection health: the window and usual latency/loss, drops, WAN port traffic with its interface_id and device_id)."
+        root_event_id: { type: integer, nullable: true, description: "The upstream alert this one is grouped under." }
+        shadow: { type: boolean, description: "Recorded by a policy on trial; never delivered." }
         delivered: { type: boolean }
+        breach_started_at: { type: string, format: date-time, nullable: true }
         fired_at: { type: string, format: date-time, nullable: true }
         resolved_at: { type: string, format: date-time, nullable: true }
         acknowledged_at: { type: string, format: date-time, nullable: true }

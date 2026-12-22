@@ -13,6 +13,66 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Baselines: every night My Mate works out each device's usual latency, latency floor, loss and
+  jitter over the last week, and each WAN port's usual speed and daily traffic peak over the last
+  30 days (a port is WAN when its description starts with "wan", "wan1", "WAN3 ..." and so on).
+  Nothing uses them yet: they are the groundwork for alerts that fire when a connection is worse
+  than it usually is. Run `mymate:baselines:build` to build them now; settings are under
+  `mymate.baselines` (`MYMATE_BASELINES_*`).
+- Port speed history: every time a port comes up at a different speed (1000 to 100 Mb/s, say),
+  My Mate records the old speed, the new one and when, in `interface_speed_changes`. A port that
+  reads no speed while it's down isn't counted as a change, so flapping ports don't fill it up,
+  and 1000 → down → 100 is recorded as one change. Existing ports start with their current speed.
+- Try an alert policy out before it notifies anyone: set `shadow` in a policy's params and its
+  alerts are recorded as usual but never sent, announced, or shown with the real alerts. List them
+  with `GET /api/alert-events?shadow=only`. An alert keeps the mode it started in. Alerts can also
+  now carry the numbers behind them, what the problem looks like, and the upstream alert they're
+  grouped under, for the connection health alerts to come.
+- Connection health alerts (new condition `connection_health`): an internet connection that's
+  worse than it usually is. It watches internet devices and devices with a port described "WAN...",
+  against each one's nightly baseline, and reports latency up (the fastest pings of the last
+  10 minutes well over their usual spread), loss (3% or more over the last hour and at least 10× the
+  usual, 5% is critical), flapping (went down 3 times in 30 minutes, however briefly) and a WAN port that
+  negotiated slower than it was in the last 30 days. Each alert says what it saw, the usual figures,
+  the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
+  speed. Down devices are left to device-down policies, except that flapping is still counted while a
+  device is down, so a link that keeps dropping alerts even when the policy waits before it fires.
+  An alert that has fired stays open while its device is down: it can only recover once the device
+  is back.
+  The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page has a
+  Trial run checkbox for any policy and lists what policies on trial would have sent.
+- Connection health alerts are grouped by upstream: when a device's upstream (its parent, or the
+  internet device it's linked to) is unhealthy too, its alert is listed under the upstream's alert,
+  which names it, instead of being sent on its own. A device with an upstream waits 20 minutes
+  (a policy setting) before it alerts alone, so an upstream that crosses the line a little later
+  still takes it in. If the upstream recovers and the device doesn't, the device's alert is sent
+  then. A router that gets worse while one of its internet connections is down is reported as a
+  failover (a paused connection doesn't count as down). The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
+- Connection health alerts have graphs: the graph button on an alert in the Recent or Trial runs
+  list opens small latency, packet loss and WAN traffic graphs, from three hours before the alert to
+  an hour after it cleared (live while it's firing). The breach is shaded, and the device's usual
+  latency and loss, the limits it was judged against and the port speed are drawn as lines. An
+  internet device's traffic is taken from the router port at the other end of its link. "Device
+  graphs" opens the device page's Graphs tab on the same stretch of time. The alert events API now
+  also gives each alert's `device_id` and `breach_started_at`.
+- Site health alerts (new condition `site_health`): problems inside a site, behind its router. It
+  watches switches, access points, servers and the rest, and reports a device that restarted twice
+  or more in 24 hours (restarts during a firmware upgrade don't count; devices that restart with
+  the switch above them are listed under its alert), an uplink that negotiated slower than it was
+  in the last 30 days, and a slow segment: a device and the devices behind it (or two or more
+  devices on one switch) that have slowed more than the rest of their site. A device that is slow
+  on its own, or a site whose WAN is full, isn't alerted: it goes on the new "Slow to answer" list on
+  the Alerts page (`GET /api/site-health/slow`). A site is the devices' Site, else everything behind
+  one router, else their address block (`MYMATE_SITE_BLOCK`: auto, a prefix length, or off). The
+  thresholds are policy settings; a new policy starts as a trial run held 30 minutes. As with
+  connection health, an alert doesn't recover while its device is down. The alert
+  graphs show these alerts too (latency for a slow segment, traffic for an uplink).
+
+### Fixed
+- Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power
+  policy, for example, reset it to Rx, below, -25 dBm.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
