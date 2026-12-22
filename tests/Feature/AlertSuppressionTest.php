@@ -12,7 +12,10 @@ use App\Models\AlertPolicy;
 use App\Models\AlertSuppression;
 use App\Models\AlertTransport;
 use App\Models\Device;
+use App\Models\DeviceMapPosition;
 use App\Models\MaintenanceWindow;
+use App\Models\Map;
+use App\Models\MapShare;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
@@ -279,6 +282,30 @@ class AlertSuppressionTest extends TestCase
         $this->assertTrue((new DeviceStatusChanged($device))->broadcastWith()['alerts_suppressed']);
         $entry->update(['conditions' => ['probe_down']]);
         $this->assertFalse((new DeviceStatusChanged($device))->broadcastWith()['alerts_suppressed']);
+    }
+
+    public function test_a_public_wallboard_shows_the_bell_and_stays_quiet_without_saying_why(): void
+    {
+        $map = Map::factory()->create();
+        $share = MapShare::create(['map_id' => $map->id, 'token' => MapShare::newToken(), 'enabled' => true]);
+        $devices = collect(['HELD', 'PORTS ONLY', 'OVER', 'NORMAL'])->mapWithKeys(fn (string $n) => [$n => $this->device($n)]);
+        foreach ($devices as $d) {
+            DeviceMapPosition::create(['device_id' => $d->id, 'map_id' => $map->id, 'x' => 0, 'y' => 0]);
+        }
+        AlertSuppression::factory()->create(['device_id' => $devices['HELD']->id, 'reason' => 'Private reason']);
+        AlertSuppression::factory()->create(['device_id' => $devices['PORTS ONLY']->id, 'conditions' => [AlertCondition::InterfaceDown->value]]);
+        AlertSuppression::factory()->create(['device_id' => $devices['OVER']->id, 'starts_at' => now()->subHours(2), 'expires_at' => now()->subMinute()]);
+
+        $res = $this->getJson("/api/public/wall/{$share->token}/devices")->assertOk();
+
+        $this->assertEquals([
+            'HELD' => [true, true],
+            'PORTS ONLY' => [true, false], // it going down is still announced
+            'OVER' => [false, false],
+            'NORMAL' => [false, false],
+        ], collect($res->json('data'))->mapWithKeys(fn (array $d) => [$d['name'] => [$d['alerts_suppressed'], $d['sounds_off']]])->all());
+        $this->assertStringNotContainsString('Private reason', $res->getContent());
+        $this->assertStringNotContainsString('expires_at', $res->getContent());
     }
 
     public function test_adding_several_devices_skips_the_unmonitored_and_updates_the_listed(): void

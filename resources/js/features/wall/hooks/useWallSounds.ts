@@ -20,6 +20,7 @@ export function useWallSounds(devices: Device[] | undefined): void {
         last.current = new Map(devices.map((d) => [d.id, d.status]));
         if (prev === null) return;
         for (const d of devices) {
+            if (d.sounds_off) continue; // alert suppressed: still shown, but quiet
             const was = prev.get(d.id);
             if (!was || was === d.status || was === 'unknown' || d.status === 'unknown') continue;
             const name = d.alias?.trim() || d.name;

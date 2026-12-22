@@ -21,6 +21,8 @@ of commit subjects.
   needs a reason and an end time. A device that stays down for 15 minutes is still reported (adjustable,
   and optional per device), and when suppression ends you get one message with whatever is still wrong. A
   crossed-out bell marks these devices on the maps, and their device page says why they're quiet.
+  Shared wallboard links show the bell too, without the reason, and make no sound for a device whose
+  down alerts are held.
 - Flapping devices can be alert suppressed by themselves (off by default: Alerts → Suppression →
   Defaults). When a connection health policy alerts that a device keeps dropping, it goes on the list
   and everyone that policy notifies is told once, even if several policies see it. It comes off after
