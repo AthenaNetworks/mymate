@@ -301,6 +301,88 @@ class ConnectionHealthAlertTest extends TestCase
         $this->assertSame(["device:{$in->id}:health"], AlertEvent::shadowOnly()->pluck('dedupe_key')->all());
     }
 
+    public function test_a_flapping_device_keeps_its_hold_through_the_drops_and_fires_once(): void
+    {
+        $this->policy(['duration_minutes' => 20]);
+        $router = $this->router();
+        $this->baseline($router);
+        // down for two minutes in every five, for hours
+        $this->pings($router, fn (int $i): ?float => $i % 5 < 2 ? null : 21.0, minutes: 90);
+
+        $this->evaluate();
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame('pending', $event->status);
+        $started = $event->breach_started_at;
+
+        // down at one evaluation, up at the next: the same event carries on
+        foreach ([DeviceStatus::Down, DeviceStatus::Up, DeviceStatus::Down] as $status) {
+            $this->later(5);
+            $router->update(['status' => $status]);
+            $this->evaluate();
+            $this->assertSame($event->id, AlertEvent::shadowOnly()->sole()->id);
+        }
+        $this->assertSame('pending', $event->refresh()->status);
+
+        $this->later(6);
+        $this->evaluate();
+
+        $event->refresh();
+        $this->assertSame('firing', $event->status);
+        $this->assertSame('flapping', $event->cause);
+        $this->assertTrue($started->equalTo($event->breach_started_at));
+
+        // and it doesn't clear while the device is up between drops, or down again
+        foreach ([DeviceStatus::Up, DeviceStatus::Down] as $status) {
+            $this->later(5);
+            $router->update(['status' => $status]);
+            $this->evaluate();
+            $this->assertSame('firing', AlertEvent::shadowOnly()->sole()->status);
+        }
+    }
+
+    public function test_a_device_that_went_down_and_stayed_down_is_not_flapping(): void
+    {
+        $this->policy();
+        $router = $this->router(['status' => DeviceStatus::Down]);
+        $this->baseline($router);
+        // it flapped 40 to 60 minutes ago, then went down for good
+        $this->pings($router, fn (int $i): ?float => $i < 40 || in_array($i, [45, 46, 51, 52, 57, 58], true) ? null : 21.0);
+
+        $this->evaluate();
+
+        $this->assertSame(0, AlertEvent::shadowOnly()->count());
+    }
+
+    public function test_a_down_flapping_device_reports_only_the_flapping(): void
+    {
+        $this->policy();
+        $router = $this->router(['status' => DeviceStatus::Down]);
+        $this->baseline($router);
+        $port = $router->interfaces()->sole();
+        $port->update(['speed_mbps' => 1000]);
+        $this->travelTo($this->now->copy()->addSecond());
+        $port->update(['speed_mbps' => 100]); // slower than it was, but the device is down
+        $down = [1, 2, 13, 14, 25, 26];
+        // slow and lossy as well: old news while it's down
+        $this->pings($router, fn (int $i): ?float => in_array($i, $down, true) ? null : 60.0, fn (): float => 10.0);
+
+        $this->evaluate();
+
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame("device:{$router->id}:health", $event->dedupe_key);
+        $this->assertSame(['flapping'], $event->evidence['signals']);
+
+        // back up, the rest counts again
+        $router->update(['status' => DeviceStatus::Up]);
+        AlertEvent::withShadow()->delete();
+        $this->evaluate();
+        $this->assertSame(2, AlertEvent::shadowOnly()->count());
+        $this->assertSame(
+            ['latency', 'loss', 'flapping'],
+            AlertEvent::shadowOnly()->where('dedupe_key', "device:{$router->id}:health")->sole()->evidence['signals'],
+        );
+    }
+
     public function test_a_sustained_policy_waits_and_records_the_numbers_it_fired_with(): void
     {
         $this->policy(['duration_minutes' => 20]);

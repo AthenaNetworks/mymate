@@ -35,8 +35,10 @@ use Illuminate\Support\Facades\DB;
  * busiest), path_change (slower with no loss) or provider (losing packets on a quiet link). A
  * port speed drop is its own event per port (`device:{id}:iface:{id}:speed`), because it tends
  * to last for days and shouldn't hide a later latency problem. Down devices are left to
- * device_down. A device whose upstream is unhealthy too is grouped under the upstream's alert
- * (see group()). The thresholds come from backtests against production ping history.
+ * device_down, except for flapping: a flapping device is down much of the time, and skipping it
+ * then would clear the alert (and restart a policy's hold) on every drop. A device whose upstream
+ * is unhealthy too is grouped under the upstream's alert (see group()). The thresholds come from
+ * backtests against production ping history.
  */
 final class ConnectionHealth
 {
@@ -82,7 +84,11 @@ final class ConnectionHealth
         $wanPorts = $this->wanPorts($targets);
 
         return $this->group($this->health($targets, $wanPorts, $p, $now), $targets, $p)
-            + $this->speedDrops($targets, $wanPorts, $now);
+            + $this->speedDrops($targets, array_filter(
+                $wanPorts,
+                fn (int $id) => $targets[$id]->status !== DeviceStatus::Down,
+                ARRAY_FILTER_USE_KEY,
+            ), $now);
     }
 
     /**
@@ -101,7 +107,7 @@ final class ConnectionHealth
     }
 
     /**
-     * Devices on watch, up or unknown, keyed by id.
+     * Devices on watch, keyed by id. Down ones are included, but only judged for flapping.
      *
      * @param  callable(Builder, string): void  $scope
      * @return array<int, Device>
@@ -113,11 +119,10 @@ final class ConnectionHealth
             ->select('device_id');
 
         $query = Device::query()
-            ->where('status', '!=', DeviceStatus::Down)
             ->where(fn (Builder $q) => $q->where('device_type', DeviceType::Internet)->orWhereIn('id', $wan));
         $scope($query, 'id');
 
-        return $query->get(['id', 'name', 'mgmt_ip', 'device_type'])->keyBy('id')->all();
+        return $query->get(['id', 'name', 'mgmt_ip', 'device_type', 'status'])->keyBy('id')->all();
     }
 
     /**
@@ -248,6 +253,7 @@ final class ConnectionHealth
         foreach ($rows as $r) {
             $id = (int) $r->device_id;
             $b = $baselines[$id] ?? null;
+            $isDown = $targets[$id]->status === DeviceStatus::Down;
             $signals = [];
             $evidence = ['windows' => [
                 'latency_min' => self::LATENCY_WINDOW_MIN,
@@ -268,7 +274,7 @@ final class ConnectionHealth
                     'usual_p90_ms' => round((float) $b->rtt_p90, 2),
                     'limit_ms' => round($limit, 2),
                 ];
-                if ($p10 > $limit && $p10 >= $p['latency_ratio'] * (float) $b->rtt_p10) {
+                if (! $isDown && $p10 > $limit && $p10 >= $p['latency_ratio'] * (float) $b->rtt_p10) {
                     $signals[] = 'latency';
                 }
             }
@@ -284,13 +290,14 @@ final class ConnectionHealth
                     'usual_pct' => round($usual, 3),
                     'limit_pct' => round($limit, 2),
                 ];
-                if ($loss >= $limit) {
+                if (! $isDown && $loss >= $limit) {
                     $signals[] = 'loss';
                     $evidence['loss']['level'] = $loss >= $p['loss_critical_pct'] ? 'critical' : 'warning';
                 }
             }
 
-            // Flapping: drops are drops, baseline or not.
+            // Flapping: drops are drops, baseline or not, and also while the device is in one. A device
+            // that stays down stops counting once its drops are older than the window.
             $drops = (int) $r->drops;
             $evidence['drops'] = $drops;
             if ($drops >= $p['flap_drops']) {

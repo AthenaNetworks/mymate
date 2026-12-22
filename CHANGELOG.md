@@ -36,8 +36,10 @@ of commit subjects.
   usual, 5% is critical), flapping (3 drops of a minute or more in 30 minutes) and a WAN port that
   negotiated slower than it was in the last 30 days. Each alert says what it saw, the usual figures,
   the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
-  speed. The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page
-  has a Trial run checkbox for any policy and lists what policies on trial would have sent.
+  speed. Down devices are left to device-down policies, except that flapping is still counted while a
+  device is down, so a link that keeps dropping alerts even when the policy waits before it fires.
+  The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page has a
+  Trial run checkbox for any policy and lists what policies on trial would have sent.
 - Connection health alerts are grouped by upstream: when a device's upstream (its parent, or the
   internet device it's linked to) is unhealthy too, its alert is listed under the upstream's alert,
   which names it, instead of being sent on its own. A device with an upstream waits 20 minutes
