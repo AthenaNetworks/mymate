@@ -18,10 +18,15 @@ import {
     useSiteKinds,
     useSitesPage,
     type CandidateBy,
+    type SiteDevice,
     type SiteInput,
     type SiteRow,
 } from '../api/sites';
+import { ipKey } from '../lib/ipKey';
 import { card, field, openSites, primaryBtn, quietBtn, td, th } from '../lib/ui';
+import { DeviceBulkBar } from './DeviceBulkBar';
+import { PickBox } from './PickBox';
+import { SortTh, type Sort } from './SortTh';
 
 const TYPE_LABEL: Record<string, string> = { router: 'Router', switch: 'Switch', ap: 'AP', server: 'Server', internet: 'Internet', unknown: 'Unknown' };
 
@@ -81,7 +86,7 @@ export function SitePage({ siteId }: { siteId: number }) {
                 </div>
                 <div className="flex min-w-0 flex-1 basis-[520px] flex-col gap-4">
                     {isAdmin && <AddDevices siteId={site.id} />}
-                    <DeviceTable siteId={site.id} editable={isAdmin} />
+                    <DeviceTable key={site.id} siteId={site.id} siteName={site.name} editable={isAdmin} />
                 </div>
             </div>
 
@@ -368,9 +373,62 @@ function BehindPicker({ siteId, text, onPick }: { siteId: number; text: string; 
     );
 }
 
-function DeviceTable({ siteId, editable }: { siteId: number; editable: boolean }) {
+type SortCol = 'device' | 'address' | 'type' | 'status' | 'source';
+
+const deviceName = (d: SiteDevice) => d.alias || d.name;
+const typeLabel = (d: SiteDevice) => TYPE_LABEL[d.device_type] ?? d.device_type;
+const sourceLabel = (d: SiteDevice) => (d.site_source ? SOURCE_LABEL[d.site_source] : '');
+const byName = (a: SiteDevice, b: SiteDevice) => deviceName(a).localeCompare(deviceName(b), undefined, { numeric: true });
+
+const COMPARE: Record<SortCol, (a: SiteDevice, b: SiteDevice) => number> = {
+    device: byName,
+    address: (a, b) => ipKey(a.mgmt_ip) - ipKey(b.mgmt_ip),
+    type: (a, b) => typeLabel(a).localeCompare(typeLabel(b)),
+    // Down first, then paused, unknown and up.
+    status: (a, b) => (a.paused ? 'paused' : a.status).localeCompare(b.paused ? 'paused' : b.status),
+    source: (a, b) => sourceLabel(a).localeCompare(sourceLabel(b)),
+};
+
+/** The devices at the site. Admins can tick several to move to another site or take off this one. */
+function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName: string; editable: boolean }) {
     const { data: devices, isLoading } = useSiteDevices(siteId);
     const remove = useRemoveSiteDevices(siteId);
+
+    const [sort, setSort] = useState<Sort<SortCol>>({ col: 'device', dir: 'asc' });
+    const [picked, setPicked] = useState<Set<number>>(() => new Set());
+    const [confirming, setConfirming] = useState(false);
+
+    const rows = useMemo(() => {
+        const dir = sort.dir === 'asc' ? 1 : -1;
+        return [...(devices ?? [])].sort((a, b) => dir * COMPARE[sort.col](a, b) || byName(a, b));
+    }, [devices, sort]);
+    // Only what's still here: a ticked device may have been moved or removed since.
+    const pickedIds = useMemo(() => rows.filter((d) => picked.has(d.id)).map((d) => d.id), [rows, picked]);
+    const allPicked = rows.length > 0 && pickedIds.length === rows.length;
+    const count = `${pickedIds.length} ${pickedIds.length === 1 ? 'device' : 'devices'}`;
+
+    function toggle(id: number) {
+        setPicked((prev) => {
+            const next = new Set(prev);
+            if (!next.delete(id)) next.add(id);
+            return next;
+        });
+    }
+
+    function onSort(col: SortCol) {
+        setSort((s) => (s.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'asc' }));
+    }
+
+    function dropPicked() {
+        remove.mutate(pickedIds, {
+            onSuccess: (removed) => {
+                pushToast({ title: `Took ${removed} ${removed === 1 ? 'device' : 'devices'} off ${siteName}`, detail: 'They won\'t be suggested for a site again.', tone: 'info' });
+                setPicked(new Set());
+                setConfirming(false);
+            },
+            onError: (err) => pushToast({ title: 'Couldn\'t remove the devices', detail: validationMessage(err), tone: 'down' }),
+        });
+    }
 
     function drop(id: number, name: string) {
         remove.mutate([id], {
@@ -382,28 +440,60 @@ function DeviceTable({ siteId, editable }: { siteId: number; editable: boolean }
     if (isLoading) return <p className="text-xs text-white/45">Loading devices…</p>;
     if (!devices?.length) return <div className={card}><p className="text-sm text-white/60">No devices at this site yet.</p></div>;
 
+    const sortProps = { sort, onSort };
+
     return (
         <div className="space-y-2">
+            {editable && pickedIds.length > 0 && (
+                <DeviceBulkBar deviceIds={pickedIds} fromSiteId={siteId} onDone={() => setPicked(new Set())}>
+                    <button
+                        type="button"
+                        onClick={() => setConfirming(true)}
+                        disabled={remove.isPending}
+                        className="rounded-full bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 ring-1 ring-rose-400/30 transition hover:bg-rose-500/20 disabled:opacity-40"
+                    >
+                        Remove from site
+                    </button>
+                </DeviceBulkBar>
+            )}
             <div className="overflow-x-auto rounded-2xl ring-1 ring-white/[0.08]">
                 <table className="w-full min-w-[640px] border-separate border-spacing-0 bg-white/[0.02]">
                     <thead>
                         <tr className="[&>th]:border-b [&>th]:border-white/10">
-                            <th scope="col" className={`${th} w-[40%]`}>Device</th>
-                            <th scope="col" className={`${th} w-[17%]`}>Address</th>
-                            <th scope="col" className={`${th} w-[11%]`}>Type</th>
-                            <th scope="col" className={`${th} w-[9%]`}>Status</th>
-                            <th scope="col" className={`${th} w-[17%]`}>How it got here</th>
+                            {editable && (
+                                <th scope="col" className={`${th} w-10`}>
+                                    <PickBox
+                                        checked={allPicked}
+                                        mixed={pickedIds.length > 0 && !allPicked}
+                                        onChange={() => setPicked(new Set(allPicked ? [] : rows.map((d) => d.id)))}
+                                        label={allPicked ? 'Untick every device' : 'Tick every device'}
+                                    />
+                                </th>
+                            )}
+                            <SortTh col="device" width="w-[38%]" {...sortProps}>Device</SortTh>
+                            <SortTh col="address" width="w-[17%]" {...sortProps}>Address</SortTh>
+                            <SortTh col="type" width="w-[11%]" {...sortProps}>Type</SortTh>
+                            <SortTh col="status" width="w-[9%]" {...sortProps}>Status</SortTh>
+                            <SortTh col="source" width="w-[17%]" {...sortProps}>How it got here</SortTh>
                             <th scope="col" className={`${th} w-[6%]`}><span className="sr-only">Remove</span></th>
                         </tr>
                     </thead>
                     <tbody>
-                        {devices.map((d) => (
-                            <tr key={d.id} className="[&>td]:border-b [&>td]:border-white/[0.05] last:[&>td]:border-b-0 hover:bg-white/[0.02]">
+                        {rows.map((d) => (
+                            <tr
+                                key={d.id}
+                                className={`[&>td]:border-b [&>td]:border-white/[0.05] last:[&>td]:border-b-0 hover:bg-white/[0.02] ${editable && picked.has(d.id) ? 'bg-emerald-500/[0.05]' : ''}`}
+                            >
+                                {editable && (
+                                    <td className={td}>
+                                        <PickBox checked={picked.has(d.id)} onChange={() => toggle(d.id)} label={`Tick ${deviceName(d)}`} />
+                                    </td>
+                                )}
                                 <td className={td}>
-                                    <button type="button" onClick={() => openDevicePage(d.id)} className="text-left text-white hover:text-emerald-300">{d.alias || d.name}</button>
+                                    <button type="button" onClick={() => openDevicePage(d.id)} className="text-left text-white hover:text-emerald-300">{deviceName(d)}</button>
                                 </td>
                                 <td className={`${td} font-mono text-xs`}>{d.mgmt_ip}</td>
-                                <td className={td}>{TYPE_LABEL[d.device_type] ?? d.device_type}</td>
+                                <td className={td}>{typeLabel(d)}</td>
                                 {d.paused ? (
                                     <td className={`${td} text-slate-200`}>
                                         <span className="inline-flex items-center gap-1.5">
@@ -415,14 +505,14 @@ function DeviceTable({ siteId, editable }: { siteId: number; editable: boolean }
                                         {d.status === 'up' ? 'Up' : d.status === 'down' ? 'Down' : 'Unknown'}
                                     </td>
                                 )}
-                                <td className={`${td} ${d.site_source === 'manual' ? 'text-white/85' : 'text-white/55'}`}>{d.site_source ? SOURCE_LABEL[d.site_source] : ''}</td>
+                                <td className={`${td} ${d.site_source === 'manual' ? 'text-white/85' : 'text-white/55'}`}>{sourceLabel(d)}</td>
                                 <td className={td}>
                                     {editable && (
                                         <button
                                             type="button"
-                                            onClick={() => drop(d.id, d.alias || d.name)}
+                                            onClick={() => drop(d.id, deviceName(d))}
                                             disabled={remove.isPending}
-                                            aria-label={`Take ${d.alias || d.name} off this site`}
+                                            aria-label={`Take ${deviceName(d)} off this site`}
                                             title="Take off this site"
                                             className="grid h-8 w-8 place-items-center rounded-lg text-white/45 transition hover:bg-white/5 hover:text-rose-300"
                                         >
@@ -439,6 +529,17 @@ function DeviceTable({ siteId, editable }: { siteId: number; editable: boolean }
                 <p className="text-xs text-white/45">
                     Devices added or taken off here are marked "by hand", so a CSV import, the nearest-site pass or a suggestion never moves them.
                 </p>
+            )}
+            {confirming && (
+                <ConfirmDialog
+                    title={`Take ${count} off ${siteName}?`}
+                    message="They stay monitored; they just won't be at a site any more. They count as taken off by hand, so a CSV import, the nearest-site pass or a suggestion won't put them at one again."
+                    confirmLabel="Remove from site"
+                    tone="danger"
+                    busy={remove.isPending}
+                    onClose={() => setConfirming(false)}
+                    onConfirm={dropPicked}
+                />
             )}
         </div>
     );

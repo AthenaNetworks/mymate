@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StatusDot } from '../../../components/StatusDot';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
@@ -7,13 +7,14 @@ import { mapPath, navigateTo } from '../../../lib/shellStore';
 import { openDevicePage } from '../../device-page/lib/location';
 import {
     useMoveDevicesToSite,
-    useSaveSite,
-    useSiteKinds,
     useSitesPage,
     useUnsitedDevices,
     type UnsitedDevice,
 } from '../api/sites';
-import { card, field, openSites, primaryBtn, quietBtn, td, th } from '../lib/ui';
+import { ipKey } from '../lib/ipKey';
+import { card, field, quietBtn, td, th } from '../lib/ui';
+import { DeviceBulkBar } from './DeviceBulkBar';
+import { PickBox } from './PickBox';
 import { SortTh, type Sort } from './SortTh';
 
 /**
@@ -34,12 +35,6 @@ const PAGE = 200;
 type SortCol = 'device' | 'address' | 'type' | 'status' | 'group' | 'maps';
 
 const name = (d: UnsitedDevice) => d.alias || d.name;
-
-/** An IPv4 address as a number, for sorting; anything else sorts last. */
-function ipKey(ip: string | null): number {
-    const m = ip?.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-    return m ? ((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4] : Number.MAX_SAFE_INTEGER;
-}
 
 export function UnsitedDevicesList() {
     const isAdmin = useIsAdmin();
@@ -211,7 +206,7 @@ export function UnsitedDevicesList() {
             </div>
 
             {pickedIds.length > 0 && (
-                <BulkBar deviceIds={pickedIds} hidden={pickedIds.length - shownPicked} onDone={() => setPicked(new Set())} />
+                <DeviceBulkBar deviceIds={pickedIds} hidden={pickedIds.length - shownPicked} onDone={() => setPicked(new Set())} />
             )}
 
             <div className="overflow-x-auto rounded-2xl ring-1 ring-white/[0.08]">
@@ -385,97 +380,5 @@ function GroupCell({
         <span>
             Address range <span className="font-mono text-white">{g.label}</span>
         </span>
-    );
-}
-
-function PickBox({ checked, mixed = false, onChange, label }: { checked: boolean; mixed?: boolean; onChange: () => void; label: string }) {
-    const ref = useRef<HTMLInputElement>(null);
-    useEffect(() => {
-        if (ref.current) ref.current.indeterminate = mixed;
-    }, [mixed]);
-    return <input ref={ref} type="checkbox" checked={checked} onChange={onChange} aria-label={label} className="h-4 w-4 cursor-pointer accent-emerald-500 [color-scheme:dark]" />;
-}
-
-/** What to do with the ticked devices: put them at a site, or make a new site from them. */
-function BulkBar({ deviceIds, hidden, onDone }: { deviceIds: number[]; hidden: number; onDone: () => void }) {
-    const { data: sites } = useSitesPage();
-    const { data: kinds } = useSiteKinds();
-    const move = useMoveDevicesToSite();
-    const save = useSaveSite();
-    const [siteId, setSiteId] = useState('');
-    const [creating, setCreating] = useState(false);
-    const [newName, setNewName] = useState('');
-    const [kind, setKind] = useState('other');
-    const n = deviceIds.length;
-    const busy = move.isPending || save.isPending;
-    const fail = (err: unknown) => pushToast({ title: 'Couldn\'t place the devices', detail: validationMessage(err), tone: 'down' });
-
-    function moveTo(id: number, label: string, then?: () => void) {
-        move.mutate(
-            { siteId: id, deviceIds },
-            {
-                onSuccess: (assigned) => {
-                    pushToast({ title: `Put ${assigned} ${assigned === 1 ? 'device' : 'devices'} at ${label}`, tone: 'up' });
-                    onDone();
-                    then?.();
-                },
-                onError: fail,
-            },
-        );
-    }
-
-    function createSite(e: React.FormEvent) {
-        e.preventDefault();
-        const name = newName.trim();
-        if (!name) return;
-        save.mutate({ name, kind }, { onSuccess: (site) => moveTo(site.id, site.name, () => openSites({ page: 'site', id: site.id })), onError: fail });
-    }
-
-    return (
-        <section aria-label="Ticked devices" className="space-y-3 rounded-2xl bg-emerald-500/[0.07] px-4 py-3 ring-1 ring-emerald-400/20">
-            <div className="flex flex-wrap items-center gap-3">
-                <p className="text-sm font-semibold text-white">
-                    {n} {n === 1 ? 'device' : 'devices'} ticked
-                    {hidden > 0 && <span className="ml-1 text-xs font-normal text-white/55">({hidden} not shown by the filters)</span>}
-                </p>
-                <label className="flex items-center gap-2 text-xs text-white/55">
-                    Put {n === 1 ? 'it' : 'them'} at
-                    <select value={siteId} onChange={(e) => setSiteId(e.target.value)} className={`${field} w-56 py-1.5`}>
-                        <option value="" disabled>Choose a site</option>
-                        {sites?.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
-                    </select>
-                </label>
-                <button
-                    type="button"
-                    disabled={!siteId || busy}
-                    onClick={() => moveTo(Number(siteId), sites?.find((s) => s.id === Number(siteId))?.name ?? 'the site')}
-                    className={primaryBtn}
-                >
-                    {move.isPending && !creating ? 'Moving…' : 'Move'}
-                </button>
-                <span className="text-xs text-white/45">or</span>
-                <button type="button" onClick={() => setCreating((c) => !c)} aria-expanded={creating} className={quietBtn}>
-                    New site from these
-                </button>
-                <button type="button" onClick={onDone} className={`${quietBtn} ml-auto`}>Clear</button>
-            </div>
-            {creating && (
-                <form onSubmit={createSite} className="flex flex-wrap items-end gap-3">
-                    <label className="flex min-w-60 flex-1 flex-col gap-1 text-xs text-white/55">
-                        Name
-                        <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} className={field} placeholder="Where are they?" maxLength={255} />
-                    </label>
-                    <label className="flex w-48 flex-col gap-1 text-xs text-white/55">
-                        Kind
-                        <select value={kind} onChange={(e) => setKind(e.target.value)} className={field}>
-                            {kinds?.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
-                        </select>
-                    </label>
-                    <button type="submit" disabled={!newName.trim() || busy} className={primaryBtn}>
-                        {busy ? 'Creating…' : `Create and add ${n}`}
-                    </button>
-                </form>
-            )}
-        </section>
     );
 }

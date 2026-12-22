@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Buildings, Plus } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { pushToast } from '../../../lib/toast';
@@ -7,6 +7,7 @@ import { kindLabel, SOURCE_LABEL, useSaveSite, useSetSitesKind, useSiteKinds, us
 import { card, field, openSites, primaryBtn, quietBtn, td, th, useSitesRoute } from '../lib/ui';
 import { SiteSuggestionsList } from './SiteSuggestionsList';
 import { SitePage } from './SitePage';
+import { PickBox } from './PickBox';
 import { SortTh, type Sort } from './SortTh';
 import { UnsitedDevicesList } from './UnsitedDevicesList';
 
@@ -323,23 +324,6 @@ function SitesList() {
                 </div>
             )}
         </div>
-    );
-}
-
-function PickBox({ checked, mixed = false, onChange, label }: { checked: boolean; mixed?: boolean; onChange: () => void; label: string }) {
-    const ref = useRef<HTMLInputElement>(null);
-    useEffect(() => {
-        if (ref.current) ref.current.indeterminate = mixed;
-    }, [mixed]);
-    return (
-        <input
-            ref={ref}
-            type="checkbox"
-            checked={checked}
-            onChange={onChange}
-            aria-label={label}
-            className="h-4 w-4 cursor-pointer rounded accent-emerald-500 [color-scheme:dark]"
-        />
     );
 }
 
