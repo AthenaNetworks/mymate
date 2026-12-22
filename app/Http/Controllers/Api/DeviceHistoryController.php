@@ -164,6 +164,7 @@ class DeviceHistoryController extends Controller
                 'message' => $a->message,
                 'fired_at' => $a->fired_at?->toIso8601ZuluString(),
                 'acknowledged' => $a->acknowledged_at !== null,
+                'held' => $a->isHeld(), // alert suppressed device: recorded, not sent
             ])->values(),
         ]]);
     }

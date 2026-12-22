@@ -63,11 +63,12 @@ class GetDeviceEvents
                 ->latest('fired_at')->limit(self::CAP)->get();
             foreach ($alerts as $a) {
                 $policy = $a->policy?->name;
+                $what = $a->isHeld() ? 'Alert not sent (alerts suppressed)' : null;
                 if ($a->fired_at !== null) {
-                    $events[] = self::event("alert-{$a->id}-fired", 'alert', 'fired', $a->fired_at, $policy ? "Alert fired: {$policy}" : 'Alert fired', $a->message);
+                    $events[] = self::event("alert-{$a->id}-fired", 'alert', 'fired', $a->fired_at, ($what ?? 'Alert fired').($policy ? ": {$policy}" : ''), $a->message);
                 }
                 if ($a->resolved_at !== null) {
-                    $events[] = self::event("alert-{$a->id}-resolved", 'alert', 'resolved', $a->resolved_at, $policy ? "Alert resolved: {$policy}" : 'Alert resolved', $a->message);
+                    $events[] = self::event("alert-{$a->id}-resolved", 'alert', 'resolved', $a->resolved_at, ($what !== null ? 'Unsent alert resolved' : 'Alert resolved').($policy ? ": {$policy}" : ''), $a->message);
                 }
             }
         }

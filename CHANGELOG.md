@@ -13,6 +13,17 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Alert suppressed devices, for a device that keeps sending the same alerts. It stays monitored, but
+  its repeat alerts (device, port and probe down, slow probes and failed polling by default) are
+  recorded instead of sent, for as long as you choose, up to 30 days. Add devices on the new
+  Alerts → Suppression tab, or tick them on the Devices page and choose Suppress alerts. Every entry
+  needs a reason and an end time. A device that stays down for 15 minutes is still reported (adjustable,
+  and optional per device), and when suppression ends you get one message with whatever is still wrong. A
+  crossed-out bell marks these devices on the maps, and their device page says why they're quiet.
+  Shared wallboard links show the bell too, without the reason, and make no sound for a device whose
+  down alerts are held.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

@@ -3,6 +3,8 @@ import { Bell, Eye, EyeSlash, Plus, PencilSimple, Trash, PaperPlaneTilt, Wrench 
 import { ConfirmDialog } from '../../../components/Dialog';
 import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
+import { SuppressedAlertsCard } from './SuppressedAlertsCard';
+import { SuppressionView } from './SuppressionView';
 import { InterfaceFilterEditor, interfaceFilterSummary } from './InterfaceFilterEditor';
 import { SyslogRuleFields, syslogRuleSummary } from './SyslogRuleFields';
 import { useAlertPolicies, useSaveAlertPolicy, useDeleteAlertPolicy, type AlertPolicyInput } from '../api/alertPolicies';
@@ -816,7 +818,65 @@ function MaintenanceSection({ isAdmin }: { isAdmin: boolean }) {
     );
 }
 
+type AlertsTab = 'alerts' | 'suppression';
+
+/** The page's tab, kept in the URL (?tab=suppression) so a link or a reload opens it. */
+function useAlertsTab(): [AlertsTab, (t: AlertsTab) => void] {
+    const [tab, setTab] = useState<AlertsTab>(() => (new URLSearchParams(window.location.search).get('tab') === 'suppression' ? 'suppression' : 'alerts'));
+    const change = (t: AlertsTab) => {
+        setTab(t);
+        window.history.replaceState(window.history.state, '', t === 'alerts' ? window.location.pathname : `${window.location.pathname}?tab=${t}`);
+    };
+    return [tab, change];
+}
+
+function AlertsTabs({ tab, onChange }: { tab: AlertsTab; onChange: (t: AlertsTab) => void }) {
+    return (
+        <div role="tablist" className="ml-auto flex gap-1">
+            {(['alerts', 'suppression'] as AlertsTab[]).map((t) => (
+                <button
+                    key={t}
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => onChange(t)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-colors ${
+                        tab === t ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-400/25' : 'text-white/50 ring-white/10 hover:text-white/85'
+                    }`}
+                >
+                    {t === 'alerts' ? 'Alerts' : 'Suppression'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function AlertsView() {
+    const [tab, setTab] = useAlertsTab();
+    return tab === 'suppression' ? <SuppressionPage tab={tab} onTab={setTab} /> : <AlertsMain tab={tab} onTab={setTab} />;
+}
+
+function SuppressionPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
+    const isAdmin = useIsAdmin();
+    return (
+        <div className="h-full overflow-y-auto p-6 lg:p-8">
+            <div className="animate-rise mx-auto max-w-2xl space-y-6">
+                <header className="flex items-center gap-3">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/20">
+                        <Bell weight="light" className="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
+                        <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
+                    </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
+                </header>
+                <SuppressionView isAdmin={isAdmin} />
+            </div>
+        </div>
+    );
+}
+
+function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
@@ -846,6 +906,7 @@ export function AlertsView() {
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
                         <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
                     </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
 
                 {/* Recent events */}
@@ -881,6 +942,8 @@ export function AlertsView() {
                         </div>
                     )}
                 </section>
+
+                <SuppressedAlertsCard className={card} onDetails={() => onTab('suppression')} />
 
                 {/* Policies */}
                 <section className={card}>
