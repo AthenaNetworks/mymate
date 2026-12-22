@@ -27,9 +27,18 @@ class AlertSuppression extends Model
 
     public const PAUSED = 'paused';
 
+    /** Suppressing flapping devices was switched off. */
+    public const SWITCHED_OFF = 'switched_off';
+
+    /** What added an entry. */
+    public const MANUAL = 'manual';
+
+    public const FLAPPING = 'flapping';
+
     protected $fillable = [
         'device_id', 'reason', 'source', 'conditions', 'outage_alert', 'starts_at', 'expires_at',
         'ended_at', 'end_reason', 'settled_at', 'created_by', 'ended_by',
+        'last_drop_at', 'policy_ids',
     ];
 
     protected $casts = [
@@ -39,6 +48,8 @@ class AlertSuppression extends Model
         'expires_at' => 'datetime',
         'ended_at' => 'datetime',
         'settled_at' => 'datetime',
+        'last_drop_at' => 'datetime',
+        'policy_ids' => 'array',
     ];
 
     /** Entries in effect right now. One past its time counts as over even before it's been closed. */
@@ -52,6 +63,12 @@ class AlertSuppression extends Model
     {
         static::query()->whereNull('ended_at')->where('expires_at', '<=', now())
             ->update(['ended_at' => DB::raw('expires_at'), 'end_reason' => self::EXPIRED]);
+    }
+
+    /** Added because the device was flapping, and not taken over by an admin since. */
+    public function isFlapping(): bool
+    {
+        return $this->source === self::FLAPPING;
     }
 
     /** @param  list<string>  $defaults  the default list, for an entry that has none of its own */

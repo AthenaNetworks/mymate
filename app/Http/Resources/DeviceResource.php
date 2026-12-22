@@ -25,6 +25,7 @@ class DeviceResource extends JsonResource
             'alert_suppression' => $this->whenLoaded('alertSuppression', fn () => $this->alertSuppression === null ? null : [
                 'id' => $this->alertSuppression->id,
                 'reason' => $this->alertSuppression->reason,
+                'source' => $this->alertSuppression->source,
                 'starts_at' => $this->alertSuppression->starts_at,
                 'expires_at' => $this->alertSuppression->expires_at,
             ]),

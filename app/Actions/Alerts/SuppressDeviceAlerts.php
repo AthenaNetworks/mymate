@@ -27,7 +27,9 @@ class SuppressDeviceAlerts
 
             $values = [
                 'reason' => $data['reason'],
-                'source' => 'manual',
+                'source' => AlertSuppression::MANUAL, // takes over one added for flapping
+                'last_drop_at' => null,
+                'policy_ids' => null,
                 'conditions' => $data['conditions'] ?? null,
                 'outage_alert' => $data['outage_alert'] ?? true,
                 'expires_at' => now()->addMinutes((int) $data['minutes']),

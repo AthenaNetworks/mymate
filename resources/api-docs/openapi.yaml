@@ -2154,7 +2154,7 @@ paths:
     patch:
       tags: [Alerts]
       summary: Change one or several entries
-      description: Admin only. Only the fields sent change.
+      description: Admin only. Only the fields sent change. An entry added for flapping becomes a manual one.
       requestBody:
         required: true
         content:
@@ -2196,7 +2196,7 @@ paths:
       tags: [Alerts]
       summary: Defaults for alert suppressed devices
       responses:
-        "200": { description: "`conditions` held by default, `outage_minutes`, and `choices`, every type that can be held." }
+        "200": { description: "`conditions` held by default, `outage_minutes`, the `flapping_*` settings, and `choices`, every type that can be held." }
     put:
       tags: [Alerts]
       summary: Change the defaults
@@ -2211,6 +2211,9 @@ paths:
               properties:
                 conditions: { type: array, items: { type: string }, minItems: 1 }
                 outage_minutes: { type: integer, minimum: 1, maximum: 1440 }
+                flapping_enabled: { type: boolean, description: "Suppress flapping devices by themselves (default false). Switching it off ends their entries." }
+                flapping_quiet_minutes: { type: integer, minimum: 10, maximum: 1440, description: "Ends after this long without a drop (default 120)." }
+                flapping_max_hours: { type: integer, minimum: 1, maximum: 168, description: "One that keeps dropping is reported again this often (default 24)." }
       responses:
         "200": { description: The saved defaults. }
   /alert-suppressions/{alertSuppression}/events:
@@ -3170,6 +3173,7 @@ components:
           properties:
             id: { type: integer }
             reason: { type: string }
+            source: { type: string, enum: [manual, flapping] }
             starts_at: { type: string, format: date-time }
             expires_at: { type: string, format: date-time }
         map_x: { type: number, nullable: true }
@@ -3856,13 +3860,13 @@ components:
         device_ip: { type: string, nullable: true }
         device_status: { type: string, nullable: true, enum: [up, down, unknown, null] }
         reason: { type: string }
-        source: { type: string, enum: [manual] }
+        source: { type: string, enum: [manual, flapping], description: "flapping = added by itself; each drop renews it." }
         conditions: { type: array, nullable: true, items: { type: string }, description: "Null = the default list." }
         outage_alert: { type: boolean }
         starts_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time, nullable: true }
-        end_reason: { type: string, nullable: true, enum: [expired, stopped, paused, null] }
+        end_reason: { type: string, nullable: true, enum: [expired, stopped, paused, switched_off, null] }
         created_by_name: { type: string, nullable: true }
         ended_by_name: { type: string, nullable: true }
         held_count: { type: integer }

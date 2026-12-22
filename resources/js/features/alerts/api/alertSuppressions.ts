@@ -22,6 +22,9 @@ export interface SuppressionSummary {
 export interface SuppressionDefaults {
     conditions: AlertConditionType[];
     outage_minutes: number;
+    flapping_enabled: boolean; // add flapping devices by themselves
+    flapping_quiet_minutes: number;
+    flapping_max_hours: number;
     choices: AlertConditionType[]; // every type that can be held
 }
 
@@ -123,7 +126,7 @@ export function useStopSuppressions() {
 export function useSaveSuppressionDefaults() {
     const refresh = useRefresh();
     return useMutation({
-        mutationFn: async (input: Pick<SuppressionDefaults, 'conditions' | 'outage_minutes'>): Promise<void> => {
+        mutationFn: async (input: Omit<SuppressionDefaults, 'choices'>): Promise<void> => {
             await apiClient.put('/alert-suppressions/settings', input);
         },
         onSuccess: refresh,

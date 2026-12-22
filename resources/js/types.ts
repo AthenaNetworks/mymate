@@ -73,7 +73,7 @@ export interface Device {
     name: string;
     alias?: string | null; // friendly name for the map card, in place of the hostname (GitHub #53)
     // Set while the device is alert suppressed: still monitored, its repeat alerts not sent.
-    alert_suppression?: { id: number; reason: string; starts_at: string; expires_at: string } | null;
+    alert_suppression?: { id: number; reason: string; source: AlertSuppression['source']; starts_at: string; expires_at: string } | null;
     mgmt_ip: string | null; // null = a static map object (no IP, never polled)
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
@@ -773,13 +773,13 @@ export interface AlertSuppression {
     device_ip: string | null;
     device_status: DeviceStatus | null;
     reason: string;
-    source: 'manual';
+    source: 'manual' | 'flapping'; // flapping = added by itself, and renewed by every drop
     conditions: AlertConditionType[] | null; // null = the default list
     outage_alert: boolean;
     starts_at: string;
     expires_at: string;
     ended_at: string | null;
-    end_reason: 'expired' | 'stopped' | 'paused' | null;
+    end_reason: 'expired' | 'stopped' | 'paused' | 'switched_off' | null;
     created_by_name: string | null;
     ended_by_name: string | null;
     held_count: number;

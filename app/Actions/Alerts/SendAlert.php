@@ -2,6 +2,7 @@
 
 namespace App\Actions\Alerts;
 
+use App\Enums\AlertCondition;
 use App\Enums\TransportType;
 use App\Jobs\DeliverNocgenieAlertJob;
 use App\Models\AlertEvent;
@@ -136,6 +137,52 @@ class SendAlert
 
             return count($problems) === 1 ? "🔔 {$head} {$problems[0]}" : "🔔 {$head}\n- ".self::shortList($problems, "\n- ");
         });
+    }
+
+    /**
+     * Tell people a flapping device's repeat alerts are being suppressed, or still are after a day.
+     * The generic Webhook, NOCgenie and PagerDuty are skipped: they expect alerts and their
+     * recoveries, and this is neither (it would open an incident that nothing closes).
+     *
+     * @param  array<int, array{0: AlertTransport, 1: list<Device>}>  $byTransport
+     * @param  array{conditions: list<string>, outage_minutes: int, flapping_quiet_minutes: int, flapping_max_hours: int}  $settings
+     */
+    public function sendFlapping(array $byTransport, array $settings, bool $still): void
+    {
+        $quiet = self::duration($settings['flapping_quiet_minutes']);
+        $for = self::duration($settings['flapping_max_hours'] * 60);
+        foreach ($byTransport as [$transport, $devices]) {
+            if (in_array($transport->type, [TransportType::Webhook, TransportType::Nocgenie, TransportType::Pagerduty], true)) {
+                continue;
+            }
+            $names = array_map(fn (Device $d) => $d->mgmt_ip ? "{$d->name} ({$d->mgmt_ip})" : (string) $d->name, $devices);
+            $one = count($names) === 1;
+            $who = $one ? $names[0] : count($names).' devices';
+            $head = $still
+                ? "🔕 {$who} ".($one ? 'has' : 'have')." kept dropping for {$for}. Alerts stay suppressed until there are no drops for {$quiet}"
+                : "🔕 {$who} ".($one ? 'keeps' : 'keep')." dropping, so repeat alerts are suppressed until there are no drops for {$quiet}";
+            $list = $one ? '' : self::shortList($names, ', ').'. ';
+            $more = in_array(AlertCondition::DeviceDown->value, $settings['conditions'], true)
+                ? 'An outage of '.self::duration($settings['outage_minutes']).' or more is still reported.' : '';
+            $head .= $one ? '.' : ':';
+            try {
+                $this->deliver($transport, trim("{$head} {$list}{$more}"));
+            } catch (\Throwable $e) {
+                EngineLog::error('alert: flapping notice failed', [
+                    'transport_id' => $transport->id,
+                    'type' => $transport->type->value,
+                    'error' => OutboundError::reason($e), // as in send(): never the raw message
+                ]);
+            }
+        }
+    }
+
+    /** "15 minutes", "2 hours", "90 minutes". */
+    private static function duration(int $minutes): string
+    {
+        [$n, $unit] = $minutes % 60 === 0 ? [intdiv($minutes, 60), 'hour'] : [$minutes, 'minute'];
+
+        return "{$n} {$unit}".($n === 1 ? '' : 's');
     }
 
     /**

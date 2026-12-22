@@ -100,7 +100,10 @@ class AlertSuppressionController extends Controller
         return response()->json(['data' => ['added' => count($result['ids']), 'skipped' => $result['skipped']]], 201);
     }
 
-    /** Change one or several entries: a new duration (counted from now), reason or choices. */
+    /**
+     * Change one or several entries: a new duration (counted from now), reason or choices. One added
+     * for flapping becomes the admin's: it ends when they said, not when the flapping does.
+     */
     public function update(UpdateAlertSuppressionsRequest $request): JsonResponse
     {
         $data = $request->validated();
@@ -111,7 +114,9 @@ class AlertSuppressionController extends Controller
 
         $changed = 0;
         foreach (self::visible()->active()->whereKey($data['ids'])->get() as $entry) {
-            $entry->update($changes);
+            $entry->update($changes + ($entry->isFlapping()
+                ? ['source' => AlertSuppression::MANUAL, 'created_by' => $request->user()?->id, 'last_drop_at' => null, 'policy_ids' => null]
+                : []));
             $changed++;
         }
 
@@ -145,9 +150,17 @@ class AlertSuppressionController extends Controller
             'conditions' => ['required', 'array', 'min:1'],
             'conditions.*' => [Rule::in(AlertSuppressionSettings::choices())],
             'outage_minutes' => ['required', 'integer', 'min:1', 'max:1440'],
+            'flapping_enabled' => ['sometimes', 'boolean'],
+            'flapping_quiet_minutes' => ['sometimes', 'integer', 'min:10', 'max:1440'],
+            'flapping_max_hours' => ['sometimes', 'integer', 'min:1', 'max:168'],
         ]);
+        $saved = $settings->save($data);
+        if (! $saved['flapping_enabled']) {
+            AlertSuppression::query()->active()->where('source', AlertSuppression::FLAPPING)
+                ->update(['ended_at' => now(), 'end_reason' => AlertSuppression::SWITCHED_OFF, 'ended_by' => $request->user()?->id]);
+        }
 
-        return response()->json(['data' => $settings->save($data) + ['choices' => AlertSuppressionSettings::choices()]]);
+        return response()->json(['data' => $saved + ['choices' => AlertSuppressionSettings::choices()]]);
     }
 
     /** Entries for devices this operator may see: Device's own visibility scope does the limiting. */

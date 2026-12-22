@@ -69,13 +69,17 @@ class EvaluateAlerts
     /** @var list<array{0: AlertPolicy, 1: AlertEvent}> */
     private array $ended = [];
 
-    public function __construct(private SendAlert $sender) {}
+    /** @var array<int, array{policies: array<int, AlertPolicy>, drops: int}> devices found flapping in this run */
+    private array $flapping = [];
+
+    public function __construct(private SendAlert $sender, private SuppressFlappingDevices $suppressFlapping) {}
 
     public function __invoke(): void
     {
         $guard = new MaintenanceGuard;
+        $this->suppressFlapping->renew();
         $this->suppressed = new SuppressionGuard;
-        $this->outages = $this->ended = [];
+        $this->outages = $this->ended = $this->flapping = [];
         $policies = AlertPolicy::where('enabled', true)->with('transports')->get();
 
         // Resolve each policy's targeting once (a map scope hits the DB); reconcile() reuses it.
@@ -114,6 +118,22 @@ class EvaluateAlerts
         }
 
         $this->releaseHeld();
+        // Last, so the alert that says it's flapping is on its way first.
+        ($this->suppressFlapping)($this->flapping);
+    }
+
+    /** Remember a device whose connection health alert is firing and says it's flapping. */
+    private function noteFlapping(AlertPolicy $policy, AlertEvent $event, ActiveAlert $alert): void
+    {
+        // Read from the check, not the event: an alert already firing for latency isn't rewritten
+        // when the device starts flapping.
+        if ($policy->condition !== AlertCondition::ConnectionHealth || $event->shadow
+            || ! in_array('flapping', $alert->evidence['signals'] ?? [], true)
+            || preg_match('/^device:(\d+):health$/', $event->dedupe_key, $m) !== 1) {
+            return;
+        }
+        $this->flapping[(int) $m[1]]['policies'][$policy->id] = $policy;
+        $this->flapping[(int) $m[1]]['drops'] = (int) ($alert->evidence['drops'] ?? 0);
     }
 
     /**
@@ -166,10 +186,10 @@ class EvaluateAlerts
             return;
         }
         // Down in one stretch, so not counting from the alert: that can span several short
-        // outages. One already going on when the entry was added was known then, so it waits for
-        // the next.
+        // outages. One already going on when an admin added the entry was known then, so it waits
+        // for the next. A flapping device is often down when it's added, and nobody has seen that.
         $since = $device->last_change ?? $event->breach_started_at;
-        if ($since !== null && $since >= $entry->starts_at
+        if ($since !== null && ($entry->isFlapping() || $since >= $entry->starts_at)
             && $since->copy()->addMinutes($this->suppressed->outageMinutes) <= now()) {
             $this->outages[] = [$policy, $event];
         }
@@ -281,6 +301,7 @@ class EvaluateAlerts
                         $this->sender->send($policy, $fired);
                     }
                     $open->put($key, $fired);
+                    $this->noteFlapping($policy, $fired, $alert);
                 } else {
                     // Start the clock - don't notify yet.
                     $open->put($key, AlertEvent::create([
@@ -329,6 +350,7 @@ class EvaluateAlerts
 
             if ($event->status === 'firing') {
                 $this->checkHeld($policy, $event, $grouped);
+                $this->noteFlapping($policy, $event, $alert);
             }
         }
 

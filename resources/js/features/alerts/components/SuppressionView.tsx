@@ -177,6 +177,7 @@ function EntryRow({ entry, ticked, onTick }: { entry: AlertSuppression; ticked?:
                     <span>None held</span>
                 )}
                 <span>since {clockTime(entry.starts_at)}</span>
+                {entry.source === 'flapping' && <span>added automatically, ends after a quiet spell</span>}
                 {entry.created_by_name && <span>by {entry.created_by_name}</span>}
                 {entry.conditions && <span>only {entry.conditions.map(typeLabel).join(', ').toLowerCase()}</span>}
                 {!entry.outage_alert && <span>no alert if it stays down</span>}
@@ -217,7 +218,9 @@ function HeldAlerts({ id, total }: { id: number; total: number }) {
 
 function endedHow(e: AlertSuppression): string {
     if (e.end_reason === 'stopped') return `stopped${e.ended_by_name ? ` by ${e.ended_by_name}` : ''}`;
-    return e.end_reason === 'paused' ? 'device paused' : 'time was up';
+    if (e.end_reason === 'paused') return 'device paused';
+    if (e.end_reason === 'switched_off') return 'suppressing flapping devices was switched off';
+    return 'time was up';
 }
 
 function History() {
@@ -291,8 +294,11 @@ function DefaultsForm({ initial, onDone }: { initial: SuppressionDefaults; onDon
     const save = useSaveSuppressionDefaults();
     const [types, setTypes] = useState<AlertConditionType[]>(initial.conditions);
     const [minutes, setMinutes] = useState(String(initial.outage_minutes));
-    const m = Number(minutes);
-    const ready = types.length > 0 && Number.isInteger(m) && m >= 1 && m <= 1440 && !save.isPending;
+    const [flapping, setFlapping] = useState(initial.flapping_enabled);
+    const [quiet, setQuiet] = useState(String(initial.flapping_quiet_minutes));
+    const [hours, setHours] = useState(String(initial.flapping_max_hours));
+    const within = (v: string, min: number, max: number) => Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max;
+    const ready = types.length > 0 && within(minutes, 1, 1440) && within(quiet, 10, 1440) && within(hours, 1, 168) && !save.isPending;
 
     return (
         <form
@@ -301,7 +307,13 @@ function DefaultsForm({ initial, onDone }: { initial: SuppressionDefaults; onDon
                 e.preventDefault();
                 if (!ready) return;
                 save.mutate(
-                    { conditions: types, outage_minutes: m },
+                    {
+                        conditions: types,
+                        outage_minutes: Number(minutes),
+                        flapping_enabled: flapping,
+                        flapping_quiet_minutes: Number(quiet),
+                        flapping_max_hours: Number(hours),
+                    },
                     { onSuccess: onDone, onError: (err) => pushToast({ title: "Couldn't save the defaults", detail: validationMessage(err), tone: 'down' }) },
                 );
             }}
@@ -317,6 +329,31 @@ function DefaultsForm({ initial, onDone }: { initial: SuppressionDefaults; onDon
                     minutes
                 </span>
                 <p className="mt-1.5 text-xs text-white/40">So a real outage isn't missed. It can be switched off when you add a device.</p>
+            </div>
+            <div>
+                <span className={label}>Flapping devices</span>
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-white/80">
+                    <input type="checkbox" checked={flapping} onChange={(e) => setFlapping(e.target.checked)} className="h-3.5 w-3.5 cursor-pointer accent-emerald-500" />
+                    Suppress a device's alerts while it's flapping
+                </label>
+                <p className="mt-1.5 text-xs text-white/40">
+                    A device is added when a connection health policy alerts that it keeps dropping. Everyone that policy notifies is told once. Needs a
+                    connection health policy that isn't on trial.
+                </p>
+                {flapping && (
+                    <div className="mt-3 space-y-2 text-sm text-white/60">
+                        <label className="flex flex-wrap items-center gap-2">
+                            Send alerts again after
+                            <input type="number" min={10} max={1440} value={quiet} onChange={(e) => setQuiet(e.target.value)} className={`${smallField} w-20 text-right tabular-nums`} />
+                            minutes without a drop
+                        </label>
+                        <label className="flex flex-wrap items-center gap-2">
+                            If it never stops, say so every
+                            <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(e.target.value)} className={`${smallField} w-20 text-right tabular-nums`} />
+                            hours
+                        </label>
+                    </div>
+                )}
             </div>
             <div className="flex justify-end gap-2">
                 <button type="button" onClick={onDone} className={quietBtn}>Cancel</button>

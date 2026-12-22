@@ -38,7 +38,7 @@ function SuppressionBanner({ entry }: { entry: NonNullable<Device['alert_suppres
     return (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-500/[0.07] px-4 py-3 text-sm text-white/75 ring-1 ring-amber-400/20">
             <p className="min-w-0 flex-1">
-                {entry.reason} <span className="text-white/45">· Alerts suppressed since {clockTime(entry.starts_at)}, {timeLeft(entry.expires_at)}. It's still being monitored.</span>
+                {entry.reason} <span className="text-white/45">· Alerts suppressed since {clockTime(entry.starts_at)}, {timeLeft(entry.expires_at)}{entry.source === 'flapping' ? ' unless it drops again' : ''}. It's still being monitored.</span>
             </p>
             {isAdmin && (
                 <button
