@@ -13,6 +13,12 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Fixed
+- Device and port graphs over the last hour (or any short zoom) are drawn again. They were blank,
+  with only the legend filled in, because samples arrive less often than the chart's 10 second
+  buckets and the line broke at every empty one. A missed poll or an outage still shows as a gap,
+  and hovering reads the nearest sample. The Graphs page already worked this way.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

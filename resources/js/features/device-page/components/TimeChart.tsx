@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type PointerEvent as
 import { fmtStamp, fmtTick, fmtValue, niceMax } from '../lib/format';
 import { setHoverTime, useHoverTime } from '../lib/hoverSync';
 import { svgPoint } from '../../../lib/svgPoint';
+import { bridgeGaps, usualSpacing, nearestSample } from '../../../lib/bridgeGaps';
 import type { SeriesStats } from '../api/devicePage';
 import type { PngLegend } from '../../graphs/lib/exportGraph';
 
@@ -129,6 +130,9 @@ export function TimeChart(props: Props) {
     const baseline = y(Math.max(scale.lo, Math.min(0, scale.hi)));
     const cx = (i: number) => x(times[i] + stepMs / 2);
 
+    // How far apart each line's samples usually are, in buckets (1 unless they're sparse).
+    const spacing = useMemo(() => lines.map((l) => usualSpacing(l.values)), [lines]);
+
     const paths = useMemo(() => {
         const line = (vals: (number | null)[], s: number) => {
             let d = '';
@@ -165,13 +169,19 @@ export function TimeChart(props: Props) {
             }
             return d;
         };
-        return lines.map((l) => ({
-            id: l.id,
-            line: line(l.values, sign(l)),
-            area: l.area ? band(l.values, null, sign(l)) : '',
-            env: showEnvelope && l.hi ? band(l.hi, l.lo ?? l.values, sign(l)) : '',
-            compare: l.compare ? line(l.compare, sign(l)) : '',
-        }));
+        // Drawn from the gap-bridged values: a short range read from raw samples has buckets finer
+        // than the poll interval (1h over 360 points is 10s buckets), so most are empty, and a line
+        // broken on every one of them drew nothing. Real gaps (a missed poll, an outage) stay gaps.
+        return lines.map((l) => {
+            const values = bridgeGaps(l.values);
+            return {
+                id: l.id,
+                line: line(values, sign(l)),
+                area: l.area ? band(values, null, sign(l)) : '',
+                env: showEnvelope && l.hi ? band(bridgeGaps(l.hi), l.lo ? bridgeGaps(l.lo) : values, sign(l)) : '',
+                compare: l.compare ? line(bridgeGaps(l.compare), sign(l)) : '',
+            };
+        });
     }, [lines, times, stepMs, W, H, d0, d1, scale, showEnvelope]);
 
     const yTicks = useMemo(() => {
@@ -295,7 +305,7 @@ export function TimeChart(props: Props) {
             )}
 
             {width > 0 && (
-                <Crosshair times={times} stepMs={stepMs} lines={lines} unit={unit} x={x} y={y} cx={cx} top={pad.t} bottom={pad.t + plotH} left={pad.l} right={pad.l + plotW} W={W} H={H} compact={compact} />
+                <Crosshair times={times} stepMs={stepMs} lines={lines} spacing={spacing} unit={unit} x={x} y={y} cx={cx} top={pad.t} bottom={pad.t + plotH} left={pad.l} right={pad.l + plotW} W={W} H={H} compact={compact} />
             )}
 
             {(loading || empty) && (
@@ -309,11 +319,12 @@ export function TimeChart(props: Props) {
 
 /** The synced crosshair + value tooltip. Subscribes to the shared hover time on its own. */
 const Crosshair = memo(function Crosshair({
-    times, stepMs, lines, unit, x, y, cx, top, bottom, left, right, W, H, compact,
+    times, stepMs, lines, spacing, unit, x, y, cx, top, bottom, left, right, W, H, compact,
 }: {
     times: number[];
     stepMs: number;
     lines: ChartLine[];
+    spacing: number[];
     unit: string | null;
     x: (t: number) => number;
     y: (v: number) => number;
@@ -331,18 +342,21 @@ const Crosshair = memo(function Crosshair({
     const px = x(t);
     if (px < left || px > right) return null;
     const i = Math.min(times.length - 1, Math.max(0, Math.floor((t - times[0]) / stepMs)));
-    const bucketT = times[i];
+    // with sparse samples, read the nearest real one rather than an empty bucket
+    const at = lines.map((l, k) => nearestSample(l.values, i, spacing[k] ?? 1));
+    const bucketT = times[at.find((j) => j !== null) ?? i];
     const flip = px / W > 0.6;
 
     return (
         <>
             <svg className="pointer-events-none absolute inset-0" width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
                 <line x1={px} x2={px} y1={top} y2={bottom} style={{ stroke: axis(0.35) }} strokeWidth={1} />
-                {lines.map((l) =>
-                    l.values[i] !== null && l.values[i] !== undefined ? (
-                        <circle key={l.id} cx={cx(i)} cy={y((l.mirrored ? -1 : 1) * (l.values[i] as number))} r={2.6} style={{ fill: l.color, stroke: 'var(--color-surface)' }} strokeWidth={1} />
-                    ) : null,
-                )}
+                {lines.map((l, k) => {
+                    const j = at[k];
+                    return j !== null ? (
+                        <circle key={l.id} cx={cx(j)} cy={y((l.mirrored ? -1 : 1) * (l.values[j] as number))} r={2.6} style={{ fill: l.color, stroke: 'var(--color-surface)' }} strokeWidth={1} />
+                    ) : null;
+                })}
             </svg>
             {!compact && (
                 <div
@@ -350,11 +364,11 @@ const Crosshair = memo(function Crosshair({
                     style={flip ? { right: `${W - px + 10}px` } : { left: `${px + 10}px` }}
                 >
                     <div className="mb-1 font-mono text-[10px] text-white/45">{fmtStamp(bucketT)}</div>
-                    {lines.map((l) => (
+                    {lines.map((l, k) => (
                         <div key={l.id} className="flex items-center gap-1.5">
                             <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: l.color }} />
                             <span className="min-w-0 flex-1 truncate text-white/60">{l.label}</span>
-                            <span className="ml-2 font-mono tabular-nums text-white/85">{fmtValue(l.values[i] ?? null, unit)}</span>
+                            <span className="ml-2 font-mono tabular-nums text-white/85">{fmtValue(at[k] !== null ? l.values[at[k] as number] : null, unit)}</span>
                             {l.compare && <span className="ml-1 font-mono tabular-nums text-white/35">{fmtValue(l.compare[i] ?? null, unit)}</span>}
                         </div>
                     ))}
