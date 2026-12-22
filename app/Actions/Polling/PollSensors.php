@@ -92,7 +92,7 @@ class PollSensors
      * Upsert the current readings and append history. Shared with remote-agent sensor reads (#51).
      *
      * @param  list<array{sensor_id: int, device_id: int, value: float, at?: \DateTimeInterface}>  $readings  `at` =
-     *                                                                                                 when it was read (default now)
+     *                                                                                                        when it was read (default now)
      */
     public static function store(array $readings): void
     {

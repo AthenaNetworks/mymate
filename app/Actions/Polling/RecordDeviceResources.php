@@ -96,7 +96,7 @@ class RecordDeviceResources
 
     /**
      * @param  list<array{0: Device, 1: DeviceMetrics, 2?: CarbonInterface}>  $readings  the optional
-     *                                                                               third entry is when that device was read, the time its samples carry
+     *                                                                                   third entry is when that device was read, the time its samples carry
      * @param  CarbonInterface  $now  the time for readings that don't carry their own
      */
     public function __invoke(array $readings, CarbonInterface $now): void
