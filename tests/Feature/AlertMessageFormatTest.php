@@ -305,6 +305,22 @@ class AlertMessageFormatTest extends TestCase
         $this->assertSame(3, $context['dependents_count']);
     }
 
+    public function test_paused_dependents_are_left_out_but_the_devices_behind_them_are_not(): void
+    {
+        $paused = Device::where('name', 'ap-01')->first();
+        $paused->update(['monitored' => false]); // it last read down
+        Device::factory()->create(['name' => 'cam-01', 'parent_device_id' => $paused->id, 'status' => DeviceStatus::Down]);
+
+        $context = app(AlertContext::class)->forEvent($this->policy, $this->event, false);
+
+        $this->assertSame(['ap-02', 'ap-03', 'cam-01'], array_column($context['dependents'], 'name'));
+        $this->assertSame([3, 2, 1], [$context['dependents_count'], $context['dependents_down'], $context['dependents_up']]);
+
+        // A demo install's devices are unmonitored on purpose and still count.
+        config(['mymate.demo.enabled' => true]);
+        $this->assertSame(4, app(AlertContext::class)->forEvent($this->policy, $this->event, false)['dependents_count']);
+    }
+
     public function test_dependents_held_back_through_map_links_are_listed_when_the_policy_uses_links(): void
     {
         $internet = Device::factory()->create(['device_type' => DeviceType::Internet, 'status' => DeviceStatus::Up]);
@@ -329,6 +345,12 @@ class AlertMessageFormatTest extends TestCase
         // With r2 down as well, nothing is left above it.
         $other->update(['status' => DeviceStatus::Down]);
         $this->assertSame(['ap', 'child', 'sw', 'two-ways'], $names());
+
+        // Paused, r2's last "down" says nothing about the way up through it.
+        $other->update(['monitored' => false]);
+        $this->assertSame(['ap', 'child', 'sw'], $names());
+        $other->update(['monitored' => true]);
+        $other->update(['status' => DeviceStatus::Down]);
 
         // The recovery lists the same devices, though the router is up again by then.
         $router->update(['status' => DeviceStatus::Up]);

@@ -243,12 +243,14 @@ class AlertContext
             return $empty;
         }
         $ids = $useLinks
-            ? Upstreams::build()->heldBackBy($device->id, Device::where('status', DeviceStatus::Down)->pluck('id')->flip()->all())
+            ? Upstreams::build()->heldBackBy($device->id, self::downIds())
             : $this->descendants($device->id);
         if ($ids === []) {
             return ['suppressing' => true] + $empty;
         }
-        $rows = Device::whereIn('id', $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status']);
+        // A paused device never alerts, so there's nothing of it to hold back: only live ones count.
+        $rows = Device::whereIn('id', $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status', 'monitored'])
+            ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->values();
         $down = $rows->filter(fn (Device $d) => self::isDown($d))->count();
 
         return [
@@ -260,6 +262,18 @@ class AlertContext
             'dependents_up' => $rows->count() - $down,
             'suppressing' => true,
         ];
+    }
+
+    /**
+     * What's down now, as keys. Not the paused ones: their status is only the last thing they read
+     * before they were paused, so they don't cut anything off.
+     *
+     * @return array<int, mixed>
+     */
+    private static function downIds(): array
+    {
+        return Device::where('status', DeviceStatus::Down)->get(['id', 'monitored'])
+            ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->pluck('id')->flip()->all();
     }
 
     /** Every device below this one on the parent chain, cycle-guarded. @return list<int> */
