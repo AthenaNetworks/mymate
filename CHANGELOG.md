@@ -13,6 +13,51 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
+  up or down it shows is only the last one seen; until now everywhere but the Devices list drew
+  it as if it were live, so a router paused while down stayed red for good. It now gets a
+  struck-through grey dot wherever a status dot appears, and on maps a dimmed card with no red
+  ring, reading "PAUSED · since 4 Nov · last seen down" in place of its load bar. Hovering the
+  dot says when it was paused and what it last showed; the device panel and page say Paused.
+  My Mate starts recording when a device is paused with this release, so devices paused earlier
+  show no date.
+- The Sites pages show paused devices as paused: a site's device list says Paused with the
+  struck-through dot, and a paused device no longer counts towards a site's down count (on the
+  Sites list, a site's page and the suggested sites). The Sites list shows "+1 paused" beside it.
+- Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
+  before) and on shared wallboards (on, as before, now drawn as paused).
+- Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,
+  which until now only a CSV import could do. Each site has its own page with its details, what
+  it's used for (the geo map, discovery ranges) and its devices, and devices can be added by search,
+  everything behind a device, or an address range. Devices added or taken off by hand are never
+  moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
+  the list and change their kind at once.
+- The Sites list can be sorted by any of its columns: click a heading, and again to reverse it.
+  Devices and Down start with the most.
+- A site's device list can be searched by name or address and sorted by any of its columns, and
+  admins can tick several devices there to move them to another site, make a new site from them, or
+  take them off the site.
+- Discovery ranges can put devices at a site: choose a site on a scan range (beside its map) and
+  devices added from that range's results are put there. The most specific range with a site
+  wins, so a tower's /24 inside a region's /16 goes to the tower. The Add dialog can pick another
+  site, or none. A range's editor also counts the devices already in it that are at no site and
+  puts them there in one click; devices at another site, or taken off one by hand, stay put. The
+  Sites list and each site's page show the ranges that feed it. A later CSV import can still move
+  a device placed this way. New migration: `subnets.site_id`.
+- Devices without a site: a new tab on the Sites page lists every device at no site, with the
+  router it's behind (or else the address range it's in) and the maps it's on, sortable by any column.
+  Tick devices, or a whole group at once, and put them at a site or make a new site from them. A
+  device whose group is mostly at a site already can be moved there in one click. Devices taken
+  off a site by hand are hidden unless you ask for them.
+- Suggested sites: the Sites page offers groupings My Mate finds on its own (the devices
+  behind each router, then the address range they share) as sites to create, named from the
+  router. Several can be merged into one site, and devices that lean towards an existing site are
+  offered to it. Nothing changes until you create them.
+- Site kinds are now defined in Settings > Sites: add, rename, reorder and remove them (Other, and
+  any kind a site still is, can't be removed). They start as Tower, Cabinet, POP, Office, Data
+  center and Other; existing sites keep their kind. The CSV import accepts a kind's name or key.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

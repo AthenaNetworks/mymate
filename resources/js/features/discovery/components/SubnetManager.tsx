@@ -1,5 +1,8 @@
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { Plus, Power, TrashSimple, MagnifyingGlass, CircleNotch, MapPin } from '@phosphor-icons/react';
+import { useApplySubnetSite, useSubnetSiteDevices } from '../api/subnetSite';
+import { useSitesPage, type SiteRow } from '../../sites/api/sites';
+import { pushToast } from '../../../lib/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSubnets } from '../api/getSubnets';
 import { useCreateSubnet } from '../api/createSubnet';
@@ -91,6 +94,66 @@ function PlacementFields({
     );
 }
 
+/** The site devices added from a range are put at (none = they stay at no site). */
+function SiteField({ siteId, onSite, sites, disabled }: { siteId: number | null; onSite: (id: number | null) => void; sites: SiteRow[]; disabled?: boolean }) {
+    return (
+        <select
+            value={siteId ?? ''}
+            disabled={disabled}
+            onChange={(e) => onSite(e.target.value ? Number(e.target.value) : null)}
+            title="The site a device added from this range is put at. A more specific range with its own site wins."
+            aria-label="Put devices at site"
+            className={field}
+        >
+            <option value="">Don't put them at a site</option>
+            {sites.map((site) => (
+                <option key={site.id} value={site.id}>
+                    Put them at {site.name}
+                </option>
+            ))}
+        </select>
+    );
+}
+
+/**
+ * For a range with a site: how many of the devices already in it have no site, and a button to
+ * put them there. Devices at another site, or taken off one by hand, are left alone.
+ */
+function ExistingDevices({ subnet, siteName }: { subnet: Subnet; siteName: string }) {
+    const { data, isLoading } = useSubnetSiteDevices(subnet.id, subnet.site_id, true);
+    const apply = useApplySubnetSite();
+    if (isLoading || !data) return <p className="px-1 text-[11px] text-white/35">Counting the devices already in this range…</p>;
+    const left = [
+        data.elsewhere ? `${data.elsewhere} at another site` : '',
+        data.by_hand ? `${data.by_hand} taken off a site by hand` : '',
+    ].filter(Boolean).join(', ');
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] px-3 py-2 ring-1 ring-white/10">
+            <p className="text-[11px] text-white/55">
+                {data.would_move
+                    ? `${data.would_move} device${data.would_move === 1 ? '' : 's'} already in this range ${data.would_move === 1 ? 'is' : 'are'} at no site.`
+                    : 'Every device already in this range is at a site, or none are in it.'}
+                {left ? ` Left alone: ${left}.` : ''}
+            </p>
+            {data.would_move > 0 && (
+                <button
+                    type="button"
+                    disabled={apply.isPending}
+                    onClick={() =>
+                        apply.mutate(subnet.id, {
+                            onSuccess: (r) => pushToast({ title: `Put ${r.moved} device${r.moved === 1 ? '' : 's'} at ${siteName}`, tone: 'info' }),
+                            onError: () => pushToast({ title: "Couldn't put the devices at the site", tone: 'down' }),
+                        })
+                    }
+                    className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/30 transition hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                    Put them at {siteName}
+                </button>
+            )}
+        </div>
+    );
+}
+
 /**
  * Scan-range manager. `scanning` is owned by the parent (DiscoveryView) so the
  * review queue can show a banner too. We map subnet id -> its `last_scanned_at` at
@@ -117,10 +180,13 @@ export function SubnetManager({
     const [label, setLabel] = useState('');
     const [agentId, setAgentId] = useState<number | null>(null);
     const [mapId, setMapId] = useState<number | null>(null);
+    const [siteId, setSiteId] = useState<number | null>(null);
     const [placement, setPlacement] = useState<SubnetPlacement>('right');
     const [fill, setFill] = useState<SubnetFill>('gaps');
     const [editing, setEditing] = useState<number | null>(null); // range whose map settings are open
     const { data: maps } = useMaps();
+    const { data: sites } = useSitesPage();
+    const siteName = (id: number | null) => (id === null ? null : sites?.find((x) => x.id === id)?.name ?? null);
     const mapName = (id: number | null) => (id === null ? null : maps?.find((m) => m.id === id)?.name ?? null);
     const agentName = (id: number | null) => agents?.find((a) => a.id === id)?.name;
 
@@ -141,8 +207,8 @@ export function SubnetManager({
         e.preventDefault();
         if (!cidr.trim()) return;
         create.mutate(
-            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, placement, placement_fill: fill },
-            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setPlacement('right'); setFill('gaps'); } },
+            { cidr: cidr.trim(), label: label.trim() || null, agent_id: agentId, map_id: mapId, site_id: siteId, placement, placement_fill: fill },
+            { onSuccess: () => { setCidr(''); setLabel(''); setAgentId(null); setMapId(null); setSiteId(null); setPlacement('right'); setFill('gaps'); } },
         );
     }
 
@@ -201,6 +267,7 @@ export function SubnetManager({
                     onFill={setFill}
                     maps={maps ?? []}
                 />
+                {!!sites?.length && <SiteField siteId={siteId} onSite={setSiteId} sites={sites} />}
                 {create.isError && <p className="px-1 text-xs text-rose-400/90">Couldn't add - enter a valid IPv4 CIDR (and not a duplicate).</p>}
             </form>
             )}
@@ -220,6 +287,7 @@ export function SubnetManager({
                                     {s.label ? <span className="text-white/35">{s.label} - </span> : null}
                                     {s.agent_id ? <span className="text-sky-300/70">via {agentName(s.agent_id) ?? 'agent'} - </span> : null}
                                     {mapName(s.map_id) ? <span className="text-indigo-300/70">→ {mapName(s.map_id)} - </span> : null}
+                                    {siteName(s.site_id) ? <span className="text-emerald-300/70">at {siteName(s.site_id)} - </span> : null}
                                     {isScanning ? (
                                         <span className="text-emerald-300/80">scanning...</span>
                                     ) : (
@@ -255,7 +323,7 @@ export function SubnetManager({
                                 </button>
                                 <button
                                     onClick={() => setEditing((cur) => (cur === s.id ? null : s.id))}
-                                    title="Where devices added from this range go"
+                                    title="Where devices added from this range go: map and site"
                                     aria-expanded={editing === s.id}
                                     className={
                                         'rounded-lg p-1.5 transition-colors duration-300 ease-fluid hover:bg-white/5 ' +
@@ -287,6 +355,10 @@ export function SubnetManager({
                                     maps={maps ?? []}
                                     disabled={update.isPending}
                                 />
+                                {!!sites?.length && (
+                                    <SiteField siteId={s.site_id} onSite={(id) => update.mutate({ id: s.id, site_id: id })} sites={sites} disabled={update.isPending} />
+                                )}
+                                {s.site_id !== null && siteName(s.site_id) && <ExistingDevices subnet={s} siteName={siteName(s.site_id)!} />}
                             </div>
                         )}
                         </li>

@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Site;
 
-use App\Enums\SiteKind;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -17,7 +16,7 @@ class UpdateSiteRequest extends FormRequest
     {
         return [
             'name' => ['sometimes', 'required', 'string', 'max:255'],
-            'kind' => ['sometimes', Rule::enum(SiteKind::class)],
+            'kind' => ['sometimes', 'string', Rule::exists('site_kinds', 'key')],
             'latitude' => ['sometimes', 'nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
             'longitude' => ['sometimes', 'nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
             'address' => ['sometimes', 'nullable', 'string', 'max:255'],

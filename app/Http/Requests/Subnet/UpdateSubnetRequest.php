@@ -30,6 +30,8 @@ class UpdateSubnetRequest extends FormRequest
             // Where devices added from this subnet go: a map (null = the default map), an edge of
             // it, and whether to fill gaps in that edge's column/row or start a new one.
             'map_id' => ['nullable', 'integer', 'exists:maps,id'],
+            // The site devices added from this subnet are put at (null = none).
+            'site_id' => ['nullable', 'integer', 'exists:sites,id'],
             'placement' => ['sometimes', 'string', Rule::in(MapPlacement::EDGES)],
             'placement_fill' => ['sometimes', 'string', Rule::in(MapPlacement::FILLS)],
         ];
