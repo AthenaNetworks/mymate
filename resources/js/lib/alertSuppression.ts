@@ -1,7 +1,8 @@
 import type { Device } from '../types';
 
 /** Whether a device is alert suppressed now. An entry that has run out since we fetched it doesn't count. */
-export function alertsSuppressed(d: Pick<Device, 'alert_suppression'>): boolean {
+export function alertsSuppressed(d: Pick<Device, 'alert_suppression' | 'alerts_suppressed'>): boolean {
+    if (d.alerts_suppressed !== undefined) return d.alerts_suppressed; // public wallboard: the server has already checked the time
     return !!d.alert_suppression && new Date(d.alert_suppression.expires_at).getTime() > Date.now();
 }
 
