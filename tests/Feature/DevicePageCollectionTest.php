@@ -138,6 +138,47 @@ class DevicePageCollectionTest extends TestCase
         $this->assertSame([], (new SnmpThroughputDriver(new FakeSnmpClient))->portCounters($this->snmpDevice(), [1, 2, 3]));
     }
 
+    public function test_a_counter_past_php_int_max_is_left_out_rather_than_overflowing_the_sum(): void
+    {
+        // A junk Counter64 (all ones here) cast to int clamped to PHP_INT_MAX, the packet sum
+        // overflowed to a float, and the whole device poll then failed in
+        // RateCalculator::counterRate() on every tick. Seen on UniFi U7-LR APs.
+        $allOnes = '18446744073709551615';
+        $snmp = new FakeSnmpClient;
+        $snmp->getsByCommunity['public-test'] = [
+            '.1.3.6.1.2.1.2.2.1.14.1' => $allOnes,  // ifInErrors: junk, left out
+            '.1.3.6.1.2.1.2.2.1.20.1' => '1',       // ifOutErrors
+            '.1.3.6.1.2.1.31.1.1.1.7.1' => '1000',  // ifHCInUcastPkts
+            '.1.3.6.1.2.1.31.1.1.1.8.1' => $allOnes, // ifHCInMulticastPkts: junk, not summed in
+            '.1.3.6.1.2.1.31.1.1.1.9.1' => '5',     // ifHCInBroadcastPkts
+            '.1.3.6.1.2.1.31.1.1.1.11.1' => $allOnes, // ifHCOutUcastPkts: junk, so no out packets
+            '.1.3.6.1.2.1.31.1.1.1.12.1' => '3',
+        ];
+
+        $c = (new SnmpThroughputDriver($snmp))->portCounters($this->snmpDevice(), [1]);
+
+        $this->assertSame(['errors_out' => 1, 'pkts_in' => 1005], $c[1]);
+    }
+
+    public function test_a_device_reporting_junk_counters_still_polls(): void
+    {
+        $device = $this->snmpDevice();
+        $iface = NetworkInterface::factory()->for($device)->create([
+            'if_index' => 1,
+            'port_counters' => ['ts' => microtime(true) - 60, 'c' => ['pkts_in' => 1_000]],
+        ]);
+        // a driver that hands over a float (an overflowed sum) for one counter
+        $this->fakePortDriver(
+            [1 => InterfaceSample::counters(1_000, 2_000, microtime(true), false)],
+            [1 => ['pkts_in' => 9.3e18, 'errors_in' => 4]],
+        );
+
+        $result = app(PollDeviceInterfaces::class)($device);
+
+        $this->assertNotNull($result);
+        $this->assertNull($result->history[$iface->id]['pkts_in']);
+    }
+
     public function test_port_rates_are_worked_out_from_counter_deltas_with_counter32_wrap(): void
     {
         $device = $this->snmpDevice();

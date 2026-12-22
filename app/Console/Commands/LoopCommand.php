@@ -10,11 +10,13 @@ use App\Jobs\ManageHistoryPartitionsJob;
 use App\Jobs\ScanSubnetJob;
 use App\Models\Device;
 use App\Models\Subnet;
+use App\Services\Polling\DiscoverySchedule;
 use App\Services\Polling\PingDispatcher;
 use App\Services\Polling\PollDispatcher;
 use App\Support\EngineLog;
 use App\Support\Settings;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 
 /**
  * The poll-loop daemon. Drives two independent cadences (the Laravel scheduler's
@@ -130,10 +132,13 @@ class LoopCommand extends Command
                 app(PollDispatcher::class)->dispatchSensors();
                 $lastMetrics = $now;
             }
-            if ($now - $lastDiscover >= $discoverInterval) {
-                EngineLog::debug('loop: discovery dispatched', ['devices' => $this->dispatchDiscovery()]);
-                $lastDiscover = $now;
+            // Re-discovery is spread across the interval: each device has its own slot in it, and
+            // this tick sends the ones whose slot came up since the last tick (DiscoverySchedule).
+            $discovered = $this->dispatchDueDiscovery($lastDiscover, $now, $discoverInterval);
+            if ($discovered > 0) {
+                EngineLog::debug('loop: discovery dispatched', ['devices' => $discovered]);
             }
+            $lastDiscover = $now;
             // The per-subnet scan_interval_s sets the real cadence; we just check who's
             // due on this granularity and dispatch onto the isolated `scan` queue.
             if ($now - $lastScanCheck >= $scanCheckInterval) {
@@ -182,6 +187,17 @@ class LoopCommand extends Command
         return $this->eachPollable(fn (int $id) => DiscoverInterfacesJob::dispatch($id));
     }
 
+    /** Dispatch discovery for the devices whose slot fell in ($from, $to]. Returns how many. */
+    private function dispatchDueDiscovery(float $from, float $to, int $interval): int
+    {
+        $due = DiscoverySchedule::due($this->discoverableIds(), $interval, $from, $to);
+        foreach ($due as $id) {
+            DiscoverInterfacesJob::dispatch($id);
+        }
+
+        return count($due);
+    }
+
     /**
      * Dispatch a scan job for every enabled subnet that's due. "Due" =
      * never scanned, or last scanned longer ago than its own scan_interval_s. The
@@ -212,10 +228,16 @@ class LoopCommand extends Command
      */
     private function eachPollable(callable $dispatch): int
     {
-        $ids = Device::whereNull('agent_id') // agent devices are (re)discovered by their agent
-            ->whereIn('poll_method', PollMethod::throughputMethods())->pluck('id');
+        $ids = $this->discoverableIds();
         $ids->each($dispatch);
 
         return $ids->count();
+    }
+
+    /** @return Collection<int, int> */
+    private function discoverableIds(): Collection
+    {
+        return Device::whereNull('agent_id') // agent devices are (re)discovered by their agent
+            ->whereIn('poll_method', PollMethod::throughputMethods())->pluck('id');
     }
 }
