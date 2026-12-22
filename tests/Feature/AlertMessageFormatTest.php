@@ -303,6 +303,22 @@ class AlertMessageFormatTest extends TestCase
         $this->assertSame(3, $context['dependents_count']);
     }
 
+    public function test_paused_dependents_are_left_out_but_the_devices_behind_them_are_not(): void
+    {
+        $paused = Device::where('name', 'ap-01')->first();
+        $paused->update(['monitored' => false]); // it last read down
+        Device::factory()->create(['name' => 'cam-01', 'parent_device_id' => $paused->id, 'status' => DeviceStatus::Down]);
+
+        $context = app(AlertContext::class)->forEvent($this->policy, $this->event, false);
+
+        $this->assertSame(['ap-02', 'ap-03', 'cam-01'], array_column($context['dependents'], 'name'));
+        $this->assertSame([3, 2, 1], [$context['dependents_count'], $context['dependents_down'], $context['dependents_up']]);
+
+        // A demo install's devices are unmonitored on purpose and still count.
+        config(['mymate.demo.enabled' => true]);
+        $this->assertSame(4, app(AlertContext::class)->forEvent($this->policy, $this->event, false)['dependents_count']);
+    }
+
     public function test_alerts_without_a_device_use_their_message(): void
     {
         $this->event->update(['dedupe_key' => 'agent:4', 'message' => 'Agent north stopped reporting.']);

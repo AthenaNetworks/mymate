@@ -270,7 +270,9 @@ class AlertContext
         if ($ids === []) {
             return ['suppressing' => true] + $empty;
         }
-        $rows = Device::whereIn('id', $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status']);
+        // A paused device never alerts, so there's nothing of it to hold back: only live ones count.
+        $rows = Device::whereIn('id', $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status', 'monitored'])
+            ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->values();
         $down = $rows->filter(fn (Device $d) => self::isDown($d))->count();
 
         return [
