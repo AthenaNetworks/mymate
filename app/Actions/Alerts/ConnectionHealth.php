@@ -7,6 +7,7 @@ use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\Link;
 use App\Models\NetworkInterface;
+use App\Models\Outage;
 use App\Support\SpeedHistory;
 use App\Support\Upstreams;
 use Carbon\CarbonInterface;
@@ -25,9 +26,11 @@ use Illuminate\Support\Facades\DB;
  * - loss: lost / sent over the last 60 minutes at or over 3% (5% is critical) AND at least 10x
  *   the device's usual loss. Samples within a minute of a drop don't count, so a flapping link
  *   isn't reported twice;
- * - flapping: 3 or more drops in the last 30 minutes, where a drop is two or more sweeps in a row
- *   with no reply. A single sweep that loses all three pings is common on satellite and wireless
- *   links: counting those tripled the flapping alerts in the production replay;
+ * - flapping: 3 or more drops in the last 30 minutes, where a drop is a recorded outage: the device
+ *   missed enough sweeps in a row to be marked down (ping.fail_threshold). The saved samples are too
+ *   coarse for this, one a minute: they missed most outages shorter than a minute, though each one
+ *   can send a device down alert. A lone sample that lost every ping isn't a drop, it's common on
+ *   satellite and wireless links;
  * - port speed: a WAN port negotiated slower than the fastest speed it held in the last 30 days.
  *
  * Latency, loss and flapping on one device make one event (`device:{id}:health`), with a likely
@@ -218,8 +221,6 @@ final class ConnectionHealth
             ),
             m AS (
                 SELECT *,
-                    lag(down) OVER (PARTITION BY device_id ORDER BY ts) AS prev_down,
-                    lead(down) OVER (PARTITION BY device_id ORDER BY ts) AS next_down,
                     bool_or(down) OVER (PARTITION BY device_id ORDER BY ts
                         RANGE BETWEEN INTERVAL '1 minute' PRECEDING AND INTERVAL '1 minute' FOLLOWING) AS near_down
                 FROM s
@@ -229,15 +230,13 @@ final class ConnectionHealth
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY rtt_ms) FILTER (WHERE NOT down AND ts >= ?) AS lat_p50,
                 count(*) FILTER (WHERE NOT down AND ts >= ?) AS lat_n,
                 avg(loss_pct) FILTER (WHERE NOT near_down AND ts >= ?) AS loss,
-                count(*) FILTER (WHERE NOT near_down AND ts >= ?) AS loss_n,
-                count(*) FILTER (WHERE down AND prev_down IS FALSE AND next_down AND ts >= ?) AS drops
+                count(*) FILTER (WHERE NOT near_down AND ts >= ?) AS loss_n
             FROM m
             GROUP BY device_id
         SQL, [
             '{'.implode(',', array_keys($targets)).'}', self::ts($from), self::ts($to),
             self::ts($latFrom), self::ts($latFrom), self::ts($latFrom),
             self::ts($lossFrom), self::ts($lossFrom),
-            self::ts($flapFrom),
         ]);
         if ($rows === []) {
             return [];
@@ -248,6 +247,12 @@ final class ConnectionHealth
             ->get(['device_id', 'rtt_p10', 'rtt_p50', 'rtt_p90', 'loss_pct'])->keyBy('device_id');
 
         $traffic = $this->traffic($wanPorts, $latFrom, $to);
+
+        // Up to the end of this minute: an outage counts as soon as it's recorded.
+        $dropsBy = Outage::query()->toBase()
+            ->whereIntegerInRaw('device_id', array_column($rows, 'device_id'))
+            ->whereBetween('started_at', [$flapFrom, $now->copy()->endOfMinute()])
+            ->groupBy('device_id')->selectRaw('device_id, count(*) AS n')->pluck('n', 'device_id');
 
         $out = [];
         foreach ($rows as $r) {
@@ -298,7 +303,7 @@ final class ConnectionHealth
 
             // Flapping: drops are drops, baseline or not, and also while the device is in one. A device
             // that stays down stops counting once its drops are older than the window.
-            $drops = (int) $r->drops;
+            $drops = (int) ($dropsBy[$id] ?? 0);
             $evidence['drops'] = $drops;
             if ($drops >= $p['flap_drops']) {
                 $signals[] = 'flapping';

@@ -14,6 +14,7 @@ use App\Models\Device;
 use App\Models\InterfaceSpeedChange;
 use App\Models\Link;
 use App\Models\NetworkInterface;
+use App\Models\Outage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -97,6 +98,21 @@ class ConnectionHealthAlertTest extends TestCase
             ];
         }
         DB::table('ping_samples')->insert($rows);
+    }
+
+    /**
+     * Outages that began so many minutes ago (negative = still to come), over within the minute.
+     *
+     * @param  list<int>  $ago
+     */
+    private function outages(Device $device, array $ago): void
+    {
+        foreach ($ago as $i) {
+            $at = $this->now->copy()->subMinutes($i);
+            Outage::factory()->create([
+                'device_id' => $device->id, 'started_at' => $at, 'ended_at' => $at->copy()->addSeconds(40), 'duration_s' => 40,
+            ]);
+        }
     }
 
     private function traffic(NetworkInterface $port, float $bps, int $minutes = 10): void
@@ -215,6 +231,7 @@ class ConnectionHealthAlertTest extends TestCase
             fn (int $i): ?float => in_array($i, $down, true) ? null : 21.0,
             fn (int $i): float => in_array($i - 1, $down, true) || in_array($i + 1, $down, true) ? 66.67 : 0.0,
         );
+        $this->outages($router, [6, 16, 26, 45]); // the last one is too long ago
         // a link that loses a whole sweep now and then isn't flapping
         $blips = $this->router(['name' => 'Blips']);
         $this->baseline($blips);
@@ -227,6 +244,21 @@ class ConnectionHealthAlertTest extends TestCase
         $this->assertSame(3, $event->evidence['drops']);
         $this->assertSame('flapping', $event->cause);
         $this->assertEqualsWithDelta(0.0, $event->evidence['loss']['pct'], 0.001);
+    }
+
+    public function test_outages_too_short_for_the_saved_samples_still_count_as_flapping(): void
+    {
+        $this->policy();
+        $router = $this->router();
+        $this->baseline($router);
+        $this->pings($router, fn (): float => 21.0); // every saved sample got its reply
+        $this->outages($router, [4, 11, 22]);
+
+        $this->evaluate();
+
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame(['flapping'], $event->evidence['signals']);
+        $this->assertSame(3, $event->evidence['drops']);
     }
 
     public function test_a_busy_wan_port_makes_the_cause_saturation_also_for_an_internet_device_linked_to_it(): void
@@ -308,6 +340,7 @@ class ConnectionHealthAlertTest extends TestCase
         $this->baseline($router);
         // down for two minutes in every five, for hours
         $this->pings($router, fn (int $i): ?float => $i % 5 < 2 ? null : 21.0, minutes: 90);
+        $this->outages($router, range(-40, 90, 5));
 
         $this->evaluate();
         $event = AlertEvent::shadowOnly()->sole();
@@ -347,6 +380,7 @@ class ConnectionHealthAlertTest extends TestCase
         $this->baseline($router);
         // it flapped 40 to 60 minutes ago, then went down for good
         $this->pings($router, fn (int $i): ?float => $i < 40 || in_array($i, [45, 46, 51, 52, 57, 58], true) ? null : 21.0);
+        $this->outages($router, [58, 52, 46, 39]);
 
         $this->evaluate();
 
@@ -365,6 +399,7 @@ class ConnectionHealthAlertTest extends TestCase
         $down = [1, 2, 13, 14, 25, 26];
         // slow and lossy as well: old news while it's down
         $this->pings($router, fn (int $i): ?float => in_array($i, $down, true) ? null : 60.0, fn (): float => 10.0);
+        $this->outages($router, [26, 14, 2]);
 
         $this->evaluate();
 

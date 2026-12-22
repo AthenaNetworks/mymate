@@ -33,7 +33,7 @@ of commit subjects.
   worse than it usually is. It watches internet devices and devices with a port described "WAN...",
   against each one's nightly baseline, and reports latency up (the fastest pings of the last
   10 minutes well over their usual spread), loss (3% or more over the last hour and at least 10× the
-  usual, 5% is critical), flapping (3 drops of a minute or more in 30 minutes) and a WAN port that
+  usual, 5% is critical), flapping (went down 3 times in 30 minutes, however briefly) and a WAN port that
   negotiated slower than it was in the last 30 days. Each alert says what it saw, the usual figures,
   the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
   speed. Down devices are left to device-down policies, except that flapping is still counted while a

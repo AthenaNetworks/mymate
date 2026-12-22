@@ -55,7 +55,7 @@ const HEALTH_FIELDS: { key: HealthKey; label: string; hint: string; min: number;
     { key: 'loss_pct', label: 'Loss (%)', hint: 'lost / sent over the last hour', min: 0.1, max: 100, step: '0.5' },
     { key: 'loss_critical_pct', label: 'Critical loss (%)', hint: 'marked critical from here', min: 0.1, max: 100, step: '0.5' },
     { key: 'loss_ratio', label: 'Loss ratio', hint: 'and at least this many times the usual loss', min: 1, max: 1000, step: '1' },
-    { key: 'flap_drops', label: 'Drops for flapping', hint: 'in 30 min, each a minute or more', min: 2, max: 30, step: '1' },
+    { key: 'flap_drops', label: 'Drops for flapping', hint: 'times it went down in 30 min', min: 2, max: 30, step: '1' },
     { key: 'upstream_grace_minutes', label: 'Upstream grace (min)', hint: 'a device with an upstream waits this long, so a sick upstream can take it in', min: 0, max: 120, step: '1' },
 ];
 
