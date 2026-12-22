@@ -26,7 +26,8 @@ of commit subjects.
   and everyone that policy notifies is told once, even if several policies see it. It comes off after
   2 hours without a drop. One that never settles is reported again every 24 hours (both adjustable).
   An outage of 15 minutes is still reported. An entry an admin made is never changed, and a device an
-  admin takes off the list stays off until that flapping spell is over.
+  admin takes off the list stays off until that flapping spell is over. The Alerts page says whether
+  it's on, and warns when no connection health policy is active to trigger it.
 - Baselines: every night My Mate works out each device's usual latency, latency floor, loss and
   jitter over the last week, and each WAN port's usual speed and daily traffic peak over the last
   30 days (a port is WAN when its description starts with "wan", "wan1", "WAN3 ..." and so on).

@@ -1130,11 +1130,21 @@ function AlertsTabs({ tab, onChange }: { tab: AlertsTab; onChange: (t: AlertsTab
 }
 
 export function AlertsView() {
-    const [tab, setTab] = useAlertsTab();
-    return tab === 'suppression' ? <SuppressionPage tab={tab} onTab={setTab} /> : <AlertsMain tab={tab} onTab={setTab} />;
+    const [tab, changeTab] = useAlertsTab();
+    const [defaultsOpen, setDefaultsOpen] = useState(false); // on the Suppression tab
+    const setTab = (t: AlertsTab, defaults = false) => {
+        setDefaultsOpen(defaults);
+        changeTab(t);
+    };
+    const showPolicies = () => {
+        setTab('alerts');
+        // Once that tab is drawn, when we're coming from another.
+        setTimeout(() => document.getElementById('alert-policies')?.scrollIntoView({ behavior: 'smooth' }), 100);
+    };
+    return tab === 'suppression' ? <SuppressionPage tab={tab} onTab={setTab} defaultsOpen={defaultsOpen} onPolicies={showPolicies} /> : <AlertsMain tab={tab} onTab={setTab} onPolicies={showPolicies} />;
 }
 
-function SuppressionPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
+function SuppressionPage({ tab, onTab, defaultsOpen, onPolicies }: { tab: AlertsTab; onTab: (t: AlertsTab) => void; defaultsOpen: boolean; onPolicies: () => void }) {
     const isAdmin = useIsAdmin();
     return (
         <div className="h-full overflow-y-auto p-6 lg:p-8">
@@ -1149,13 +1159,13 @@ function SuppressionPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab)
                     </div>
                     <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
-                <SuppressionView isAdmin={isAdmin} />
+                <SuppressionView isAdmin={isAdmin} defaultsOpen={defaultsOpen} onPolicies={onPolicies} />
             </div>
         </div>
     );
 }
 
-function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
+function AlertsMain({ tab, onTab, onPolicies }: { tab: AlertsTab; onTab: (t: AlertsTab, defaults?: boolean) => void; onPolicies: () => void }) {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
@@ -1235,14 +1245,19 @@ function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => v
                     )}
                 </section>
 
-                <SuppressedAlertsCard className={card} onDetails={() => onTab('suppression')} />
+                <SuppressedAlertsCard
+                    className={card}
+                    onDetails={() => onTab('suppression')}
+                    onSettings={isAdmin ? () => onTab('suppression', true) : undefined}
+                    onPolicies={isAdmin ? onPolicies : undefined}
+                />
 
                 {onTrial && <TrialEvents events={trialEvents} />}
 
                 {siteHealthOn && <SlowDevices enabled={siteHealthOn} />}
 
                 {/* Policies */}
-                <section className={card}>
+                <section id="alert-policies" className={card}>
                     <div className="mb-3 flex items-center justify-between">
                         <h2 className="text-sm font-bold text-white">Policies</h2>
                         <div className="flex items-center gap-1.5">

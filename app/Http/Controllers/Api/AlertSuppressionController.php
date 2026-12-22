@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Actions\Alerts\SuppressDeviceAlerts;
+use App\Enums\AlertCondition;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AlertSuppressionRules;
 use App\Http\Requests\StoreAlertSuppressionRequest;
@@ -10,6 +11,7 @@ use App\Http\Requests\UpdateAlertSuppressionsRequest;
 use App\Http\Resources\AlertEventResource;
 use App\Http\Resources\AlertSuppressionResource;
 use App\Models\AlertEvent;
+use App\Models\AlertPolicy;
 use App\Models\AlertSuppression;
 use App\Support\AlertSuppressionSettings;
 use Illuminate\Database\Eloquent\Builder;
@@ -54,8 +56,9 @@ class AlertSuppressionController extends Controller
     }
 
     /** For the short card on the Alerts page: the devices whose alerts were held most recently. */
-    public function summary(): JsonResponse
+    public function summary(AlertSuppressionSettings $settings): JsonResponse
     {
+        $auto = $settings->all();
         $recent = self::visible()->active()->with('device:id,name,mgmt_ip,status')
             ->withCount(['events as held_24h' => fn ($q) => $q->where('fired_at', '>=', now()->subDay())])
             ->withMax('events as last_held_at', 'fired_at')
@@ -64,12 +67,21 @@ class AlertSuppressionController extends Controller
 
         return response()->json(['data' => [
             'total' => self::visible()->active()->count(),
+            'automatic' => [
+                'enabled' => $auto['flapping_enabled'],
+                // Without one of these nothing is ever found flapping, so the switch does nothing.
+                'working' => $auto['flapping_enabled'] && AlertPolicy::where('enabled', true)
+                    ->where('condition', AlertCondition::ConnectionHealth)->get(['id', 'params'])
+                    ->contains(fn (AlertPolicy $p) => ! ($p->params['shadow'] ?? false)),
+                'quiet_minutes' => $auto['flapping_quiet_minutes'],
+            ],
             'devices' => $recent->map(fn (AlertSuppression $s) => [
                 'id' => $s->id,
                 'device_id' => $s->device_id,
                 'device_name' => $s->device->name,
                 'device_ip' => $s->device->mgmt_ip,
                 'device_status' => $s->device->status->value,
+                'source' => $s->source,
                 'held_24h' => (int) $s->held_24h,
                 'last_held_at' => $s->last_held_at !== null ? Carbon::parse($s->last_held_at)->toIso8601ZuluString() : null,
                 'expires_at' => $s->expires_at,

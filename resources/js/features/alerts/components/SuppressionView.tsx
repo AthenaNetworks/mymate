@@ -16,6 +16,7 @@ import {
     useSuppressions,
     type SuppressionDefaults,
 } from '../api/alertSuppressions';
+import { AutoSuppressionStatus } from './AutoSuppressionStatus';
 import { SuppressDevicesForm } from './SuppressDevicesForm';
 import { DurationField, label, primaryBtn, quietBtn, smallField, typeLabel, TypesField } from './suppressionFields';
 
@@ -32,10 +33,10 @@ const SORTS: { value: Sort; label: string; by: (a: AlertSuppression, b: AlertSup
 ];
 
 /** The Suppression tab: the alert suppressed devices, adding to them, and the defaults. */
-export function SuppressionView({ isAdmin }: { isAdmin: boolean }) {
+export function SuppressionView({ isAdmin, defaultsOpen, onPolicies }: { isAdmin: boolean; defaultsOpen: boolean; onPolicies: () => void }) {
     const { data: entries, isError } = useSuppressions('active');
     const stop = useStopSuppressions();
-    const [panel, setPanel] = useState<'add' | 'defaults' | null>(null);
+    const [panel, setPanel] = useState<'add' | 'defaults' | null>(isAdmin && defaultsOpen ? 'defaults' : null);
     const [query, setQuery] = useState('');
     const [sort, setSort] = useState<Sort>('recent');
     const [ticked, setTicked] = useState<Set<number>>(new Set());
@@ -83,6 +84,13 @@ export function SuppressionView({ isAdmin }: { isAdmin: boolean }) {
                     </div>
                 )}
             </div>
+
+            <AutoSuppressionStatus
+                className="mb-4 rounded-xl bg-white/[0.02] px-3 py-2.5 ring-1 ring-white/[0.06]"
+                detailed
+                onSettings={isAdmin && panel !== 'defaults' ? () => setPanel('defaults') : undefined}
+                onPolicies={isAdmin ? onPolicies : undefined}
+            />
 
             {isAdmin && panel !== null && (
                 <div className="mb-4 rounded-xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">

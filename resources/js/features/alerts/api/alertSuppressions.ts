@@ -7,12 +7,15 @@ const all = ['alert-suppressions'] as const;
 
 export interface SuppressionSummary {
     total: number;
+    // Suppressing flapping devices by themselves: switched on, and whether a policy can trigger it.
+    automatic: { enabled: boolean; working: boolean; quiet_minutes: number };
     devices: {
         id: number;
         device_id: number;
         device_name: string;
         device_ip: string | null;
         device_status: DeviceStatus;
+        source: AlertSuppression['source'];
         held_24h: number;
         last_held_at: string | null;
         expires_at: string;

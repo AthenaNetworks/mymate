@@ -296,6 +296,26 @@ class FlappingSuppressionTest extends TestCase
         $this->assertNull($manual->refresh()->ended_at);
     }
 
+    public function test_the_summary_says_whether_it_is_on_and_can_work(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $is = fn (bool $enabled, bool $working) => $this->getJson('/api/alert-suppressions/summary')->assertOk()
+            ->assertJsonPath('data.automatic', ['enabled' => $enabled, 'working' => $working, 'quiet_minutes' => 120]);
+
+        $is(true, true);
+        $this->drop(3);
+        $is(true, true)->assertJsonPath('data.devices.0.source', 'flapping');
+
+        $this->health->update(['params' => ['shadow' => true]]);
+        $is(true, false);
+        $this->health->update(['params' => [], 'enabled' => false]);
+        $is(true, false);
+
+        $this->health->update(['enabled' => true]);
+        app(AlertSuppressionSettings::class)->save(['flapping_enabled' => false]);
+        $is(false, false);
+    }
+
     public function test_pausing_the_device_ends_it(): void
     {
         $this->drop(3);

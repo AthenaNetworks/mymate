@@ -2,12 +2,23 @@ import { StatusDot } from '../../../components/StatusDot';
 import { relativeTime } from '../../../lib/relativeTime';
 import { openDevicePage } from '../../device-page/lib/location';
 import { useSuppressionSummary } from '../api/alertSuppressions';
+import { AutoSuppressionStatus } from './AutoSuppressionStatus';
 
 /**
  * The short version on the Alerts page: the alert suppressed devices that had alerts held most
  * recently. The total is there so a device with nothing held isn't forgotten.
  */
-export function SuppressedAlertsCard({ className, onDetails }: { className: string; onDetails: () => void }) {
+export function SuppressedAlertsCard({
+    className,
+    onDetails,
+    onSettings,
+    onPolicies,
+}: {
+    className: string;
+    onDetails: () => void;
+    onSettings?: () => void;
+    onPolicies?: () => void;
+}) {
     const { data } = useSuppressionSummary();
 
     return (
@@ -37,12 +48,16 @@ export function SuppressedAlertsCard({ className, onDetails }: { className: stri
                                 {d.device_name}
                             </button>
                             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-white/35">{d.device_ip}</span>
+                            {d.source === 'flapping' && (
+                                <span title="Added automatically" className="shrink-0 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">flapping</span>
+                            )}
                             <span className="shrink-0 font-semibold tabular-nums text-white">{d.held_24h}</span>
                             <span className="w-16 shrink-0 text-right text-white/35">{d.last_held_at ? relativeTime(d.last_held_at) : 'none yet'}</span>
                         </div>
                     ))}
                 </div>
             )}
+            <AutoSuppressionStatus className="mt-3 border-t border-white/[0.06] pt-3" onSettings={onSettings} onPolicies={onPolicies} />
         </section>
     );
 }

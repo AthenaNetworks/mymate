@@ -2190,7 +2190,7 @@ paths:
       tags: [Alerts]
       summary: Alert suppressed devices with the most recently held alerts
       responses:
-        "200": { description: "`data.total` and up to five `data.devices`, each with `held_24h` and `last_held_at`." }
+        "200": { description: "`data.total` and up to five `data.devices`, each with `source`, `held_24h` and `last_held_at`. `data.automatic` says whether flapping devices are suppressed by themselves: `enabled`, `working` (false when no connection health policy is enabled and off trial) and `quiet_minutes`." }
   /alert-suppressions/settings:
     get:
       tags: [Alerts]
