@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Globe, MapPin, Terminal } from '@phosphor-icons/react';
+import { BellSlash, ArrowLeft, Globe, MapPin, Terminal } from '@phosphor-icons/react';
 import { webUrl } from '../../../lib/webUrl';
 import { navigateTo, setView } from '../../../lib/shellStore';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceGlyph } from '../../topology/nodes/DeviceGlyph';
-import { useCurrentUser } from '../../auth/api/auth';
+import { useCurrentUser, useIsAdmin } from '../../auth/api/auth';
 import { useDevicePageDevice, useDeviceSummary } from '../api/devicePage';
 import { useDeviceLive } from '../api/useDeviceLive';
 import { clearRangeHistory } from '../lib/range';
@@ -18,7 +18,10 @@ import { SyslogList } from '../../syslog/components/SyslogList';
 import { DeviceSyslogSetup } from '../../syslog/components/DeviceSyslogSetup';
 import { ConfigTab } from './ConfigTab';
 import { actionBtn } from './ui';
-import type { DeviceStatus } from '../../../types';
+import { alertsSuppressed, clockTime, timeLeft } from '../../../lib/alertSuppression';
+import { pushToast } from '../../../lib/toast';
+import { useStopSuppressions } from '../../alerts/api/alertSuppressions';
+import type { Device, DeviceStatus } from '../../../types';
 
 type Tab = 'overview' | 'graphs' | 'ports' | 'events' | 'syslog' | 'config';
 
@@ -27,6 +30,29 @@ const statusBadge: Record<DeviceStatus, { label: string; cls: string }> = {
     down: { label: 'Down', cls: 'bg-rose-500/15 text-rose-300 ring-rose-400/25' },
     unknown: { label: 'Unknown', cls: 'bg-white/5 text-white/45 ring-white/10' },
 };
+
+/** Says why this device is quiet, and lets an admin end it. */
+function SuppressionBanner({ entry }: { entry: NonNullable<Device['alert_suppression']> }) {
+    const isAdmin = useIsAdmin();
+    const stop = useStopSuppressions();
+    return (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-500/[0.07] px-4 py-3 text-sm text-white/75 ring-1 ring-amber-400/20">
+            <p className="min-w-0 flex-1">
+                {entry.reason} <span className="text-white/45">· Alerts suppressed since {clockTime(entry.starts_at)}, {timeLeft(entry.expires_at)}. It's still being monitored.</span>
+            </p>
+            {isAdmin && (
+                <button
+                    type="button"
+                    disabled={stop.isPending}
+                    onClick={() => stop.mutate([entry.id], { onError: () => pushToast({ title: "Couldn't stop suppressing", tone: 'down' }) })}
+                    className={actionBtn}
+                >
+                    Stop suppressing
+                </button>
+            )}
+        </div>
+    );
+}
 
 /**
  * The full device page (GitHub #28), LibreNMS style: /devices/{id} with Overview, Graphs,
@@ -108,6 +134,11 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                         <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${badge.cls}`}>
                             <StatusDot status={device.status} /> {badge.label}
                         </span>
+                        {alertsSuppressed(device) && (
+                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-400/25">
+                                <BellSlash weight="fill" className="h-3.5 w-3.5" /> Alerts suppressed
+                            </span>
+                        )}
                         <div className="flex flex-wrap gap-2">
                             {device.mgmt_ip && (
                                 <>
@@ -134,6 +165,8 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                             </button>
                         </div>
                     </div>
+
+                    {alertsSuppressed(device) && device.alert_suppression && <SuppressionBanner entry={device.alert_suppression} />}
 
                     <nav className="flex gap-1 overflow-x-auto border-b border-white/10">
                         {tabs.map((t) => (

@@ -46,6 +46,7 @@ class FactoryReset
         'agents',
         'alert_events',
         'alert_policies',
+        'alert_suppressions',
         'alert_policy_transport',
         'alert_transports',
         'credentials',

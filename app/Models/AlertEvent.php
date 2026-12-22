@@ -24,7 +24,7 @@ class AlertEvent extends Model
 {
     public const SCOPE_LIVE = 'live';
 
-    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'evidence', 'cause', 'root_event_id', 'shadow', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by'];
+    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'evidence', 'cause', 'root_event_id', 'shadow', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'alert_suppression_id', 'released_at'];
 
     protected $casts = [
         'delivered' => 'boolean',
@@ -36,13 +36,15 @@ class AlertEvent extends Model
         'recovery_started_at' => 'datetime',
         'resolved_at' => 'datetime',
         'acknowledged_at' => 'datetime',
+        'released_at' => 'datetime',
     ];
 
     /**
      * Push a live notice when an alert starts firing or a firing one resolves (GitHub #22), so the
      * map screen can pop up a port going down like it does a device outage. Hooked on the model
      * rather than in the evaluator so every path that fires or resolves an alert is covered. A breach
-     * that resolves while still pending was never notified, so it stays quiet here too.
+     * that resolves while still pending was never notified, so it stays quiet here too, and so does
+     * an alert held for an alert suppressed device - until it's released.
      */
     protected static function booted(): void
     {
@@ -53,12 +55,12 @@ class AlertEvent extends Model
         // Separate hooks on purpose: wasRecentlyCreated stays true on the instance, so a later save
         // of the same model (marking it delivered) would look like a fresh fire under `saved`.
         static::created(function (AlertEvent $event): void {
-            if ($event->status === 'firing') {
+            if ($event->status === 'firing' && ! $event->isHeld()) {
                 $event->announce('firing');
             }
         });
         static::updated(function (AlertEvent $event): void {
-            if (! $event->wasChanged('status')) {
+            if ($event->isHeld() || ! $event->wasChanged(['status', 'released_at'])) {
                 return;
             }
             if ($event->status === 'firing') {
@@ -67,6 +69,23 @@ class AlertEvent extends Model
                 $event->announce('resolved');
             }
         });
+    }
+
+    /** Raised for an alert suppressed device and not sent. */
+    public function isHeld(): bool
+    {
+        return $this->alert_suppression_id !== null && $this->released_at === null;
+    }
+
+    /** Alerts that were sent, or would have been: everything except the held ones. */
+    public function scopeNotHeld(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->whereNull('alert_suppression_id')->orWhereNotNull('released_at'));
+    }
+
+    public function suppression(): BelongsTo
+    {
+        return $this->belongsTo(AlertSuppression::class, 'alert_suppression_id');
     }
 
     /** @param  'firing'|'resolved'  $state */

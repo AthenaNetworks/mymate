@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AgentController;
 use App\Http\Controllers\Api\AlertEventController;
 use App\Http\Controllers\Api\AlertPolicyController;
+use App\Http\Controllers\Api\AlertSuppressionController;
 use App\Http\Controllers\Api\AlertTransportController;
 use App\Http\Controllers\Api\ApiTokenController;
 use App\Http\Controllers\Api\AuthController;
@@ -499,6 +500,16 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Maintenance windows: scheduled alert suppression for planned work.
     Route::apiResource('maintenance-windows', MaintenanceWindowController::class)
         ->only(['index', 'store', 'update', 'destroy']);
+    // Alert suppressed devices: still monitored, repeat alerts not sent for a while. Changes and
+    // stops take a list of ids, as the page does both to several devices at once.
+    Route::get('alert-suppressions', [AlertSuppressionController::class, 'index'])->name('alert-suppressions.index');
+    Route::get('alert-suppressions/summary', [AlertSuppressionController::class, 'summary'])->name('alert-suppressions.summary');
+    Route::get('alert-suppressions/settings', [AlertSuppressionController::class, 'settings'])->name('alert-suppressions.settings.show');
+    Route::put('alert-suppressions/settings', [AlertSuppressionController::class, 'updateSettings'])->name('alert-suppressions.settings.update');
+    Route::get('alert-suppressions/{alertSuppression}/events', [AlertSuppressionController::class, 'events'])->name('alert-suppressions.events');
+    Route::post('alert-suppressions', [AlertSuppressionController::class, 'store'])->name('alert-suppressions.store');
+    Route::patch('alert-suppressions', [AlertSuppressionController::class, 'update'])->name('alert-suppressions.update');
+    Route::post('alert-suppressions/stop', [AlertSuppressionController::class, 'stop'])->name('alert-suppressions.stop');
     // How many devices a targeting scope covers (the scope editor's "Matches N devices"). A POST,
     // so admin-only like the editors that use it; nothing is saved.
     Route::post('scopes/preview', ScopePreviewController::class)

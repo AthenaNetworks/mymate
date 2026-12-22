@@ -12,6 +12,7 @@ type StatusPayload = {
     name?: string;
     previous_status?: DeviceStatus | null;
     monitored?: boolean;
+    alerts_suppressed?: boolean;
 };
 
 /**
@@ -42,6 +43,7 @@ export function useAlertSounds(): void {
             last.set(e.id, e.status);
             if (getSoundPrefsSnapshot('app').source !== 'devices') return;
             if (e.monitored === false) return; // paused devices aren't watched
+            if (e.alerts_suppressed) return; // alert suppressed: still watched, but quiet
             // Only a real up<->down flip: the settle out of `unknown` (a new device, or the first
             // sweep after a restart) would otherwise sound for the whole fleet at once.
             if (!prev || prev === e.status || prev === 'unknown' || e.status === 'unknown') return;

@@ -11,6 +11,7 @@ use App\Enums\UpgradeStatus;
 use App\Models\Agent;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
+use App\Models\AlertSuppression;
 use App\Models\Device;
 use App\Models\DiscoveryCandidate;
 use App\Models\Link;
@@ -19,6 +20,7 @@ use App\Services\Syslog\SyslogRule;
 use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
+use App\Support\SuppressionGuard;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -53,11 +55,27 @@ class EvaluateAlerts
      */
     private ?array $scopeExcept = null;
 
+    /** The alert suppressed devices for this run. */
+    private SuppressionGuard $suppressed;
+
+    /**
+     * Held alerts to report after all, gathered over every policy so each transport gets one
+     * message for the run instead of one per device.
+     *
+     * @var list<array{0: AlertPolicy, 1: AlertEvent}>
+     */
+    private array $outages = [];
+
+    /** @var list<array{0: AlertPolicy, 1: AlertEvent}> */
+    private array $ended = [];
+
     public function __construct(private SendAlert $sender) {}
 
     public function __invoke(): void
     {
         $guard = new MaintenanceGuard;
+        $this->suppressed = new SuppressionGuard;
+        $this->outages = $this->ended = [];
         $policies = AlertPolicy::where('enabled', true)->with('transports')->get();
 
         // Resolve each policy's targeting once (a map scope hits the DB); reconcile() reuses it.
@@ -93,6 +111,67 @@ class EvaluateAlerts
                 ? ($claimed[self::claimBucket($policy)] ?? [])
                 : [];
             $this->reconcile($policy, $guard, $scopes[$policy->id], $suppress);
+        }
+
+        $this->releaseHeld();
+    }
+
+    /**
+     * Send what the suppression held but should be known now: a device that has stayed down, and
+     * whatever is still wrong once a device's suppression is over. From here on such an alert is
+     * an ordinary one, so its recovery is sent too.
+     */
+    private function releaseHeld(): void
+    {
+        // Entries that ended since the last run. Marked before anything is sent: a transport that
+        // hangs or fails mustn't have them counted again.
+        $endedDevices = AlertSuppression::query()->whereNotNull('ended_at')->whereNull('settled_at')
+            ->get(['id', 'device_id', 'end_reason']);
+        AlertSuppression::query()->whereKey($endedDevices->modelKeys())->update(['settled_at' => now()]);
+
+        foreach ([...$this->outages, ...$this->ended] as [, $event]) {
+            $event->update(['released_at' => now()]);
+        }
+        if ($this->outages !== []) {
+            $this->sender->sendSustainedOutages($this->outages, $this->suppressed->outageMinutes);
+        }
+        if ($this->ended !== []) {
+            $count = $endedDevices->where('end_reason', '!=', AlertSuppression::PAUSED)->unique('device_id')->count();
+            $this->sender->sendSuppressionEnded($this->ended, $count);
+        }
+    }
+
+    /** Whether a held alert that's still true has to be sent now, and in which message. */
+    private function checkHeld(AlertPolicy $policy, AlertEvent $event, bool $grouped): void
+    {
+        if (! $event->isHeld() || preg_match('/^device:(\d+)/', $event->dedupe_key, $m) !== 1) {
+            return;
+        }
+        $entry = $this->suppressed->holding($event->dedupe_key, $policy->condition);
+        if ($entry !== null && ($policy->condition !== AlertCondition::DeviceDown || ! $entry->outage_alert)) {
+            return;
+        }
+        $device = Device::find((int) $m[1], ['id', 'monitored', 'last_change']);
+        if ($device === null || ! Device::countsAsLive((bool) $device->monitored)) {
+            return; // paused: its last status says nothing about now
+        }
+        if ($entry === null && $grouped) {
+            $event->update(['released_at' => now()]); // the alert upstream speaks for it, as usual
+
+            return;
+        }
+        if ($entry === null) {
+            $this->ended[] = [$policy, $event];
+
+            return;
+        }
+        // Down in one stretch, so not counting from the alert: that can span several short
+        // outages. One already going on when the entry was added was known then, so it waits for
+        // the next.
+        $since = $device->last_change ?? $event->breach_started_at;
+        if ($since !== null && $since >= $entry->starts_at
+            && $since->copy()->addMinutes($this->suppressed->outageMinutes) <= now()) {
+            $this->outages[] = [$policy, $event];
         }
     }
 
@@ -178,6 +257,9 @@ class EvaluateAlerts
             $rootId = $alert->rootKey === null ? null : $open->get($alert->rootKey)?->id;
             $grouped = $rootId !== null;
             $hold = max($durationMin, $alert->holdMinutes);
+            // Alert suppressed device: recorded like any other alert, just not sent. One from a
+            // policy on trial never is anyway, so it isn't counted as held.
+            $heldBy = ($event?->shadow ?? $shadow) ? null : $this->suppressed->holding($key, $policy->condition)?->id;
 
             if ($event === null) {
                 // First sighting of this breach.
@@ -193,8 +275,9 @@ class EvaluateAlerts
                         'shadow' => $shadow,
                         'breach_started_at' => now(),
                         'fired_at' => now(),
+                        'alert_suppression_id' => $heldBy,
                     ]);
-                    if (! $grouped) {
+                    if (! $grouped && $heldBy === null) {
                         $this->sender->send($policy, $fired);
                     }
                     $open->put($key, $fired);
@@ -227,8 +310,8 @@ class EvaluateAlerts
                 && $event->breach_started_at !== null
                 && $event->breach_started_at->copy()->addMinutes($hold)->isPast()) {
                 // The numbers as they are when it fires are the ones the notification states.
-                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'fired_at' => now()]);
-                if (! $grouped) {
+                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'fired_at' => now(), 'alert_suppression_id' => $heldBy]);
+                if (! $grouped && $heldBy === null) {
                     $this->sender->send($policy, $event);
                 }
             } elseif ($event->status === 'resolving') {
@@ -236,11 +319,17 @@ class EvaluateAlerts
                 // Revert to firing; no new down notification (dedupe - same ongoing outage)
                 // and no recovery notification (it didn't actually resolve).
                 $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'recovery_started_at' => null]);
-            } elseif ($event->status === 'firing' && $detached && ! $event->delivered) {
-                $event->update(['message' => $message, 'evidence' => $evidence, 'cause' => $cause]);
-                $this->sender->send($policy, $event);
+            } elseif ($event->status === 'firing' && $detached && ! $event->delivered && ! $event->isHeld()) {
+                $event->update(['message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'alert_suppression_id' => $heldBy, 'released_at' => null]);
+                if ($heldBy === null) {
+                    $this->sender->send($policy, $event);
+                }
             }
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
+
+            if ($event->status === 'firing') {
+                $this->checkHeld($policy, $event, $grouped);
+            }
         }
 
         $unreadable = $this->downAndUnjudged($policy, $open->diffKeys($active)->keys()->all(), $scope['ids'], $suppressDeviceIds);
@@ -345,11 +434,12 @@ class EvaluateAlerts
 
     /**
      * Whether an event was announced on its own, so its recovery should be too. One that only ever
-     * sat under an upstream alert was never sent, and its recovery isn't news either.
+     * sat under an upstream alert was never sent, and its recovery isn't news either. Nor is that of
+     * one held for an alert suppressed device.
      */
     private static function wasSentAlone(AlertEvent $event): bool
     {
-        return $event->root_event_id === null || $event->delivered;
+        return ! $event->isHeld() && ($event->root_event_id === null || $event->delivered);
     }
 
     /**
