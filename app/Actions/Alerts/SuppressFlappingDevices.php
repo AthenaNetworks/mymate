@@ -4,6 +4,7 @@ namespace App\Actions\Alerts;
 
 use App\Models\AlertPolicy;
 use App\Models\AlertSuppression;
+use App\Models\AlertTransport;
 use App\Models\Device;
 use App\Models\Outage;
 use App\Support\AlertSuppressionSettings;
@@ -177,7 +178,7 @@ class SuppressFlappingDevices
      * Who to tell about which devices: every enabled transport of the policies, each once.
      *
      * @param  list<array{0: array<int, AlertPolicy>, 1: Device, 2?: array<int, AlertPolicy>}>  $items  policies, device, policies whose transports know already
-     * @return array<int, array{0: \App\Models\AlertTransport, 1: list<Device>}>
+     * @return array<int, array{0: AlertTransport, 1: list<Device>}>
      */
     private function perTransport(array $items): array
     {
