@@ -68,6 +68,8 @@ class DemoCommandTest extends TestCase
 
     public function test_down_devices_raise_synthetic_alerts_and_outages(): void
     {
+        // As on a demo install: without the flag its unmonitored devices are paused, and don't alert.
+        config(['mymate.demo.enabled' => true, 'mymate.demo.flip_chance' => 0]);
         $this->artisan('mymate:demo --seed')->assertOk();
         // Both alert policies + outages are seeded.
         $this->assertDatabaseHas('alert_policies', ['name' => 'Device down', 'enabled' => true]);
@@ -78,7 +80,9 @@ class DemoCommandTest extends TestCase
         $this->artisan('mymate:demo --run --once')->assertOk();
 
         // The Mock Lab includes a down node -> a firing device-down alert.
-        $this->assertTrue(\App\Models\AlertEvent::where('status', 'firing')->exists());
+        // Checked by its key: the random traffic can also raise a link alert.
+        $down = Device::where('status', \App\Enums\DeviceStatus::Down)->pluck('id')->map(fn (int $id) => "device:{$id}");
+        $this->assertTrue(\App\Models\AlertEvent::where('status', 'firing')->whereIn('dedupe_key', $down)->exists());
     }
 
     public function test_seed_backfills_a_day_of_history_for_the_inspector_charts(): void
