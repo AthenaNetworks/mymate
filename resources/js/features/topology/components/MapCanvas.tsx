@@ -1,3 +1,4 @@
+import { alertsSuppressed } from '../../../lib/alertSuppression';
 import { displayName } from '../../../lib/deviceName';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -551,6 +552,7 @@ export function MapCanvas() {
                 loss_pct: d.loss_pct,
                 latency_good_ms: d.latency_good_ms,
                 latency_bad_ms: d.latency_bad_ms,
+                alerts_suppressed: alertsSuppressed(d),
                 faceSensors: faceSensorsRef.current?.[d.id] ?? [],
             },
         }));
@@ -751,9 +753,10 @@ export function MapCanvas() {
                     c.icon === d.icon && c.icon_color === d.icon_color && c.vendor === d.vendor && c.model === d.model &&
                     c.cpu === d.cpu_pct && c.mem === d.mem_used_pct && c.temp === d.temp_c &&
                     c.rtt_ms === d.rtt_ms && c.loss_pct === d.loss_pct &&
-                    c.latency_good_ms === d.latency_good_ms && c.latency_bad_ms === d.latency_bad_ms
+                    c.latency_good_ms === d.latency_good_ms && c.latency_bad_ms === d.latency_bad_ms &&
+                    c.alerts_suppressed === alertsSuppressed(d)
                 ) return n;
-                return { ...n, data: { ...n.data, label: displayName(d), status: d.status, device_type: d.device_type, icon: d.icon, icon_color: d.icon_color, vendor: d.vendor, model: d.model, cpu: d.cpu_pct, mem: d.mem_used_pct, temp: d.temp_c, rtt_ms: d.rtt_ms, loss_pct: d.loss_pct, latency_good_ms: d.latency_good_ms, latency_bad_ms: d.latency_bad_ms } };
+                return { ...n, data: { ...n.data, label: displayName(d), status: d.status, device_type: d.device_type, icon: d.icon, icon_color: d.icon_color, vendor: d.vendor, model: d.model, cpu: d.cpu_pct, mem: d.mem_used_pct, temp: d.temp_c, rtt_ms: d.rtt_ms, loss_pct: d.loss_pct, latency_good_ms: d.latency_good_ms, latency_bad_ms: d.latency_bad_ms, alerts_suppressed: alertsSuppressed(d) } };
             }),
         );
     }, [devices, setNodes]);

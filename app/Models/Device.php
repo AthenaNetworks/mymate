@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Device extends Model
 {
@@ -115,6 +116,12 @@ class Device extends Model
     public function routerosCredential(): BelongsTo
     {
         return $this->belongsTo(Credential::class, 'routeros_credential_id');
+    }
+
+    /** The entry holding this device's alerts right now, if it's alert suppressed. */
+    public function alertSuppression(): HasOne
+    {
+        return $this->hasOne(AlertSuppression::class)->active();
     }
 
     /** The remote agent that polls this device, or null when polled centrally. */

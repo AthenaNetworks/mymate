@@ -2046,7 +2046,7 @@ paths:
     get:
       tags: [Alerts]
       summary: Recent alert events
-      description: Up to 200 fired/resolved events, newest first.
+      description: Up to 200 fired/resolved events, newest first. Alerts held for an alert suppressed device aren't included.
       responses:
         "200":
           description: Events.
@@ -2070,6 +2070,167 @@ paths:
               schema:
                 type: object
                 properties: { data: { $ref: "#/components/schemas/AlertEvent" } }
+  /site-health/slow:
+    get:
+      tags: [Alerts]
+      summary: Devices slow to answer
+      description: >-
+        Devices the site_health condition found slower than the rest of their site but didn't alert on:
+        nothing around them was slow too (reason `alone`, most likely their own reply delay), or the site's
+        WAN was full (`wan_busy`). From the condition's last run, kept 15 minutes; empty when no site_health
+        policy is enabled. A restricted operator gets only their own devices.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      at: { type: string, format: date-time, nullable: true }
+                      devices:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device_id: { type: integer }
+                            name: { type: string, nullable: true }
+                            mgmt_ip: { type: string, nullable: true }
+                            site: { type: string }
+                            excess_ms: { type: number, description: "How much more it slowed than the rest of the site." }
+                            p10_ms: { type: number }
+                            usual_p10_ms: { type: number }
+                            reason: { type: string, enum: [alone, wan_busy] }
+  /alert-suppressions:
+    get:
+      tags: [Alerts]
+      summary: List alert suppressed devices
+      description: Devices that are still monitored but whose repeat alerts aren't sent for a while. Limited to devices the caller may see.
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [active, ended], default: active }, description: "ended = those that ended in the last 30 days, newest first (up to 200)." }
+      responses:
+        "200":
+          description: Entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AlertSuppression" } }
+    post:
+      tags: [Alerts]
+      summary: Suppress alerts for one or several devices
+      description: Admin only. A device already on the list keeps its start time and takes the new values. Devices that aren't monitored are skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_ids, minutes, reason]
+              properties:
+                device_ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 500 }
+                minutes: { type: integer, minimum: 5, maximum: 43200, description: "Counted from now." }
+                reason: { type: string, maxLength: 500 }
+                conditions: { type: array, nullable: true, items: { type: string }, description: "Alert types to hold. Null = the default list." }
+                outage_alert: { type: boolean, default: true, description: "Still alert if the device stays down." }
+      responses:
+        "201":
+          description: How many were added or updated, and which were skipped.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      added: { type: integer }
+                      skipped: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "422": { description: "Invalid, or none of the devices is monitored." }
+    patch:
+      tags: [Alerts]
+      summary: Change one or several entries
+      description: Admin only. Only the fields sent change. An entry added for flapping becomes a manual one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 500 }
+                minutes: { type: integer, minimum: 5, maximum: 43200, description: "Counted from now." }
+                reason: { type: string, maxLength: 500 }
+                conditions: { type: array, nullable: true, items: { type: string } }
+                outage_alert: { type: boolean }
+      responses:
+        "200": { description: "`data.updated` = how many changed." }
+  /alert-suppressions/stop:
+    post:
+      tags: [Alerts]
+      summary: Stop suppressing alerts
+      description: Admin only. Whatever is still wrong is then sent once, in one message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties: { ids: { type: array, items: { type: integer }, minItems: 1, maxItems: 500 } }
+      responses:
+        "200": { description: "`data.stopped` = how many ended." }
+  /alert-suppressions/summary:
+    get:
+      tags: [Alerts]
+      summary: Alert suppressed devices with the most recently held alerts
+      responses:
+        "200": { description: "`data.total` and up to five `data.devices`, each with `source`, `held_24h` and `last_held_at`. `data.automatic` says whether flapping devices are suppressed by themselves: `enabled`, `working` (false when no connection health policy is enabled and off trial) and `quiet_minutes`." }
+  /alert-suppressions/settings:
+    get:
+      tags: [Alerts]
+      summary: Defaults for alert suppressed devices
+      responses:
+        "200": { description: "`conditions` held by default, `outage_minutes`, the `flapping_*` settings, and `choices`, every type that can be held." }
+    put:
+      tags: [Alerts]
+      summary: Change the defaults
+      description: Admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conditions, outage_minutes]
+              properties:
+                conditions: { type: array, items: { type: string }, minItems: 1 }
+                outage_minutes: { type: integer, minimum: 1, maximum: 1440 }
+                flapping_enabled: { type: boolean, description: "Suppress flapping devices by themselves (default false). Switching it off ends their entries." }
+                flapping_quiet_minutes: { type: integer, minimum: 10, maximum: 1440, description: "Ends after this long without a drop (default 120)." }
+                flapping_max_hours: { type: integer, minimum: 1, maximum: 168, description: "One that keeps dropping is reported again this often (default 24)." }
+      responses:
+        "200": { description: The saved defaults. }
+  /alert-suppressions/{alertSuppression}/events:
+    parameters: [ { name: alertSuppression, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Alerts]
+      summary: Alerts held for one entry
+      description: Up to 100, newest first.
+      responses:
+        "200":
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AlertEvent" } }
   /alert-transports:
     get:
       tags: [Alerts]
@@ -3005,6 +3166,16 @@ components:
         monitored: { type: boolean }
         status: { type: string, enum: [up, down, unknown] }
         last_change: { type: string, format: date-time, nullable: true }
+        alert_suppression:
+          type: object
+          nullable: true
+          description: "Set while the device is alert suppressed. On the list, single-device and map endpoints."
+          properties:
+            id: { type: integer }
+            reason: { type: string }
+            source: { type: string, enum: [manual, flapping] }
+            starts_at: { type: string, format: date-time }
+            expires_at: { type: string, format: date-time }
         map_x: { type: number, nullable: true }
         map_y: { type: number, nullable: true }
         latitude: { type: number, nullable: true }
@@ -3606,7 +3777,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health]
         params:
           type: object
           properties:
@@ -3626,8 +3797,21 @@ components:
         policy_name: { type: string, nullable: true }
         condition: { type: string, nullable: true }
         status: { type: string }
+        device_id: { type: integer, nullable: true, description: "The device the alert is about; null for agent, probe and other non-device alerts." }
         message: { type: string, nullable: true }
+        cause:
+          type: string
+          nullable: true
+          description: "Likely cause, for conditions that name one: provider, saturated, path_change, flapping, port_speed, failover (connection_health); restarting, port_speed, segment (site_health)."
+        evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: "The figures behind the alert (connection health: the window and usual latency/loss, drops, WAN port traffic with its interface_id and device_id)."
+        root_event_id: { type: integer, nullable: true, description: "The upstream alert this one is grouped under." }
+        shadow: { type: boolean, description: "Recorded by a policy on trial; never delivered." }
         delivered: { type: boolean }
+        breach_started_at: { type: string, format: date-time, nullable: true }
         fired_at: { type: string, format: date-time, nullable: true }
         resolved_at: { type: string, format: date-time, nullable: true }
         acknowledged_at: { type: string, format: date-time, nullable: true }
@@ -3667,6 +3851,25 @@ components:
         nocgenie_token: { type: string, description: "Required for type=nocgenie. The token from NOCgenie's My Mate integration." }
         nocgenie_url: { type: string, format: uri, description: "type=nocgenie only: a self-hosted NOCgenie. Blank means https://app.nocgenie.com." }
 
+    AlertSuppression:
+      type: object
+      properties:
+        id: { type: integer }
+        device_id: { type: integer }
+        device_name: { type: string, nullable: true }
+        device_ip: { type: string, nullable: true }
+        device_status: { type: string, nullable: true, enum: [up, down, unknown, null] }
+        reason: { type: string }
+        source: { type: string, enum: [manual, flapping], description: "flapping = added by itself; each drop renews it." }
+        conditions: { type: array, nullable: true, items: { type: string }, description: "Null = the default list." }
+        outage_alert: { type: boolean }
+        starts_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time, nullable: true }
+        end_reason: { type: string, nullable: true, enum: [expired, stopped, paused, switched_off, null] }
+        created_by_name: { type: string, nullable: true }
+        ended_by_name: { type: string, nullable: true }
+        held_count: { type: integer }
     MaintenanceWindow:
       type: object
       properties:

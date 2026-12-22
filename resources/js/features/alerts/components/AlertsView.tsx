@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Bell, Eye, EyeSlash, Plus, PencilSimple, Trash, PaperPlaneTilt, Wrench } from '@phosphor-icons/react';
+import { Bell, ChartLine, Eye, EyeSlash, Plus, PencilSimple, Trash, PaperPlaneTilt, Wrench } from '@phosphor-icons/react';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
+import { SuppressedAlertsCard } from './SuppressedAlertsCard';
+import { SuppressionView } from './SuppressionView';
 import { InterfaceFilterEditor, interfaceFilterSummary } from './InterfaceFilterEditor';
 import { SyslogRuleFields, syslogRuleSummary } from './SyslogRuleFields';
 import { useAlertPolicies, useSaveAlertPolicy, useDeleteAlertPolicy, type AlertPolicyInput } from '../api/alertPolicies';
@@ -13,24 +15,132 @@ import {
     type MaintenanceWindowInput,
 } from '../api/maintenanceWindows';
 import { useAlertTransports, useSaveAlertTransport, useDeleteAlertTransport, useTestTransport, type AlertTransportInput } from '../api/alertTransports';
-import { useAlertEvents, useAckAlertEvent } from '../api/alertEvents';
+import { useAlertEvents, useAckAlertEvent, useSlowDevices, useTrialAlertEvents } from '../api/alertEvents';
+import { openDevicePage } from '../../device-page/lib/location';
+import { AlertGraphs, hasAlertGraphs } from './AlertGraphs';
 import { useIsAdmin } from '../../auth/api/auth';
 import { relativeTime } from '../../../lib/relativeTime';
 import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope';
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
+import type { AlertConditionType, AlertEvent, AlertPolicy, AlertPolicyParams, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
 // the same setting; the one-shot events (upgrade/backup failed, new discovery) have nothing to
 // sustain - they stay true until something else changes them.
-const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down'];
+const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health'];
+
+// connection_health's thresholds, as the server defaults them (ConnectionHealth::DEFAULTS).
+const HEALTH_DEFAULTS = {
+    latency_margin_ms: 5,
+    latency_margin_pct: 25,
+    latency_ratio: 1.3,
+    loss_pct: 3,
+    loss_critical_pct: 5,
+    loss_ratio: 10,
+    flap_drops: 3,
+    upstream_grace_minutes: 20,
+} as const;
+
+type HealthKey = keyof typeof HEALTH_DEFAULTS;
+
+const HEALTH_FIELDS: { key: HealthKey; label: string; hint: string; min: number; max: number; step: string }[] = [
+    { key: 'latency_margin_ms', label: 'Latency margin (ms)', hint: 'at least this far over the usual p90', min: 0, max: 1000, step: '1' },
+    { key: 'latency_margin_pct', label: 'Latency margin (% of usual)', hint: 'or this share of the usual median, whichever is more', min: 0, max: 1000, step: '1' },
+    { key: 'latency_ratio', label: 'Latency ratio', hint: 'and the fastest pings at least this many times their usual', min: 1, max: 20, step: '0.1' },
+    { key: 'loss_pct', label: 'Loss (%)', hint: 'lost / sent over the last hour', min: 0.1, max: 100, step: '0.5' },
+    { key: 'loss_critical_pct', label: 'Critical loss (%)', hint: 'marked critical from here', min: 0.1, max: 100, step: '0.5' },
+    { key: 'loss_ratio', label: 'Loss ratio', hint: 'and at least this many times the usual loss', min: 1, max: 1000, step: '1' },
+    { key: 'flap_drops', label: 'Drops for flapping', hint: 'times it went down in 30 min', min: 2, max: 30, step: '1' },
+    { key: 'upstream_grace_minutes', label: 'Upstream grace (min)', hint: 'a device with an upstream waits this long, so a sick upstream can take it in', min: 0, max: 120, step: '1' },
+];
+
+/** connection_health: how far above each connection's usual figures counts, and what it watches. */
+function ConnectionHealthFields({ params, onChange }: { params: AlertPolicyParams; onChange: (p: AlertPolicyParams) => void }) {
+    return (
+        <>
+            <p className="px-1 text-[11px] text-white/35">
+                Watches internet devices and devices with a port described "WAN...", against each one's usual figures
+                from the nightly baseline: latency over the last 10 min, loss over the last hour, drops in the last 30
+                min, and WAN ports that negotiated slower than they were. A device whose upstream (its parent, or the
+                internet device it's linked to) is unhealthy too is listed under the upstream's alert instead of
+                being sent on its own. Down devices are left to "Device down". Try it as a trial run first.
+            </p>
+            {HEALTH_FIELDS.map((f) => (
+                <label key={f.key} className="flex items-center justify-between gap-3 text-sm text-white/70">
+                    <span>
+                        {f.label}
+                        <span className="mt-0.5 block text-[11px] text-white/35">{f.hint}</span>
+                    </span>
+                    <input
+                        type="number"
+                        min={f.min}
+                        max={f.max}
+                        step={f.step}
+                        value={params[f.key] ?? HEALTH_DEFAULTS[f.key]}
+                        onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}
+                        className={numberInput}
+                    />
+                </label>
+            ))}
+        </>
+    );
+}
+
+// site_health's settings, as the server defaults them (SiteHealth::DEFAULTS).
+const SITE_DEFAULTS = {
+    restart_count: 2,
+    restart_hours: 24,
+    segment_margin_ms: 5,
+    segment_margin_pct: 25,
+} as const;
+
+type SiteKey = keyof typeof SITE_DEFAULTS;
+
+const SITE_FIELDS: { key: SiteKey; label: string; hint: string; min: number; max: number; step: string }[] = [
+    { key: 'restart_count', label: 'Restarts', hint: 'this many restarts or more counts (upgrades left out)', min: 1, max: 50, step: '1' },
+    { key: 'restart_hours', label: 'Restarts within (hours)', hint: 'over this many hours', min: 1, max: 168, step: '1' },
+    { key: 'segment_margin_ms', label: 'Segment margin (ms)', hint: 'slowed at least this much more than the rest of the site', min: 0, max: 1000, step: '1' },
+    { key: 'segment_margin_pct', label: 'Segment margin (% of usual)', hint: 'or this share of its usual median, whichever is more', min: 0, max: 1000, step: '1' },
+];
+
+/** site_health: what counts as restarting, and how much slower than the rest of the site is slow. */
+function SiteHealthFields({ params, onChange }: { params: AlertPolicyParams; onChange: (p: AlertPolicyParams) => void }) {
+    return (
+        <>
+            <p className="px-1 text-[11px] text-white/35">
+                Watches switches, access points, servers and the rest inside each site (routers and internet devices are
+                Connection health's): devices that keep restarting, uplinks that negotiated slower than they were, and
+                segments where a device and the devices behind it are slower than the rest of the site. A device slow on
+                its own goes on the "Slow to answer" list instead. A site is the devices' Site, else everything behind one
+                router, else their address block. Try it as a trial run first.
+            </p>
+            {SITE_FIELDS.map((f) => (
+                <label key={f.key} className="flex items-center justify-between gap-3 text-sm text-white/70">
+                    <span>
+                        {f.label}
+                        <span className="mt-0.5 block text-[11px] text-white/35">{f.hint}</span>
+                    </span>
+                    <input
+                        type="number"
+                        min={f.min}
+                        max={f.max}
+                        step={f.step}
+                        value={params[f.key] ?? SITE_DEFAULTS[f.key]}
+                        onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}
+                        className={numberInput}
+                    />
+                </label>
+            ))}
+        </>
+    );
+}
 
 const numberInput =
     'w-24 rounded-xl bg-white/[0.03] px-3 py-2 text-right text-sm tabular-nums text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60';
@@ -119,6 +229,8 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
         name: initial?.name ?? '',
         condition: initial?.condition ?? 'device_down',
         params: {
+            // Everything saved first, so a setting this form doesn't list isn't lost on save.
+            ...initial?.params,
             threshold: initial?.params?.threshold ?? DEFAULT_THRESHOLD[initial?.condition ?? 'device_down'] ?? 90,
             duration_minutes: initial?.params?.duration_minutes ?? 0,
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
@@ -161,7 +273,13 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                 value={form.condition}
                 onChange={(e) => {
                     const condition = e.target.value as AlertConditionType;
-                    setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold } }));
+                    // A new connection or site health policy starts as a trial, held like the backtests (20 / 30 min).
+                    const health =
+                        initial ? {}
+                        : condition === 'connection_health' ? { shadow: true, duration_minutes: 20 }
+                        : condition === 'site_health' ? { shadow: true, duration_minutes: 30 }
+                        : {};
+                    setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold, ...health } }));
                 }}
             >
                 {ALERT_CONDITIONS.map((c) => (
@@ -347,6 +465,10 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     </p>
                 </>
             )}
+            {form.condition === 'connection_health' && (
+                <ConnectionHealthFields params={form.params ?? {}} onChange={(params) => set('params', params)} />
+            )}
+            {form.condition === 'site_health' && <SiteHealthFields params={form.params ?? {}} onChange={(params) => set('params', params)} />}
             {SUSTAINABLE_CONDITIONS.includes(form.condition) && (
                 <SustainedField
                     value={form.params?.duration_minutes ?? 0}
@@ -416,6 +538,20 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     succeeds. One alert per device - a device that keeps failing won't re-notify each run.
                 </p>
             )}
+            <label className="flex items-start gap-2 px-1 text-sm text-white/70">
+                <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={form.params?.shadow ?? false}
+                    onChange={(e) => set('params', { ...form.params, shadow: e.target.checked })}
+                />
+                <span>
+                    Trial run
+                    <span className="mt-0.5 block text-[11px] text-white/35">
+                        Records what it would have sent, but sends nothing and stays out of the alert list.
+                    </span>
+                </span>
+            </label>
             <div>
                 <p className="mb-1 px-1 text-[11px] font-medium text-white/45">Deliver via</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -627,12 +763,21 @@ function policyTriggers(p: AlertPolicy): string[] {
             break;
         case 'syslog_match':
             return syslogRuleSummary(t);
+        case 'connection_health':
+            out.push(`Loss from ${t.loss_pct ?? HEALTH_DEFAULTS.loss_pct}%`);
+            out.push(`${t.flap_drops ?? HEALTH_DEFAULTS.flap_drops} drops = flapping`);
+            break;
+        case 'site_health':
+            out.push(`${t.restart_count ?? SITE_DEFAULTS.restart_count} restarts in ${t.restart_hours ?? SITE_DEFAULTS.restart_hours} h`);
+            out.push(`Segments ${t.segment_margin_ms ?? SITE_DEFAULTS.segment_margin_ms} ms slower than the site`);
+            break;
     }
     if (p.condition === 'interface_down' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
         const ports = interfaceFilterSummary(t.interfaces);
         if (ports) out.push(ports.charAt(0).toUpperCase() + ports.slice(1));
     }
     if (SUSTAINABLE_CONDITIONS.includes(p.condition) && minutes > 0) out.push(`For ${minutes} min`);
+    if (t.shadow) out.push('Trial run: sends nothing');
     return out;
 }
 
@@ -816,17 +961,225 @@ function MaintenanceSection({ isAdmin }: { isAdmin: boolean }) {
     );
 }
 
+const CAUSE_LABEL: Record<string, string> = {
+    provider: 'provider',
+    saturated: 'saturated',
+    path_change: 'path change',
+    flapping: 'flapping',
+    port_speed: 'port speed',
+    failover: 'failover',
+    restarting: 'restarting',
+    segment: 'slow segment',
+};
+
+/**
+ * Alerts grouped under an upstream alert (root_event_id) are folded into it: the root shows how many
+ * are behind it, and they don't get rows of their own while it's listed.
+ */
+function foldGrouped(events: AlertEvent[]): { event: AlertEvent; behind: number }[] {
+    const listed = new Set(events.map((e) => e.id));
+    const behind = new Map<number, number>();
+    for (const e of events) {
+        if (e.root_event_id !== null && listed.has(e.root_event_id)) {
+            behind.set(e.root_event_id, (behind.get(e.root_event_id) ?? 0) + 1);
+        }
+    }
+    return events
+        .filter((e) => e.root_event_id === null || !listed.has(e.root_event_id))
+        .map((event) => ({ event, behind: behind.get(event.id) ?? 0 }));
+}
+
+/** Which alerts have their graphs open. */
+function useOpenGraphs(): [Set<number>, (id: number) => void] {
+    const [open, setOpen] = useState<Set<number>>(() => new Set());
+    const toggle = (id: number) =>
+        setOpen((cur) => {
+            const next = new Set(cur);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    return [open, toggle];
+}
+
+function GraphsToggle({ event, open, onToggle }: { event: AlertEvent; open: boolean; onToggle: () => void }) {
+    if (!hasAlertGraphs(event)) return null;
+    return (
+        <button
+            onClick={onToggle}
+            aria-expanded={open}
+            title={open ? 'Hide the graphs' : 'Show latency, loss and WAN traffic around this alert'}
+            className={`shrink-0 rounded-md p-0.5 transition-colors ${open ? 'bg-emerald-500/10 text-emerald-300' : 'text-white/40 hover:bg-white/5 hover:text-white/80'}`}
+        >
+            <ChartLine weight="bold" className="h-3.5 w-3.5" />
+        </button>
+    );
+}
+
+/** What the policies on trial would have sent, so they can be judged before they go live. */
+function TrialEvents({ events }: { events: AlertEvent[] | undefined }) {
+    const [openGraphs, toggleGraphs] = useOpenGraphs();
+    return (
+        <section className={card}>
+            <h2 className="text-sm font-bold text-white">Trial runs</h2>
+            <p className="mb-3 text-[11px] text-white/35">What the policies on trial would have sent. Nothing here was delivered.</p>
+            {!events || events.length === 0 ? (
+                <p className="text-xs text-white/40">Nothing yet.</p>
+            ) : (
+                <div className="space-y-1.5">
+                    {foldGrouped(events).slice(0, 30).map(({ event: e, behind }) => (
+                        <div key={e.id}>
+                            <div className="flex items-start gap-2 text-xs">
+                                <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'resolved' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                                <span className="min-w-0 flex-1 text-white/75">
+                                    {e.message}
+                                    <span className="ml-1.5 text-white/35">
+                                        {e.policy_name}
+                                        {e.cause ? ` · ${CAUSE_LABEL[e.cause] ?? e.cause}` : ''}
+                                        {behind > 0 ? ` · +${behind} behind it` : ''}
+                                        {e.resolved_at ? ` · cleared ${relativeTime(e.resolved_at)}` : ''}
+                                    </span>
+                                </span>
+                                <GraphsToggle event={e} open={openGraphs.has(e.id)} onToggle={() => toggleGraphs(e.id)} />
+                                <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                            </div>
+                            {openGraphs.has(e.id) && <AlertGraphs event={e} />}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </section>
+    );
+}
+
+/**
+ * Site health's "slow to answer" list: devices slower than the rest of their site with nothing
+ * around them slow too (their own reply delay, most likely), or at a site whose WAN was full. Not
+ * alerted on: a list to look through, not a page.
+ */
+function SlowDevices({ enabled }: { enabled: boolean }) {
+    const { data } = useSlowDevices(enabled);
+    const devices = data?.devices ?? [];
+    return (
+        <section className={card}>
+            <h2 className="text-sm font-bold text-white">Slow to answer</h2>
+            <p className="mb-3 text-[11px] text-white/35">
+                Slower than the rest of their site, with nothing around them slow too, so not alerted: often a device's own
+                reply delay (a busy management CPU, a printer waking up).
+                {data?.at ? ` Checked ${relativeTime(data.at)}.` : ''}
+            </p>
+            {devices.length === 0 ? (
+                <p className="text-xs text-white/40">{data?.at ? 'Nothing slow right now.' : 'Waiting for the first check.'}</p>
+            ) : (
+                <div className="space-y-1">
+                    {devices.slice(0, 25).map((d) => (
+                        <button
+                            key={d.device_id}
+                            onClick={() => openDevicePage(d.device_id)}
+                            title="Open the device page"
+                            className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-white/[0.03]"
+                        >
+                            <span className="min-w-0 flex-1 truncate text-white/75">
+                                {d.name ?? `device ${d.device_id}`}
+                                {d.mgmt_ip && <span className="ml-1 text-white/35">{d.mgmt_ip}</span>}
+                                <span className="ml-1.5 text-white/35">{d.site}</span>
+                            </span>
+                            {d.reason === 'wan_busy' && <span className="shrink-0 text-[10px] text-amber-300/80" title="The site's WAN was full, which slows everything behind it">WAN busy</span>}
+                            <span className="shrink-0 font-mono tabular-nums text-white/60" title={`Fastest ${d.p10_ms} ms, usually ${d.usual_p10_ms} ms`}>
+                                +{d.excess_ms} ms
+                            </span>
+                        </button>
+                    ))}
+                    {devices.length > 25 && <p className="px-1 text-[11px] text-white/35">and {devices.length - 25} more</p>}
+                </div>
+            )}
+        </section>
+    );
+}
+
+type AlertsTab = 'alerts' | 'suppression';
+
+/** The page's tab, kept in the URL (?tab=suppression) so a link or a reload opens it. */
+function useAlertsTab(): [AlertsTab, (t: AlertsTab) => void] {
+    const [tab, setTab] = useState<AlertsTab>(() => (new URLSearchParams(window.location.search).get('tab') === 'suppression' ? 'suppression' : 'alerts'));
+    const change = (t: AlertsTab) => {
+        setTab(t);
+        window.history.replaceState(window.history.state, '', t === 'alerts' ? window.location.pathname : `${window.location.pathname}?tab=${t}`);
+    };
+    return [tab, change];
+}
+
+function AlertsTabs({ tab, onChange }: { tab: AlertsTab; onChange: (t: AlertsTab) => void }) {
+    return (
+        <div role="tablist" className="ml-auto flex gap-1">
+            {(['alerts', 'suppression'] as AlertsTab[]).map((t) => (
+                <button
+                    key={t}
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => onChange(t)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-colors ${
+                        tab === t ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-400/25' : 'text-white/50 ring-white/10 hover:text-white/85'
+                    }`}
+                >
+                    {t === 'alerts' ? 'Alerts' : 'Suppression'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function AlertsView() {
+    const [tab, changeTab] = useAlertsTab();
+    const [defaultsOpen, setDefaultsOpen] = useState(false); // on the Suppression tab
+    const setTab = (t: AlertsTab, defaults = false) => {
+        setDefaultsOpen(defaults);
+        changeTab(t);
+    };
+    const showPolicies = () => {
+        setTab('alerts');
+        // Once that tab is drawn, when we're coming from another.
+        setTimeout(() => document.getElementById('alert-policies')?.scrollIntoView({ behavior: 'smooth' }), 100);
+    };
+    return tab === 'suppression' ? <SuppressionPage tab={tab} onTab={setTab} defaultsOpen={defaultsOpen} onPolicies={showPolicies} /> : <AlertsMain tab={tab} onTab={setTab} onPolicies={showPolicies} />;
+}
+
+function SuppressionPage({ tab, onTab, defaultsOpen, onPolicies }: { tab: AlertsTab; onTab: (t: AlertsTab) => void; defaultsOpen: boolean; onPolicies: () => void }) {
+    const isAdmin = useIsAdmin();
+    return (
+        <div className="h-full overflow-y-auto p-6 lg:p-8">
+            <div className="animate-rise mx-auto max-w-2xl space-y-6">
+                <header className="flex items-center gap-3">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/20">
+                        <Bell weight="light" className="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
+                        <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
+                    </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
+                </header>
+                <SuppressionView isAdmin={isAdmin} defaultsOpen={defaultsOpen} onPolicies={onPolicies} />
+            </div>
+        </div>
+    );
+}
+
+function AlertsMain({ tab, onTab, onPolicies }: { tab: AlertsTab; onTab: (t: AlertsTab, defaults?: boolean) => void; onPolicies: () => void }) {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
     const { data: transports } = useAlertTransports();
     const { data: events } = useAlertEvents();
+    const onTrial = (policies ?? []).some((p) => p.params?.shadow);
+    const { data: trialEvents } = useTrialAlertEvents(onTrial);
+    const siteHealthOn = (policies ?? []).some((p) => p.condition === 'site_health' && p.enabled);
     const [policyDetails, togglePolicyDetails] = usePolicyDetails();
     const delPolicy = useDeleteAlertPolicy();
     const delTransport = useDeleteAlertTransport();
     const testTransport = useTestTransport();
     const ack = useAckAlertEvent();
+    const [openGraphs, toggleGraphs] = useOpenGraphs();
 
     const [addingPolicy, setAddingPolicy] = useState(false);
     const [editingPolicy, setEditingPolicy] = useState<number | null>(null);
@@ -846,6 +1199,7 @@ export function AlertsView() {
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
                         <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
                     </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
 
                 {/* Recent events */}
@@ -855,35 +1209,55 @@ export function AlertsView() {
                         <p className="text-xs text-white/40">No alerts yet.</p>
                     ) : (
                         <div className="space-y-1.5">
-                            {events.slice(0, 12).map((e) => (
-                                <div key={e.id} className="flex items-center gap-2 text-xs">
-                                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'firing' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
-                                    <span className="min-w-0 flex-1 truncate text-white/75">{e.message}</span>
-                                    {e.acknowledged_at ? (
-                                        <button
-                                            onClick={() => ack.mutate(e.id)}
-                                            title={`Acknowledged${e.acknowledged_by_name ? ` by ${e.acknowledged_by_name}` : ''} - click to clear`}
-                                            className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/25"
-                                        >
-                                            ✓ ack{e.acknowledged_by_name ? ` · ${e.acknowledged_by_name.split(' ')[0]}` : ''}
-                                        </button>
-                                    ) : e.status === 'firing' ? (
-                                        <button
-                                            onClick={() => ack.mutate(e.id)}
-                                            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white/45 ring-1 ring-white/10 transition hover:text-white/80"
-                                        >
-                                            Ack
-                                        </button>
-                                    ) : null}
-                                    <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                            {foldGrouped(events).slice(0, 12).map(({ event: e, behind }) => (
+                                <div key={e.id}>
+                                    <div className="flex items-center gap-2 text-xs">
+                                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${e.status === 'firing' ? 'bg-rose-400' : 'bg-emerald-400'}`} />
+                                        <span className="min-w-0 flex-1 truncate text-white/75">{e.message}</span>
+                                        {behind > 0 && (
+                                            <span className="shrink-0 text-white/40" title="Alerts grouped under this one, not sent on their own">
+                                                +{behind} behind it
+                                            </span>
+                                        )}
+                                        {e.acknowledged_at ? (
+                                            <button
+                                                onClick={() => ack.mutate(e.id)}
+                                                title={`Acknowledged${e.acknowledged_by_name ? ` by ${e.acknowledged_by_name}` : ''} - click to clear`}
+                                                className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/25"
+                                            >
+                                                ✓ ack{e.acknowledged_by_name ? ` · ${e.acknowledged_by_name.split(' ')[0]}` : ''}
+                                            </button>
+                                        ) : e.status === 'firing' ? (
+                                            <button
+                                                onClick={() => ack.mutate(e.id)}
+                                                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium text-white/45 ring-1 ring-white/10 transition hover:text-white/80"
+                                            >
+                                                Ack
+                                            </button>
+                                        ) : null}
+                                        <GraphsToggle event={e} open={openGraphs.has(e.id)} onToggle={() => toggleGraphs(e.id)} />
+                                        <span className="shrink-0 text-white/35">{relativeTime(e.fired_at)}</span>
+                                    </div>
+                                    {openGraphs.has(e.id) && <AlertGraphs event={e} />}
                                 </div>
                             ))}
                         </div>
                     )}
                 </section>
 
+                <SuppressedAlertsCard
+                    className={card}
+                    onDetails={() => onTab('suppression')}
+                    onSettings={isAdmin ? () => onTab('suppression', true) : undefined}
+                    onPolicies={isAdmin ? onPolicies : undefined}
+                />
+
+                {onTrial && <TrialEvents events={trialEvents} />}
+
+                {siteHealthOn && <SlowDevices enabled={siteHealthOn} />}
+
                 {/* Policies */}
-                <section className={card}>
+                <section id="alert-policies" className={card}>
                     <div className="mb-3 flex items-center justify-between">
                         <h2 className="text-sm font-bold text-white">Policies</h2>
                         <div className="flex items-center gap-1.5">

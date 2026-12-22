@@ -64,7 +64,7 @@ export interface DeviceSummary {
     maps: { id: number; name: string }[];
     agent: { id: number; name: string; status: string | null } | null;
     interfaces: number;
-    open_alerts: { id: number; status: string; policy_name: string | null; message: string | null; fired_at: string | null; acknowledged: boolean }[];
+    open_alerts: { id: number; status: string; policy_name: string | null; message: string | null; fired_at: string | null; acknowledged: boolean; held: boolean }[];
     /** The newest firmware upgrade attempt, worded like its Events tab row. */
     last_upgrade: DeviceEvent | null;
 }

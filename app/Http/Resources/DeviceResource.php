@@ -21,6 +21,14 @@ class DeviceResource extends JsonResource
             'looking_glass' => (bool) $this->looking_glass,
             'status' => $this->status->value,
             'last_change' => $this->last_change,
+            // Set while the device is alert suppressed: still monitored, its repeat alerts not sent.
+            'alert_suppression' => $this->whenLoaded('alertSuppression', fn () => $this->alertSuppression === null ? null : [
+                'id' => $this->alertSuppression->id,
+                'reason' => $this->alertSuppression->reason,
+                'source' => $this->alertSuppression->source,
+                'starts_at' => $this->alertSuppression->starts_at,
+                'expires_at' => $this->alertSuppression->expires_at,
+            ]),
             'map_x' => $this->map_x,
             'map_y' => $this->map_y,
             // How many maps the device is placed on (0 = hidden from every map). Only present

@@ -2,6 +2,7 @@
 
 namespace App\Actions\Alerts;
 
+use App\Enums\AlertCondition;
 use App\Enums\TransportType;
 use App\Jobs\DeliverNocgenieAlertJob;
 use App\Models\AlertEvent;
@@ -26,10 +27,16 @@ class SendAlert
     /** The hosted NOCgenie service; a transport can point at a self-hosted one instead. */
     public const NOCGENIE_URL = 'https://app.nocgenie.com';
 
+    /** The most devices or problems a combined message spells out. */
+    private const COMBINED_LINES = 20;
+
     public function __construct(private MailSettings $mail) {}
 
     public function send(AlertPolicy $policy, AlertEvent $event): void
     {
+        if ($event->shadow) {
+            return; // a policy on trial: recorded, never delivered
+        }
         $delivered = false;
         $queued = false;
         $text = $this->firingText($event);
@@ -71,6 +78,9 @@ class SendAlert
      */
     public function sendRecovery(AlertPolicy $policy, AlertEvent $event): void
     {
+        if ($event->shadow) {
+            return;
+        }
         $message = $this->recoveryText($event);
         $context = $this->webhookContext('alert.resolved', $policy, $event);
 
@@ -90,6 +100,158 @@ class SendAlert
                 ]);
             }
         }
+    }
+
+    /**
+     * One message for alert suppressed devices that have now been down long enough to matter.
+     *
+     * @param  list<array{0: AlertPolicy, 1: AlertEvent}>  $items
+     */
+    public function sendSustainedOutages(array $items, int $minutes): void
+    {
+        $this->sendCombined($items, function (array $events) use ($minutes): string {
+            $names = self::deviceNames($events);
+            $for = $minutes === 1 ? '1 minute' : "{$minutes} minutes";
+
+            return count($names) === 1
+                ? "🔴 {$names[0]} has been down for {$for}. Its alerts are suppressed."
+                : '🔴 '.count($names)." alert suppressed devices have been down for {$for}: ".self::shortList($names, ', ').'.';
+        });
+    }
+
+    /**
+     * One message for what is still wrong on devices whose alert suppression is over.
+     *
+     * @param  list<array{0: AlertPolicy, 1: AlertEvent}>  $items
+     * @param  int  $ended  how many devices' suppression ended, including those that are fine
+     */
+    public function sendSuppressionEnded(array $items, int $ended): void
+    {
+        $this->sendCombined($items, function (array $events) use ($ended): string {
+            $names = self::deviceNames($events);
+            $problems = array_values(array_unique(array_map(fn (AlertEvent $e) => $e->message, $events)));
+            $total = max($ended, count($names));
+            $head = $total === 1
+                ? "Alert suppression ended for {$names[0]}. It still has a problem:"
+                : "Alert suppression ended for {$total} devices. ".count($names).(count($names) === 1 ? ' still has a problem:' : ' still have a problem:');
+
+            return count($problems) === 1 ? "🔔 {$head} {$problems[0]}" : "🔔 {$head}\n- ".self::shortList($problems, "\n- ");
+        });
+    }
+
+    /**
+     * Tell people a flapping device's repeat alerts are being suppressed, or still are after a day.
+     * The generic Webhook, NOCgenie and PagerDuty are skipped: they expect alerts and their
+     * recoveries, and this is neither (it would open an incident that nothing closes).
+     *
+     * @param  array<int, array{0: AlertTransport, 1: list<Device>}>  $byTransport
+     * @param  array{conditions: list<string>, outage_minutes: int, flapping_quiet_minutes: int, flapping_max_hours: int}  $settings
+     */
+    public function sendFlapping(array $byTransport, array $settings, bool $still): void
+    {
+        $quiet = self::duration($settings['flapping_quiet_minutes']);
+        $for = self::duration($settings['flapping_max_hours'] * 60);
+        foreach ($byTransport as [$transport, $devices]) {
+            if (in_array($transport->type, [TransportType::Webhook, TransportType::Nocgenie, TransportType::Pagerduty], true)) {
+                continue;
+            }
+            $names = array_map(fn (Device $d) => $d->mgmt_ip ? "{$d->name} ({$d->mgmt_ip})" : (string) $d->name, $devices);
+            $one = count($names) === 1;
+            $who = $one ? $names[0] : count($names).' devices';
+            $head = $still
+                ? "🔕 {$who} ".($one ? 'has' : 'have')." kept dropping for {$for}. Alerts stay suppressed until there are no drops for {$quiet}"
+                : "🔕 {$who} ".($one ? 'keeps' : 'keep')." dropping, so repeat alerts are suppressed until there are no drops for {$quiet}";
+            $list = $one ? '' : self::shortList($names, ', ').'. ';
+            $more = in_array(AlertCondition::DeviceDown->value, $settings['conditions'], true)
+                ? 'An outage of '.self::duration($settings['outage_minutes']).' or more is still reported.' : '';
+            $head .= $one ? '.' : ':';
+            try {
+                $this->deliver($transport, trim("{$head} {$list}{$more}"));
+            } catch (\Throwable $e) {
+                EngineLog::error('alert: flapping notice failed', [
+                    'transport_id' => $transport->id,
+                    'type' => $transport->type->value,
+                    'error' => OutboundError::reason($e), // as in send(): never the raw message
+                ]);
+            }
+        }
+    }
+
+    /** "15 minutes", "2 hours", "90 minutes". */
+    private static function duration(int $minutes): string
+    {
+        [$n, $unit] = $minutes % 60 === 0 ? [intdiv($minutes, 60), 'hour'] : [$minutes, 'minute'];
+
+        return "{$n} {$unit}".($n === 1 ? '' : 's');
+    }
+
+    /**
+     * Send several alerts as one message per transport, whichever policies they came from. The
+     * generic Webhook and NOCgenie are read by programs that pair each alert with its recovery, so
+     * those still get one per alert.
+     *
+     * @param  list<array{0: AlertPolicy, 1: AlertEvent}>  $items
+     * @param  \Closure(list<AlertEvent>): string  $text
+     */
+    private function sendCombined(array $items, \Closure $text): void
+    {
+        /** @var array<int, array{0: AlertTransport, 1: list<array{0: AlertPolicy, 1: AlertEvent}>}> $byTransport */
+        $byTransport = [];
+        foreach ($items as $item) {
+            foreach ($item[0]->transports->where('enabled', true) as $transport) {
+                $byTransport[$transport->id] ??= [$transport, []];
+                $byTransport[$transport->id][1][] = $item;
+            }
+        }
+
+        foreach ($byTransport as [$transport, $own]) {
+            $perAlert = in_array($transport->type, [TransportType::Webhook, TransportType::Nocgenie], true);
+            foreach ($perAlert ? array_map(fn (array $i) => [$i], $own) : [$own] as $batch) {
+                $events = array_column($batch, 1);
+                try {
+                    if ($perAlert) {
+                        $context = $this->webhookContext('alert.firing', ...$batch[0]);
+                        if ($transport->type === TransportType::Nocgenie) {
+                            DeliverNocgenieAlertJob::deliverLater($transport, $events[0], $this->firingText($events[0]), $context);
+
+                            continue; // the job marks it delivered when it lands
+                        }
+                        $this->deliver($transport, $this->firingText($events[0]), $context);
+                    } else {
+                        $this->deliver($transport, $text($events));
+                    }
+                    AlertEvent::whereKey(array_map(fn (AlertEvent $e) => $e->id, $events))->update(['delivered' => true]);
+                } catch (\Throwable $e) {
+                    EngineLog::error('alert: combined transport failed', [
+                        'transport_id' => $transport->id,
+                        'type' => $transport->type->value,
+                        'error' => OutboundError::reason($e), // as in send(): never the raw message
+                    ]);
+                }
+            }
+        }
+    }
+
+    /**
+     * The devices these alerts are about, by name and address, each once.
+     *
+     * @param  list<AlertEvent>  $events
+     * @return list<string>
+     */
+    private static function deviceNames(array $events): array
+    {
+        $ids = array_map(fn (AlertEvent $e) => preg_match('/^device:(\d+)/', $e->dedupe_key, $m) === 1 ? (int) $m[1] : 0, $events);
+
+        return Device::whereKey(array_unique($ids))->orderBy('name')->get(['id', 'name', 'mgmt_ip'])
+            ->map(fn (Device $d) => $d->mgmt_ip ? "{$d->name} ({$d->mgmt_ip})" : $d->name)->all();
+    }
+
+    /** @param  list<string>  $lines */
+    private static function shortList(array $lines, string $glue): string
+    {
+        $more = count($lines) - self::COMBINED_LINES;
+
+        return implode($glue, array_slice($lines, 0, self::COMBINED_LINES)).($more > 0 ? $glue."and {$more} more" : '');
     }
 
     /**
