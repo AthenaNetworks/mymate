@@ -13,6 +13,26 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
+  parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
+  or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
+  subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
+  original one-line email until you pick a format. Paused devices aren't listed or counted as
+  dependents, since they never alert.
+- Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
+  placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
+  own version per alert kind and separate alert and recovery messages, with a live preview against
+  sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
+  alert is sent, the built-in one is used so the alert still goes out.
+- A time zone for the times in formatted alert messages (Alerts → Templates).
+- Device-down alerts can follow map links. A new option on a device-down policy, **Use map links
+  when no parent is set**, treats a device with no parent as sitting behind the devices it's
+  linked to on the way to the internet, so when a router goes down the switches and access points
+  linked below it don't each send an alert of their own. A device linked upward more than once (a
+  router on two internet connections, say) is only held back when every way up is down. A parent
+  you set still wins. It's off by default, so existing policies behave as before.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

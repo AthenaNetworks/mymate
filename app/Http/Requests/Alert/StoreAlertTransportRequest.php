@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Alert;
 
+use App\Enums\MessageFormat;
 use App\Enums\TransportType;
 use App\Rules\SafeOutboundUrl;
 use Illuminate\Foundation\Http\FormRequest;
@@ -21,6 +22,12 @@ class StoreAlertTransportRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'type' => ['required', Rule::enum(TransportType::class)],
             'enabled' => ['sometimes', 'boolean'],
+            // Message format (email only for now): null = the one-line message older versions send.
+            'format' => ['sometimes', 'nullable', Rule::enum(MessageFormat::class)],
+            'alert_template_id' => ['sometimes', 'nullable', 'integer', 'exists:alert_templates,id'],
+            'message_options' => ['sometimes', 'nullable', 'array:short_max_length,empty_subject'],
+            'message_options.short_max_length' => ['sometimes', 'nullable', 'integer', 'min:40', 'max:1000'],
+            'message_options.empty_subject' => ['sometimes', 'boolean'],
             // config fields by type - the controller folds these into the encrypted config.
             'email' => ['nullable', 'email', 'required_if:type,email'],
             // Slack / Teams / Messenger / generic Webhook / Discord all carry an incoming-webhook URL.

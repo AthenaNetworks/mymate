@@ -19,6 +19,7 @@ use App\Services\Syslog\SyslogRule;
 use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
+use App\Support\Upstreams;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -261,7 +262,12 @@ class EvaluateAlerts
     {
         return match ($policy->condition) {
             // Dependency suppression is on by default - opt out per policy.
-            AlertCondition::DeviceDown => $this->downDevices((bool) ($policy->params['suppress_dependent'] ?? true), $scope),
+            // use_links (off by default) also reads map links for devices with no parent set.
+            AlertCondition::DeviceDown => $this->downDevices(
+                (bool) ($policy->params['suppress_dependent'] ?? true),
+                (bool) ($policy->params['use_links'] ?? false),
+                $scope,
+            ),
             AlertCondition::HighUtil => $this->highUtil((float) ($policy->params['threshold'] ?? 90), $scope),
             AlertCondition::LowThroughput => self::throughputTarget($policy) === 'interfaces'
                 ? $this->lowThroughputInterfaces((float) ($policy->params['threshold'] ?? 1), $scope, InterfaceFilter::fromParams($policy->params ?? []))
@@ -540,6 +546,13 @@ class EvaluateAlerts
      * on its own. A device NOT behind a down agent is untouched, so a genuine unrelated outage
      * still fires.
      *
+     * `$useLinks` widens "behind" beyond the parent chain: a device with no parent set takes
+     * its upstreams from map links instead (Upstreams: links oriented away from the internet
+     * devices, then the routers). A device linked upward more than once (a router on two WANs)
+     * is collateral only when every way up is cut - each upstream down, or cut off itself - so
+     * one ISP failing doesn't hide a real outage. Along a plain parent chain that is the same
+     * as "any ancestor is down", so explicit parents behave as they always have.
+     *
      * Targeting: `$scope` (null = all) limits which devices may alert,
      * but ancestor status is still read fleet-wide so an out-of-scope down parent still
      * suppresses an in-scope child.
@@ -547,7 +560,7 @@ class EvaluateAlerts
      * @param  array<int>|null  $scope
      * @return array<string, string>
      */
-    private function downDevices(bool $suppressDependent, ?array $scope): array
+    private function downDevices(bool $suppressDependent, bool $useLinks, ?array $scope): array
     {
         $devices = Device::get(['id', 'name', 'mgmt_ip', 'parent_device_id', 'status', 'agent_id']);
         $inScope = $scope === null ? null : array_flip($scope);
@@ -565,20 +578,24 @@ class EvaluateAlerts
             $parentById[$d->id] = $d->parent_device_id;
         }
 
-        // True if any ancestor up the parent chain is down (cycle-guarded).
-        $hasDownAncestor = function (int $id) use ($parentById, $statusById): bool {
-            $seen = [];
-            $p = $parentById[$id] ?? null;
-            while ($p !== null && ! isset($seen[$p])) {
-                $seen[$p] = true;
-                if (($statusById[$p] ?? null) === DeviceStatus::Down) {
-                    return true;
+        if ($suppressDependent && $useLinks) {
+            $hasDownAncestor = Upstreams::build()->cutOff(array_filter($statusById, fn ($s) => $s === DeviceStatus::Down));
+        } else {
+            // True if any ancestor up the parent chain is down (cycle-guarded).
+            $hasDownAncestor = function (int $id) use ($parentById, $statusById): bool {
+                $seen = [];
+                $p = $parentById[$id] ?? null;
+                while ($p !== null && ! isset($seen[$p])) {
+                    $seen[$p] = true;
+                    if (($statusById[$p] ?? null) === DeviceStatus::Down) {
+                        return true;
+                    }
+                    $p = $parentById[$p] ?? null;
                 }
-                $p = $parentById[$p] ?? null;
-            }
 
-            return false;
-        };
+                return false;
+            };
+        }
 
         $out = [];
         foreach ($devices as $d) {

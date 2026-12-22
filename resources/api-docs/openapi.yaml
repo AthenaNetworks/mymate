@@ -2125,12 +2125,116 @@ paths:
       description: Admin only.
       responses:
         "204": { description: Deleted. }
+  /alert-templates:
+    get:
+      tags: [Alerts]
+      summary: List message templates
+      description: The saved templates, plus the read-only built-in one formatted transports use until they pick another.
+      responses:
+        "200":
+          description: Templates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AlertTemplate" } }
+                  builtin:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      content: { $ref: "#/components/schemas/AlertTemplateContent" }
+    post:
+      tags: [Alerts]
+      summary: Create a message template
+      description: Admin only. A Liquid syntax error is a validation error on the field it is in (for example `content.versions.general.alert.body`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTemplateWrite" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/AlertTemplate" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /alert-templates/{alert_template}:
+    parameters: [ { name: alert_template, in: path, required: true, schema: { type: integer } } ]
+    put:
+      tags: [Alerts]
+      summary: Update a message template
+      description: Admin only. Fields left out are kept.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTemplateWrite" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/AlertTemplate" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Alerts]
+      summary: Delete a message template
+      description: Admin only. Transports that used it go back to the built-in template.
+      responses:
+        "204": { description: Deleted. }
+  /alert-templates/preview:
+    post:
+      tags: [Alerts]
+      summary: Preview a message template
+      description: |
+        Admin only; nothing is saved. Renders `content` (the built-in template when left out) for
+        one alert kind, firing or resolved, against sample data or a real device's details, in one
+        message format. Also returns Liquid syntax errors and warnings (unknown variables or
+        filters), keyed by field path. Rate limited (120/min).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content: { $ref: "#/components/schemas/AlertTemplateContent" }
+                condition: { type: string, description: "An alert policy condition. Default device_down." }
+                recovery: { type: boolean, default: false }
+                format: { type: string, enum: [short, plain, rich], default: rich }
+                device_id: { type: integer, nullable: true }
+                short_max_length: { type: integer, minimum: 40, maximum: 1000, nullable: true }
+      responses:
+        "200":
+          description: The rendered message.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      subject: { type: string }
+                      text: { type: string }
+                      html: { type: string, nullable: true, description: "Rich format only." }
+                      short: { type: string }
+                      short_length: { type: integer, description: "Length of the short line before it is cut." }
+                      version: { type: string, description: "`general` or the alert kind whose version was used." }
+                      fallback: { type: boolean, description: "The template failed to render, so the built-in one was used." }
+                      errors: { type: object, additionalProperties: { type: string } }
+                      warnings: { type: object, additionalProperties: { type: string } }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /alert-transports/{transport}/test:
     parameters: [ { name: transport, in: path, required: true, schema: { type: integer } } ]
     post:
       tags: [Alerts]
       summary: Send a test alert
-      description: Admin only. Rate limited (6/min).
+      description: Admin only. Rate limited (6/min). An email transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
       responses:
         "200":
           description: Delivered.
@@ -2662,6 +2766,35 @@ paths:
       responses:
         "200":
           description: Effective settings.
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /settings/alert-messages:
+    get:
+      tags: [Settings]
+      summary: Get alert message settings
+      responses:
+        "200":
+          description: The time zone formatted alert messages write their times in.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, properties: { timezone: { type: string, example: Australia/Brisbane } } }
+    put:
+      tags: [Settings]
+      summary: Update alert message settings
+      description: Admin only. App-wide.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [timezone]
+              properties:
+                timezone: { type: string, description: "An IANA time zone name." }
+      responses:
+        "200": { description: Updated. }
         "422": { $ref: "#/components/responses/ValidationError" }
   /settings/mail:
     get:
@@ -3614,6 +3747,7 @@ components:
             metric: { type: string, enum: [cpu, mem, temp, latency, loss] }
             duration_minutes: { type: integer, minimum: 0, maximum: 1440 }
             suppress_dependent: { type: boolean }
+            use_links: { type: boolean, description: "device_down: with suppress_dependent, a device with no parent takes its upstreams from map links" }
         scope: { $ref: "#/components/schemas/Scope" }
         overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }
@@ -3639,6 +3773,52 @@ components:
         name: { type: string }
         type: { type: string, enum: [email, slack, teams, messenger, webhook, discord, telegram, pagerduty, nocgenie] }
         enabled: { type: boolean }
+        format: { type: string, enum: [short, plain, rich], nullable: true, description: "Email only. Null sends the one-line message." }
+        alert_template_id: { type: integer, nullable: true, description: "Null uses the built-in template." }
+        message_options: { $ref: "#/components/schemas/MessageOptions" }
+    MessageOptions:
+      type: object
+      nullable: true
+      properties:
+        short_max_length: { type: integer, minimum: 40, maximum: 1000, description: "Short format: cut the line to this length (default 160)." }
+        empty_subject: { type: boolean, description: "Short format: send no subject (many email-to-SMS gateways put it in front of the text)." }
+    AlertTemplateContent:
+      type: object
+      description: |
+        Liquid templates by alert kind. `versions.general` is required; a version keyed by an alert
+        policy condition (`device_down`, `high_util`, ...) is used in its place for that kind. Each
+        version has `alert` and `recovery`, each with `subject` and `short` (plain text, one line)
+        and `body` (Markdown). An empty `short` uses the subject.
+      properties:
+        versions:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              alert: { $ref: "#/components/schemas/AlertTemplatePart" }
+              recovery: { $ref: "#/components/schemas/AlertTemplatePart" }
+    AlertTemplatePart:
+      type: object
+      properties:
+        subject: { type: string, maxLength: 500 }
+        body: { type: string, maxLength: 20000 }
+        short: { type: string, maxLength: 1000 }
+    AlertTemplate:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        content: { $ref: "#/components/schemas/AlertTemplateContent" }
+        transports_count: { type: integer }
+        updated_at: { type: string, format: date-time, nullable: true }
+    AlertTemplateWrite:
+      type: object
+      required: [name, content]
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 500, nullable: true }
+        content: { $ref: "#/components/schemas/AlertTemplateContent" }
     AlertTransportWrite:
       type: object
       required: [name, type]
@@ -3666,6 +3846,9 @@ components:
         pagerduty_key: { type: string, description: "Required for type=pagerduty." }
         nocgenie_token: { type: string, description: "Required for type=nocgenie. The token from NOCgenie's My Mate integration." }
         nocgenie_url: { type: string, format: uri, description: "type=nocgenie only: a self-hosted NOCgenie. Blank means https://app.nocgenie.com." }
+        format: { type: string, enum: [short, plain, rich], nullable: true, description: "type=email only (ignored for others). Null sends the one-line message." }
+        alert_template_id: { type: integer, nullable: true }
+        message_options: { $ref: "#/components/schemas/MessageOptions" }
 
     MaintenanceWindow:
       type: object

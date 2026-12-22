@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\AgentController;
 use App\Http\Controllers\Api\AlertEventController;
 use App\Http\Controllers\Api\AlertPolicyController;
+use App\Http\Controllers\Api\AlertMessageSettingController;
+use App\Http\Controllers\Api\AlertTemplateController;
 use App\Http\Controllers\Api\AlertTransportController;
 use App\Http\Controllers\Api\ApiTokenController;
 use App\Http\Controllers\Api\AuthController;
@@ -495,6 +497,14 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Alerting: policies, transports (test-send is rate-limited), event log.
     Route::apiResource('alert-policies', AlertPolicyController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::apiResource('alert-transports', AlertTransportController::class)->only(['index', 'store', 'update', 'destroy']);
+    // Message templates for formatted transports. The preview renders without saving, so it sits
+    // before the resource routes; a POST, so admin-only like the editor that uses it.
+    Route::post('alert-templates/preview', [AlertTemplateController::class, 'preview'])
+        ->middleware('throttle:120,1')->name('alert-templates.preview');
+    Route::apiResource('alert-templates', AlertTemplateController::class)->only(['index', 'store', 'update', 'destroy']);
+    // The time zone formatted alert messages write their times in (app-wide).
+    Route::get('settings/alert-messages', [AlertMessageSettingController::class, 'show'])->name('settings.alert-messages.show');
+    Route::put('settings/alert-messages', [AlertMessageSettingController::class, 'update'])->name('settings.alert-messages.update');
     // Maintenance windows: scheduled alert suppression for planned work.
     Route::apiResource('maintenance-windows', MaintenanceWindowController::class)
         ->only(['index', 'store', 'update', 'destroy']);

@@ -22,6 +22,8 @@ import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
 import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
+import { TemplatesView } from './TemplatesView';
+import { useAlertTemplates } from '../api/alertTemplates';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
 const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match'];
@@ -122,6 +124,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             threshold: initial?.params?.threshold ?? DEFAULT_THRESHOLD[initial?.condition ?? 'device_down'] ?? 90,
             duration_minutes: initial?.params?.duration_minutes ?? 0,
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
+            use_links: initial?.params?.use_links ?? false,
             metric: initial?.params?.metric ?? 'cpu',
             target: initial?.params?.target ?? 'links',
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
@@ -197,6 +200,21 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                             className="mt-1 h-4 w-4 shrink-0 accent-emerald-500"
                             checked={form.params?.suppress_dependent ?? true}
                             onChange={(e) => set('params', { ...form.params, suppress_dependent: e.target.checked })}
+                        />
+                    </label>
+                    <label className="flex items-start justify-between gap-3 text-sm text-white/70">
+                        <span>
+                            Use map links when no parent is set
+                            <span className="mt-0.5 block text-[11px] text-white/35">
+                                A device with no parent counts as behind the devices it's linked to on the way to the internet. Only alerts when every way up is down.
+                            </span>
+                        </span>
+                        <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 shrink-0 accent-emerald-500 disabled:opacity-40"
+                            disabled={!(form.params?.suppress_dependent ?? true)}
+                            checked={form.params?.use_links ?? false}
+                            onChange={(e) => set('params', { ...form.params, use_links: e.target.checked })}
                         />
                     </label>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
@@ -461,9 +479,16 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
         name: initial?.name ?? '',
         type: initial?.type ?? 'slack',
         enabled: initial?.enabled ?? true,
+        // New email transports start rich; existing ones keep what they have (null = one line).
+        format: initial ? initial.format : 'rich',
+        alert_template_id: initial?.alert_template_id ?? null,
+        message_options: initial?.message_options ?? null,
     });
     const set = <K extends keyof AlertTransportInput>(k: K, v: AlertTransportInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+    const setOption = (k: 'short_max_length' | 'empty_subject', v: number | boolean | null) =>
+        setForm((f) => ({ ...f, message_options: { ...(f.message_options ?? {}), [k]: v } }));
     const keepHint = initial ? ' (leave blank to keep)' : '';
+    const { data: templates } = useAlertTemplates();
 
     function submit() {
         save.mutate(form, {
@@ -490,7 +515,73 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
                 <option value="email">Email</option>
             </select>
             {form.type === 'email' && (
-                <input className={field} placeholder={`Email address${keepHint}`} value={form.email ?? ''} onChange={(e) => set('email', e.target.value)} />
+                <>
+                    <input className={field} placeholder={`Email address${keepHint}`} value={form.email ?? ''} onChange={(e) => set('email', e.target.value)} />
+                    <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                        <span>Format</span>
+                        <select
+                            className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                            value={form.format ?? 'legacy'}
+                            onChange={(e) => set('format', e.target.value === 'legacy' ? null : (e.target.value as AlertTransportInput['format']))}
+                        >
+                            <option value="rich">Rich (HTML)</option>
+                            <option value="plain">Plain text</option>
+                            <option value="short">Short (SMS)</option>
+                            <option value="legacy">One line (original)</option>
+                        </select>
+                    </label>
+                    {form.format && (
+                        <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                            <span>Template</span>
+                            <select
+                                className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                                value={form.alert_template_id ?? ''}
+                                onChange={(e) => set('alert_template_id', e.target.value === '' ? null : Number(e.target.value))}
+                            >
+                                <option value="">{templates?.builtin.name ?? 'Built-in default'}</option>
+                                {templates?.data.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                        {t.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                    {form.format === 'short' && (
+                        <>
+                            <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                                <span>Cut to (characters)</span>
+                                <input
+                                    type="number"
+                                    min={40}
+                                    max={1000}
+                                    placeholder="160"
+                                    value={form.message_options?.short_max_length ?? ''}
+                                    onChange={(e) => setOption('short_max_length', e.target.value === '' ? null : Number(e.target.value))}
+                                    className={numberInput}
+                                />
+                            </label>
+                            <label className="flex items-center gap-2 px-1 text-sm text-white/70">
+                                <input
+                                    type="checkbox"
+                                    checked={form.message_options?.empty_subject ?? false}
+                                    onChange={(e) => setOption('empty_subject', e.target.checked)}
+                                />{' '}
+                                Leave the subject empty
+                            </label>
+                        </>
+                    )}
+                    <p className="px-1 text-[11px] text-white/35">
+                        {form.format === 'short'
+                            ? 'One short line, for email-to-SMS gateways and pagers. Many gateways put the subject in front of the text.'
+                            : form.format === 'plain'
+                              ? 'The template as plain text, with links written out.'
+                              : form.format === 'rich'
+                                ? 'An HTML email with the details, links and dependents, plus a plain-text copy.'
+                                : 'The original one-line message with the subject "My Mate alert".'}{' '}
+                        Templates are on the Templates tab.
+                    </p>
+                </>
             )}
             {(form.type === 'slack' || form.type === 'teams' || form.type === 'messenger' || form.type === 'discord' || form.type === 'webhook') && (
                 <input className={field} placeholder={`Incoming webhook URL${keepHint}`} value={form.webhook_url ?? ''} onChange={(e) => set('webhook_url', e.target.value)} />
@@ -607,6 +698,7 @@ function policyTriggers(p: AlertPolicy): string[] {
         case 'device_down':
             out.push(minutes > 0 ? `After ${minutes} min down` : 'Notifies at once');
             out.push((t.suppress_dependent ?? true) ? 'Suppresses dependents' : 'Alerts dependents too');
+            if ((t.suppress_dependent ?? true) && t.use_links) out.push('Follows map links');
             return out;
         case 'high_util':
             out.push(`Over ${t.threshold ?? 90}%`);
@@ -816,7 +908,66 @@ function MaintenanceSection({ isAdmin }: { isAdmin: boolean }) {
     );
 }
 
+type AlertsTab = 'alerts' | 'templates';
+
+/** The page's tab, kept in the URL (?tab=templates) so a link or a reload opens it. */
+function useAlertsTab(): [AlertsTab, (t: AlertsTab) => void] {
+    const read = (): AlertsTab => (new URLSearchParams(window.location.search).get('tab') === 'templates' ? 'templates' : 'alerts');
+    const [tab, setTab] = useState<AlertsTab>(read);
+    const change = (t: AlertsTab) => {
+        setTab(t);
+        window.history.replaceState(window.history.state, '', t === 'templates' ? `${window.location.pathname}?tab=templates` : window.location.pathname);
+    };
+    return [tab, change];
+}
+
+function AlertsTabs({ tab, onChange }: { tab: AlertsTab; onChange: (t: AlertsTab) => void }) {
+    return (
+        <div role="tablist" className="ml-auto flex gap-1">
+            {(['alerts', 'templates'] as AlertsTab[]).map((t) => (
+                <button
+                    key={t}
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => onChange(t)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-colors ${
+                        tab === t ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-400/25' : 'text-white/50 ring-white/10 hover:text-white/85'
+                    }`}
+                >
+                    {t === 'alerts' ? 'Alerts' : 'Templates'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function AlertsView() {
+    const [tab, setTab] = useAlertsTab();
+    return tab === 'templates' ? <AlertTemplatesPage tab={tab} onTab={setTab} /> : <AlertsMain tab={tab} onTab={setTab} />;
+}
+
+function AlertTemplatesPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
+    const isAdmin = useIsAdmin();
+    return (
+        <div className="h-full overflow-y-auto p-6 lg:p-8">
+            <div className="animate-rise mx-auto max-w-[1600px] space-y-6">
+                <header className="flex items-center gap-3">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/20">
+                        <Bell weight="light" className="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
+                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email transports</p>
+                    </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
+                </header>
+                <TemplatesView isAdmin={isAdmin} />
+            </div>
+        </div>
+    );
+}
+
+function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
@@ -846,6 +997,7 @@ export function AlertsView() {
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
                         <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
                     </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
 
                 {/* Recent events */}
@@ -953,7 +1105,11 @@ export function AlertsView() {
                                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${t.enabled ? 'bg-emerald-400' : 'bg-white/20'}`} />
                                     <span className="min-w-0 flex-1 truncate text-white/85">
                                         {t.name}
-                                        <span className="text-white/35"> - {t.type}</span>
+                                        <span className="text-white/35">
+                                            {' '}
+                                            - {t.type}
+                                            {t.format && ` · ${t.format === 'short' ? 'short' : t.format}`}
+                                        </span>
                                     </span>
                                     {isAdmin && (
                                         <>

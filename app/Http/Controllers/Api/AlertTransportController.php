@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Actions\Alerts\SendAlert;
 use App\Actions\Alerts\TransportRejected;
+use App\Enums\TransportType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Alert\StoreAlertTransportRequest;
 use App\Http\Requests\Alert\UpdateAlertTransportRequest;
@@ -34,7 +35,7 @@ class AlertTransportController extends Controller
             'type' => $data['type'],
             'enabled' => $data['enabled'] ?? true,
             'config' => $this->configFrom($data),
-        ]);
+        ] + $this->messageFrom($data, $data['type']));
 
         return (new AlertTransportResource($transport))->response()->setStatusCode(Response::HTTP_CREATED);
     }
@@ -52,6 +53,7 @@ class AlertTransportController extends Controller
         if (array_key_exists('enabled', $data)) {
             $attrs['enabled'] = $data['enabled'];
         }
+        $attrs += $this->messageFrom($data, $data['type'] ?? $alertTransport->type->value, $alertTransport);
         // Rebuild config only if a secret/address was supplied (blank = keep existing).
         if (! empty($data['email'])) {
             $attrs['config'] = ['email' => $data['email']];
@@ -97,7 +99,7 @@ class AlertTransportController extends Controller
     public function test(AlertTransport $transport, SendAlert $sender): JsonResponse
     {
         try {
-            $sender->deliver($transport, 'My Mate test alert - this transport is working.');
+            $sender->sendTest($transport);
 
             return response()->json(['ok' => true]);
         } catch (TransportRejected $e) {
@@ -106,6 +108,34 @@ class AlertTransportController extends Controller
         } catch (\Throwable) {
             return response()->json(['ok' => false, 'error' => 'Delivery failed.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
+    }
+
+    /**
+     * The message format fields that were sent. Only email has formats so far, so another type
+     * keeps none (and changing a transport away from email clears them).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function messageFrom(array $data, string $type, ?AlertTransport $current = null): array
+    {
+        if ($type !== TransportType::Email->value) {
+            return $current === null || $current->format !== null || $current->alert_template_id !== null
+                ? ['format' => null, 'alert_template_id' => null, 'message_options' => null]
+                : [];
+        }
+        $out = [];
+        foreach (['format', 'alert_template_id'] as $key) {
+            if (array_key_exists($key, $data)) {
+                $out[$key] = $data[$key];
+            }
+        }
+        if (array_key_exists('message_options', $data)) {
+            $options = array_filter($data['message_options'] ?? [], fn ($v) => $v !== null);
+            $out['message_options'] = $options !== [] ? $options : null;
+        }
+
+        return $out;
     }
 
     /** @param array<string, mixed> $data @return array<string, mixed> */

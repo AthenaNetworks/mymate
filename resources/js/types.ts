@@ -695,6 +695,7 @@ export interface AlertPolicyParams {
     threshold?: number;
     duration_minutes?: number;
     suppress_dependent?: boolean;
+    use_links?: boolean; // device_down: devices with no parent are behind their map links
     metric?: DeviceMetricKey;
     target?: 'links' | 'interfaces'; // low_throughput only
     interfaces?: AlertInterfaceFilter;
@@ -738,11 +739,44 @@ export interface ScopeCoverage {
 
 export type TransportType = 'email' | 'slack' | 'teams' | 'messenger' | 'webhook' | 'discord' | 'telegram' | 'pagerduty' | 'nocgenie';
 
+export type MessageFormat = 'short' | 'plain' | 'rich';
+
+export interface MessageOptions {
+    short_max_length?: number | null;
+    empty_subject?: boolean;
+}
+
 export interface AlertTransport {
     id: number;
     name: string;
     type: TransportType;
     enabled: boolean;
+    /** Email only so far; null sends the one-line message. */
+    format: MessageFormat | null;
+    /** null uses the built-in template. */
+    alert_template_id: number | null;
+    message_options: MessageOptions | null;
+}
+
+/** One message: a one-line subject and short line (plain text) and a Markdown body, all Liquid. */
+export interface AlertTemplatePart {
+    subject: string;
+    body: string;
+    short: string;
+}
+
+/** `general` is always there; a version keyed by an alert condition replaces it for that kind. */
+export interface AlertTemplateContent {
+    versions: Partial<Record<'general' | AlertConditionType, { alert: AlertTemplatePart; recovery: AlertTemplatePart }>>;
+}
+
+export interface AlertTemplate {
+    id: number;
+    name: string;
+    description: string | null;
+    content: AlertTemplateContent;
+    transports_count: number;
+    updated_at: string | null;
 }
 
 export interface AlertEvent {
