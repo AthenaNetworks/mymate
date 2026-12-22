@@ -395,6 +395,7 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
     const remove = useRemoveSiteDevices(siteId);
 
     const [sort, setSort] = useState<Sort<SortCol>>({ col: 'device', dir: 'asc' });
+    const [q, setQ] = useState('');
     const [picked, setPicked] = useState<Set<number>>(() => new Set());
     const [confirming, setConfirming] = useState(false);
 
@@ -404,13 +405,31 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
     }, [devices, sort]);
     // Only what's still here: a ticked device may have been moved or removed since.
     const pickedIds = useMemo(() => rows.filter((d) => picked.has(d.id)).map((d) => d.id), [rows, picked]);
-    const allPicked = rows.length > 0 && pickedIds.length === rows.length;
+    const shown = useMemo(() => {
+        const needle = q.trim().toLowerCase();
+        return needle ? rows.filter((d) => [d.name, d.alias, d.mgmt_ip].some((v) => v?.toLowerCase().includes(needle))) : rows;
+    }, [rows, q]);
+    const shownPicked = shown.filter((d) => picked.has(d.id)).length;
+    const hiddenPicked = pickedIds.length - shownPicked;
+    const allPicked = shown.length > 0 && shownPicked === shown.length;
     const count = `${pickedIds.length} ${pickedIds.length === 1 ? 'device' : 'devices'}`;
 
     function toggle(id: number) {
         setPicked((prev) => {
             const next = new Set(prev);
             if (!next.delete(id)) next.add(id);
+            return next;
+        });
+    }
+
+    /** Tick or untick every device the search shows, leaving the rest as they are. */
+    function toggleShown() {
+        setPicked((prev) => {
+            const next = new Set(prev);
+            for (const d of shown) {
+                if (allPicked) next.delete(d.id);
+                else next.add(d.id);
+            }
             return next;
         });
     }
@@ -444,8 +463,23 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
 
     return (
         <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+                <input
+                    type="search"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder="Search by name or address"
+                    aria-label="Search the devices at this site"
+                    className={`${field} max-w-xs`}
+                />
+                {q.trim() && (
+                    <span className="text-xs text-white/55">
+                        {shown.length} of {rows.length}
+                    </span>
+                )}
+            </div>
             {editable && pickedIds.length > 0 && (
-                <DeviceBulkBar deviceIds={pickedIds} fromSiteId={siteId} onDone={() => setPicked(new Set())}>
+                <DeviceBulkBar deviceIds={pickedIds} hidden={hiddenPicked} fromSiteId={siteId} onDone={() => setPicked(new Set())}>
                     <button
                         type="button"
                         onClick={() => setConfirming(true)}
@@ -464,9 +498,9 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
                                 <th scope="col" className={`${th} w-10`}>
                                     <PickBox
                                         checked={allPicked}
-                                        mixed={pickedIds.length > 0 && !allPicked}
-                                        onChange={() => setPicked(new Set(allPicked ? [] : rows.map((d) => d.id)))}
-                                        label={allPicked ? 'Untick every device' : 'Tick every device'}
+                                        mixed={shownPicked > 0 && !allPicked}
+                                        onChange={toggleShown}
+                                        label={allPicked ? 'Untick every device shown' : 'Tick every device shown'}
                                     />
                                 </th>
                             )}
@@ -479,7 +513,7 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map((d) => (
+                        {shown.map((d) => (
                             <tr
                                 key={d.id}
                                 className={`[&>td]:border-b [&>td]:border-white/[0.05] last:[&>td]:border-b-0 hover:bg-white/[0.02] ${editable && picked.has(d.id) ? 'bg-emerald-500/[0.05]' : ''}`}
@@ -524,6 +558,7 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
                         ))}
                     </tbody>
                 </table>
+                {!shown.length && <p className="p-4 text-xs text-white/45">No device matches.</p>}
             </div>
             {editable && (
                 <p className="text-xs text-white/45">
@@ -533,7 +568,13 @@ function DeviceTable({ siteId, siteName, editable }: { siteId: number; siteName:
             {confirming && (
                 <ConfirmDialog
                     title={`Take ${count} off ${siteName}?`}
-                    message="They stay monitored; they just won't be at a site any more. They count as taken off by hand, so a CSV import, the nearest-site pass or a suggestion won't put them at one again."
+                    message={
+                        <>
+                            {hiddenPicked > 0 && `${hiddenPicked} of them ${hiddenPicked === 1 ? "isn't" : "aren't"} shown by the search. `}
+                            They stay monitored; they just won't be at a site any more. They count as taken off by hand, so a CSV import, the
+                            nearest-site pass or a suggestion won't put them at one again.
+                        </>
+                    }
                     confirmLabel="Remove from site"
                     tone="danger"
                     busy={remove.isPending}

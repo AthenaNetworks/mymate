@@ -35,8 +35,9 @@ of commit subjects.
   the list and change their kind at once.
 - The Sites list can be sorted by any of its columns: click a heading, and again to reverse it.
   Devices and Down start with the most.
-- A site's device list can be sorted by any of its columns too, and admins can tick several devices
-  there to move them to another site, make a new site from them, or take them off the site.
+- A site's device list can be searched by name or address and sorted by any of its columns, and
+  admins can tick several devices there to move them to another site, make a new site from them, or
+  take them off the site.
 - Discovery ranges can put devices at a site: choose a site on a scan range (beside its map) and
   devices added from that range's results are put there. The most specific range with a site
   wins, so a tower's /24 inside a region's /16 goes to the tower. The Add dialog can pick another
