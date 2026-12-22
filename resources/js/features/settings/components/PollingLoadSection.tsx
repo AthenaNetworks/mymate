@@ -1,5 +1,5 @@
 import { ArrowsClockwise, Gauge } from '@phosphor-icons/react';
-import { usePollingLoad, type PollingBatches, type PollingLoad, type PollingPool } from '../api/pollingLoad';
+import { usePollingLoad, type PollingBatches, type PollingPool, type PollingRecommendation } from '../api/pollingLoad';
 
 type Level = 'ok' | 'warn' | 'down';
 
@@ -25,17 +25,55 @@ function batchLevel(b: PollingBatches, shards: number): Level {
 /** A pool is at its limit when every worker it may have is running and jobs are still waiting. */
 const atLimit = (p: PollingPool) => p.running !== null && p.configured !== null && p.running >= p.configured && (p.waiting ?? 0) > 0;
 
-function advice(d: PollingLoad): string[] {
-    const out: string[] = [];
-    const poll = d.pools.find((p) => p.queue === 'poll');
-    const slow = d.batches.some((b) => batchLevel(b, d.shards.count) !== 'ok');
-    if (poll && atLimit(poll)) {
-        out.push(`Every polling worker is busy and jobs are waiting. Raise ${poll.env} (each worker holds a database connection).`);
+/** What to set, if anything: the server works the values out from the measured load. */
+function Recommendation({ rec }: { rec: PollingRecommendation }) {
+    if (rec.status === 'measuring') {
+        const minutes = Math.max(1, Math.ceil((rec.ready_in_seconds ?? 0) / 60));
+        return (
+            <p className="rounded-xl bg-white/[0.04] px-3 py-2 text-xs leading-relaxed text-white/60">
+                Still measuring since polling last restarted or its shards changed. A recommendation follows in about {minutes} {minutes === 1 ? 'minute' : 'minutes'}.
+            </p>
+        );
     }
-    if (slow) {
-        out.push(`Batches are taking most of their interval, or being skipped. More shards (${d.shards.env}) make each batch smaller, as long as there are workers free to run them side by side.`);
+    if (rec.status === 'no_data') {
+        return <p className="rounded-xl bg-white/[0.04] px-3 py-2 text-xs leading-relaxed text-white/60">No recent polls to base a recommendation on.</p>;
     }
-    return out;
+
+    const change = rec.status === 'change';
+    const warn = change || rec.notes.length > 0;
+    return (
+        <div className={`space-y-2 rounded-xl px-3 py-2.5 text-xs leading-relaxed ${warn ? 'bg-amber-400/10 text-amber-200' : 'bg-emerald-400/10 text-emerald-200'}`}>
+            {change ? (
+                <>
+                    <p className="font-semibold">Recommended</p>
+                    <ul className="space-y-2">
+                        {rec.changes.map((c) => (
+                            <li key={c.env}>
+                                <p>
+                                    <code className="select-all font-mono text-amber-100">
+                                        {c.env}={c.suggested}
+                                    </code>{' '}
+                                    <span className="text-white/45">now {c.current}</span>
+                                </p>
+                                <p className="text-white/60">{c.reason}</p>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            ) : (
+                <p>
+                    {warn ? 'No setting to change.' : 'Polling is keeping up. No change needed.'}
+                    {rec.busy_percent !== null && ` The workers are about ${rec.busy_percent}% busy`}
+                    {rec.busy_percent !== null && rec.slowest_percent !== null && `, and the slowest shard typically takes ${rec.slowest_percent}% of its interval`}
+                    {rec.busy_percent !== null && '.'}
+                </p>
+            )}
+            {rec.notes.map((n) => (
+                <p key={n}>{n}</p>
+            ))}
+            {change && <p className="text-white/45">Set these in the server&apos;s environment, then recreate the app container (or restart Horizon and the poll loop).</p>}
+        </div>
+    );
 }
 
 /**
@@ -45,7 +83,6 @@ function advice(d: PollingLoad): string[] {
  */
 export function PollingLoadSection() {
     const { data, isLoading, isError, refetch, isFetching } = usePollingLoad();
-    const tips = data ? advice(data) : [];
 
     return (
         <section className="min-w-0 rounded-2xl bg-white/[0.02] p-5 ring-1 ring-white/[0.06]">
@@ -155,9 +192,7 @@ export function PollingLoadSection() {
                         </ul>
                     </div>
 
-                    <p className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${tips.length ? 'bg-amber-400/10 text-amber-200' : 'bg-emerald-400/10 text-emerald-200'}`}>
-                        {tips.length ? tips.join(' ') : 'Polling is keeping up.'}
-                    </p>
+                    <Recommendation rec={data.recommendation} />
                 </div>
             )}
         </section>

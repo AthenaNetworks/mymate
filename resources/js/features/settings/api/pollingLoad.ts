@@ -19,11 +19,22 @@ export interface PollingBatches {
     skipped_last_hour: number;
 }
 
+/** Whether the env settings need raising and to what, worked out by the server from the measured load. */
+export interface PollingRecommendation {
+    status: 'ok' | 'change' | 'measuring' | 'no_data';
+    ready_in_seconds: number | null; // while measuring
+    busy_percent: number | null; // the poll workers' time in use
+    slowest_percent: number | null; // the slowest shard's typical batch, as a share of its interval
+    changes: { env: string; current: number; suggested: number; reason: string }[];
+    notes: string[];
+}
+
 export interface PollingLoad {
     pools: PollingPool[];
     shards: { count: number; env: string; devices: number; per_shard_avg: number; per_shard_max: number };
     batches: PollingBatches[];
     window_seconds: number;
+    recommendation: PollingRecommendation;
 }
 
 /** How busy the poll workers and shards are (admin, read-only), for Settings > Engine. */

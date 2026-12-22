@@ -24,6 +24,30 @@ final class PollStats
 
     private const BUCKET = 600;
 
+    private const STARTED_KEY = 'mymate.pollstats.started';
+
+    /** The loop has (re)started. Times from the start-up rush aren't the normal load. */
+    public static function markStarted(): void
+    {
+        try {
+            Cache::forever(self::STARTED_KEY, now()->getTimestamp());
+        } catch (Throwable) {
+            // best effort
+        }
+    }
+
+    /** Unix time the loop last started, or null when it isn't known. */
+    public static function startedAt(): ?int
+    {
+        try {
+            $at = Cache::get(self::STARTED_KEY);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $at === null ? null : (int) $at;
+    }
+
     /** Record one finished batch. */
     public static function recordRun(string $kind, int $shard, float $seconds, int $devices): void
     {
@@ -31,7 +55,8 @@ final class PollStats
             $key = self::runsKey($kind, $shard);
             $runs = Cache::get($key, []);
             $runs = is_array($runs) ? $runs : [];
-            $runs[] = [now()->getTimestamp(), (int) round($seconds * 1000), $devices];
+            // the shard count too: after it changes, the old batches say nothing about the new shards
+            $runs[] = [now()->getTimestamp(), (int) round($seconds * 1000), $devices, max(1, (int) config('mymate.poll.shards', 16))];
             Cache::put($key, array_slice($runs, -self::KEEP), now()->addHours(2));
         } catch (Throwable) {
             // best effort
@@ -65,6 +90,32 @@ final class PollStats
                 foreach (is_array($runs) ? $runs : [] as $run) {
                     if (is_array($run) && ($run[0] ?? 0) >= $since) {
                         $out[] = (int) $run[1];
+                    }
+                }
+            }
+        } catch (Throwable) {
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The batches of the last $seconds by shard, oldest first, leaving out any that ran under a
+     * different shard count.
+     *
+     * @return array<int, list<array{int, int}>> shard => [unix time, ms]
+     */
+    public static function runsByShard(string $kind, int $shards, int $seconds): array
+    {
+        $since = now()->getTimestamp() - $seconds;
+        $out = [];
+        try {
+            for ($shard = 0; $shard < $shards; $shard++) {
+                $runs = Cache::get(self::runsKey($kind, $shard), []);
+                foreach (is_array($runs) ? $runs : [] as $run) {
+                    if (is_array($run) && ($run[0] ?? 0) >= $since && ($run[3] ?? null) === $shards) {
+                        $out[$shard][] = [(int) $run[0], (int) $run[1]];
                     }
                 }
             }

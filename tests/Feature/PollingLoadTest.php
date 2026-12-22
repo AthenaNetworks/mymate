@@ -13,6 +13,7 @@ use App\Models\Device;
 use App\Models\User;
 use App\Support\PollingLoad;
 use App\Support\PollStats;
+use App\Support\Settings;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
@@ -80,6 +81,37 @@ class PollingLoadTest extends TestCase
         $metrics = collect($data['batches'])->firstWhere('kind', 'metrics');
         $this->assertSame(0, $metrics['runs']);
         $this->assertNull($metrics['typical_ms']);
+    }
+
+    public function test_the_recommendation_comes_from_the_recorded_batches(): void
+    {
+        $this->fakeWorkload([['name' => 'poll', 'length' => 0, 'wait' => 0, 'processes' => 2, 'split_queues' => null]]);
+        config(['mymate.poll.shards' => 2, 'horizon.defaults.supervisor-poll.maxProcesses' => 2, 'horizon.environments.testing' => []]);
+        app(Settings::class)->set('poll.interval', 30);
+        Device::factory()->count(20)->create(['poll_method' => PollMethod::Snmp]);
+        $this->actingAsUser();
+
+        PollStats::markStarted();
+        for ($i = 0; $i < 32; $i++) {
+            PollStats::recordRun('interfaces', 0, 27.0, 10);
+            PollStats::recordRun('interfaces', 1, 24.0, 10);
+            if ($i === 10) {
+                $this->assertSame('measuring', $this->getJson('/api/settings/polling-load')->json('data.recommendation.status'));
+            }
+            $this->travel(30)->seconds();
+        }
+
+        $rec = $this->getJson('/api/settings/polling-load')->assertOk()->json('data.recommendation');
+        $this->assertSame('change', $rec['status']);
+        $this->assertSame(85, $rec['busy_percent']); // (27 + 24) / 30 = 1.7 of 2 workers
+        $changes = collect($rec['changes'])->keyBy('env');
+        $this->assertGreaterThan(2, $changes['MYMATE_POLL_SHARDS']['suggested']);
+        $this->assertSame(3, $changes['MYMATE_POLL_PROCESSES']['suggested']);
+
+        // with the new shard count, the old batches no longer count
+        config(['mymate.poll.shards' => 4]);
+        PollStats::recordRun('interfaces', 0, 9.0, 5);
+        $this->assertSame('measuring', $this->getJson('/api/settings/polling-load')->json('data.recommendation.status'));
     }
 
     public function test_live_figures_are_null_when_horizon_cannot_be_reached(): void

@@ -14,6 +14,7 @@ use App\Services\Polling\DiscoverySchedule;
 use App\Services\Polling\PingDispatcher;
 use App\Services\Polling\PollDispatcher;
 use App\Support\EngineLog;
+use App\Support\PollStats;
 use App\Support\Settings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
@@ -82,6 +83,8 @@ class LoopCommand extends Command
             'history_interval' => $historyInterval,
             'shards' => max(1, (int) config('mymate.poll.shards', 16)),
         ]);
+
+        PollStats::markStarted(); // the Polling load advice waits out the start-up rush
 
         // Discover once + ensure history partitions exist before the first poll writes.
         $this->dispatchDiscovery();

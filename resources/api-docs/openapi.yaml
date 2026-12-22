@@ -2716,6 +2716,28 @@ paths:
                             worst_ms: { type: integer, nullable: true }
                             skipped_last_hour: { type: integer }
                       window_seconds: { type: integer }
+                      recommendation:
+                        type: object
+                        description: >-
+                          Whether MYMATE_POLL_SHARDS, MYMATE_POLL_PROCESSES or MYMATE_DISCOVER_PROCESSES
+                          need raising and to what, worked out from the batch times of the window, the
+                          workers' time in use and the database connections free. "measuring" until a
+                          full window has passed since the poll loop started or the shard count changed.
+                        properties:
+                          status: { type: string, enum: [ok, change, measuring, no_data] }
+                          ready_in_seconds: { type: integer, nullable: true, description: While measuring. }
+                          busy_percent: { type: integer, nullable: true, description: The poll workers' time in use. }
+                          slowest_percent: { type: integer, nullable: true, description: The slowest shard's typical batch as a share of its interval. }
+                          changes:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                env: { type: string }
+                                current: { type: integer }
+                                suggested: { type: integer }
+                                reason: { type: string }
+                          notes: { type: array, items: { type: string } }
         "403": { description: Not an admin. }
   /settings/mail:
     get:

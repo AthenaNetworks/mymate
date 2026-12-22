@@ -2,7 +2,13 @@
 
 namespace App\Support;
 
+use App\Enums\PollMethod;
+use App\Jobs\DiscoverInterfacesJob;
+use App\Jobs\ReadNeighborsJob;
+use App\Models\Device;
 use App\Services\Polling\PollDispatcher;
+use Illuminate\Support\Facades\DB;
+use Laravel\Horizon\Contracts\MetricsRepository;
 use Laravel\Horizon\Contracts\WorkloadRepository;
 use Throwable;
 
@@ -17,11 +23,16 @@ use Throwable;
  *  - shards: how many, and how the polled devices spread over them.
  *  - batches: per kind (interfaces, metrics) the recent batch times against the interval they
  *    have to fit in, and how many were skipped because the shard's previous one was still running.
+ *  - recommendation: whether any of those settings needs raising and to what, worked out from the
+ *    figures above (PollingRecommendation).
  */
 class PollingLoad
 {
     /** How far back the batch times look. */
     public const WINDOW = 900;
+
+    /** Database connections left alone when suggesting more workers (web requests, backups, psql). */
+    private const KEEP_CONNECTIONS = 10;
 
     /** Horizon supervisor => [queue, env variable]. */
     private const POOLS = [
@@ -40,11 +51,14 @@ class PollingLoad
             'metrics' => max(5, (int) config('mymate.device_metrics.interval', 30)),
         ];
 
+        $pools = $this->pools();
+
         return [
-            'pools' => $this->pools(),
+            'pools' => $pools,
             'shards' => $this->shards($shards),
             'batches' => array_map(fn (string $kind): array => $this->batches($kind, $shards, $intervals[$kind]), PollStats::KINDS),
             'window_seconds' => self::WINDOW,
+            'recommendation' => $this->recommendation($pools, $shards, $intervals),
         ];
     }
 
@@ -90,6 +104,73 @@ class PollingLoad
         }
 
         return $out;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $pools
+     * @param  array<string, int>  $intervals
+     * @return array<string, mixed>
+     */
+    private function recommendation(array $pools, int $shards, array $intervals): array
+    {
+        $runs = [];
+        foreach (PollStats::KINDS as $kind) {
+            $runs[$kind] = PollStats::runsByShard($kind, $shards, self::WINDOW);
+        }
+        [$poll, $discover] = $pools;
+
+        return PollingRecommendation::for(
+            now: now()->getTimestamp(),
+            startedAt: PollStats::startedAt(),
+            window: self::WINDOW,
+            shards: $shards,
+            deviceIds: PollDispatcher::pollableIds()->map(fn ($id): int => (int) $id)->values()->all(),
+            intervals: $intervals,
+            runs: $runs,
+            pollWorkers: $poll['configured'],
+            pollRunning: $poll['running'],
+            discoverWorkers: $discover['configured'],
+            discoverDemand: $this->discoverDemand(),
+            spareConnections: $this->spareConnections(),
+        );
+    }
+
+    /**
+     * How many workers discovery keeps busy: every device gets an interface discovery and a neighbour
+     * read once an interval, at the average run times Horizon has measured. Null when it has none.
+     */
+    private function discoverDemand(): ?float
+    {
+        try {
+            $metrics = app(MetricsRepository::class);
+            $ms = $metrics->runtimeForJob(DiscoverInterfacesJob::class) + $metrics->runtimeForJob(ReadNeighborsJob::class);
+        } catch (Throwable) {
+            return null;
+        }
+        if ($ms <= 0) {
+            return null;
+        }
+        $interval = max(60, $this->settings->getInt('poll.discover_interval', 600));
+
+        // the devices LoopCommand discovers: those behind an agent are left to it
+        $devices = Device::whereNull('agent_id')->whereIn('poll_method', PollMethod::throughputMethods())->count();
+
+        return $devices * $ms / 1000 / $interval;
+    }
+
+    /** Database connections more workers could take, keeping some back. Null when it can't be read. */
+    private function spareConnections(): ?int
+    {
+        try {
+            if (DB::connection()->getDriverName() !== 'pgsql') {
+                return null;
+            }
+            $row = DB::selectOne("select current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int as usable, (select sum(numbackends) from pg_stat_database)::int as used");
+        } catch (Throwable) {
+            return null;
+        }
+
+        return max(0, $row->usable - $row->used - self::KEEP_CONNECTIONS);
     }
 
     /** @return array<string, mixed> */

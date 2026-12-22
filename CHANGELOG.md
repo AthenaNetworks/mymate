@@ -17,8 +17,9 @@ of commit subjects.
 - **Polling load** in Settings > Engine (read-only): the poll and discovery workers running against
   their limit, jobs waiting and the estimated wait; the shards and how many devices each holds;
   and, for interface and device-metric polls, recent batch times against the poll interval and how
-  many batches were skipped in the last hour because their shard was still busy. It says when
-  `MYMATE_POLL_PROCESSES` or `MYMATE_POLL_SHARDS` need raising.
+  many batches were skipped in the last hour because their shard was still busy. It recommends
+  values for `MYMATE_POLL_SHARDS`, `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` when they
+  need raising, worked out from the last 15 minutes' polling and the database connections free.
 - `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
   discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
 
