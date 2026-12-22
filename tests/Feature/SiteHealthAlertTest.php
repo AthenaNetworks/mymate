@@ -262,6 +262,26 @@ class SiteHealthAlertTest extends TestCase
         $this->assertStringContainsString('AP twice (10.9.0.1): restarted 2 times in the last 24 h, the last at 2026-12-18 14:30 UTC (it had been up 2 h 0 min)', $event->message);
     }
 
+    public function test_an_alert_does_not_recover_while_its_device_is_down(): void
+    {
+        $this->policy();
+        $this->buildSite();
+        $this->reboot($this->site['ap1'], $this->now->copy()->subHours(5));
+        $this->reboot($this->site['ap1'], $this->now->copy()->subHour());
+        $this->evaluate();
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame('firing', $event->status);
+
+        $this->site['ap1']->update(['status' => DeviceStatus::Down]);
+        $this->travel(25)->hours();
+        $this->evaluate();
+        $this->assertSame('firing', $event->refresh()->status);
+
+        $this->site['ap1']->update(['status' => DeviceStatus::Up]);
+        $this->evaluate();
+        $this->assertSame('resolved', $event->refresh()->status);
+    }
+
     public function test_aps_that_restart_with_their_switch_are_grouped_under_it(): void
     {
         $this->policy();

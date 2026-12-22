@@ -38,6 +38,8 @@ of commit subjects.
   the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
   speed. Down devices are left to device-down policies, except that flapping is still counted while a
   device is down, so a link that keeps dropping alerts even when the policy waits before it fires.
+  An alert that has fired stays open while its device is down: it can only recover once the device
+  is back.
   The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page has a
   Trial run checkbox for any policy and lists what policies on trial would have sent.
 - Connection health alerts are grouped by upstream: when a device's upstream (its parent, or the
@@ -46,7 +48,7 @@ of commit subjects.
   (a policy setting) before it alerts alone, so an upstream that crosses the line a little later
   still takes it in. If the upstream recovers and the device doesn't, the device's alert is sent
   then. A router that gets worse while one of its internet connections is down is reported as a
-  failover. The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
+  failover (a paused connection doesn't count as down). The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
 - Connection health alerts have graphs: the graph button on an alert in the Recent or Trial runs
   list opens small latency, packet loss and WAN traffic graphs, from three hours before the alert to
   an hour after it cleared (live while it's firing). The breach is shaded, and the device's usual
@@ -63,7 +65,8 @@ of commit subjects.
   on its own, or a site whose WAN is full, isn't alerted: it goes on the new "Slow to answer" list on
   the Alerts page (`GET /api/site-health/slow`). A site is the devices' Site, else everything behind
   one router, else their address block (`MYMATE_SITE_BLOCK`: auto, a prefix length, or off). The
-  thresholds are policy settings; a new policy starts as a trial run held 30 minutes. The alert
+  thresholds are policy settings; a new policy starts as a trial run held 30 minutes. As with
+  connection health, an alert doesn't recover while its device is down. The alert
   graphs show these alerts too (latency for a slow segment, traffic for an uplink).
 
 ### Fixed

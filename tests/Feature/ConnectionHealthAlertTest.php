@@ -524,6 +524,95 @@ class ConnectionHealthAlertTest extends TestCase
         $this->assertMatchesRegularExpression('/Likely cause: failover, Spectrum \\([0-9.]+\\) is down\\.$/', $event->message);
     }
 
+    public function test_a_paused_upstream_that_last_read_down_is_not_a_failover(): void
+    {
+        $this->policy();
+        $router = $this->router();
+        $this->isp($router, 'Spectrum')->update(['status' => DeviceStatus::Down, 'monitored' => false]);
+        $this->slow($router);
+
+        $this->evaluate();
+
+        $event = AlertEvent::shadowOnly()->sole();
+        $this->assertSame('path_change', $event->cause);
+        $this->assertArrayNotHasKey('upstream_down', $event->evidence);
+        $this->assertStringNotContainsString('failover', $event->message);
+    }
+
+    public function test_an_alert_does_not_recover_while_its_device_is_down(): void
+    {
+        $this->policy(['shadow' => false, 'duration_minutes' => 20]);
+        $router = $this->router();
+        $this->slow($router);
+        $this->evaluate();
+        $this->later(21);
+        $this->evaluate();
+        $event = AlertEvent::sole();
+        $this->assertSame('firing', $event->status);
+        Http::assertSentCount(1);
+
+        // It goes down for good: no latency to judge any more, but nothing has recovered.
+        $router->update(['status' => DeviceStatus::Down]);
+        foreach ([1, 21, 60] as $minutes) {
+            $this->travel($minutes)->minutes();
+            $this->evaluate();
+            $this->assertSame('firing', $event->refresh()->status);
+        }
+        Http::assertSentCount(1);
+
+        // Back up and healthy: the recovery window starts now, not when it went down.
+        $router->update(['status' => DeviceStatus::Up]);
+        $this->evaluate();
+        $this->assertSame('resolving', $event->refresh()->status);
+        Http::assertSentCount(1);
+
+        // Another outage inside the window starts it over.
+        $router->update(['status' => DeviceStatus::Down]);
+        $this->travel(21)->minutes();
+        $this->evaluate();
+        $this->assertSame('firing', $event->refresh()->status);
+        $this->assertNull($event->recovery_started_at);
+
+        $router->update(['status' => DeviceStatus::Up]);
+        $this->evaluate();
+        $this->travel(21)->minutes();
+        $this->evaluate();
+        $this->assertSame('resolved', $event->refresh()->status);
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_pending_alert_is_still_dropped_when_its_device_goes_down(): void
+    {
+        $this->policy(['duration_minutes' => 20]);
+        $router = $this->router();
+        $this->slow($router);
+        $this->evaluate();
+        $this->assertSame('pending', AlertEvent::shadowOnly()->sole()->status);
+
+        $router->update(['status' => DeviceStatus::Down]);
+        $this->evaluate();
+
+        $this->assertSame(0, AlertEvent::shadowOnly()->count());
+    }
+
+    public function test_a_down_device_that_is_paused_or_out_of_scope_does_not_keep_its_alert_open(): void
+    {
+        $paused = $this->router();
+        $moved = $this->router(['name' => 'Moved']);
+        $this->slow($paused);
+        $this->slow($moved);
+        $policy = $this->policy(scope: ['type' => 'devices', 'device_ids' => [$paused->id, $moved->id]]);
+        $this->evaluate();
+        $this->assertSame(2, AlertEvent::shadowOnly()->where('status', 'firing')->count());
+
+        $paused->update(['status' => DeviceStatus::Down, 'monitored' => false]);
+        $moved->update(['status' => DeviceStatus::Down]);
+        $policy->update(['scope' => ['type' => 'devices', 'device_ids' => [$paused->id]]]);
+        $this->evaluate();
+
+        $this->assertSame(2, AlertEvent::shadowOnly()->where('status', 'resolved')->count());
+    }
+
     public function test_the_policy_api_accepts_and_checks_the_thresholds(): void
     {
         $this->actingAsUser();

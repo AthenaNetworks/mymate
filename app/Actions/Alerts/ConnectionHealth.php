@@ -353,7 +353,8 @@ final class ConnectionHealth
         }
         $grace = (int) $p['upstream_grace_minutes'];
 
-        // Upstreams that are down, by name, for the failover cause.
+        // Upstreams that are down, by name, for the failover cause. A paused one isn't: its status
+        // is only the last thing it read before it was paused.
         $upIds = [];
         foreach (array_keys($unhealthy) as $id) {
             array_push($upIds, ...$up->of($id));
@@ -361,7 +362,8 @@ final class ConnectionHealth
         $down = $upIds === [] ? collect() : Device::query()
             ->whereIntegerInRaw('id', array_unique($upIds))
             ->where('status', DeviceStatus::Down)
-            ->get(['id', 'name', 'mgmt_ip'])->keyBy('id');
+            ->get(['id', 'name', 'mgmt_ip', 'monitored'])
+            ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->keyBy('id');
 
         $out = [];
         $behind = [];

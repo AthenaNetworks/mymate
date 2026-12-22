@@ -243,6 +243,8 @@ class EvaluateAlerts
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
         }
 
+        $unreadable = $this->downAndUnjudged($policy, $open->diffKeys($active)->keys()->all(), $scope['ids'], $suppressDeviceIds);
+
         // Conditions that cleared. A `pending` event never fired, so it's just dropped -
         // no down message, no recovery message for a blip that was too short to count.
         foreach ($open as $key => $event) {
@@ -264,6 +266,15 @@ class EvaluateAlerts
             }
             if ($event->status === 'pending') {
                 $event->delete();
+
+                continue;
+            }
+            // Its device is down, so the check has nothing to go on: not a recovery. The recovery
+            // window starts once the device is back.
+            if (isset($unreadable[$key])) {
+                if ($event->status === 'resolving') {
+                    $event->update(['status' => 'firing', 'recovery_started_at' => null]);
+                }
 
                 continue;
             }
@@ -290,6 +301,46 @@ class EvaluateAlerts
             }
             // Else still within the recovery window - keep waiting.
         }
+    }
+
+    /**
+     * Of these cleared alerts, the ones that only cleared because their device is down. The health
+     * conditions don't judge a down device's latency, loss, port speeds or restarts, so silence from
+     * them means "can't tell", not "recovered". A paused device, or one the policy no longer covers,
+     * isn't held: nothing would ever close its alert.
+     *
+     * @param  list<string>  $keys  dedupe keys of the open events that aren't active any more
+     * @param  array<int>|null  $scope  the in-scope device ids, null = every device
+     * @param  array<int, bool>  $claimed  device ids a narrower policy owns
+     * @return array<string, true>
+     */
+    private function downAndUnjudged(AlertPolicy $policy, array $keys, ?array $scope, array $claimed): array
+    {
+        if (! in_array($policy->condition, [AlertCondition::ConnectionHealth, AlertCondition::SiteHealth], true)) {
+            return [];
+        }
+        $inScope = $scope === null ? null : array_flip($scope);
+        $deviceIds = [];
+        foreach ($keys as $key) {
+            if (preg_match('/^device:(\d+):/', $key, $m) !== 1) {
+                continue;
+            }
+            $id = (int) $m[1];
+            if (! isset($claimed[$id]) && ($inScope === null || isset($inScope[$id]))) {
+                $deviceIds[$key] = $id;
+            }
+        }
+        if ($deviceIds === []) {
+            return [];
+        }
+        $down = Device::query()->toBase()
+            ->whereIntegerInRaw('id', array_unique($deviceIds))
+            ->where('status', DeviceStatus::Down->value)
+            ->get(['id', 'monitored'])
+            ->filter(fn ($d) => Device::countsAsLive((bool) $d->monitored))
+            ->pluck('id')->flip();
+
+        return array_map(fn () => true, array_filter($deviceIds, fn (int $id) => $down->has($id)));
     }
 
     /**
