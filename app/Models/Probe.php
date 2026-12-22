@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\DeviceStatus;
 use App\Enums\ProbeKind;
 use Database\Factories\ProbeFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -40,6 +41,19 @@ class Probe extends Model
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);
+    }
+
+    /**
+     * Back to "not checked yet", for probes starting again after a stop: they're due straight
+     * away, and nothing alerts on what they said before it.
+     *
+     * @param  Builder<Probe>  $probes
+     */
+    public static function forgetResults(Builder $probes): void
+    {
+        $probes->where('enabled', true)->update([
+            'status' => DeviceStatus::Unknown, 'latency_ms' => null, 'message' => null, 'fail_streak' => 0, 'checked_at' => null,
+        ]);
     }
 
     /** Due for a check: never run, or its interval has elapsed since the last run. */
