@@ -23,8 +23,12 @@ class DiscoverInterfacesJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public function __construct(public int $deviceId)
+    /** A routine pass rather than someone asking. Not promoted, so a job queued before an upgrade has it too. */
+    public bool $scheduled = false;
+
+    public function __construct(public int $deviceId, bool $scheduled = false)
     {
+        $this->scheduled = $scheduled;
         $this->onQueue('discover'); // its own pool, so it never holds up the polls (config/horizon.php)
     }
 
@@ -43,7 +47,7 @@ class DiscoverInterfacesJob implements ShouldQueue
             $facts($device); // best-effort vendor/model/uptime/type - never throws
             // After the interfaces, so a neighbour can be matched to a port found just now (#85).
             // Its own job: the MAC table walks can take longer than this job may run (#121).
-            ReadNeighborsJob::dispatch($device->id);
+            ReadNeighborsJob::dispatch($device->id, $this->scheduled);
         }
     }
 

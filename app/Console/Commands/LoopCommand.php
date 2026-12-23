@@ -187,7 +187,7 @@ class LoopCommand extends Command
     /** Dispatch an interface-discovery job per pollable device. */
     private function dispatchDiscovery(): int
     {
-        return $this->eachPollable(fn (int $id) => DiscoverInterfacesJob::dispatch($id));
+        return $this->eachPollable(fn (int $id) => DiscoverInterfacesJob::dispatch($id, true));
     }
 
     /** Dispatch discovery for the devices whose slot fell in ($from, $to]. Returns how many. */
@@ -195,7 +195,7 @@ class LoopCommand extends Command
     {
         $due = DiscoverySchedule::due($this->discoverableIds(), $interval, $from, $to);
         foreach ($due as $id) {
-            DiscoverInterfacesJob::dispatch($id);
+            DiscoverInterfacesJob::dispatch($id, true);
         }
 
         return count($due);

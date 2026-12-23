@@ -34,6 +34,14 @@ of commit subjects.
   not when its batch started, so a device's samples are evenly spaced and a gap on a graph is a
   poll that really was missed.
 
+- Devices that are slow to list their MAC addresses (over 5 seconds for the bridge table and ARP
+  cache, e.g. larger UniFi switches) have those tables read once an hour instead of at every
+  discovery, so their SNMP agent is free to answer polls. LLDP and CDP neighbours are still read
+  every time, and "Discover now" always reads everything. `MYMATE_NEIGHBORS_SLOW_SECONDS` and
+  `MYMATE_NEIGHBORS_SLOW_INTERVAL` change the limits. Link suggestions accept MAC entries up to 90
+  minutes old by default, up from an hour, to allow for it. Devices behind a remote agent are
+  read as before.
+
 ### Fixed
 - A device that reports a packet counter too large to be real no longer fails every poll with a
   `TypeError` and goes without port data (seen on UniFi U7-LR access points). The bad counter is

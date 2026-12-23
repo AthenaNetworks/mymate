@@ -227,6 +227,11 @@ return [
         'mac_timeout' => (int) env('MYMATE_NEIGHBORS_MAC_TIMEOUT', 15), // seconds
         'mac_retries' => (int) env('MYMATE_NEIGHBORS_MAC_RETRIES', 1),
         'budget' => (int) env('MYMATE_NEIGHBORS_BUDGET', 45), // seconds
+        // A device whose MAC tables took longer than `slow_seconds` to read has them read once per
+        // `slow_interval` instead of with every discovery, so its slow SNMP agent is left free to
+        // answer polls. 0 for the interval reads every device every time. "Discover now" always reads.
+        'slow_seconds' => (float) env('MYMATE_NEIGHBORS_SLOW_SECONDS', 5),
+        'slow_interval' => (int) env('MYMATE_NEIGHBORS_SLOW_INTERVAL', 3600), // seconds
     ],
 
     // Site-to-site backhaul liveness (GitHub #94). A link's state is derived from its bound

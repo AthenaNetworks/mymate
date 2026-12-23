@@ -118,6 +118,8 @@ worth knowing about:
 | `MYMATE_NEIGHBORS_MAC_TIMEOUT` | `15` | SNMP timeout in seconds for the bridge table and ARP cache walks only, some routers take ~9s to start answering them |
 | `MYMATE_NEIGHBORS_MAC_RETRIES` | `1` | Retries for those walks |
 | `MYMATE_NEIGHBORS_BUDGET` | `45` | Seconds after which a device's neighbour and MAC read starts no more walks |
+| `MYMATE_NEIGHBORS_SLOW_SECONDS` | `5` | A device whose bridge table and ARP cache take longer than this to read is read less often |
+| `MYMATE_NEIGHBORS_SLOW_INTERVAL` | `3600` | How often, in seconds. `0` reads every device at every discovery |
 | `MYMATE_LOG_LEVEL` | `info` | Set to `debug` for per tick heartbeats |
 | `MYMATE_MAP_PORTALS_DEFAULT` | `shown` | `hidden` (or `false`) opens maps without their inter-map portals, for anyone who hasn't chosen with the toolbar toggle (remembered per browser) |
 | `MYMATE_MAP_PORTALS_TOGGLE` | `true` | `false` removes the map toolbar's show/hide portals toggle, so everyone gets the default (any remembered choice is ignored) |
