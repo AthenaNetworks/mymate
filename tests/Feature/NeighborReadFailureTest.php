@@ -151,15 +151,15 @@ class NeighborReadFailureTest extends TestCase
         $this->assertSame('not read, the device stopped answering', $t->errors['arp']);
     }
 
-    /** THM-style UniFi switch: MACs on VLANs 1, 7 and 11, of which a Q-BRIDGE walk returns only 11. */
+    /** A UniFi switch: MACs on VLANs 1, 7 and 11, of which a Q-BRIDGE walk returns only 11. */
     private function unifi(string $sysObjectId): FakeSnmpClient
     {
         $snmp = $this->snmp();
         $snmp->walks = [
-            T::QBRIDGE_FDB_PORT => ['11.4.100.250.56.156.158' => '39'],
-            T::QBRIDGE_FDB_STATUS => ['11.4.100.250.56.156.158' => '3'],
-            T::BRIDGE_FDB_PORT => ['4.100.250.56.156.158' => '39', '168.156.108.200.91.8' => '1', '172.168.142.119.65.152' => '10'],
-            T::BRIDGE_FDB_STATUS => ['4.100.250.56.156.158' => '3', '168.156.108.200.91.8' => '3', '172.168.142.119.65.152' => '3'],
+            T::QBRIDGE_FDB_PORT => ['11.2.0.0.0.0.10' => '39'],
+            T::QBRIDGE_FDB_STATUS => ['11.2.0.0.0.0.10' => '3'],
+            T::BRIDGE_FDB_PORT => ['2.0.0.0.0.10' => '39', '2.0.0.0.0.11' => '1', '2.0.0.0.0.12' => '10'],
+            T::BRIDGE_FDB_STATUS => ['2.0.0.0.0.10' => '3', '2.0.0.0.0.11' => '3', '2.0.0.0.0.12' => '3'],
         ];
         $snmp->values = [T::SYS_OBJECT_ID => $sysObjectId];
 
@@ -173,9 +173,9 @@ class NeighborReadFailureTest extends TestCase
         $t = $this->read($this->snmpDevice());
 
         $this->assertSame([
-            ['mac' => '04:64:fa:38:9c:9e', 'if_index' => 39, 'if_name' => null, 'vlan' => null],
-            ['mac' => 'a8:9c:6c:c8:5b:08', 'if_index' => 1, 'if_name' => null, 'vlan' => null],
-            ['mac' => 'ac:a8:8e:77:41:98', 'if_index' => 10, 'if_name' => null, 'vlan' => null],
+            ['mac' => '02:00:00:00:00:0a', 'if_index' => 39, 'if_name' => null, 'vlan' => null],
+            ['mac' => '02:00:00:00:00:0b', 'if_index' => 1, 'if_name' => null, 'vlan' => null],
+            ['mac' => '02:00:00:00:00:0c', 'if_index' => 10, 'if_name' => null, 'vlan' => null],
         ], $t->fdb());
         // One table only: these switches are slow to answer.
         $this->assertNotContains(T::QBRIDGE_FDB_PORT, array_column($snmp->walkCalls, 'oid'));
@@ -211,9 +211,9 @@ class NeighborReadFailureTest extends TestCase
 
     public function test_an_agents_plain_bridge_table_is_read_like_the_servers_own(): void
     {
-        $t = T::fromArray(['walks' => [T::BRIDGE_FDB_PORT => ['168.156.108.200.91.8' => '1'], T::BRIDGE_FDB_STATUS => ['168.156.108.200.91.8' => '3']]]);
+        $t = T::fromArray(['walks' => [T::BRIDGE_FDB_PORT => ['2.0.0.0.0.11' => '1'], T::BRIDGE_FDB_STATUS => ['2.0.0.0.0.11' => '3']]]);
 
-        $this->assertSame([['mac' => 'a8:9c:6c:c8:5b:08', 'if_index' => 1, 'if_name' => null, 'vlan' => null]], $t->fdb());
+        $this->assertSame([['mac' => '02:00:00:00:00:0b', 'if_index' => 1, 'if_name' => null, 'vlan' => null]], $t->fdb());
     }
 
     public function test_no_new_walk_starts_once_the_budget_is_spent(): void

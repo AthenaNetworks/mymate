@@ -315,10 +315,10 @@ func TestRouterOsTablesReportsAFailedTable(t *testing.T) {
 // UniFi switches leave whole VLANs out of a Q-BRIDGE walk, so their plain bridge table is read
 // instead; every other device keeps the Q-BRIDGE one.
 func TestReadNeighborsPicksTheBridgeTableByAgentKind(t *testing.T) {
-	qbridge := []gosnmp.SnmpPDU{intPDU(".1.3.6.1.2.1.17.7.1.2.2.1.2.11.4.100.250.56.156.158", 39)}
+	qbridge := []gosnmp.SnmpPDU{intPDU(".1.3.6.1.2.1.17.7.1.2.2.1.2.11.2.0.0.0.0.10", 39)}
 	plain := []gosnmp.SnmpPDU{
-		intPDU(".1.3.6.1.2.1.17.4.3.1.2.4.100.250.56.156.158", 39),
-		intPDU(".1.3.6.1.2.1.17.4.3.1.2.168.156.108.200.91.8", 1),
+		intPDU(".1.3.6.1.2.1.17.4.3.1.2.2.0.0.0.0.10", 39),
+		intPDU(".1.3.6.1.2.1.17.4.3.1.2.2.0.0.0.0.11", 1),
 	}
 	arp := []gosnmp.SnmpPDU{strPDU(".1.3.6.1.2.1.4.22.1.2.3.10.0.0.9", []byte{0, 0x11, 0x22, 0x33, 0x44, 0x55})}
 	unifi, pro := ".1.3.6.1.4.1.8072.3.2.10", ".1.3.6.1.4.1.4413"
