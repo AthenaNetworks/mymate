@@ -13,6 +13,12 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Fixed
+- UniFi switches: MAC addresses on some VLANs were missing from the switch's MAC table, so link
+  suggestions couldn't place the devices behind them. These switches leave whole VLANs out when
+  their per-VLAN table is read; My Mate now reads their plain table, which is complete but doesn't
+  say which VLAN a MAC is on. Devices behind a remote agent get this once the agent is upgraded.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

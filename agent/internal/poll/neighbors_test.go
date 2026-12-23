@@ -311,3 +311,50 @@ func TestRouterOsTablesReportsAFailedTable(t *testing.T) {
 		t.Errorf("got %+v", nt)
 	}
 }
+
+// UniFi switches leave whole VLANs out of a Q-BRIDGE walk, so their plain bridge table is read
+// instead; every other device keeps the Q-BRIDGE one.
+func TestReadNeighborsPicksTheBridgeTableByAgentKind(t *testing.T) {
+	qbridge := []gosnmp.SnmpPDU{intPDU(".1.3.6.1.2.1.17.7.1.2.2.1.2.11.4.100.250.56.156.158", 39)}
+	plain := []gosnmp.SnmpPDU{
+		intPDU(".1.3.6.1.2.1.17.4.3.1.2.4.100.250.56.156.158", 39),
+		intPDU(".1.3.6.1.2.1.17.4.3.1.2.168.156.108.200.91.8", 1),
+	}
+	arp := []gosnmp.SnmpPDU{strPDU(".1.3.6.1.2.1.4.22.1.2.3.10.0.0.9", []byte{0, 0x11, 0x22, 0x33, 0x44, 0x55})}
+	unifi, pro := ".1.3.6.1.4.1.8072.3.2.10", ".1.3.6.1.4.1.4413"
+
+	for _, c := range []struct {
+		name, id   string
+		plain      []gosnmp.SnmpPDU
+		want, skip string
+		rows       int
+	}{
+		{"unifi", unifi, plain, oidBridgeFdbPort, oidQBridgeFdbPort, 2},
+		{"unifi without a plain table", unifi, nil, oidQBridgeFdbPort, "", 1},
+		{"another switch", pro, plain, oidQBridgeFdbPort, oidBridgeFdbPort, 1},
+	} {
+		tables := map[string][]gosnmp.SnmpPDU{oidQBridgeFdbPort: qbridge, oidBridgeFdbPort: c.plain, "1.3.6.1.2.1.4.22.1.2": arp}
+		asked := map[string]int{}
+		walk := func(oid string) ([]gosnmp.SnmpPDU, error) {
+			asked[oid]++
+			return tables[oid], nil
+		}
+		get := func(oids []string) (*gosnmp.SnmpPacket, error) {
+			if oids[0] != oidSysObjectID {
+				return &gosnmp.SnmpPacket{}, nil
+			}
+			return &gosnmp.SnmpPacket{Variables: []gosnmp.SnmpPDU{{Name: "." + oidSysObjectID, Type: gosnmp.ObjectIdentifier, Value: c.id}}}, nil
+		}
+
+		nt := readNeighbors(get, walk, walk)
+		if nt == nil || len(nt.Walks[c.want]) != c.rows {
+			t.Fatalf("%s: got %+v", c.name, nt)
+		}
+		if c.skip != "" && asked[c.skip] != 0 {
+			t.Errorf("%s: walked %s as well", c.name, c.skip)
+		}
+		if asked["1.3.6.1.2.1.4.22.1.2"] != 1 || nt.Walks["1.3.6.1.2.1.4.22.1.2"] == nil {
+			t.Errorf("%s: the ARP cache should be read once, asked %v", c.name, asked)
+		}
+	}
+}
