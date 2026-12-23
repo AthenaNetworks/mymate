@@ -8,6 +8,7 @@ use App\Actions\Alerts\Messages\CardMarkdown;
 use App\Actions\Alerts\Messages\RenderedMessage;
 use App\Actions\Alerts\Messages\TeamsCard;
 use App\Actions\Alerts\SendAlert;
+use App\Actions\History\ManageHistoryPartitions;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
 use App\Enums\MessageFormat;
@@ -78,6 +79,8 @@ class AlertTeamsCardTest extends TestCase
         for ($s = 5400; $s > 0; $s -= 60) {
             $rows[] = ['device_id' => $this->device->id, 'ts' => now()->subSeconds($s), 'rtt_ms' => 3, 'loss_pct' => 0];
         }
+        // The migrations only make partitions around today's date, not the day the clock is pinned to.
+        app(ManageHistoryPartitions::class)->ensure('ping_samples', 'day', now());
         DB::table('ping_samples')->insert($rows);
     }
 
