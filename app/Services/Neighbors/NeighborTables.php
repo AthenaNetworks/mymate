@@ -59,7 +59,7 @@ final class NeighborTables
     /** dot1qTpFdbStatus: same index => 3 learned, 4 self, 5 mgmt. */
     public const QBRIDGE_FDB_STATUS = '1.3.6.1.2.1.17.7.1.2.2.1.3';
 
-    /** dot1dTpFdbPort: index mac(6 decimals) => bridge port. For switches without Q-BRIDGE. */
+    /** dot1dTpFdbPort: index mac(6 decimals) => bridge port. For switches without Q-BRIDGE, or a broken one. */
     public const BRIDGE_FDB_PORT = '1.3.6.1.2.1.17.4.3.1.2';
 
     public const BRIDGE_FDB_STATUS = '1.3.6.1.2.1.17.4.3.1.3';
@@ -89,6 +89,27 @@ final class NeighborTables
         ['fdb', [self::BRIDGE_FDB_PORT, self::BRIDGE_FDB_STATUS, self::BRIDGE_PORT_IFINDEX]],
         ['arp', [self::ARP_PHYS_ADDRESS, self::ARP_TYPE]],
     ];
+
+    /** sysObjectID.0: what kind of SNMP agent this is. */
+    public const SYS_OBJECT_ID = '1.3.6.1.2.1.1.2.0';
+
+    /** net-snmp's own id for Linux. UniFi switches answer with it, except the older Pro models. */
+    private const NET_SNMP_LINUX = '1.3.6.1.4.1.8072.3.2.10';
+
+    /**
+     * MAC_TABLES in the order to try them on this kind of device: the first bridge table that has
+     * anything is the one used. UniFi switches start a walk of the Q-BRIDGE table at the wrong
+     * VLAN, so whole VLANs are missing from it with no error, while their plain bridge table is
+     * complete. It goes first there, at the cost of not knowing the VLAN.
+     *
+     * @return list<array{0: string, 1: list<string>}>
+     */
+    public static function macTables(?string $sysObjectId): array
+    {
+        [$qbridge, $bridge, $arp] = self::MAC_TABLES;
+
+        return ltrim((string) $sysObjectId, '.') === self::NET_SNMP_LINUX ? [$bridge, $qbridge, $arp] : self::MAC_TABLES;
+    }
 
     /** ipNetToMediaType dynamic(3) and static(4): the entries that are really there. */
     private const ARP_KEPT = ['3', '4'];
@@ -194,7 +215,7 @@ final class NeighborTables
             : (isset($bridgePorts[$port]) && ctype_digit($bridgePorts[$port]) ? (int) $bridgePorts[$port] : null);
 
         $out = [];
-        // Q-BRIDGE first (index fdbId.mac), the plain bridge table (index mac) when there's none.
+        // Q-BRIDGE (index fdbId.mac), or the plain bridge table (index mac): only one was read.
         [$ports, $status, $vlanPart] = $w(self::QBRIDGE_FDB_PORT) !== []
             ? [$w(self::QBRIDGE_FDB_PORT), $w(self::QBRIDGE_FDB_STATUS), true]
             : [$w(self::BRIDGE_FDB_PORT), $w(self::BRIDGE_FDB_STATUS), false];

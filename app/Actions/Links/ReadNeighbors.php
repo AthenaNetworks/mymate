@@ -67,17 +67,21 @@ class ReadNeighbors
         $gone = false;
         // Each table's key column first: no LLDP or CDP neighbours means the rest of that table
         // isn't worth asking for, which keeps this cheap on the many devices without either. The
-        // MAC tables follow (#106) with their longer timeout; the plain bridge table only when
-        // there's no Q-BRIDGE one. A walk that throws loses only its own table (#121); the rest
+        // MAC tables follow (#106) with their longer timeout; the second bridge table only when
+        // the first has nothing. A walk that throws loses only its own table (#121); the rest
         // are still read unless the device has stopped answering altogether, so a dead device
         // costs one timeout, not one per table.
-        $groups = [
-            ...array_map(fn (array $g) => [...$g, false], self::NEIGHBOR_TABLES),
-            ...array_map(fn (array $g) => [...$g, true], NeighborTables::MAC_TABLES),
-        ];
-        foreach ($groups as [$table, $columns, $slow]) {
-            if ($columns[0] === NeighborTables::BRIDGE_FDB_PORT
-                && (isset($walks[NeighborTables::QBRIDGE_FDB_PORT]) || isset($errors['fdb']))) {
+        $groups = function () use ($ip, $cred, &$gone): \Generator {
+            foreach (self::NEIGHBOR_TABLES as $g) {
+                yield [...$g, false];
+            }
+            foreach (NeighborTables::macTables($gone ? null : $this->sysObjectId($ip, $cred)) as $g) {
+                yield [...$g, true];
+            }
+        };
+        foreach ($groups() as [$table, $columns, $slow]) {
+            if ($table === 'fdb' && (isset($errors['fdb'])
+                || isset($walks[NeighborTables::QBRIDGE_FDB_PORT]) || isset($walks[NeighborTables::BRIDGE_FDB_PORT]))) {
                 continue;
             }
             if ($gone) {
@@ -131,6 +135,17 @@ class ReadNeighbors
         }
 
         return new NeighborTables($walks, $scalars, errors: $errors);
+    }
+
+    /** The kind of SNMP agent this is, null when it doesn't say: the usual table order is used then. */
+    private function sysObjectId(string $ip, SnmpCredential $cred): ?string
+    {
+        try {
+            // The only OID asked for, so the value is the answer whatever form its key is in.
+            return array_values($this->snmp->get($ip, $cred, [NeighborTables::SYS_OBJECT_ID]))[0] ?? null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /** Whether the device still answers a quick get, after a walk failed. */
