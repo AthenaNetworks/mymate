@@ -89,7 +89,10 @@ class PollInterfaces
                 }
                 $sampleRows[] = [
                     'interface_id' => $f['interface_id'],
-                    'ts' => $now,
+                    // when this device was read, not when the batch started: a batch walks its
+                    // devices one after another and may have waited in the queue, so the batch
+                    // time put uneven gaps between a device's samples
+                    'ts' => $result->polledAt ?? $now,
                     'bps_in' => $f['bps_in'],
                     'bps_out' => $f['bps_out'],
                     'util_in' => $f['util_in'],

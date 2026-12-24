@@ -175,6 +175,7 @@ class PollDeviceInterfaces
             upsertRows: $rows,
             frames: $frames,
             history: $history,
+            polledAt: $now,
         );
     }
 

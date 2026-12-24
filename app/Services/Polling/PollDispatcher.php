@@ -10,6 +10,7 @@ use App\Jobs\PollSensorsBatchJob;
 use App\Models\Device;
 use App\Models\Probe;
 use App\Models\Sensor;
+use Illuminate\Support\Collection;
 
 /**
  * Shards the pollable fleet into N batch jobs by `crc32(device_id) % shards` and
@@ -22,6 +23,26 @@ use App\Models\Sensor;
 class PollDispatcher
 {
     /** @return int number of batch jobs dispatched (non-empty shards) */
+    /** The shard a device's poll batches run in. Also used by PollingLoad to show the spread. */
+    public static function shardOf(int $deviceId, int $shards): int
+    {
+        return crc32((string) $deviceId) % max(1, $shards);
+    }
+
+    /**
+     * The devices the throughput and metrics batches cover: monitored, with a management IP and a
+     * throughput method, and not behind an agent.
+     *
+     * @return Collection<int, int>
+     */
+    public static function pollableIds(): Collection
+    {
+        return Device::pollable()
+            ->whereNull('agent_id') // agent-assigned devices are polled by their agent
+            ->whereIn('poll_method', PollMethod::throughputMethods())
+            ->pluck('id');
+    }
+
     public function dispatch(): int
     {
         $shards = max(1, (int) config('mymate.poll.shards', 16));
@@ -32,10 +53,7 @@ class PollDispatcher
         // with an actual throughput method - ping-only devices (poll_method=none,
         // ) have no driver, so dispatching them would just throw + log a
         // spurious `poll: device poll failed` every tick, the exact noise this avoids.
-        $ids = Device::pollable()
-            ->whereNull('agent_id') // agent-assigned devices are polled by their agent
-            ->whereIn('poll_method', PollMethod::throughputMethods())
-            ->pluck('id');
+        $ids = self::pollableIds();
         if ($ids->isEmpty()) {
             return 0;
         }
@@ -43,7 +61,7 @@ class PollDispatcher
         /** @var array<int, list<int>> $byShard */
         $byShard = [];
         foreach ($ids as $id) {
-            $byShard[crc32((string) $id) % $shards][] = (int) $id;
+            $byShard[self::shardOf((int) $id, $shards)][] = (int) $id;
         }
 
         foreach ($byShard as $shard => $shardIds) {
@@ -75,7 +93,7 @@ class PollDispatcher
         /** @var array<int, list<int>> $byShard */
         $byShard = [];
         foreach ($ids as $id) {
-            $byShard[crc32((string) $id) % $shards][] = (int) $id;
+            $byShard[self::shardOf((int) $id, $shards)][] = (int) $id;
         }
 
         foreach ($byShard as $shard => $shardIds) {
@@ -110,7 +128,7 @@ class PollDispatcher
         /** @var array<int, list<int>> $byShard */
         $byShard = [];
         foreach ($ids as $id) {
-            $byShard[crc32((string) $id) % $shards][] = (int) $id;
+            $byShard[self::shardOf((int) $id, $shards)][] = (int) $id;
         }
 
         foreach ($byShard as $shard => $shardIds) {
@@ -141,7 +159,7 @@ class PollDispatcher
         /** @var array<int, list<int>> $byShard */
         $byShard = [];
         foreach ($deviceIds as $id) {
-            $byShard[crc32((string) $id) % $shards][] = (int) $id;
+            $byShard[self::shardOf((int) $id, $shards)][] = (int) $id;
         }
 
         foreach ($byShard as $shard => $shardIds) {

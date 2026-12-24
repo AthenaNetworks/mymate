@@ -3,10 +3,11 @@
 namespace App\Jobs;
 
 use App\Actions\Polling\PollDeviceMetrics;
+use App\Jobs\Middleware\SkipWhileShardBusy;
 use App\Support\EngineLog;
+use App\Support\PollStats;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Throwable;
 
 /**
@@ -28,13 +29,20 @@ class PollDeviceMetricsBatchJob implements ShouldQueue
 
     public function handle(PollDeviceMetrics $poll): void
     {
-        $poll($this->deviceIds);
+        $started = microtime(true);
+        try {
+            $poll($this->deviceIds);
+        } finally {
+            // how long this shard's batch took, for the Polling load block in Settings > Engine
+            PollStats::recordRun('metrics', $this->shard, microtime(true) - $started, count($this->deviceIds));
+        }
     }
 
     /** @return array<int, object> */
     public function middleware(): array
     {
-        return [(new WithoutOverlapping("metrics-shard-{$this->shard}"))->dontRelease()->expireAfter(60)];
+        // a shard still busy with its previous batch skips this one (counted, see PollStats)
+        return [new SkipWhileShardBusy("metrics-shard-{$this->shard}", 'metrics', 60)];
     }
 
     public function failed(Throwable $e): void
