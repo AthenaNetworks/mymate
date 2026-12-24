@@ -2,7 +2,13 @@
 
 namespace App\Actions\Alerts;
 
+use App\Actions\Alerts\Messages\AlertMessages;
+use App\Actions\Alerts\Messages\DiscordMessage;
+use App\Actions\Alerts\Messages\DiscordPost;
+use App\Actions\Alerts\Messages\EmailContent;
+use App\Actions\Alerts\Messages\TeamsCard;
 use App\Enums\TransportType;
+use App\Jobs\DeliverAlertEmailJob;
 use App\Jobs\DeliverNocgenieAlertJob;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
@@ -12,9 +18,13 @@ use App\Support\EngineLog;
 use App\Support\MailSettings;
 use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\HtmlString;
 use RuntimeException;
+use Symfony\Component\Mime\Part\DataPart;
 
 /**
  * Deliver one alert to every enabled transport on its policy.
@@ -26,7 +36,7 @@ class SendAlert
     /** The hosted NOCgenie service; a transport can point at a self-hosted one instead. */
     public const NOCGENIE_URL = 'https://app.nocgenie.com';
 
-    public function __construct(private MailSettings $mail) {}
+    public function __construct(private MailSettings $mail, private AlertMessages $messages) {}
 
     public function send(AlertPolicy $policy, AlertEvent $event): void
     {
@@ -45,7 +55,18 @@ class SendAlert
 
                     continue;
                 }
-                $this->deliver($transport, $text, $context);
+                if ($this->isQueued($transport)) {
+                    // It may draw graphs or have to wait, and it marks the event delivered itself.
+                    DeliverAlertEmailJob::dispatch($transport->id, $event->id, false);
+                    $queued = true;
+
+                    continue;
+                }
+                if ($transport->type === TransportType::Teams) {
+                    $this->post($transport->config, $this->messages->simpleTeams($policy, $event, false, $text));
+                } else {
+                    $this->deliver($transport, $text, $context);
+                }
                 $delivered = true;
             } catch (\Throwable $e) {
                 EngineLog::error('alert: transport failed', [
@@ -58,7 +79,8 @@ class SendAlert
             }
         }
 
-        // A queued NOCgenie job marks the event delivered when it lands; don't undo that here.
+        // A queued job (NOCgenie, a formatted message, Discord) marks the event delivered when it lands;
+        // don't undo that here.
         if ($delivered || ! $queued) {
             $event->update(['delivered' => $delivered]);
         }
@@ -81,7 +103,16 @@ class SendAlert
 
                     continue;
                 }
-                $this->deliver($transport, $message, $context);
+                if ($this->isQueued($transport)) {
+                    DeliverAlertEmailJob::dispatch($transport->id, $event->id, true);
+
+                    continue;
+                }
+                if ($transport->type === TransportType::Teams) {
+                    $this->post($transport->config, $this->messages->simpleTeams($policy, $event, true, $event->message));
+                } else {
+                    $this->deliver($transport, $message, $context);
+                }
             } catch (\Throwable $e) {
                 EngineLog::error('alert: recovery transport failed', [
                     'transport_id' => $transport->id,
@@ -223,7 +254,7 @@ class SendAlert
                 $m->to($config['email'])->subject('My Mate alert');
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
-            // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).
+            // accepts a {"text": ...} POST - one path for every such URL transport (Teams takes a card instead).
             //  SSRF hardening: re-check the target immediately before sending, send to the
             // addresses that were checked (a second lookup could answer differently - DNS
             // rebinding) and never follow a redirect (a validated public URL could otherwise
@@ -232,26 +263,177 @@ class SendAlert
             // Teams webhooks are Power Automate Workflows now (the Office 365 connectors are
             // retired), and those only post an Adaptive Card. A bare {"text"} is accepted with a
             // 2xx and then fails inside the flow, so nothing arrives (GitHub #84).
-            TransportType::Teams => $this->deliverWebhook($config, $message, extra: self::teamsCard($message)),
+            TransportType::Teams => $this->post($config, TeamsCard::simple($message)),
             // The generic Webhook also gets the structured fields (see webhookContext()).
             TransportType::Webhook => $this->deliverWebhook($config, $message, extra: $context ?? self::testContext()),
             // NOCgenie takes the same body as the generic Webhook, with its token in a header.
             TransportType::Nocgenie => $this->deliverNocgenie($config, $message, $context ?? self::testContext()),
-            // Discord incoming webhooks want the message under "content", not "text".
-            TransportType::Discord => $this->deliverWebhook($config, $message, key: 'content'),
+            TransportType::Discord => $this->postDiscord($config, DiscordMessage::simple($message, mention: AlertMessages::mention($transport))),
             TransportType::Telegram => $this->deliverTelegram($config, $message),
             TransportType::Pagerduty => $this->deliverPagerduty($config, $message),
         };
     }
 
     /**
+     * What the Test button sends: the usual one-line test message, or for a transport
+     * with a message format, the sample alert written by its template.
+     */
+    public function sendTest(AlertTransport $transport): void
+    {
+        if ($transport->isFormatted()) {
+            match ($transport->type) {
+                TransportType::Teams => $this->post($transport->config, $this->messages->testTeams($transport)),
+                TransportType::Discord => $this->discordCard($transport, fn (bool $textLinks) => $this->messages->testDiscord($transport, $textLinks)),
+                default => $this->deliverEmail($transport, $this->messages->testEmail($transport)),
+            };
+
+            return;
+        }
+        $this->deliver($transport, 'My Mate test alert - this transport is working.');
+    }
+
+    /**
+     * Whether its alerts go through {@see DeliverAlertEmailJob}: the ones that take a while to
+     * write, and all of Discord's, which limits how fast messages come and says when to try again.
+     */
+    private function isQueued(AlertTransport $transport): bool
+    {
+        return $transport->isFormatted() || $transport->type === TransportType::Discord;
+    }
+
+    /** Write one alert with the transport's template, and send it ({@see DeliverAlertEmailJob}). */
+    public function deliverFormatted(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
+    {
+        if ($transport->type === TransportType::Discord) {
+            $this->deliverDiscord($transport, $policy, $event, $recovery);
+
+            return;
+        }
+        $context = $this->messages->context($policy, $event, $recovery);
+        if ($transport->type === TransportType::Teams) {
+            try {
+                $this->post($transport->config, $this->messages->teams($transport, $context, $recovery), timeout: 15);
+            } catch (RequestException $e) {
+                if (! in_array($e->response->status(), [400, 413], true)) {
+                    throw $e;
+                }
+                // It won't take the card (too big, or something in it): the plain one still says it.
+                EngineLog::warning('alert: Teams refused the card, sent the plain message', ['transport_id' => $transport->id, 'error' => OutboundError::reason($e)]);
+                $this->post($transport->config, $this->messages->simpleTeams($policy, $event, $recovery, $event->message), timeout: 15);
+            }
+
+            return;
+        }
+        $this->deliverEmail($transport, $this->messages->email($transport, $context, $recovery));
+    }
+
+    private function deliverDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery): void
+    {
+        if ($transport->isFormatted()) {
+            $context = $this->messages->context($policy, $event, $recovery);
+            try {
+                $this->discordCard($transport, fn (bool $textLinks) => $this->messages->discord($transport, $context, $recovery, textLinks: $textLinks));
+
+                return;
+            } catch (RequestException $e) {
+                if (! in_array($e->response->status(), [400, 413], true)) {
+                    throw $e;
+                }
+                EngineLog::warning('alert: Discord refused the card, sent the plain message', ['transport_id' => $transport->id, 'error' => OutboundError::reason($e)]);
+            }
+        }
+        $text = $recovery ? $event->message : $this->firingText($event);
+        $this->postDiscord($transport->config, $this->messages->simpleDiscord($transport, $policy, $event, $recovery, $text));
+    }
+
+    /**
+     * Post a card, and once more with its links in the text if Discord refuses it: it turns down the
+     * whole message over one address it doesn't take in a button.
+     *
+     * @param  callable(bool): DiscordPost  $write
+     */
+    private function discordCard(AlertTransport $transport, callable $write): void
+    {
+        $post = $write(false);
+        try {
+            $this->postDiscord($transport->config, $post);
+        } catch (RequestException $e) {
+            if ($e->response->status() !== 400 || ! isset($post->body['components'])) {
+                throw $e;
+            }
+            $this->postDiscord($transport->config, $write(true));
+        }
+    }
+
+    /**
+     * An email with a message format: its own subject, and an HTML part for the rich format
+     * beside the text one. Through the same mailer as the one-line email.
+     */
+    public function deliverEmail(AlertTransport $transport, EmailContent $content): void
+    {
+        $to = $transport->config['email'] ?? null;
+        $mailer = Mail::mailer($this->mail->apply());
+        $address = function ($m) use ($to, $content): void {
+            $m->to($to)->subject($content->subject);
+            foreach ($content->images as $image) {
+                $m->getSymfonyMessage()->addPart(
+                    (new DataPart($image['png'], $image['name'], 'image/png'))->asInline()->setContentId($image['cid']),
+                );
+            }
+        };
+
+        if ($content->html !== null) {
+            $mailer->send(['html' => new HtmlString($content->html), 'raw' => $content->text], [], $address);
+        } else {
+            $mailer->raw($content->text, $address);
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $config
      * @param  array<string, mixed>  $extra
      */
-    private function deliverWebhook(array $config, string $message, string $key = 'text', array $extra = []): void
+    private function deliverWebhook(array $config, string $message, array $extra = []): void
+    {
+        $this->post($config, ['text' => $message] + $extra);
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @param  array<string, mixed>  $body
+     */
+    private function post(array $config, array $body, int $timeout = 30): void
     {
         $url = (string) ($config['webhook_url'] ?? '');
+        $this->guarded($url, $timeout)->asJson()->post($url, $body)->throw();
+    }
 
+    /**
+     * `wait` makes Discord answer only once the message is saved, and say so if it isn't;
+     * `with_components` makes it show the buttons.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function postDiscord(array $config, DiscordPost $post): void
+    {
+        $url = (string) ($config['webhook_url'] ?? '');
+        $request = $this->guarded($url, 15);
+        $url .= (str_contains($url, '?') ? '&' : '?').'wait=true&with_components=true';
+        if ($post->files === []) {
+            $request->asJson()->post($url, $post->body)->throw();
+
+            return;
+        }
+        $n = 0;
+        foreach ($post->files as $name => $png) {
+            $request->attach('files['.$n++.']', $png, $name, ['Content-Type' => 'image/png']);
+        }
+        $request->post($url, ['payload_json' => json_encode($post->body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)])->throw();
+    }
+
+    /** A request to an operator's webhook URL, to the addresses that were just checked. */
+    private function guarded(string $url, int $timeout): PendingRequest
+    {
         $target = OutboundHostGuard::inspectUrl($url);
         if ($target->isUnresolved()) {
             // A lookup that failed just now, not a bad destination: say that, and nothing is
@@ -262,30 +444,7 @@ class SendAlert
             throw new RuntimeException('Webhook target is not a safe outbound destination.');
         }
 
-        Http::asJson()->withoutRedirecting()->withOptions($target->pinned())->post($url, [$key => $message] + $extra)->throw();
-    }
-
-    /**
-     * The Workflows "post to a channel when a webhook request is received" envelope: a message
-     * with one Adaptive Card attachment holding the alert text.
-     *
-     * @return array<string, mixed>
-     */
-    private static function teamsCard(string $message): array
-    {
-        return [
-            'type' => 'message',
-            'attachments' => [[
-                'contentType' => 'application/vnd.microsoft.card.adaptive',
-                'contentUrl' => null,
-                'content' => [
-                    '$schema' => 'http://adaptivecards.io/schemas/adaptive-card.json',
-                    'type' => 'AdaptiveCard',
-                    'version' => '1.2',
-                    'body' => [['type' => 'TextBlock', 'text' => $message, 'wrap' => true]],
-                ],
-            ]],
-        ];
+        return Http::timeout($timeout)->withoutRedirecting()->withOptions($target->pinned());
     }
 
     /** What the Test button sends in place of an alert's structured fields. @return array<string, mixed> */

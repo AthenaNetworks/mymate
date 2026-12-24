@@ -36,3 +36,4 @@ database/SCHEMA.md
 
 # Fetched sidecar binaries (the image fetches its own, checksum-pinned)
 deploy/cmr/vendor
+deploy/resvg/vendor

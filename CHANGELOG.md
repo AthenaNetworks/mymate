@@ -13,6 +13,40 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
+  parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
+  or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
+  subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
+  original one-line email until you pick a format. Paused devices aren't listed or counted as
+  dependents, since they never alert.
+- Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
+  placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
+  own version per alert kind and separate alert and recovery messages, with a live preview against
+  sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
+  alert is sent, the built-in one is used so the alert still goes out.
+- Graphs in alert emails. A Rich email shows latency and packet loss around the alert, and the
+  traffic on the port or link it's about (for a device, the link to its upstream, or else the port
+  described as its "wan"), with the alert shaded. They're inside the email, so there's nothing to
+  load from My Mate. Templates place them with `{% graph "latency" %}` and `{% graph "bandwidth" %}`,
+  with an optional window; Plain emails get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
+  DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
+- Better Teams alerts. A Teams transport now has a **Format**: *Detail card* (the message template as
+  a card, with a red or green title, the graphs, and its links as buttons) or *Summary card* (the
+  title, when and where, and two buttons). Teams limits a message to 28 KB, so the graphs are small,
+  and one that doesn't fit becomes a button.
+- Better Discord alerts. A Discord transport has the same two formats: *Detail card*, with a red or
+  green bar, full-size graphs and link buttons, and *Summary card*. An optional **Mention** pings a
+  role or `@here` for new alerts; nothing else in an alert can ping anyone. Discord alerts are now
+  sent from the queue, wait when Discord says it's busy, and are retried if it can't be reached.
+- Formatted alert emails are sent from the queue and retried if the mail server can't be reached.
+- A time zone for the times in formatted alert messages (Alerts → Templates).
+
+### Changed
+- Teams and Discord transports without a format now lead with the subject formatted emails use, such as
+  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
+  alert's message below it when that says more.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

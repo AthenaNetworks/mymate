@@ -738,11 +738,47 @@ export interface ScopeCoverage {
 
 export type TransportType = 'email' | 'slack' | 'teams' | 'messenger' | 'webhook' | 'discord' | 'telegram' | 'pagerduty' | 'nocgenie';
 
+/** Email has short, plain and rich; Teams and Discord have card and summary. */
+export type MessageFormat = 'short' | 'plain' | 'rich' | 'card' | 'summary';
+
+export interface MessageOptions {
+    short_max_length?: number | null;
+    empty_subject?: boolean;
+    /** Discord: who a new alert pings, `here` or a role's id. */
+    mention?: string | null;
+}
+
 export interface AlertTransport {
     id: number;
     name: string;
     type: TransportType;
     enabled: boolean;
+    /** Email, Teams and Discord only; null sends the one-line message. */
+    format: MessageFormat | null;
+    /** null uses the built-in template. */
+    alert_template_id: number | null;
+    message_options: MessageOptions | null;
+}
+
+/** One message: a one-line subject and short line (plain text) and a Markdown body, all Liquid. */
+export interface AlertTemplatePart {
+    subject: string;
+    body: string;
+    short: string;
+}
+
+/** `general` is always there; a version keyed by an alert condition replaces it for that kind. */
+export interface AlertTemplateContent {
+    versions: Partial<Record<'general' | AlertConditionType, { alert: AlertTemplatePart; recovery: AlertTemplatePart }>>;
+}
+
+export interface AlertTemplate {
+    id: number;
+    name: string;
+    description: string | null;
+    content: AlertTemplateContent;
+    transports_count: number;
+    updated_at: string | null;
 }
 
 export interface AlertEvent {

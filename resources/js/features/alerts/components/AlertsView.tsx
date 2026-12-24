@@ -20,8 +20,10 @@ import { describeScope, hasIncludeRules, isFleetWide } from '../../../lib/scope'
 import { useMaps } from '../../maps/api/maps';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
-import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, NetworkMap } from '../../../types';
+import type { AlertConditionType, AlertPolicy, AlertTransport, MaintenanceWindow, MessageFormat, NetworkMap } from '../../../types';
 import { ALERT_CONDITIONS } from '../../../lib/alertConditions';
+import { TemplatesView } from './TemplatesView';
+import { useAlertTemplates } from '../api/alertTemplates';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
 const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match'];
@@ -454,6 +456,28 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
     );
 }
 
+/** The message formats of the transport types that have them; `null` is the simple message. */
+const FORMATS: Partial<Record<AlertTransport['type'], { value: MessageFormat | null; label: string; hint: string }[]>> = {
+    email: [
+        { value: 'rich', label: 'Rich (HTML)', hint: 'An HTML email with the details, links and dependents, plus a plain-text copy.' },
+        { value: 'plain', label: 'Plain text', hint: 'The template as plain text, with links written out.' },
+        { value: 'short', label: 'Short (SMS)', hint: 'One short line, for email-to-SMS gateways and pagers. Many gateways put the subject in front of the text.' },
+        { value: null, label: 'One line (original)', hint: 'The original one-line message with the subject "My Mate alert".' },
+    ],
+    teams: [
+        { value: 'card', label: 'Detail card', hint: 'The whole template as a card, with its graphs and buttons.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
+    ],
+    discord: [
+        { value: 'card', label: 'Detail card', hint: 'The whole template, with full-size graphs and buttons.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
+    ],
+};
+
+const FORMAT_NAME: Record<MessageFormat, string> = { rich: 'rich', plain: 'plain', short: 'short', card: 'detail card', summary: 'summary card' };
+
 function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: () => void }) {
     const save = useSaveAlertTransport();
     const [form, setForm] = useState<AlertTransportInput>({
@@ -461,9 +485,23 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
         name: initial?.name ?? '',
         type: initial?.type ?? 'slack',
         enabled: initial?.enabled ?? true,
+        // A new transport starts with its type's fullest format (see setType); an existing one keeps
+        // what it has (null = the simple message).
+        format: initial?.format ?? null,
+        alert_template_id: initial?.alert_template_id ?? null,
+        message_options: initial?.message_options ?? null,
     });
     const set = <K extends keyof AlertTransportInput>(k: K, v: AlertTransportInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+    const setOption = (k: 'short_max_length' | 'empty_subject' | 'mention', v: number | string | boolean | null) =>
+        setForm((f) => ({ ...f, message_options: { ...(f.message_options ?? {}), [k]: v } }));
+    /** Each type has its own formats: go to the new one's first, or back to what was saved. */
+    const setType = (type: AlertTransportInput['type']) =>
+        setForm((f) => ({ ...f, type, format: type === initial?.type ? initial.format : (FORMATS[type]?.[0].value ?? null) }));
+    const formats = FORMATS[form.type];
+    const mention = form.message_options?.mention ?? null;
+    const [mentionRole, setMentionRole] = useState(mention !== null && mention !== 'here');
     const keepHint = initial ? ' (leave blank to keep)' : '';
+    const { data: templates } = useAlertTemplates();
 
     function submit() {
         save.mutate(form, {
@@ -478,7 +516,7 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
     return (
         <div className="space-y-2.5 rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/10">
             <input className={field} placeholder="Transport name" value={form.name} onChange={(e) => set('name', e.target.value)} />
-            <select className={field} value={form.type} onChange={(e) => set('type', e.target.value as AlertTransportInput['type'])}>
+            <select className={field} value={form.type} onChange={(e) => setType(e.target.value as AlertTransportInput['type'])}>
                 <option value="slack">Slack</option>
                 <option value="teams">Microsoft Teams</option>
                 <option value="messenger">Messenger</option>
@@ -494,6 +532,103 @@ function TransportForm({ initial, onDone }: { initial?: AlertTransport; onDone: 
             )}
             {(form.type === 'slack' || form.type === 'teams' || form.type === 'messenger' || form.type === 'discord' || form.type === 'webhook') && (
                 <input className={field} placeholder={`Incoming webhook URL${keepHint}`} value={form.webhook_url ?? ''} onChange={(e) => set('webhook_url', e.target.value)} />
+            )}
+            {formats && (
+                <>
+                    <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                        <span>Format</span>
+                        <select
+                            className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                            value={form.format ?? 'legacy'}
+                            onChange={(e) => set('format', e.target.value === 'legacy' ? null : (e.target.value as AlertTransportInput['format']))}
+                        >
+                            {formats.map((f) => (
+                                <option key={f.value ?? 'legacy'} value={f.value ?? 'legacy'}>
+                                    {f.label}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    {form.format && (
+                        <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                            <span>Template</span>
+                            <select
+                                className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                                value={form.alert_template_id ?? ''}
+                                onChange={(e) => set('alert_template_id', e.target.value === '' ? null : Number(e.target.value))}
+                            >
+                                <option value="">{templates?.builtin.name ?? 'Built-in default'}</option>
+                                {templates?.data.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                        {t.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                    {form.format === 'short' && (
+                        <>
+                            <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                                <span>Cut to (characters)</span>
+                                <input
+                                    type="number"
+                                    min={40}
+                                    max={1000}
+                                    placeholder="160"
+                                    value={form.message_options?.short_max_length ?? ''}
+                                    onChange={(e) => setOption('short_max_length', e.target.value === '' ? null : Number(e.target.value))}
+                                    className={numberInput}
+                                />
+                            </label>
+                            <label className="flex items-center gap-2 px-1 text-sm text-white/70">
+                                <input
+                                    type="checkbox"
+                                    checked={form.message_options?.empty_subject ?? false}
+                                    onChange={(e) => setOption('empty_subject', e.target.checked)}
+                                />{' '}
+                                Leave the subject empty
+                            </label>
+                        </>
+                    )}
+                    {form.type === 'discord' && (
+                        <>
+                            <label className="flex items-center justify-between gap-3 text-sm text-white/70">
+                                <span>Mention</span>
+                                <select
+                                    className="w-60 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
+                                    value={mentionRole ? 'role' : (mention ?? '')}
+                                    onChange={(e) => {
+                                        setMentionRole(e.target.value === 'role');
+                                        setOption('mention', e.target.value === 'here' ? 'here' : null);
+                                    }}
+                                >
+                                    <option value="">Nobody</option>
+                                    <option value="here">@here</option>
+                                    <option value="role">A role</option>
+                                </select>
+                            </label>
+                            {mentionRole && (
+                                <input
+                                    className={field}
+                                    inputMode="numeric"
+                                    placeholder="Role ID (numbers)"
+                                    aria-label="Role ID"
+                                    value={mention ?? ''}
+                                    onChange={(e) => setOption('mention', e.target.value.trim() || null)}
+                                />
+                            )}
+                            {(mentionRole || mention) && (
+                                <p className="px-1 text-[11px] text-white/35">
+                                    Pinged for new alerts and by Test, not for recoveries.
+                                    {mentionRole && ' For the ID, turn on Developer Mode in Discord (User Settings), then right-click the role under Server Settings, Roles.'}
+                                </p>
+                            )}
+                        </>
+                    )}
+                    <p className="px-1 text-[11px] text-white/35">
+                        {formats.find((f) => f.value === (form.format ?? null))?.hint} Templates are on the Templates tab.
+                    </p>
+                </>
             )}
             {form.type === 'telegram' && (
                 <>
@@ -816,7 +951,66 @@ function MaintenanceSection({ isAdmin }: { isAdmin: boolean }) {
     );
 }
 
+type AlertsTab = 'alerts' | 'templates';
+
+/** The page's tab, kept in the URL (?tab=templates) so a link or a reload opens it. */
+function useAlertsTab(): [AlertsTab, (t: AlertsTab) => void] {
+    const read = (): AlertsTab => (new URLSearchParams(window.location.search).get('tab') === 'templates' ? 'templates' : 'alerts');
+    const [tab, setTab] = useState<AlertsTab>(read);
+    const change = (t: AlertsTab) => {
+        setTab(t);
+        window.history.replaceState(window.history.state, '', t === 'templates' ? `${window.location.pathname}?tab=templates` : window.location.pathname);
+    };
+    return [tab, change];
+}
+
+function AlertsTabs({ tab, onChange }: { tab: AlertsTab; onChange: (t: AlertsTab) => void }) {
+    return (
+        <div role="tablist" className="ml-auto flex gap-1">
+            {(['alerts', 'templates'] as AlertsTab[]).map((t) => (
+                <button
+                    key={t}
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => onChange(t)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-colors ${
+                        tab === t ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-400/25' : 'text-white/50 ring-white/10 hover:text-white/85'
+                    }`}
+                >
+                    {t === 'alerts' ? 'Alerts' : 'Templates'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function AlertsView() {
+    const [tab, setTab] = useAlertsTab();
+    return tab === 'templates' ? <AlertTemplatesPage tab={tab} onTab={setTab} /> : <AlertsMain tab={tab} onTab={setTab} />;
+}
+
+function AlertTemplatesPage({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
+    const isAdmin = useIsAdmin();
+    return (
+        <div className="h-full overflow-y-auto p-6 lg:p-8">
+            <div className="animate-rise mx-auto max-w-[1600px] space-y-6">
+                <header className="flex items-center gap-3">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/20">
+                        <Bell weight="light" className="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
+                        <p className="text-xs text-white/40">Message templates: Markdown with Liquid placeholders, for formatted email, Teams and Discord transports</p>
+                    </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
+                </header>
+                <TemplatesView isAdmin={isAdmin} />
+            </div>
+        </div>
+    );
+}
+
+function AlertsMain({ tab, onTab }: { tab: AlertsTab; onTab: (t: AlertsTab) => void }) {
     const isAdmin = useIsAdmin();
     const { data: policies } = useAlertPolicies();
     const { data: maps } = useMaps(); // map names for the scope summaries
@@ -846,6 +1040,7 @@ export function AlertsView() {
                         <h1 className="text-base font-bold tracking-tight text-white">Alerts</h1>
                         <p className="text-xs text-white/40">Policies, transports &amp; recent alert events</p>
                     </div>
+                    <AlertsTabs tab={tab} onChange={onTab} />
                 </header>
 
                 {/* Recent events */}
@@ -953,7 +1148,11 @@ export function AlertsView() {
                                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${t.enabled ? 'bg-emerald-400' : 'bg-white/20'}`} />
                                     <span className="min-w-0 flex-1 truncate text-white/85">
                                         {t.name}
-                                        <span className="text-white/35"> - {t.type}</span>
+                                        <span className="text-white/35">
+                                            {' '}
+                                            - {t.type}
+                                            {t.format && ` · ${FORMAT_NAME[t.format]}`}
+                                        </span>
                                     </span>
                                     {isAdmin && (
                                         <>

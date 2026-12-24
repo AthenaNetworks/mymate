@@ -6,6 +6,15 @@ return [
     // to reroute without touching code. See App\Support\EngineLog + config/logging.php.
     'log_channel' => env('MYMATE_LOG_CHANNEL', 'mymate'),
 
+    // Graphs in alert emails.
+    'alert_graphs' => [
+        // Path to the resvg binary that turns them into PNG. Null = auto-detect (/usr/local/bin,
+        // /usr/bin). Without it, emails link to the graphs instead.
+        'resvg' => env('MYMATE_RESVG_PATH'),
+        // The most graphs drawn per minute. In a large outage the emails after that link to them.
+        'per_minute' => (int) env('MYMATE_ALERT_GRAPHS_PER_MINUTE', 60),
+    ],
+
     // Up/down loop (fping). interval in seconds; timeout in ms.
     'ping' => [
         // Path to the fping >=5.5 binary. Null = auto-detect (common sbin/bin locations, then
