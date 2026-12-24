@@ -4,6 +4,7 @@ namespace App\Actions\Alerts\Graphs;
 
 use App\Actions\Alerts\Messages\MarkdownSafe;
 use App\Actions\History\HistoryTiers;
+use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\Link;
 use App\Models\NetworkInterface;
@@ -20,7 +21,8 @@ use Illuminate\Support\Facades\RateLimiter;
  *
  *  - latency: pings of the alert's device (for a link alert, its far end), as Smokeping draws them.
  *  - bandwidth: the port or link the alert is about, otherwise the link to the device's upstream,
- *    read from the upstream's port where it has one: a device that's down can't be polled.
+ *    read from the upstream's port where it has one: a device that's down can't be polled. With no
+ *    known upstream, the port labelled as its WAN; without that, no graph rather than a wrong one.
  *
  * It covers the run-up (60 minutes, 30 for a recovery, or the tag's window) and everything since.
  * After a long outage the run-up grows with it, so it can still be seen.
@@ -224,7 +226,7 @@ class AlertGraphs
             $steps = SampleSeries::traffic($from, $to, $step, $start, $context['alert']['resolved_at']?->getTimestamp());
             $port = ['device' => 0, 'id' => 0, 'flip' => false, 'title' => 'Upstream link · gw-01 ether2', 'labels' => ['to device', 'from device'], 'mbps' => 1000];
         } else {
-            $port = $this->port($context);
+            $port = $this->port($context, $from, $to);
             if ($port === null) {
                 return null;
             }
@@ -264,7 +266,7 @@ class AlertGraphs
      * @param  array<string, mixed>  $context
      * @return array{device:int, id:int, flip:bool, title:string, labels:array{0:string,1:string}, mbps:?int}|null
      */
-    private function port(array $context): ?array
+    private function port(array $context, int $from, int $to): ?array
     {
         if ($link = $this->linkOf($context)) {
             $if = $link->aInterface ?? $link->bInterface;
@@ -293,26 +295,144 @@ class AlertGraphs
         if ($device === null) {
             return null;
         }
-        $links = Link::with(['aInterface.device', 'bInterface.device'])
-            ->where(fn ($q) => $q->where('a_device_id', $device->id)->orWhere('b_device_id', $device->id))
-            ->orderBy('id')->get();
-        $other = fn (Link $l) => $l->a_device_id === $device->id ? $l->b_device_id : $l->a_device_id;
-        // The link to its parent, or its only link: with several and no parent, which is up is a guess.
-        $link = $device->parent_device_id !== null
-            ? $links->first(fn (Link $l) => $other($l) === $device->parent_device_id)
-            : ($links->count() === 1 ? $links->first() : null);
-        if ($link === null) {
+
+        return $this->upstreamPort($device, $from, $to) ?? $this->wanPort($device, $from, $to);
+    }
+
+    /** @return array{device:int, id:int, flip:bool, title:string, labels:array{0:string,1:string}, mbps:?int}|null */
+    private function upstreamPort(Device $device, int $from, int $to): ?array
+    {
+        $near = $far = [];
+        foreach ($this->upstreamLinks($device) as $l) {
+            [$own, $other] = $l->a_device_id === $device->id ? [$l->aInterface, $l->bInterface] : [$l->bInterface, $l->aInterface];
+            if ($own !== null) {
+                $near[$own->id] = [$own, $l];
+            }
+            if ($other !== null) {
+                $far[$other->id] = [$other, $l];
+            }
+        }
+        $id = $this->busiest(array_keys($far), $from, $to);
+        $isFar = $id !== null;
+        $id ??= $this->busiest(array_keys($near), $from, $to);
+        if ($id === null) {
             return null;
         }
-        [$own, $far] = $link->a_device_id === $device->id ? [$link->aInterface, $link->bInterface] : [$link->bInterface, $link->aInterface];
-        $if = $far ?? $own;
+        [$if, $link] = $isFar ? $far[$id] : $near[$id];
+
+        return [
+            'device' => $if->device_id, 'id' => $if->id,
+            'flip' => $isFar, // what the upstream sends out is what the device gets in
+            'title' => ($device->device_type === DeviceType::Internet ? 'Link' : 'Upstream link')." · {$if->device?->name} {$if->name}",
+            'labels' => ['to device', 'from device'], 'mbps' => $link->effAbMbps(),
+        ];
+    }
+
+    /**
+     * The links that lead up from a device: those to its parent, or to internet devices, or its
+     * only link when that doesn't go to something behind it.
+     *
+     * @return list<Link>
+     */
+    private function upstreamLinks(Device $device): array
+    {
+        $links = Link::with(['aDevice', 'bDevice', 'aInterface.device', 'bInterface.device'])
+            ->where(fn ($q) => $q->where('a_device_id', $device->id)->orWhere('b_device_id', $device->id))
+            ->orderBy('id')->get();
+        $other = fn (Link $l) => $l->a_device_id === $device->id ? $l->bDevice : $l->aDevice;
+        if ($device->parent_device_id !== null) {
+            return $links->filter(fn (Link $l) => $other($l)?->id === $device->parent_device_id)->values()->all();
+        }
+        $internet = $links->filter(fn (Link $l) => $other($l)?->device_type === DeviceType::Internet);
+        if ($internet->isNotEmpty()) {
+            return $internet->values()->all();
+        }
+        // With several and no parent, which one is up is a guess.
+        if ($links->count() !== 1 || ($to = $other($links[0])) === null) {
+            return [];
+        }
+        // An internet device is the top, so its link can only go down. That link is what it's for.
+        $use = $device->device_type === DeviceType::Internet
+            || (! $this->isBehind($to, $device) && ($device->device_type !== DeviceType::Router || $this->reachesInternet($to->id, $device->id)));
+
+        return $use ? [$links[0]] : [];
+    }
+
+    /** Whether `$device` is behind `$above`, going by parents. */
+    private function isBehind(Device $device, Device $above): bool
+    {
+        $seen = [];
+        for ($id = $device->parent_device_id; $id !== null && ! isset($seen[$id]); $id = Device::whereKey($id)->value('parent_device_id')) {
+            if ($id === $above->id) {
+                return true;
+            }
+            $seen[$id] = true;
+        }
+
+        return false;
+    }
+
+    /** Whether links lead from a device to an internet device without passing `$without`. */
+    private function reachesInternet(int $id, int $without): bool
+    {
+        $next = [];
+        foreach (Link::query()->toBase()->get(['a_device_id', 'b_device_id']) as $l) {
+            $next[$l->a_device_id][] = $l->b_device_id;
+            $next[$l->b_device_id][] = $l->a_device_id;
+        }
+        $internet = Device::where('device_type', DeviceType::Internet)->pluck('id')->flip();
+        $seen = [$without => true, $id => true];
+        for ($queue = [$id]; $queue !== [];) {
+            $at = array_shift($queue);
+            if (isset($internet[$at])) {
+                return true;
+            }
+            foreach ($next[$at] ?? [] as $n) {
+                if (! isset($seen[$n])) {
+                    $seen[$n] = true;
+                    $queue[] = $n;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The device's own port whose description says it's the WAN, by the pattern the baselines use.
+     *
+     * @return array{device:int, id:int, flip:bool, title:string, labels:array{0:string,1:string}, mbps:?int}|null
+     */
+    private function wanPort(Device $device, int $from, int $to): ?array
+    {
+        $pattern = (string) config('mymate.baselines.wan_pattern', '^\s*wan[0-9]*([^[:alnum:]]|$)');
+        $ids = NetworkInterface::where('device_id', $device->id)->whereRaw('description ~* ?', [$pattern])->pluck('id')->all();
+        $if = NetworkInterface::find($this->busiest($ids, $from, $to));
 
         return $if === null ? null : [
-            'device' => $if->device_id, 'id' => $if->id,
-            'flip' => $far !== null, // what the upstream sends out is what the device gets in
-            'title' => "Upstream link · {$if->device?->name} {$if->name}", 'labels' => ['to device', 'from device'],
-            'mbps' => $link->effAbMbps(),
+            'device' => $device->id, 'id' => $if->id, 'flip' => false,
+            'title' => "WAN port · {$device->name} {$if->name}", 'labels' => ['in', 'out'], 'mbps' => $if->speed_mbps ?: null,
         ];
+    }
+
+    /**
+     * The port that carried the most traffic, of those with any readings: an import can leave links
+     * on stand-in ports that nothing polls.
+     *
+     * @param  list<int>  $ids
+     */
+    private function busiest(array $ids, int $from, int $to): ?int
+    {
+        if ($ids === []) {
+            return null;
+        }
+        $id = DB::table('interface_samples')->whereIn('interface_id', $ids)
+            ->where('ts', '>=', $this->stamp($from))->where('ts', '<', $this->stamp($to))
+            ->groupBy('interface_id')->havingRaw('count(bps_in) + count(bps_out) > 0')
+            ->orderByRaw('coalesce(avg(bps_in), 0) + coalesce(avg(bps_out), 0) DESC')->orderBy('interface_id')
+            ->value('interface_id');
+
+        return $id === null ? null : (int) $id;
     }
 
     /** @param array<string, mixed> $context */

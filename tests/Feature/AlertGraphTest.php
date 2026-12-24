@@ -9,6 +9,7 @@ use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\SendAlert;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
+use App\Enums\DeviceType;
 use App\Jobs\DeliverAlertEmailJob;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
@@ -296,6 +297,81 @@ class AlertGraphTest extends TestCase
 
         $this->device->update(['parent_device_id' => null]);
         $this->assertStringNotContainsString('Traffic graph', (string) $this->send()[1]->getTextBody());
+    }
+
+    /** The traffic graph's title in a fresh alert, or null without one. */
+    private function trafficTitle(): ?string
+    {
+        Cache::flush();
+        RateLimiter::clear('alert-graphs');
+        $this->drawer->svgs = [];
+        $this->send();
+
+        return preg_match('/(?:Upstream link|Link|WAN port) · [^<]+/u', $this->drawer->svgs[0] ?? '', $m) ? $m[0] : null;
+    }
+
+    /** A port on the alert's router, with readings unless it carries nothing. */
+    private function own(string $name, ?string $description, float $bps): NetworkInterface
+    {
+        $if = NetworkInterface::factory()->create(['device_id' => $this->device->id, 'name' => $name, 'description' => $description]);
+        if ($bps > 0) {
+            $this->traffic($if, in: $bps, out: $bps / 10);
+        }
+
+        return $if;
+    }
+
+    public function test_a_router_is_never_graphed_by_a_link_to_something_behind_it(): void
+    {
+        $this->device->update(['name' => 'rtr', 'device_type' => DeviceType::Router, 'parent_device_id' => null]);
+        $printer = Device::factory()->create(['name' => 'printer', 'device_type' => DeviceType::Unknown, 'parent_device_id' => $this->device->id]);
+        $lan = $this->own('ether3', null, 5e6);
+        $link = Link::create(['a_device_id' => $this->device->id, 'a_interface_id' => $lan->id, 'b_device_id' => $printer->id]);
+        $this->transport('rich', '{% graph "bandwidth" %}');
+        $this->assertNull($this->trafficTitle());
+
+        // Nor when nobody recorded which of the two is behind the other.
+        $printer->update(['parent_device_id' => null]);
+        $this->assertNull($this->trafficTitle());
+
+        // The port labelled as its WAN: the busiest, and not one that only sounds like it.
+        $this->own('ether1', 'wan', 20e6);
+        $this->own('ether2', 'WAN2 - backup', 1e6);
+        $this->own('ether4', 'wanted', 90e6);
+        $this->own('ether5', 'wan3', 0);
+        $this->assertSame('WAN port · rtr ether1', $this->trafficTitle());
+
+        // A link that leads to the internet comes before a label.
+        $isp = Device::factory()->create(['name' => 'isp', 'device_type' => DeviceType::Internet]);
+        $up = Link::create(['a_device_id' => $printer->id, 'b_device_id' => $isp->id]);
+        $this->assertSame('Upstream link · rtr ether3', $this->trafficTitle());
+        $up->delete();
+        $link->update(['b_device_id' => $isp->id]);
+        $this->assertSame('Upstream link · rtr ether3', $this->trafficTitle());
+    }
+
+    public function test_of_two_links_to_the_parent_the_one_with_readings_is_graphed(): void
+    {
+        // As an import can leave it: older, on a port nothing polls.
+        $stub = NetworkInterface::factory()->create(['device_id' => $this->gateway->id, 'name' => '-> core', 'if_index' => 1_000_000]);
+        Link::create(['a_device_id' => $this->device->id, 'b_device_id' => $this->gateway->id, 'b_interface_id' => $stub->id]);
+        $far = $this->uplink();
+        $this->transport('rich', '{% graph "bandwidth" %}');
+        $this->assertSame('Upstream link · gw-01 ether2', $this->trafficTitle());
+
+        // With none on the parent's side, the device's own port.
+        DB::table('interface_samples')->where('interface_id', $far->id)->delete();
+        $this->traffic(NetworkInterface::where('name', 'sfp1')->sole(), in: 1e6, out: 1e6);
+        $this->assertSame('Upstream link · core &lt;sw&gt; sfp1', $this->trafficTitle());
+    }
+
+    public function test_an_internet_device_is_graphed_by_the_router_port_below_it(): void
+    {
+        $this->uplink();
+        $this->device->update(['device_type' => DeviceType::Internet, 'parent_device_id' => null]);
+        $this->gateway->update(['parent_device_id' => $this->device->id]);
+        $this->transport('rich', '{% graph "bandwidth" %}');
+        $this->assertSame('Link · gw-01 ether2', $this->trafficTitle());
     }
 
     /** The parts of the latency line, as [x where it starts, x where it ends]. @return list<array{float, float}> */

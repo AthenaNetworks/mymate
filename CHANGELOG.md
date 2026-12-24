@@ -26,10 +26,10 @@ of commit subjects.
   sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
   alert is sent, the built-in one is used so the alert still goes out.
 - Graphs in alert emails. A Rich email shows latency and packet loss around the alert, and the
-  traffic on the port or link it's about (for a device, the link to its upstream), with the alert
-  shaded. They're inside the email, so there's nothing to load from My Mate. Templates place them
-  with `{% graph "latency" %}` and `{% graph "bandwidth" %}`, with an optional window; Plain emails
-  get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
+  traffic on the port or link it's about (for a device, the link to its upstream, or else the port
+  described as its "wan"), with the alert shaded. They're inside the email, so there's nothing to
+  load from My Mate. Templates place them with `{% graph "latency" %}` and `{% graph "bandwidth" %}`,
+  with an optional window; Plain emails get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
   DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
 - Better Teams alerts. A Teams transport now has a **Format**: *Detail card* (the message template as
   a card, with a red or green title, the graphs, and its links as buttons) or *Summary card* (the

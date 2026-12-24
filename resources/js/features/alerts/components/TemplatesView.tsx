@@ -105,7 +105,7 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         color: 'text-rose-300',
         vars: [
             { name: 'latency', insert: '\n\n{% graph "latency" %}\n\n', hint: 'Latency and packet loss around the alert: a picture in a rich email, a link in a plain one' },
-            { name: 'bandwidth', insert: '\n\n{% graph "bandwidth" %}\n\n', hint: 'Traffic on the port or link the alert is about, or on the link to the upstream device' },
+            { name: 'bandwidth', insert: '\n\n{% graph "bandwidth" %}\n\n', hint: 'Traffic on the port or link the alert is about, or on the link to the upstream device, or else its "wan" port' },
             { name: 'latency, 6 h before', insert: '\n\n{% graph "latency" window: "6h" %}\n\n', hint: 'How far back from the start of the alert it goes: m, h or d. Without a window, 60 minutes (30 for a recovery)' },
         ],
     },
