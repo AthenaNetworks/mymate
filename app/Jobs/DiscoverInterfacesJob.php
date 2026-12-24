@@ -13,7 +13,7 @@ use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Throwable;
 
 /**
- * Thin queue envelope: (re)discover one device's interfaces, on the `poll`
+ * Thin queue envelope: (re)discover one device's interfaces, on the `discover`
  * queue. Runs on a slow cadence / on demand - `tries=1` + per-device overlap
  * lock (a longer window than polling, discovery walks more of the MIB).
  */
@@ -23,9 +23,13 @@ class DiscoverInterfacesJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public function __construct(public int $deviceId)
+    /** A routine pass rather than someone asking. Not promoted, so a job queued before an upgrade has it too. */
+    public bool $scheduled = false;
+
+    public function __construct(public int $deviceId, bool $scheduled = false)
     {
-        $this->onQueue('poll');
+        $this->scheduled = $scheduled;
+        $this->onQueue('discover'); // its own pool, so it never holds up the polls (config/horizon.php)
     }
 
     public function handle(DiscoverInterfaces $discover, CaptureDeviceFacts $facts): void
@@ -43,7 +47,7 @@ class DiscoverInterfacesJob implements ShouldQueue
             $facts($device); // best-effort vendor/model/uptime/type - never throws
             // After the interfaces, so a neighbour can be matched to a port found just now (#85).
             // Its own job: the MAC table walks can take longer than this job may run (#121).
-            ReadNeighborsJob::dispatch($device->id);
+            ReadNeighborsJob::dispatch($device->id, $this->scheduled);
         }
     }
 

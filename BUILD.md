@@ -108,6 +108,8 @@ worth knowing about:
 | `MYMATE_POLL_INTERVAL` | `12` | Seconds between throughput polls |
 | `MYMATE_DISCOVER_INTERVAL` | `600` | Seconds between interface re-discovery |
 | `MYMATE_POLL_SHARDS` | `16` | Throughput batch jobs per tick, raise it as the fleet grows |
+| `MYMATE_POLL_PROCESSES` | `20` (production), `3` otherwise | Most Horizon workers for the poll queue. Each holds a database connection. Applies when Horizon restarts |
+| `MYMATE_DISCOVER_PROCESSES` | `4` (production), `1` otherwise | Most Horizon workers for interface re-discovery and neighbour reads. Applies when Horizon restarts |
 | `MYMATE_BROADCAST_MAX_IFACES` | `500` | Cap on interfaces per WebSocket update |
 | `MYMATE_DISCOVERY_SCAN_INTERVAL` | `3600` | Default per subnet scan cadence, overridable per subnet |
 | `MYMATE_DISCOVERY_MAX_HOSTS` | `4096` | Most hosts expanded from one subnet, a safety cap |
@@ -116,6 +118,8 @@ worth knowing about:
 | `MYMATE_NEIGHBORS_MAC_TIMEOUT` | `15` | SNMP timeout in seconds for the bridge table and ARP cache walks only, some routers take ~9s to start answering them |
 | `MYMATE_NEIGHBORS_MAC_RETRIES` | `1` | Retries for those walks |
 | `MYMATE_NEIGHBORS_BUDGET` | `45` | Seconds after which a device's neighbour and MAC read starts no more walks |
+| `MYMATE_NEIGHBORS_SLOW_SECONDS` | `5` | A device whose bridge table and ARP cache take longer than this to read is read less often |
+| `MYMATE_NEIGHBORS_SLOW_INTERVAL` | `3600` | How often, in seconds. `0` reads every device at every discovery |
 | `MYMATE_LOG_LEVEL` | `info` | Set to `debug` for per tick heartbeats |
 | `MYMATE_MAP_PORTALS_DEFAULT` | `shown` | `hidden` (or `false`) opens maps without their inter-map portals, for anyone who hasn't chosen with the toolbar toggle (remembered per browser) |
 | `MYMATE_MAP_PORTALS_TOGGLE` | `true` | `false` removes the map toolbar's show/hide portals toggle, so everyone gets the default (any remembered choice is ignored) |

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * last time. A forwarding entry on a port My Mate doesn't know is dropped: it can't be suggested.
  * SuggestHostLinks reads these across the whole fleet.
  *
- * A table that couldn't be read this pass (#121) keeps last pass's rows instead of being emptied:
+ * A table that couldn't be read this pass (#121), or was skipped on a slow device, keeps last pass's rows instead of being emptied:
  * a timeout says nothing about what's plugged in. SuggestHostLinks only trusts recent rows, so
  * they stop counting once they're old.
  */
@@ -42,8 +42,8 @@ class RecordMacTables
         }
 
         $replace = array_filter([
-            'fdb_entries' => $tables->readFailed('fdb') ? null : array_values($fdb),
-            'arp_entries' => $tables->readFailed('arp') ? null : $arp,
+            'fdb_entries' => $tables->notRead('fdb') ? null : array_values($fdb),
+            'arp_entries' => $tables->notRead('arp') ? null : $arp,
         ], fn (?array $rows) => $rows !== null);
 
         DB::transaction(function () use ($device, $replace) {

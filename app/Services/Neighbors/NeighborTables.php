@@ -111,6 +111,7 @@ final class NeighborTables
      * @param  list<array<string, string>>  $routerosFdb
      * @param  list<array<string, string>>  $routerosArp
      * @param  array<string, string>  $errors
+     * @param  list<string>  $skipped  tables left for a later pass on purpose (MacReadSchedule)
      */
     public function __construct(
         public readonly array $walks = [],
@@ -119,12 +120,19 @@ final class NeighborTables
         public readonly array $routerosFdb = [],
         public readonly array $routerosArp = [],
         public readonly array $errors = [],
+        public readonly array $skipped = [],
     ) {}
 
-    /** True when this table couldn't be read this pass, so what's stored for it should stay. */
+    /** True when this table couldn't be read this pass. */
     public function readFailed(string $table): bool
     {
         return isset($this->errors[$table]) || isset($this->errors['read']);
+    }
+
+    /** True when this pass says nothing about the table (failed or skipped), so what's stored stays. */
+    public function notRead(string $table): bool
+    {
+        return $this->readFailed($table) || in_array($table, $this->skipped, true);
     }
 
     /** The errors as one line for the device ("fdb: ...; arp: ..."), null when there were none. */
