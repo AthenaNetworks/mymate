@@ -38,7 +38,8 @@ class PerDeviceSampleTimeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->start = Carbon::parse('2026-12-22 10:00:00');
+        // Today, not a fixed date: the sample tables only have partitions around the day they're migrated.
+        $this->start = Carbon::today()->setTime(10, 0);
         Carbon::setTestNow($this->start);
     }
 
