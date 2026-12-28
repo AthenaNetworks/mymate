@@ -25,7 +25,7 @@
     <td align="center" style="padding:24px 12px;">
       <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px; width:100%; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px;">
         <tr>
-          <td style="height:4px; background:{{ $recovery ? '#16a34a' : '#dc2626' }}; border-radius:8px 8px 0 0; font-size:0; line-height:0;">&nbsp;</td>
+          <td style="height:4px; background:{{ ($update ?? false) ? '#d97706' : ($recovery ? '#16a34a' : '#dc2626') }}; border-radius:8px 8px 0 0; font-size:0; line-height:0;">&nbsp;</td>
         </tr>
         <tr>
           <td style="padding:18px 24px 4px; font-family:-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:17px; font-weight:600; color:#0f172a;">

@@ -36,6 +36,8 @@ class DiscordMessage
 
     private const GREEN = 0x16A34A;
 
+    private const AMBER = 0xD97706;
+
     public function __construct(private AlertGraphs $graphs) {}
 
     /**
@@ -58,7 +60,7 @@ class DiscordMessage
         $url = $context['device']['url'] ?? $context['links']['alerts'] ?? '';
         $title = self::cut(DiscordMarkdown::escape($message->subject !== '' ? $message->subject : 'My Mate alert'), 256);
         $body = self::mention($mention) + [
-            'embeds' => self::embeds($title, ! $textLinks && self::linkable($url) ? $url : null, $elements, $links, $recovery ? self::GREEN : self::RED),
+            'embeds' => self::embeds($title, ! $textLinks && self::linkable($url) ? $url : null, $elements, $links, ($context['alert']['update'] ?? false) ? self::AMBER : ($recovery ? self::GREEN : self::RED)),
         ];
         if (! $textLinks && $buttons !== []) {
             $body['components'] = array_map(fn (array $row) => ['type' => 1, 'components' => array_map(

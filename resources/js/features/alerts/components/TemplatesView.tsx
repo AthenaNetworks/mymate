@@ -52,7 +52,7 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         name: 'Alert',
         color: 'text-emerald-300',
         vars: [
-            { name: 'alert.label', hint: 'DOWN, HIGH UTILISATION, RESOLVED...' },
+            { name: 'alert.label', hint: 'DOWN, STILL DOWN, HIGH UTILISATION, UPDATE, RESOLVED...' },
             { name: 'alert.subject', hint: 'The device name and IP, or the message when there is no device' },
             { name: 'alert.message', hint: 'The one-line alert message' },
             { name: 'alert.kind_label', hint: 'The alert condition, e.g. Device down' },
@@ -61,6 +61,8 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
             { name: 'alert.duration', hint: '"14 min", "2 h 5 min"' },
             { name: 'alert.sustained_minutes', hint: 'How long it held before it notified' },
             { name: 'alert.resolved', insert: '{% if alert.resolved %}{% endif %}', hint: 'true in a recovery' },
+            { name: 'alert.update', insert: '{% if alert.update %}{% endif %}', hint: 'true in a recovery while devices behind it are still down (policies that send updates)' },
+            { name: 'alert.follow_up', insert: '{% if alert.follow_up %}{% endif %}', hint: 'true in the messages after the first, as more devices come back' },
             { name: 'policy.name', hint: 'The alert policy' },
         ],
     },
@@ -94,10 +96,10 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         name: 'Dependents',
         color: 'text-amber-300',
         vars: [
-            { name: 'dependents_count', hint: 'Devices behind this one that a device-down policy suppresses' },
+            { name: 'dependents_count', hint: 'Devices behind this one that the policy covers. In a recovery, those still down as of the last message' },
             { name: 'dependents_down', hint: 'How many of them are down' },
             { name: 'dependents_up', hint: 'How many of them are up' },
-            { name: 'dependents', insert: '{% for d in dependents limit: 25 %}\n- {{ d.name }} ({{ d.ip }}){% if d.down %} · down{% endif %}\n{% endfor %}', hint: 'The list (up to 100): name, ip, down' },
+            { name: 'dependents', insert: '{% for d in dependents limit: 25 %}\n- {{ d.name }} ({{ d.ip }}){% if d.down %} · down{% endif %}\n{% endfor %}', hint: 'The list (up to 100): name, ip, down, and separate (it has an alert of its own)' },
         ],
     },
     {

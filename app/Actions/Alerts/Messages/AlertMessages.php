@@ -25,9 +25,9 @@ class AlertMessages
     ) {}
 
     /** @return array<string, mixed> */
-    public function context(AlertPolicy $policy, AlertEvent $event, bool $recovery): array
+    public function context(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null): array
     {
-        return $this->contexts->forEvent($policy, $event, $recovery);
+        return $this->contexts->forEvent($policy, $event, $recovery, $progress);
     }
 
     /** @param array<string, mixed> $context */
@@ -81,15 +81,15 @@ class AlertMessages
      *
      * @return array<string, mixed>
      */
-    public function simpleTeams(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): array
+    public function simpleTeams(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text, ?RecoveryProgress $progress = null): array
     {
-        return TeamsCard::simple(...$this->simple($policy, $event, $recovery, $text));
+        return TeamsCard::simple(...$this->simple($policy, $event, $recovery, $text, $progress));
     }
 
     /** What a Discord transport without a format sends ({@see simple()}). */
-    public function simpleDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): DiscordPost
+    public function simpleDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text, ?RecoveryProgress $progress = null): DiscordPost
     {
-        [$title, $message] = $this->simple($policy, $event, $recovery, $text);
+        [$title, $message] = $this->simple($policy, $event, $recovery, $text, $progress);
 
         return DiscordMessage::simple($title, $message, $recovery ? null : self::mention($transport));
     }
@@ -106,10 +106,10 @@ class AlertMessages
      *
      * @return array{0: string, 1: string}
      */
-    private function simple(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text): array
+    private function simple(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text, ?RecoveryProgress $progress): array
     {
         try {
-            $context = $this->contexts->forEvent($policy, $event, $recovery);
+            $context = $this->contexts->forEvent($policy, $event, $recovery, $progress);
             $title = $this->renderer->render(null, $context['alert']['kind'] ?? null, $recovery, $context)->subject;
         } catch (\Throwable $e) {
             EngineLog::warning('alert: chat title failed, sent the message alone', ['error' => mb_substr($e->getMessage(), 0, 300)]);

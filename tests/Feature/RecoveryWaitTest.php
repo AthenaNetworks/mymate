@@ -2,10 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Actions\Alerts\EvaluateAlerts;
-use App\Actions\Outages\RecordOutage;
 use App\Enums\AlertCondition;
-use App\Enums\DeviceStatus;
 use App\Enums\DeviceType;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
@@ -18,21 +15,20 @@ use App\Support\CutOffHistory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\SimulatesOutages;
 use Tests\TestCase;
 
 /** Device-down alerts for devices behind an upstream that has just come back. */
 class RecoveryWaitTest extends TestCase
 {
     use RefreshDatabase;
-
-    private Carbon $start;
+    use SimulatesOutages;
 
     protected function setUp(): void
     {
         parent::setUp();
         Http::fake();
-        $this->start = Carbon::parse('2026-01-10 09:00:00');
-        Carbon::setTestNow($this->start);
+        $this->startClock();
     }
 
     /** @param  array<string, mixed>  $params */
@@ -44,50 +40,10 @@ class RecoveryWaitTest extends TestCase
         return $policy;
     }
 
-    private function device(string $name, ?Device $parent = null, ?DeviceType $type = null): Device
-    {
-        return Device::factory()->create(array_filter([
-            'name' => $name, 'status' => DeviceStatus::Up, 'parent_device_id' => $parent?->id, 'device_type' => $type,
-        ]));
-    }
-
-    /** Take devices down or bring them back as the ping sweep does: status and outage together. */
-    private function down(Device ...$devices): void
-    {
-        foreach ($devices as $d) {
-            $d->update(['status' => DeviceStatus::Down, 'last_change' => now()]);
-            app(RecordOutage::class)->open($d);
-        }
-    }
-
-    private function up(Device ...$devices): void
-    {
-        foreach ($devices as $d) {
-            $d->update(['status' => DeviceStatus::Up, 'last_change' => now()]);
-            app(RecordOutage::class)->close($d);
-        }
-    }
-
-    /** Evaluate every 12 seconds, like the loop, until this many seconds after the start. */
-    private function runUntil(int $seconds): void
-    {
-        while (now()->lt($this->start->copy()->addSeconds($seconds))) {
-            app(EvaluateAlerts::class)();
-            Carbon::setTestNow(now()->addSeconds(12));
-        }
-        Carbon::setTestNow($this->start->copy()->addSeconds($seconds));
-        app(EvaluateAlerts::class)();
-    }
-
     /** @return list<string> the text of every message sent so far */
     private function sent(): array
     {
         return collect(Http::recorded())->map(fn ($r) => (string) $r[0]['text'])->values()->all();
-    }
-
-    private function eventFor(Device $d): ?AlertEvent
-    {
-        return AlertEvent::where('dedupe_key', "device:{$d->id}")->latest('id')->first();
     }
 
     public function test_devices_still_booting_after_a_power_loss_dont_alert(): void

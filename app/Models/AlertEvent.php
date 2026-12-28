@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class AlertEvent extends Model
 {
-    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by'];
+    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'dependents', 'recovery_waiting', 'recovery_updated_at', 'still_down'];
 
     protected $casts = [
         'delivered' => 'boolean',
@@ -23,6 +23,10 @@ class AlertEvent extends Model
         'recovery_started_at' => 'datetime',
         'resolved_at' => 'datetime',
         'acknowledged_at' => 'datetime',
+        'dependents' => 'array',
+        'recovery_waiting' => 'array',
+        'recovery_updated_at' => 'datetime',
+        'still_down' => 'boolean',
     ];
 
     /**

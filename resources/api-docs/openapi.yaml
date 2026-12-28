@@ -3753,6 +3753,7 @@ components:
             suppress_dependent: { type: boolean }
             use_links: { type: boolean, description: "device_down: with suppress_dependent, a device with no parent takes its upstreams from map links" }
             recovery_wait_minutes: { type: integer, minimum: 0, maximum: 120, default: 5, description: "device_down: with suppress_dependent, minutes a device held back behind an upstream gets once it has a way up again before it alerts on its own. 0 = no wait" }
+            recovery_updates: { type: boolean, default: false, description: "device_down: with suppress_dependent, after a device's recovery send an update, at most one a minute, as the devices held back behind it come back. Email (not the short format), Teams, Discord and Telegram" }
         scope: { $ref: "#/components/schemas/Scope" }
         overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }

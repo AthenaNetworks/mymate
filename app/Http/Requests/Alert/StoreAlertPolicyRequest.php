@@ -36,6 +36,8 @@ class StoreAlertPolicyRequest extends FormRequest
             'params.use_links' => ['nullable', 'boolean'],
             // With suppress_dependent: minutes a held back device gets once its upstream is back. 0 = off.
             'params.recovery_wait_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            // And whether its recovery is followed by updates as the devices behind it come back. Default false.
+            'params.recovery_updates' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.
             ...$this->interfaceTargetingRules(),
             // optical_power: which power, which side of the line, and the line itself in dBm

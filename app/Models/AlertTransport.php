@@ -39,6 +39,19 @@ class AlertTransport extends Model
         return in_array($this->format, MessageFormat::for($this->type), true);
     }
 
+    /**
+     * Whether it gets a message each time more devices come back after an outage. Not a text message
+     * (one per outage is enough), nor what programs read: they pair one recovery with one alert.
+     */
+    public function getsRecoveryUpdates(): bool
+    {
+        return match ($this->type) {
+            TransportType::Email => $this->format !== MessageFormat::Short,
+            TransportType::Teams, TransportType::Discord, TransportType::Telegram => true,
+            default => false,
+        };
+    }
+
     public function template(): BelongsTo
     {
         return $this->belongsTo(AlertTemplate::class, 'alert_template_id');

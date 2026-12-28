@@ -129,6 +129,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
             use_links: initial?.params?.use_links ?? false,
             recovery_wait_minutes: initial?.params?.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT,
+            recovery_updates: initial?.params?.recovery_updates ?? false,
             metric: initial?.params?.metric ?? 'cpu',
             target: initial?.params?.target ?? 'links',
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
@@ -238,6 +239,21 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                             className="w-24 shrink-0 rounded-xl bg-white/[0.03] px-3 py-2 text-right text-sm tabular-nums text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60 disabled:opacity-40"
                         />
                     </label>
+                    <label className="flex items-start justify-between gap-3 text-sm text-white/70">
+                        <span>
+                            Send updates as devices behind it come back
+                            <span className="mt-0.5 block text-[11px] text-white/35">
+                                Once the upstream itself is back, at most one message a minute, and only when more are back. Email, Teams, Discord and Telegram.
+                            </span>
+                        </span>
+                        <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 shrink-0 accent-emerald-500 disabled:opacity-40"
+                            disabled={!(form.params?.suppress_dependent ?? true)}
+                            checked={form.params?.recovery_updates ?? false}
+                            onChange={(e) => set('params', { ...form.params, recovery_updates: e.target.checked })}
+                        />
+                    </label>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
                         <span>
                             Down for (min) before notifying
@@ -252,6 +268,11 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                             className="w-24 rounded-xl bg-white/[0.03] px-3 py-2 text-right text-sm tabular-nums text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
                         />
                     </label>
+                    {(form.params?.suppress_dependent ?? true) && form.params?.recovery_updates && (form.params?.duration_minutes ?? 0) < 1 && (
+                        <p className="px-1 text-[11px] text-amber-300">
+                            With updates on, the first recovery message still waits 1 minute, so devices that return together are counted in it.
+                        </p>
+                    )}
                     <p className="px-1 text-[11px] text-white/35">
                         A device that recovers before this window elapses never notifies (no down + recovery spam for
                         brief flaps). The Dashboard and map always show live status regardless of this setting.
@@ -783,6 +804,7 @@ function policyTriggers(p: AlertPolicy): string[] {
             if ((t.suppress_dependent ?? true) && (t.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT) > 0) {
                 out.push(`${t.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT} min recovery wait`);
             }
+            if ((t.suppress_dependent ?? true) && t.recovery_updates) out.push('Recovery updates');
             return out;
         case 'high_util':
             out.push(`Over ${t.threshold ?? 90}%`);

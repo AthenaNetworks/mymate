@@ -23,6 +23,23 @@ final class Upstreams
     /** @var array<int, int> id => hops from a root (roots are 0) */
     private array $depth = [];
 
+    /**
+     * From parents alone, for a policy that doesn't follow map links.
+     *
+     * @param  array<int, int|null>  $parents  id => parent id
+     */
+    public static function fromParents(array $parents): self
+    {
+        $self = new self;
+        foreach ($parents as $id => $parent) {
+            if ($parent !== null && (int) $parent !== (int) $id) {
+                $self->up[(int) $id] = [(int) $parent];
+            }
+        }
+
+        return $self;
+    }
+
     public static function build(): self
     {
         $self = new self;

@@ -38,7 +38,7 @@ class TeamsCard
             ? $this->summary($context, $recovery)
             : $this->detail($message->markdown, $context);
 
-        return self::fit($message->subject, $body, $buttons, $recovery);
+        return self::fit($message->subject, $body, $buttons, ($context['alert']['update'] ?? false) ? 'warning' : ($recovery ? 'good' : 'attention'));
     }
 
     /**
@@ -125,11 +125,11 @@ class TeamsCard
      * @param  list<array{title: string, url: string}>  $buttons
      * @return array<string, mixed>
      */
-    private static function fit(string $title, array $body, array $buttons, bool $recovery): array
+    private static function fit(string $title, array $body, array $buttons, string $style): array
     {
         $header = [
             'type' => 'Container',
-            'style' => $recovery ? 'good' : 'attention',
+            'style' => $style,
             'bleed' => true,
             'items' => [CardMarkdown::text(CardMarkdown::escape($title), ['weight' => 'Bolder', 'size' => 'Medium'])],
         ];

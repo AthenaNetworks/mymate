@@ -94,8 +94,8 @@ class AlertApiTest extends TestCase
         $this->actingAsUser();
 
         $id = $this->postJson('/api/alert-policies', [
-            'name' => 'Down', 'condition' => 'device_down', 'params' => ['recovery_wait_minutes' => 0],
-        ])->assertCreated()->assertJsonPath('data.params.recovery_wait_minutes', 0)->json('data.id');
+            'name' => 'Down', 'condition' => 'device_down', 'params' => ['recovery_wait_minutes' => 0, 'recovery_updates' => true],
+        ])->assertCreated()->assertJsonPath('data.params.recovery_updates', true)->assertJsonPath('data.params.recovery_wait_minutes', 0)->json('data.id');
 
         $this->putJson("/api/alert-policies/{$id}", ['params' => ['recovery_wait_minutes' => 8]])
             ->assertOk()->assertJsonPath('data.params.recovery_wait_minutes', 8);

@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Actions\Alerts\Messages\RecoveryProgress;
 use App\Actions\Alerts\SendAlert;
 use App\Models\AlertEvent;
 use App\Models\AlertTransport;
@@ -28,6 +29,9 @@ class DeliverAlertEmailJob implements ShouldQueue
     /** How often the service has said it's busy. (Not a constructor property: jobs queued before it existed have none.) */
     public int $waits = 0;
 
+    /** For the recovery of a device that held others back: which of them it says are back. (Same reason.) */
+    public ?RecoveryProgress $progress = null;
+
     private const MAX_WAITS = 30;
 
     public function __construct(
@@ -36,6 +40,13 @@ class DeliverAlertEmailJob implements ShouldQueue
         public bool $recovery,
     ) {
         $this->onQueue('poll'); // where alerts are evaluated; the workers there are quick
+    }
+
+    public function saying(?RecoveryProgress $progress): self
+    {
+        $this->progress = $progress;
+
+        return $this;
     }
 
     /** @return list<int> */
@@ -55,7 +66,7 @@ class DeliverAlertEmailJob implements ShouldQueue
             return; // a late "down" after its recovery would only confuse
         }
         try {
-            $sender->deliverFormatted($transport, $event->policy, $event, $this->recovery);
+            $sender->deliverFormatted($transport, $event->policy, $event, $this->recovery, $this->progress);
         } catch (RequestException $e) {
             if (! $this->wait($e)) {
                 throw $e;
@@ -78,7 +89,7 @@ class DeliverAlertEmailJob implements ShouldQueue
         if ($e->response->status() !== 429 || ! is_numeric($after) || $this->waits >= self::MAX_WAITS) {
             return false;
         }
-        $again = new self($this->transportId, $this->eventId, $this->recovery);
+        $again = (new self($this->transportId, $this->eventId, $this->recovery))->saying($this->progress);
         $again->waits = $this->waits + 1;
         // Spread out, so that those waiting don't all come back at once.
         dispatch($again->delay(min(600, max(1, (int) ceil((float) $after))) + random_int(0, 2 + 2 * $this->waits)));

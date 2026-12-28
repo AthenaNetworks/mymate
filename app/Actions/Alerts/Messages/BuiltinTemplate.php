@@ -22,7 +22,7 @@ final class BuiltinTemplate
                 'short' => '{{ alert.label }} {{ alert.subject }}{% if device.site %} {{ device.site }}{% endif %} {{ alert.started_at | date: "%H:%M" }}{% if dependents_count > 0 %} +{{ dependents_count }} deps{% endif %}',
             ],
             'recovery' => [
-                'subject' => '✅ [RESOLVED] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
+                'subject' => '{% if alert.update %}🔄{% else %}✅{% endif %} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
                 'body' => self::RECOVERY_BODY,
                 'short' => 'RESOLVED {{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
             ],
@@ -77,7 +77,13 @@ And {{ dependents_count | minus: 25 }} more.
 LIQUID;
 
     private const RECOVERY_BODY = <<<'LIQUID'
+{% if alert.follow_up -%}
+**{{ dependents_up }} more {% if dependents_up == 1 %}device{% else %}devices{% endif %} behind {{ device.name }} {% if dependents_up == 1 %}is{% else %}are{% endif %} back.**
+{% elsif alert.update -%}
+**{{ device.name }} is back. {{ dependents_down }} of the {{ dependents_count }} devices behind it {% if dependents_down == 1 %}is{% else %}are{% endif %} still down.**
+{% else -%}
 **Resolved: {{ alert.message }}**
+{% endif %}
 
 {% if alert.duration %}{% if alert.kind == "device_down" %}Down{% else %}From{% endif %} {{ alert.started_at | date: "%H:%M" }} to {{ alert.resolved_at | date: "%H:%M %Z" }} ({{ alert.duration }}).{% else %}Resolved at {{ alert.resolved_at | date: "%H:%M %Z" }}.{% endif %}
 
@@ -92,15 +98,24 @@ Policy: {{ policy.name }}
 [Alerts]({{ links.alerts }})
 {% endif %}
 
+{% unless alert.follow_up %}
 {% graph "latency" %}
 
 {% graph "bandwidth" %}
+{% endunless %}
 
 {% if dependents_count > 0 %}
 ### {{ dependents_up }} of {{ dependents_count }} dependents back up
+{% if alert.follow_up -%}
 {% for d in dependents -%}
+{% unless d.down %}
+- Back: {{ d.name }} ({{ d.ip }})
+{%- endunless %}
+{%- endfor %}
+{%- endif %}
+{%- for d in dependents -%}
 {% if d.down %}
-- Still down: {{ d.name }} ({{ d.ip }})
+- Still down: {{ d.name }} ({{ d.ip }}){% if d.separate %}, alerting separately{% endif %}
 {%- endif %}
 {%- endfor %}
 {% endif -%}

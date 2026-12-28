@@ -30,7 +30,7 @@ class AlertContext
     public function __construct(private AlertMessageSettings $settings) {}
 
     /** @return array<string, mixed> */
-    public function forEvent(AlertPolicy $policy, AlertEvent $event, bool $recovery): array
+    public function forEvent(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null): array
     {
         $tz = $this->settings->timezone();
         $condition = $policy->condition instanceof AlertCondition ? $policy->condition : AlertCondition::tryFrom((string) $policy->condition);
@@ -45,9 +45,15 @@ class AlertContext
                 'id' => $event->id,
                 'kind' => $condition?->value,
                 'kind_label' => $condition?->label(),
-                'label' => $recovery ? 'RESOLVED' : self::label($condition),
+                'label' => match (true) {
+                    $recovery => $progress?->label() ?? 'RESOLVED',
+                    $event->still_down => 'STILL DOWN',
+                    default => self::label($condition),
+                },
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
+                'update' => $recovery && $progress?->isUpdate() === true,
+                'follow_up' => $recovery && $progress?->followUp === true,
                 'message' => (string) $event->message,
                 'subject' => $device !== null ? self::nameAndIp($device->name, $device->mgmt_ip) : (string) $event->message,
                 'started_at' => $this->time($started, $tz),
@@ -67,6 +73,10 @@ class AlertContext
         $context['link'] = $this->link($event->dedupe_key);
 
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
+
+        if ($suppressing && $device !== null && ($progress !== null || $event->dependents !== null)) {
+            return $context + $this->counted($progress, $event->dependents ?? []);
+        }
 
         return $context + $this->dependents($suppressing ? $device : null, (bool) ($policy->params['use_links'] ?? false));
     }
@@ -97,7 +107,7 @@ class AlertContext
             ];
         $deps = [];
         foreach (range(1, 6) as $i) {
-            $deps[] = ['name' => "ap-0{$i}", 'ip' => "10.20.0.2{$i}", 'down' => $recovery ? $i === 6 : true];
+            $deps[] = ['name' => "ap-0{$i}", 'ip' => "10.20.0.2{$i}", 'down' => $recovery ? $i === 6 : true, 'separate' => false];
         }
         $name = $devices['name'];
 
@@ -109,6 +119,8 @@ class AlertContext
                 'label' => $recovery ? 'RESOLVED' : self::label($condition),
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
+                'update' => false,
+                'follow_up' => false,
                 'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
                 'subject' => self::nameAndIp($name, $devices['ip'] ?? null),
                 'started_at' => $started,
@@ -242,6 +254,34 @@ class AlertContext
     }
 
     /**
+     * The devices an alert counts, as decided when it was sent: the policy's own only, and for a
+     * recovery the ones still down as of the message before.
+     *
+     * @param  list<int>  $ids  what its DOWN counted, when there's no $progress
+     * @return array<string, mixed>
+     */
+    private function counted(?RecoveryProgress $progress, array $ids): array
+    {
+        $rows = Device::whereIntegerInRaw('id', $progress->counted ?? $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status']);
+        $list = $rows->map(fn (Device $d) => [
+            'name' => (string) $d->name, 'ip' => $d->mgmt_ip,
+            'down' => $progress === null ? self::isDown($d) : ! in_array($d->id, $progress->back, true),
+            'separate' => $progress !== null && in_array($d->id, $progress->separate, true),
+        ]);
+        $down = $list->where('down', true)->count();
+
+        return [
+            'dependents' => $list->take(self::DEPENDENTS_LIMIT)->values()->all(),
+            'dependents_count' => $list->count(),
+            'dependents_down' => $down,
+            'dependents_up' => $list->count() - $down,
+            'suppressing' => true,
+        ];
+    }
+
+    /**
+     * For an alert from before the list was kept with it, or one that was never sent.
+     *
      * The devices a device-down policy holds back while this one is down: those behind it on the
      * parent chain, and with the policy's use_links also those cut off through map links (see
      * {@see Upstreams}, which the alert evaluator uses for the same decision).
@@ -267,7 +307,7 @@ class AlertContext
 
         return [
             'dependents' => $rows->take(self::DEPENDENTS_LIMIT)->map(fn (Device $d) => [
-                'name' => (string) $d->name, 'ip' => $d->mgmt_ip, 'down' => self::isDown($d),
+                'name' => (string) $d->name, 'ip' => $d->mgmt_ip, 'down' => self::isDown($d), 'separate' => false,
             ])->values()->all(),
             'dependents_count' => $rows->count(),
             'dependents_down' => $down,

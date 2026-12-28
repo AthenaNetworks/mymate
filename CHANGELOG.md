@@ -20,6 +20,13 @@ of commit subjects.
   linked below it don't each send an alert of their own. A device linked upward more than once (a
   router on two internet connections, say) is only held back when every way up is down. A parent
   you set still wins. It's off by default, so existing policies behave as before.
+- Updates as a site comes back. A device-down policy can **Send updates as devices behind it come
+  back**: after a router's or switch's own recovery, at most one message a minute says which more
+  devices have returned, counting from the last message ("[+2/6]", then "[+4/4]"). A message says
+  UPDATE while something is still down, and RESOLVED when all of it is back. A switch that went down
+  before its router is reported in the router's messages instead of its own. Off by default; for
+  Email (not the Short format), Teams, Discord and Telegram. If a template of yours has "[RESOLVED]"
+  typed in its recovery subject, use `[{{ alert.label }}]` instead.
 - Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
   parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
   or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
@@ -55,7 +62,9 @@ of commit subjects.
   a working way up counts, so an upstream that drops again pauses the wait. Set it per policy with
   **Wait after the upstream comes back (min)**; 0 turns it off. It applies to existing policies
   that suppress dependents. A device that is still down after the wait says so: "still down, 5
-  minutes after SW-02 came back".
+  minutes after SW-02 came back", with the label STILL DOWN if the alert upstream had counted it.
+- Device-down alerts count only the devices their policy covers as dependents, and a recovery counts
+  the ones its DOWN did.
 - Teams and Discord transports without a format now lead with the subject formatted emails use, such as
   "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
   alert's message below it when that says more. When devices behind it were held back, the subject

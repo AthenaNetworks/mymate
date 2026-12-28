@@ -62,6 +62,7 @@ class EmailMessage
             'subject' => $message->subject,
             'body' => $body,
             'recovery' => $recovery,
+            'update' => $context['alert']['update'] ?? false,
             'alertsUrl' => rtrim((string) config('app.url'), '/').'/alerts',
         ])->render();
 
