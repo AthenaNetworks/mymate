@@ -83,6 +83,24 @@ of commit subjects.
   need raising, worked out from the last 15 minutes' polling and the database connections free.
 - `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
   discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
+- Smokeshow shows a paused device as paused: its graph says when it was paused and hatches
+  the time since (nothing was pinged), "worst first" and the other rankings put it last, and the
+  live "now" figure reads paused rather than no reply.
+- Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
+  by type, map or name (the same filter alert policies use) and each gets a graph of its median
+  latency, coloured by packet loss, over smoke showing how far the readings spread; a moment of
+  loss also gets a faint column and a block on the zero line in its colour, so it's easy to spot
+  (Loss columns turns the columns off). Sort worst
+  first or by latency, jitter or name; look back 6 hours to 90 days; drag across one graph to
+  zoom them all. It's drawn from the ping history My Mate already keeps. Smokeshows are saved in
+  each browser, and a copied link opens the same graphs for someone else. Smokeshow in
+  the map's toolbar (or L, or the map's right-click menu) opens the graphs for that map's devices.
+- The dashboard's Edit selection now picks devices the way alert policies do: by device type,
+  by map (optionally with its sub-maps) and by name, with an Except section to leave some out.
+  New devices that match appear on their own, and a selection is no longer limited to 500
+  devices. It opens as a dialog (a sheet along the bottom on a phone), and the header says what
+  the grid is narrowed to. A saved pick of devices carries over; the selection is still kept in
+  each browser. The device list API (`GET /api/devices`) accepts the same `scope`, as JSON.
 
 ### Changed
 - Interface re-discovery is spread across the discover interval instead of running for every

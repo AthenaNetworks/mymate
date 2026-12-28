@@ -26,6 +26,7 @@ use App\Jobs\BulkUpgradeJob;
 use App\Jobs\UpgradeDeviceJob;
 use App\Models\Device;
 use App\Support\DeviceGeo;
+use App\Support\DeviceScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -83,6 +84,10 @@ class DeviceController extends Controller
             'not_under' => ['sometimes', 'integer'],
             'ids' => ['sometimes', 'array', 'max:'.self::MAX_IDS],
             'ids.*' => ['integer'],
+            // An include / exclude targeting scope (App\Support\DeviceScope), as JSON: the
+            // dashboard's device selection. Sent as one string because a query string can't
+            // carry empty arrays or a real boolean.
+            'scope' => ['sometimes', 'nullable', 'string', 'json', 'max:20000'],
             'sort' => ['sometimes', Rule::in($sorts)],
             'fields' => ['sometimes', Rule::in(['full', 'summary'])],
         ]);
@@ -197,6 +202,9 @@ class DeviceController extends Controller
         if (isset($v['ids'])) {
             $query->whereIn('devices.id', array_map('intval', $v['ids']));
         }
+        if (isset($v['scope'])) {
+            $this->filterByScope($query, json_decode($v['scope'], true));
+        }
 
         // Parent candidates for a device: drop it and everything below it so the picker can't
         // offer a loop (the NotADeviceDescendant rule, in SQL). UNION rather than UNION ALL
@@ -237,6 +245,22 @@ class DeviceController extends Controller
                         LEFT JOIN sites s ON s.id = d.site_id WHERE NOT {$anchored}
                     )
                     SELECT id FROM lost)");
+        }
+    }
+
+    /**
+     * Narrow to the devices a targeting scope covers. The scope resolves fleet-wide, as it does
+     * for alerts; the visibility scope on this query still hides what a restricted operator
+     * can't see. Ids are inlined, not bound (Postgres caps a query at 65535 parameters), and an
+     * "every device except" scope filters on the shorter excluded list.
+     */
+    private function filterByScope(Builder $query, mixed $scope): void
+    {
+        ['ids' => $ids, 'except' => $except] = DeviceScope::resolveParts(DeviceScope::normalize(is_array($scope) ? $scope : null));
+        if ($except !== null) {
+            $query->whereIntegerNotInRaw('devices.id', $except);
+        } elseif ($ids !== null) {
+            $query->whereIntegerInRaw('devices.id', $ids);
         }
     }
 
