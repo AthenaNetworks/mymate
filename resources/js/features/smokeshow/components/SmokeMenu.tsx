@@ -155,7 +155,7 @@ export function SmokeMenu({
                     'custom',
                     'Custom',
                     custom.length,
-                    custom.length > 0 ? custom.map(showItem) : <p className="px-2.5 pb-1 text-xs text-white/45">None yet. New custom view makes one from any devices.</p>,
+                    custom.length > 0 ? custom.map(showItem) : <p className="px-2.5 pb-1 text-xs text-white/45">None yet...</p>,
                 )}
                 {section(
                     'quick',
