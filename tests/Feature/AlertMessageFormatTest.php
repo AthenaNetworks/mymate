@@ -108,7 +108,7 @@ class AlertMessageFormatTest extends TestCase
 
         $mail = $this->fire();
 
-        $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
         $html = (string) $mail->getHtmlBody();
         $this->assertStringContainsString('core-sw-01 (10.20.0.2) is down.', $html);
         $this->assertStringContainsString('href="https://mm.example.test/devices/'.$this->device->id.'"', $html);
@@ -131,7 +131,7 @@ class AlertMessageFormatTest extends TestCase
 
         $mail = $this->fire();
 
-        $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
         $this->assertNull($mail->getHtmlBody());
         $this->assertStringContainsString('Since 14:02 UTC, 21 Dec (14 min).', (string) $mail->getTextBody());
         $this->assertStringContainsString('Sent by My Mate', (string) $mail->getTextBody());
@@ -168,7 +168,7 @@ class AlertMessageFormatTest extends TestCase
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
         $mail = $this->sent()[0];
 
-        $this->assertSame('✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min', $mail->getSubject());
+        $this->assertSame('✅ [RESOLVED] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up', $mail->getSubject());
         $this->assertStringContainsString('#16a34a', (string) $mail->getHtmlBody());
         $this->assertStringContainsString('Down 14:02 to 14:14 UTC (12 min).', (string) $mail->getTextBody());
         $this->assertStringContainsString('1 of 3 dependents back up', (string) $mail->getTextBody());
@@ -197,7 +197,7 @@ class AlertMessageFormatTest extends TestCase
 
         $mail = $this->fire();
 
-        $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
         $this->assertTrue($this->event->fresh()->delivered);
     }
 
@@ -210,7 +210,7 @@ class AlertMessageFormatTest extends TestCase
 
         $mail = $this->fire();
 
-        $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
     }
 
     public function test_names_from_the_network_cannot_inject_markdown_or_html(): void
@@ -227,7 +227,7 @@ class AlertMessageFormatTest extends TestCase
         $this->assertStringNotContainsString('<strong>evil', $html);
         $this->assertStringContainsString('**evil** [click](https://bad.example)', (string) $mail->getTextBody());
         // The subject is plain text: written as is.
-        $this->assertSame('⚠️ [DOWN] **evil** [click](https://bad.example) <img src=x> (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('⚠️ [DOWN] [+3] **evil** [click](https://bad.example) <img src=x> (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
     }
 
     public function test_escaped_values_can_still_be_compared_and_put_in_code(): void
@@ -261,7 +261,7 @@ class AlertMessageFormatTest extends TestCase
 
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event);
 
-        $this->assertStringStartsWith('✅ [RESOLVED] core-sw-01', (string) $this->sent()[0]->getSubject());
+        $this->assertStringStartsWith('✅ [RESOLVED] [+1/3] core-sw-01', (string) $this->sent()[0]->getSubject());
     }
 
     public function test_html_and_script_links_in_a_template_are_not_passed_through(): void
@@ -338,8 +338,25 @@ class AlertMessageFormatTest extends TestCase
         $this->postJson("/api/alert-transports/{$t->id}/test")->assertOk()->assertJson(['ok' => true]);
 
         $mail = $this->sent()[0];
-        $this->assertSame('[TEST] ⚠️ [DOWN] core-sw-01 (10.20.0.2)', $mail->getSubject());
+        $this->assertSame('[TEST] ⚠️ [DOWN] [+6] core-sw-01 (10.20.0.2) - 6 dependent devices suppressed', $mail->getSubject());
         $this->assertStringContainsString('ap-06', (string) $mail->getHtmlBody());
+    }
+
+    public function test_the_built_in_subjects_count_the_dependents_only_when_there_are_some(): void
+    {
+        $renderer = app(TemplateRenderer::class);
+        $sample = app(AlertContext::class);
+        $subject = function (bool $recovery, int $count, int $up) use ($renderer, $sample): string {
+            $context = ['dependents_count' => $count, 'dependents_up' => $up] + $sample->sample(AlertCondition::DeviceDown, $recovery);
+
+            return $renderer->render(null, 'device_down', $recovery, $context)->subject;
+        };
+
+        $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $subject(false, 0, 0));
+        $this->assertSame('⚠️ [DOWN] [+1] core-sw-01 (10.20.0.2) - 1 dependent device suppressed', $subject(false, 1, 0));
+        $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $subject(false, 3, 0));
+        $this->assertSame('✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min', $subject(true, 0, 0));
+        $this->assertSame('✅ [RESOLVED] [+7/9] core-sw-01 (10.20.0.2), 12 min - 7 of 9 dependents back up', $subject(true, 9, 7));
     }
 
     public function test_the_built_in_template_renders_for_every_kind(): void
