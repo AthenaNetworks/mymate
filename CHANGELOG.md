@@ -21,6 +21,15 @@ of commit subjects.
   router on two internet connections, say) is only held back when every way up is down. A parent
   you set still wins. It's off by default, so existing policies behave as before.
 
+### Changed
+- Device-down alerts wait for devices to boot after an outage upstream. When a router or switch
+  comes back, the devices behind it that were held back now get 5 minutes before they alert on
+  their own, instead of each sending a "down" and a "resolved" while they start up. Only time with
+  a working way up counts, so an upstream that drops again pauses the wait. Set it per policy with
+  **Wait after the upstream comes back (min)**; 0 turns it off. It applies to existing policies
+  that suppress dependents. A device that is still down after the wait says so: "still down, 5
+  minutes after SW-02 came back".
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

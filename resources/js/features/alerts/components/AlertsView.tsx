@@ -112,6 +112,9 @@ function FleetWideOverrideField({
     );
 }
 
+/** Mirrors EvaluateAlerts::RECOVERY_WAIT_MINUTES, for policies saved before the setting existed. */
+const RECOVERY_WAIT_DEFAULT = 5;
+
 function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; transports: AlertTransport[]; onDone: () => void }) {
     const save = useSaveAlertPolicy();
     const [form, setForm] = useState<AlertPolicyInput>({
@@ -123,6 +126,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
             duration_minutes: initial?.params?.duration_minutes ?? 0,
             suppress_dependent: initial?.params?.suppress_dependent ?? true,
             use_links: initial?.params?.use_links ?? false,
+            recovery_wait_minutes: initial?.params?.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT,
             metric: initial?.params?.metric ?? 'cpu',
             target: initial?.params?.target ?? 'links',
             interfaces: initial?.params?.interfaces ?? { mode: 'all' },
@@ -213,6 +217,23 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                             disabled={!(form.params?.suppress_dependent ?? true)}
                             checked={form.params?.use_links ?? false}
                             onChange={(e) => set('params', { ...form.params, use_links: e.target.checked })}
+                        />
+                    </label>
+                    <label className="flex items-start justify-between gap-3 text-sm text-white/70">
+                        <span>
+                            Wait after the upstream comes back (min)
+                            <span className="mt-0.5 block text-[11px] text-white/35">
+                                Gives devices behind it time to boot before they alert on their own. 0 = no wait.
+                            </span>
+                        </span>
+                        <input
+                            type="number"
+                            min={0}
+                            max={120}
+                            disabled={!(form.params?.suppress_dependent ?? true)}
+                            value={form.params?.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT}
+                            onChange={(e) => set('params', { ...form.params, recovery_wait_minutes: Number(e.target.value) })}
+                            className="w-24 shrink-0 rounded-xl bg-white/[0.03] px-3 py-2 text-right text-sm tabular-nums text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60 disabled:opacity-40"
                         />
                     </label>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
@@ -624,6 +645,9 @@ function policyTriggers(p: AlertPolicy): string[] {
             out.push(minutes > 0 ? `After ${minutes} min down` : 'Notifies at once');
             out.push((t.suppress_dependent ?? true) ? 'Suppresses dependents' : 'Alerts dependents too');
             if ((t.suppress_dependent ?? true) && t.use_links) out.push('Follows map links');
+            if ((t.suppress_dependent ?? true) && (t.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT) > 0) {
+                out.push(`${t.recovery_wait_minutes ?? RECOVERY_WAIT_DEFAULT} min recovery wait`);
+            }
             return out;
         case 'high_util':
             out.push(`Over ${t.threshold ?? 90}%`);

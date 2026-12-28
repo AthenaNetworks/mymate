@@ -34,6 +34,8 @@ class UpdateAlertPolicyRequest extends FormRequest
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             'params.use_links' => ['nullable', 'boolean'],
+            // With suppress_dependent: minutes a held back device gets once its upstream is back. 0 = off.
+            'params.recovery_wait_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
             // Which interfaces interface_down / per-interface low_throughput watch.
             ...$this->interfaceTargetingRules(),
             // optical_power: which power, which side of the line, and the line itself in dBm.

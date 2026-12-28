@@ -16,6 +16,7 @@ use App\Models\DiscoveryCandidate;
 use App\Models\Link;
 use App\Models\NetworkInterface;
 use App\Services\Syslog\SyslogRule;
+use App\Support\CutOffHistory;
 use App\Support\DeviceScope;
 use App\Support\InterfaceFilter;
 use App\Support\MaintenanceGuard;
@@ -34,6 +35,12 @@ use Illuminate\Support\Facades\DB;
  */
 class EvaluateAlerts
 {
+    /** Minutes a device held back behind an upstream gets once it has a way up again, unless its policy says otherwise. */
+    public const RECOVERY_WAIT_MINUTES = 5;
+
+    /** Past the end of its wait by this much, a device's alert has nothing to do with the upstream's return. */
+    private const WAIT_OVERDUE_MINUTES = 10;
+
     /**
      * Dedupe keys of devices that are down but suppressed as collateral (behind a down parent
      * or a down agent) in the policy being reconciled. Suppression only stops a *new* alert:
@@ -44,6 +51,15 @@ class EvaluateAlerts
      * @var array<string, true>
      */
     private array $stillDown = [];
+
+    /**
+     * What downDevices() went by for the policy being reconciled, for the recovery wait: the ids of
+     * everything down (as keys), and each device's parent, or null when map links count too. Null
+     * when the policy holds nothing back.
+     *
+     * @var array{down: array<int, mixed>, parents: array<int, int|null>|null}|null
+     */
+    private ?array $topology = null;
 
     /**
      * For the policy being reconciled, when its scope is every device except some: the excluded
@@ -131,6 +147,7 @@ class EvaluateAlerts
     private function reconcile(AlertPolicy $policy, MaintenanceGuard $guard, array $scope, array $suppressDeviceIds = []): void
     {
         $this->stillDown = [];
+        $this->topology = null;
         $this->scopeExcept = $scope['except'];
         $active = $this->activeConditions($policy, $scope['ids']);
         if ($suppressDeviceIds !== []) {
@@ -154,8 +171,13 @@ class EvaluateAlerts
         // recovery window before it's treated as a real recovery.
         $open = AlertEvent::where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->get()->keyBy('dedupe_key');
+        $waits = $this->recoveryWaits($policy, array_diff_key($active, $open->where('status', '!=', 'pending')->all()), $durationMin);
 
         foreach ($active as $key => $message) {
+            // Held back until its upstream returned: the recovery wait decides when it fires,
+            // in place of the hold below.
+            $wait = $waits[$key] ?? null;
+            $message = $wait['message'] ?? $message;
             // Maintenance window: freeze this device's alerts - don't fire or promote while
             // it's suppressed (its existing events, if any, stay as they are).
             if ($this->coveredByMaintenance($key, $guard)) {
@@ -166,13 +188,13 @@ class EvaluateAlerts
 
             if ($event === null) {
                 // First sighting of this breach.
-                if ($durationMin === 0) {
+                if ($wait === null ? $durationMin === 0 : $wait['due']) {
                     $fired = AlertEvent::create([
                         'alert_policy_id' => $policy->id,
                         'dedupe_key' => $key,
                         'status' => 'firing',
                         'message' => $message,
-                        'breach_started_at' => now(),
+                        'breach_started_at' => $wait['since'] ?? now(),
                         'fired_at' => now(),
                     ]);
                     $this->sender->send($policy, $fired);
@@ -183,7 +205,7 @@ class EvaluateAlerts
                         'dedupe_key' => $key,
                         'status' => 'pending',
                         'message' => $message,
-                        'breach_started_at' => now(),
+                        'breach_started_at' => $wait['since'] ?? now(),
                     ]);
                 }
 
@@ -193,8 +215,11 @@ class EvaluateAlerts
             // Sustained long enough -> promote pending to firing + notify.
             if ($event->status === 'pending'
                 && $event->breach_started_at !== null
-                && $event->breach_started_at->copy()->addMinutes($durationMin)->isPast()) {
-                $event->update(['status' => 'firing', 'message' => $message, 'fired_at' => now()]);
+                && ($wait === null ? $event->breach_started_at->copy()->addMinutes($durationMin)->isPast() : $wait['due'])) {
+                $event->update([
+                    'status' => 'firing', 'message' => $message, 'fired_at' => now(),
+                    'breach_started_at' => $wait['since'] ?? $event->breach_started_at,
+                ]);
                 $this->sender->send($policy, $event);
             } elseif ($event->status === 'resolving') {
                 // Re-breached before the recovery window elapsed - it never really recovered.
@@ -578,6 +603,12 @@ class EvaluateAlerts
             $parentById[$d->id] = $d->parent_device_id;
         }
 
+        if ($suppressDependent) {
+            $this->topology = [
+                'down' => array_filter($statusById, fn ($s) => $s === DeviceStatus::Down),
+                'parents' => $useLinks ? null : $parentById,
+            ];
+        }
         if ($suppressDependent && $useLinks) {
             $hasDownAncestor = $this->cutOffUpstream(Upstreams::build(), $statusById);
         } else {
@@ -652,6 +683,69 @@ class EvaluateAlerts
         };
 
         return $cut;
+    }
+
+    /**
+     * The recovery wait: when an upstream comes back, the devices behind it are often still
+     * booting. Each gets some minutes, counted only while it has a way up, before it alerts on its
+     * own - so an upstream that drops again pauses the clock instead of restarting it, and a
+     * switch's access points start theirs when the switch is back, not the router. The longer of
+     * this and the policy's hold applies, not the sum.
+     *
+     * Answers only for devices that were cut off at some point in this outage; every other alert
+     * follows the ordinary hold.
+     *
+     * @param  array<string, string>  $active  the active alerts that aren't open yet, by dedupe key
+     * @return array<string, array{due: bool, since: Carbon, message: string}>
+     */
+    private function recoveryWaits(AlertPolicy $policy, array $active, int $durationMin): array
+    {
+        $minutes = max(0, (int) ($policy->params['recovery_wait_minutes'] ?? self::RECOVERY_WAIT_MINUTES));
+        if ($this->topology === null || $minutes === 0 || $active === []) {
+            return [];
+        }
+        $minutes = max($minutes, $durationMin);
+        $now = now()->getTimestamp();
+        $ids = array_map(fn (string $key) => (int) substr($key, strlen('device:')), array_keys($active));
+        $parents = $this->topology['parents'];
+        $upstreams = $parents === null
+            ? Upstreams::build()->of(...)
+            : fn (int $id): array => isset($parents[$id]) ? [$parents[$id]] : [];
+        $history = new CutOffHistory($upstreams, $this->topology['down'], $ids, $now);
+
+        $found = [];
+        foreach ($ids as $id) {
+            $h = $history->of($id);
+            if ($h === null) {
+                continue;
+            }
+            $due = $h['reachable'] >= $minutes * 60;
+            // Long over: a policy just added or switched on, or a device out of maintenance. The
+            // upstream's return isn't news by then, so it's an ordinary alert.
+            if ($due && $now - $h['back_at'] > ($minutes + self::WAIT_OVERDUE_MINUTES) * 60) {
+                continue;
+            }
+            $found[$id] = $h + ['due' => $due];
+        }
+        if ($found === []) {
+            return [];
+        }
+
+        $names = Device::whereIntegerInRaw('id', [...array_keys($found), ...array_filter(array_column($found, 'back'))])
+            ->get(['id', 'name', 'mgmt_ip'])->keyBy('id');
+        $out = [];
+        foreach ($found as $id => $h) {
+            $ago = max(1, intdiv($now - $h['back_at'], 60));
+            $out["device:{$id}"] = [
+                'due' => $h['due'],
+                'since' => Carbon::createFromTimestamp($h['since'], config('app.timezone')),
+                'message' => 'Device '.self::label($names[$id]->name, $names[$id]->mgmt_ip).' is still down, '
+                    .$ago.' '.($ago === 1 ? 'minute' : 'minutes').' after '
+                    .($names->get($h['back'])?->name ?? 'its upstream').' came back.',
+            ];
+        }
+
+        return $out;
     }
 
     /**

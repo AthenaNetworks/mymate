@@ -3615,6 +3615,7 @@ components:
             duration_minutes: { type: integer, minimum: 0, maximum: 1440 }
             suppress_dependent: { type: boolean }
             use_links: { type: boolean, description: "device_down: with suppress_dependent, a device with no parent takes its upstreams from map links" }
+            recovery_wait_minutes: { type: integer, minimum: 0, maximum: 120, default: 5, description: "device_down: with suppress_dependent, minutes a device held back behind an upstream gets once it has a way up again before it alerts on its own. 0 = no wait" }
         scope: { $ref: "#/components/schemas/Scope" }
         overrides_fleet_wide: { $ref: "#/components/schemas/OverridesFleetWide" }
         enabled: { type: boolean }

@@ -89,6 +89,20 @@ class AlertApiTest extends TestCase
         ])->assertStatus(422)->assertJsonValidationErrors('params.use_links');
     }
 
+    public function test_device_down_policy_persists_its_recovery_wait(): void
+    {
+        $this->actingAsUser();
+
+        $id = $this->postJson('/api/alert-policies', [
+            'name' => 'Down', 'condition' => 'device_down', 'params' => ['recovery_wait_minutes' => 0],
+        ])->assertCreated()->assertJsonPath('data.params.recovery_wait_minutes', 0)->json('data.id');
+
+        $this->putJson("/api/alert-policies/{$id}", ['params' => ['recovery_wait_minutes' => 8]])
+            ->assertOk()->assertJsonPath('data.params.recovery_wait_minutes', 8);
+        $this->putJson("/api/alert-policies/{$id}", ['params' => ['recovery_wait_minutes' => 121]])
+            ->assertStatus(422)->assertJsonValidationErrors('params.recovery_wait_minutes');
+    }
+
     public function test_interface_down_policy_persists_its_interface_filter(): void
     {
         $this->actingAsUser();
