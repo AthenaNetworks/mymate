@@ -13,6 +13,10 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Security
+- Updated Laravel, Reverb, Guzzle, the Symfony components, the WebAuthn libraries and other PHP
+  packages past their published security advisories.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
