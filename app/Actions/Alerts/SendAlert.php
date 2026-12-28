@@ -171,12 +171,15 @@ class SendAlert
             $head = $still
                 ? "🔕 {$who} ".($one ? 'has' : 'have')." kept dropping for {$for}. Alerts stay suppressed until there are no drops for {$quiet}"
                 : "🔕 {$who} ".($one ? 'keeps' : 'keep')." dropping, so repeat alerts are suppressed until there are no drops for {$quiet}";
+            $subject = $still
+                ? "🔕 {$who} ".($one ? 'has' : 'have')." kept dropping for {$for}, alerts still suppressed"
+                : "🔕 {$who} ".($one ? 'keeps' : 'keep').' dropping, repeat alerts suppressed';
             $list = $one ? '' : self::shortList($names, ', ').'. ';
             $more = in_array(AlertCondition::DeviceDown->value, $settings['conditions'], true)
                 ? 'An outage of '.self::duration($settings['outage_minutes']).' or more is still reported.' : '';
             $head .= $one ? '.' : ':';
             try {
-                $this->deliver($transport, trim("{$head} {$list}{$more}"));
+                $this->deliver($transport, trim("{$head} {$list}{$more}"), subject: $subject);
             } catch (\Throwable $e) {
                 EngineLog::error('alert: flapping notice failed', [
                     'transport_id' => $transport->id,

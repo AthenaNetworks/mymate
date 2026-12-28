@@ -8,6 +8,7 @@ use App\Actions\Outages\RecordOutage;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
 use App\Enums\DeviceType;
+use App\Enums\TransportType;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\AlertSuppression;
@@ -18,6 +19,7 @@ use App\Support\AlertSuppressionSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 /** Flapping devices put on the alert suppressed list by themselves. */
@@ -180,6 +182,25 @@ class FlappingSuppressionTest extends TestCase
         $this->assertCount(0, $this->sent('suppression ended'));
         $this->assertNotSame($first->id, $this->entry()->id);
         $this->assertSame([$this->health->id], $this->entry()->policy_ids);
+    }
+
+    public function test_an_email_notice_names_the_device_in_its_subject(): void
+    {
+        app(AlertSuppressionSettings::class)->save(['flapping_max_hours' => 1]);
+        AlertTransport::query()->update(['type' => TransportType::Email]);
+        foreach (AlertTransport::all() as $t) {
+            $t->update(['config' => ['email' => 'ops@example.test']]);
+        }
+
+        $this->drop(15);
+
+        $subjects = collect(Mail::mailer()->getSymfonyTransport()->messages())
+            ->map(fn ($m) => (string) $m->getOriginalMessage()->getSubject())
+            ->filter(fn (string $s) => str_starts_with($s, '🔕'))->values()->all();
+        $this->assertSame([
+            '🔕 ISP (10.0.0.1) keeps dropping, repeat alerts suppressed',
+            '🔕 ISP (10.0.0.1) has kept dropping for 1 hour, alerts still suppressed',
+        ], $subjects);
     }
 
     public function test_the_notice_goes_once_to_every_transport_of_the_policies_that_saw_it(): void
