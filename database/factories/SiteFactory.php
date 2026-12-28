@@ -2,7 +2,6 @@
 
 namespace Database\Factories;
 
-use App\Enums\SiteKind;
 use App\Models\Site;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -16,7 +15,7 @@ class SiteFactory extends Factory
     {
         return [
             'name' => fake()->unique()->streetName().' Tower',
-            'kind' => SiteKind::Tower,
+            'kind' => 'tower',
             'latitude' => fake()->latitude(),
             'longitude' => fake()->longitude(),
             'external_ref' => fake()->unique()->uuid(),

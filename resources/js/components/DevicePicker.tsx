@@ -101,7 +101,7 @@ export function DevicePicker({
                                                 value?.id === d.id ? 'bg-emerald-500/10 ring-1 ring-emerald-400/20' : ''
                                             }`}
                                         >
-                                            <StatusDot status={d.status} />
+                                            <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                             <span className="min-w-0 flex-1 truncate text-sm text-white/90">{d.name}</span>
                                             <span className="shrink-0 font-mono text-[11px] text-white/40">{d.mgmt_ip}</span>
                                         </button>

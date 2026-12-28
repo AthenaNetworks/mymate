@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Site;
 
-use App\Enums\SiteKind;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -17,7 +16,7 @@ class StoreSiteRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'kind' => ['sometimes', Rule::enum(SiteKind::class)],
+            'kind' => ['sometimes', 'string', Rule::exists('site_kinds', 'key')],
             // Both or neither - a half-set coordinate can't be placed on the map.
             'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],

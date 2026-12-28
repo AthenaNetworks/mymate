@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { MapPin } from '@phosphor-icons/react';
 import { ModalShell } from '../../../components/Dialog';
 import { useMaps } from '../../maps/api/maps';
+import { useSitesPage } from '../../sites/api/sites';
 import { useApproveCandidate, type ApprovePlacement } from '../api/approveCandidate';
 import { FILLS, mapsInTreeOrder, PLACEMENTS } from '../lib/placement';
 import { pushToast } from '../../../lib/toast';
@@ -17,8 +18,11 @@ function common<T>(values: (T | null | undefined)[]): string {
     return first != null && values.every((v) => v === first) ? String(first) : '';
 }
 
+/** A candidate's starting site as a select value: its id, or 'none'. */
+const siteValue = (c: DiscoveryCandidate) => (c.target_site ? String(c.target_site.id) : 'none');
+
 /**
- * The Add dialog: where the new device(s) go on the map. It starts from each host's scan range
+ * The Add dialog: where the new device(s) go on the map, and the site they're put at. It starts from each host's scan range
  * (its map, edge and fill mode); anything changed here applies to this Add only. With several
  * hosts whose ranges differ, a field can stay on "each range's own" setting.
  */
@@ -28,6 +32,11 @@ export function AddCandidatesDialog({ candidates, onClose }: { candidates: Disco
     const [mapSel, setMapSel] = useState(() => common(candidates.map((c) => c.target_map?.id)));
     const [edgeSel, setEdgeSel] = useState(() => common(candidates.map((c) => c.target_placement?.placement)));
     const [fillSel, setFillSel] = useState(() => common(candidates.map((c) => c.target_placement?.placement_fill)));
+    const { data: sites } = useSitesPage();
+    // '' = each host's range decides (only offered when they differ). Sent only when changed, so a
+    // site that comes from the range is recorded as "discovery", not as picked by hand.
+    const siteStart = common(candidates.map(siteValue));
+    const [siteSel, setSiteSel] = useState(siteStart);
     const [done, setDone] = useState<number | null>(null); // progress while adding
 
     const one = candidates.length === 1;
@@ -35,6 +44,7 @@ export function AddCandidatesDialog({ candidates, onClose }: { candidates: Disco
     const mixedMap = common(candidates.map((c) => c.target_map?.id)) === '';
     const mixedEdge = common(candidates.map((c) => c.target_placement?.placement)) === '';
     const mixedFill = common(candidates.map((c) => c.target_placement?.placement_fill)) === '';
+    const mixedSite = siteStart === '';
     const ownLabel = one ? "Its scan range's setting" : "Each host's scan-range setting";
 
     async function add() {
@@ -43,6 +53,7 @@ export function AddCandidatesDialog({ candidates, onClose }: { candidates: Disco
             ...(mapSel ? { map_id: Number(mapSel) } : {}),
             ...(edgeSel ? { placement: edgeSel as SubnetPlacement } : {}),
             ...(fillSel ? { placement_fill: fillSel as SubnetFill } : {}),
+            ...(siteSel !== siteStart && siteSel ? { site_id: siteSel === 'none' ? null : Number(siteSel) } : {}),
         };
         // "Start a new column" is for the batch as a whole: the first device on each map starts it
         // and the rest fill down (or along) it, rather than each starting a column of its own.
@@ -123,6 +134,20 @@ export function AddCandidatesDialog({ candidates, onClose }: { candidates: Disco
                         ))}
                     </select>
                 </Field>
+
+                {!!sites?.length && (
+                    <Field label="Site">
+                        <select value={siteSel} onChange={(e) => setSiteSel(e.target.value)} disabled={busy} aria-label="Site" className={field}>
+                            {mixedSite && <option value="">{"Each host's scan-range site"}</option>}
+                            <option value="none">No site</option>
+                            {sites.map((site) => (
+                                <option key={site.id} value={site.id}>
+                                    {site.name}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                )}
 
                 <p className="min-h-[1rem] text-xs text-white/50" aria-live="polite">
                     {busy

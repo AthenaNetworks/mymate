@@ -25,6 +25,7 @@ import { AlertsView } from '../alerts/components/AlertsView';
 import { UpgradesView } from '../upgrades/components/UpgradesView';
 import { BackupsView } from '../backups/components/BackupsView';
 import { ImportView } from '../import/components/ImportView';
+import { SitesView } from '../sites/components/SitesView';
 import { useMapRoute } from '../maps/lib/useMapRoute';
 
 /**
@@ -97,6 +98,7 @@ export function AppShell() {
             {view === 'backups' && <BackupsView />}
             {view === 'settings' && <SettingsView />}
             {view === 'import' && <ImportView />}
+            {view === 'sites' && <SitesView />}
         </main>
     );
 

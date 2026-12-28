@@ -11,6 +11,7 @@ use App\Models\Link;
 use App\Models\MapNote;
 use App\Models\MapShare;
 use App\Support\DeviceGeo;
+use App\Support\PausedDeviceSettings;
 use App\Support\MapDetail;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -108,6 +109,10 @@ class PublicWallController extends Controller
 
         $deviceIds = $share->map->positions()->pluck('device_id');
         $devices = Device::whereIn('id', $deviceIds)->get();
+        // Paused devices: shown with the paused look, unless an admin has hidden them from wallboards.
+        if (! app(PausedDeviceSettings::class)->showOnWallboards()) {
+            $devices = $devices->reject(fn (Device $d) => $d->displaysAsPaused())->values();
+        }
 
         $geo = $share->showsGeo();
         if ($geo) {
@@ -121,6 +126,8 @@ class PublicWallController extends Controller
             // Deliberately NOT mgmt_ip - a public link must not leak internal addressing.
             'mgmt_ip' => null,
             'status' => $d->status->value,
+            'paused' => $d->displaysAsPaused(),
+            'paused_at' => $d->paused_at?->toIso8601String(),
             'map_x' => $d->map_x,
             'map_y' => $d->map_y,
             'device_type' => $d->device_type?->value ?? 'unknown',

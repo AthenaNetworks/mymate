@@ -7,7 +7,7 @@ import { isWall } from './wall';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
+export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import' | 'sites';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -93,6 +93,7 @@ const VIEW_TO_PATH: Record<View, string> = {
     backups: '/backups',
     settings: '/settings',
     import: '/import',
+    sites: '/sites', // also /sites/suggested, /sites/unsited and /sites/{id}, see SITES_PAGE
 };
 
 // The full device page (/devices/{id}, /devices/{id}/ports/{ifId}) carries ids in its path,
@@ -104,6 +105,9 @@ const DEVICE_PAGE = /^\/devices\/\d+(\/ports\/\d+)?$/;
 // old links still open it.
 const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 
+// The Sites page's sub-pages: the suggestions, devices without a site, and one site's page.
+const SITES_PAGE = /^\/sites\/(suggested|unsited|\d+)$/;
+
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
 }
@@ -112,6 +116,7 @@ function pathToView(pathname: string): View {
     const p = normalisePath(pathname);
     if (DEVICE_PAGE.test(p)) return 'device';
     if (MAP_PAGE.test(p)) return 'map';
+    if (SITES_PAGE.test(p)) return 'sites';
     return (Object.keys(VIEW_TO_PATH) as View[]).find((v) => VIEW_TO_PATH[v] === p) ?? 'map';
 }
 
@@ -627,7 +632,9 @@ if (typeof window !== 'undefined') {
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : state.view === 'sites'
+              ? window.location.pathname // keeps /sites/suggested and /sites/{id}
+              : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }
