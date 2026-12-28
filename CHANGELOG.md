@@ -86,6 +86,16 @@ of commit subjects.
 - Smokeshow shows a paused device as paused: its graph says when it was paused and hatches
   the time since (nothing was pinged), "worst first" and the other rankings put it last, and the
   live "now" figure reads paused rather than no reply.
+- Smokeshow has a menu, so there's something to open without setting up a filter: your custom views,
+  quick views (worst right now, internet connections, all routers), every map under its parent, and
+  every site by kind, with a search that also finds devices. Sites and maps list their devices in
+  topology order, each under the one it connects through (from the topology check, else the recorded
+  parent or link), so you can see where trouble starts; devices nothing places come last. Four or more
+  alike devices fold into one graph with their typical latency and the worst loss any of them had,
+  and the arrow beside a device shows only it and what's behind it. Graphs are now thin strips by
+  default, so a whole site nearly fits on a screen: click a name for its full graph, and point at any
+  strip to read every device at that moment. Full graphs and Compact are still there. The map's
+  Smokeshow button opens that map here.
 - Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
   by type, map or name (the same filter alert policies use) and each gets a graph of its median
   latency, coloured by packet loss, over smoke showing how far the readings spread; a moment of

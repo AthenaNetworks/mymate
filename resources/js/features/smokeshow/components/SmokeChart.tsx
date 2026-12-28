@@ -2,7 +2,8 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type PointerEvent as
 import { fmtStamp, fmtTick, fmtValue } from '../../device-page/lib/format';
 import { setHoverTime, useHoverTime } from '../../device-page/lib/hoverSync';
 import { svgPoint } from '../../../lib/svgPoint';
-import { LOSS_BANDS, lossBand, type SmokeData, type SmokeStep } from '../lib/smoke';
+import { LOSS_BANDS, type SmokeData } from '../lib/smoke';
+import { smokePaths } from '../lib/smokePaths';
 
 /**
  * A Smokeping-style graph: the median latency as a line coloured by packet loss, over grey smoke
@@ -16,9 +17,7 @@ const PAD = { t: 8, r: 8, b: 22, l: 56 };
 const axis = (a: number) => `rgb(var(--graph-axis) / ${a})`;
 const DOWN = '#f43f5e';
 /** The loss markers: the narrowest a column and a block are drawn, and the block's height, in px. */
-const COLUMN_MIN = 5;
-const BLOCK_MIN = 3;
-const BLOCK_H = 6;
+const MARKS = { column: 5, block: 3, blockH: 6 };
 
 interface Props {
     data: SmokeData | null;
@@ -33,22 +32,6 @@ interface Props {
     pausedFrom?: number | null;
     pausedLabel?: string;
     onZoom: (fromMs: number, toMs: number) => void;
-}
-
-/** The outline of a band between two values of each step, split where nothing answered. */
-function band(steps: SmokeStep[], x: (t: number) => string, y: (v: number) => string, stepMs: number, lo: keyof SmokeStep, hi: keyof SmokeStep): string {
-    let d = '';
-    for (let i = 0; i < steps.length; i++) {
-        if (steps[i].median === null) continue;
-        let j = i;
-        while (j + 1 < steps.length && steps[j + 1].median !== null) j++;
-        d += `M${x(steps[i].t)} ${y(steps[i][hi] as number)}`;
-        for (let k = i; k <= j; k++) d += `V${y(steps[k][hi] as number)}H${x(steps[k].t + stepMs)}`;
-        for (let k = j; k >= i; k--) d += `V${y(steps[k][lo] as number)}H${x(steps[k].t)}`;
-        d += 'Z';
-        i = j;
-    }
-    return d;
 }
 
 export function SmokeChart({ data, from, to, height: H, top, lossColumns = true, label, message, pausedFrom = null, pausedLabel, onZoom }: Props) {
@@ -73,40 +56,10 @@ export function SmokeChart({ data, from, to, height: H, top, lossColumns = true,
     const yMax = top ?? data?.top ?? 1;
     const tAt = (px: number) => from + ((px - PAD.l) / plotW) * span;
 
-    const paths = useMemo(() => {
-        if (!data) return null;
-        const { steps, stepMs } = data;
-        const x = (t: number) => (PAD.l + ((t - from) / span) * plotW).toFixed(1);
-        const y = (v: number) => (PAD.t + (1 - Math.min(v, yMax) / yMax) * plotH).toFixed(1);
-        const medians = LOSS_BANDS.map(() => '');
-        // A step with loss also gets a faint column and a block on the 0 line in its loss colour,
-        // a few pixels wide at least: a step can be a pixel wide, and its dash of line is easy to miss.
-        const columns = LOSS_BANDS.map(() => '');
-        const blocks = LOSS_BANDS.map(() => '');
-        const stepW = (stepMs / span) * plotW;
-        const base = PAD.t + plotH;
-        let down = '';
-        for (const s of steps) {
-            const band = lossBand(s.loss ?? 0);
-            if (s.median !== null) medians[band] += `M${x(s.t)} ${y(s.median)}H${x(s.t + stepMs)}`;
-            else if (s.loss !== null) down += `M${x(s.t)} ${PAD.t}H${x(s.t + stepMs)}V${base}H${x(s.t)}Z`;
-            if (!s.loss) continue;
-            const mid = PAD.l + ((s.t + stepMs / 2 - from) / span) * plotW;
-            const col = Math.max(stepW, COLUMN_MIN);
-            const blk = Math.max(stepW, BLOCK_MIN);
-            if (s.median !== null) columns[band] += `M${(mid - col / 2).toFixed(1)} ${PAD.t}h${col.toFixed(1)}V${base}h${(-col).toFixed(1)}Z`;
-            blocks[band] += `M${(mid - blk / 2).toFixed(1)} ${base - BLOCK_H}h${blk.toFixed(1)}v${BLOCK_H}h${(-blk).toFixed(1)}Z`;
-        }
-        return {
-            outer: band(steps, x, y, stepMs, 'low', 'high'),
-            whole: band(steps, x, y, stepMs, 'min', 'max'),
-            half: band(steps, x, y, stepMs, 'q1', 'q3'),
-            medians,
-            columns,
-            blocks,
-            down,
-        };
-    }, [data, from, span, plotW, plotH, yMax]);
+    const paths = useMemo(
+        () => (data ? smokePaths(data, from, span, { l: PAD.l, t: PAD.t, w: plotW, h: plotH }, yMax, MARKS) : null),
+        [data, from, span, plotW, plotH, yMax],
+    );
 
     const ticks = useMemo(() => {
         const n = Math.max(2, Math.min(8, Math.floor(plotW / 110)));

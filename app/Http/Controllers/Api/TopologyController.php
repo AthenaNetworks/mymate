@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 class TopologyController extends Controller
 {
     /** The scheduled check leaves every device's result here for the lists. Renamed when their shape changes. */
-    public const CACHE_KEY = 'topology:results:2';
+    public const CACHE_KEY = 'topology:results:3';
 
     public const CACHE_SECONDS = 1500;
 

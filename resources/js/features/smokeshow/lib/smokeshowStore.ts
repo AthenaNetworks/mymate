@@ -11,16 +11,17 @@ export interface Smokeshow {
     scope: FullScope;
 }
 
-export type SmokeSort = 'worst' | 'latency' | 'jitter' | 'name';
-export type SmokeLayout = 'rows' | 'compact';
+/** `now` is the order "Worst right now" comes in. */
+export type SmokeSort = 'topology' | 'now' | 'worst' | 'latency' | 'jitter' | 'name';
+export type SmokeLayout = 'strips' | 'rows' | 'compact';
 
 export const SORTS: { value: SmokeSort; label: string; title: string }[] = [
+    { value: 'topology', label: 'Topology', title: 'Each device under the one it connects through' },
     { value: 'worst', label: 'Worst first', title: 'Most packet loss over the range, then highest latency' },
     { value: 'latency', label: 'Highest latency', title: 'Highest average latency over the range' },
     { value: 'jitter', label: 'Most jitter', title: 'Highest average jitter over the range' },
     { value: 'name', label: 'Name', title: 'By name, A to Z' },
 ];
-export const PAGE_SIZES = [5, 10, 25, 50];
 export const RANGES: { key: string; seconds: number }[] = [
     { key: '6h', seconds: 21_600 },
     { key: '24h', seconds: 86_400 },
@@ -30,11 +31,11 @@ export const RANGES: { key: string; seconds: number }[] = [
 ];
 
 export interface SmokePrefs {
-    layout: SmokeLayout;
+    show: SmokeLayout;
     sameScale: boolean;
     lossColumns: boolean; // a faint column behind each step with packet loss
-    perPage: number;
-    sort: SmokeSort;
+    sort: SmokeSort; // of custom smokeshows and quick views
+    placeSort: SmokeSort; // of sites and maps
     range: string;
 }
 
@@ -44,7 +45,7 @@ export interface SmokeState {
 }
 
 export const STORAGE_KEY = 'mymate.smokeshow.v1';
-const DEFAULT_PREFS: SmokePrefs = { layout: 'rows', sameScale: false, lossColumns: true, perPage: 5, sort: 'worst', range: '24h' };
+const DEFAULT_PREFS: SmokePrefs = { show: 'strips', sameScale: false, lossColumns: true, sort: 'worst', placeSort: 'topology', range: '24h' };
 const NAME_MAX = 80;
 const LIST_MAX = 500;
 
@@ -67,6 +68,8 @@ export function readScope(raw: unknown): FullScope | null {
     const scope: FullScope = { type: 'combination', include: side(raw.include), exclude: side(raw.exclude) };
     return isFleetWide(scope) ? null : scope;
 }
+
+const readSort = (v: unknown, fallback: SmokeSort): SmokeSort => SORTS.find((s) => s.value === v)?.value ?? fallback;
 
 export function cleanName(raw: unknown): string {
     return typeof raw === 'string' ? raw.trim().slice(0, NAME_MAX) : '';
@@ -97,11 +100,11 @@ export function readState(): SmokeState {
     return {
         shows,
         prefs: {
-            layout: p.layout === 'compact' ? 'compact' : DEFAULT_PREFS.layout,
+            show: p.show === 'rows' || p.show === 'compact' ? p.show : DEFAULT_PREFS.show,
             sameScale: p.sameScale === true,
             lossColumns: p.lossColumns !== false, // on unless turned off, so older saved prefs keep them
-            perPage: PAGE_SIZES.includes(p.perPage as number) ? (p.perPage as number) : DEFAULT_PREFS.perPage,
-            sort: SORTS.some((s) => s.value === p.sort) ? (p.sort as SmokeSort) : DEFAULT_PREFS.sort,
+            sort: readSort(p.sort, DEFAULT_PREFS.sort),
+            placeSort: readSort(p.placeSort, DEFAULT_PREFS.placeSort),
             range: RANGES.some((x) => x.key === p.range) ? (p.range as string) : DEFAULT_PREFS.range,
         },
     };

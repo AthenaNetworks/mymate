@@ -1,34 +1,89 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { fetchDevicePage } from '../../devices/api/getDevices';
-import { fetchHistory } from '../../device-page/api/devicePage';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { apiClient } from '../../../lib/apiClient';
+import { devicePageKeys, fetchHistory, type HistoryParams, type HistoryResult } from '../../device-page/api/devicePage';
 import type { GraphRange } from '../../device-page/lib/range';
 import type { FullScope } from '../../../lib/scope';
-import type { Device } from '../../../types';
+import type { Device, DeviceType } from '../../../types';
+import type { Place, QuickView } from '../lib/place';
 import type { SmokeSort } from '../lib/smokeshowStore';
 
-// Everything here reads endpoints other pages already use: the device list (which takes the
-// filter) and each device's ping history.
+// The menu and the devices come from Smokeshow's own endpoints, which know each device's place in
+// the topology. The graphs read the ping history every other page uses.
 
-const PER_PAGE = 200; // the device list's limit
+/** A device with its place: the nearest one above it that's also shown, and the port it's on there. */
+export interface SmokeDevice extends Device {
+    tree_parent_id: number | null;
+    tree_port: string | null;
+}
 
-/** Every device the filter matches, of those this viewer can see. */
-export function useSmokeDevices(scope: FullScope | null) {
+export interface MenuEntry {
+    id: number;
+    name: string;
+    count: number;
+    down: number;
+}
+
+export interface SmokeMenuData {
+    quick: Record<QuickView, number | null>;
+    maps: (MenuEntry & { parent_map_id: number | null })[];
+    kinds: { key: string; label: string; sites: MenuEntry[] }[];
+}
+
+export function useSmokeMenu() {
     return useQuery({
-        queryKey: ['smokeshow', 'devices', scope],
-        queryFn: async (): Promise<Device[]> => {
-            const out = new Map<number, Device>();
-            for (let page = 1, last = 1; page <= last; page++) {
-                const r = await fetchDevicePage({ scope: scope as FullScope, fields: 'summary', per_page: PER_PAGE, page });
-                for (const d of r.data) out.set(d.id, d);
-                last = r.meta.last_page;
-            }
-            return [...out.values()];
-        },
-        enabled: scope !== null,
+        queryKey: ['smokeshow', 'menu'],
+        queryFn: async (): Promise<SmokeMenuData> => (await apiClient.get<{ data: SmokeMenuData }>('/smokeshow/menu')).data.data,
         refetchInterval: 60_000,
     });
 }
+
+/** The devices of a place, or every one a custom smokeshow's filter matches. */
+export function useSmokeDevices(of: Place | FullScope) {
+    const params = 'kind' in of ? { [of.kind]: of.id } : { scope: JSON.stringify(of) };
+    return useQuery({
+        queryKey: ['smokeshow', 'devices', params],
+        queryFn: async () => (await apiClient.get<{ data: { name: string | null; devices: SmokeDevice[] } }>('/smokeshow/devices', { params })).data.data,
+        // The worst ones change all the time: slowly enough here to read the graphs.
+        refetchInterval: 'kind' in of && of.id === 'worst' ? 5 * 60_000 : 60_000,
+    });
+}
+
+export interface FoundDevice {
+    id: number;
+    name: string;
+    device_type: DeviceType;
+    site: { id: number; name: string } | null;
+}
+
+export function useSmokeSearch(q: string) {
+    return useQuery({
+        queryKey: ['smokeshow', 'search', q],
+        enabled: q.length >= 2,
+        placeholderData: keepPreviousData,
+        queryFn: async () => (await apiClient.get<{ data: FoundDevice[]; meta: { more: boolean } }>('/smokeshow/search', { params: { q } })).data,
+    });
+}
+
+/** The ping history of a device, or of several alike ones as one graph. Only fetched while `enabled`. */
+export function useSmokeHistory(ids: number[], q: HistoryParams, enabled: boolean, live: boolean) {
+    const one = ids.length === 1;
+    return useQuery({
+        queryKey: one ? devicePageKeys.history(ids[0], q) : ['smokeshow', 'group', ids, q],
+        queryFn: async (): Promise<GroupHistory> => {
+            if (one) return fetchHistory(ids[0], q);
+            const params = { ids: ids.join(','), from: new Date(q.from * 1000).toISOString(), to: new Date(q.to * 1000).toISOString(), points: q.points };
+            return (await apiClient.get<{ data: GroupHistory }>('/smokeshow/group-history', { params })).data.data;
+        },
+        enabled,
+        placeholderData: keepPreviousData,
+        staleTime: 30_000,
+        refetchInterval: live && enabled ? 60_000 : false,
+    });
+}
+
+/** `worst`: the device that lost the most, when it's several. */
+type GroupHistory = HistoryResult & { worst?: { device_id: number; loss_pct: number } | null };
 
 /** A device's averages over the range; a null latency means it never answered. */
 export interface SmokeRank {
@@ -87,12 +142,13 @@ const byName = (a: Device, b: Device) => a.name.localeCompare(b.name, undefined,
 
 /**
  * The devices in the chosen order. One that never answered in the range has nothing to draw, so
- * every sort but Name puts those last instead of filling the first page with empty graphs.
+ * every sort but Name puts those last instead of starting with empty graphs. `now` keeps the order they came in.
  */
-export function sortDevices(devices: Device[], ranks: Map<number, SmokeRank> | undefined, sort: SmokeSort): Device[] {
+export function sortDevices<T extends Device>(devices: T[], ranks: Map<number, SmokeRank> | undefined, sort: SmokeSort): T[] {
+    if (sort === 'now') return devices;
     const list = [...devices].sort(byName);
     if (sort === 'name' || !ranks) return list;
-    const keys = (d: Device): number[] => {
+    const keys = (d: T): number[] => {
         if (d.paused) return [2, 0, 0]; // paused: its figures stop at the pause, so it goes last
         const r = ranks.get(d.id);
         if (!r || r.rtt === null) return [1, 0, 0];

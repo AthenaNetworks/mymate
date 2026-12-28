@@ -2185,6 +2185,86 @@ paths:
                       read_to: { type: string, format: date-time, nullable: true, description: "The newest MAC table used" }
         "403": { description: A restricted operator. }
         "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/menu:
+    get:
+      tags: [Devices]
+      summary: What Smokeshow can show
+      description: >-
+        Maps, sites by kind and quick views, with how many pinged devices each has and how many are down
+        (paused ones never count as down). Sites and maps with none are left out, and a map of
+        maps counts the devices on the maps under it. A restricted operator gets their
+        own maps and no sites.
+      responses:
+        "200":
+          description: The menu.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      quick: { type: object, properties: { worst: { type: integer, nullable: true }, internet: { type: integer }, routers: { type: integer } } }
+                      maps:
+                        type: array
+                        items: { type: object, properties: { id: { type: integer }, name: { type: string }, parent_map_id: { type: integer, nullable: true }, count: { type: integer }, down: { type: integer } } }
+                      kinds:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: { type: string }
+                            label: { type: string }
+                            sites: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string }, count: { type: integer }, down: { type: integer } } } }
+  /smokeshow/devices:
+    get:
+      tags: [Devices]
+      summary: Devices for Smokeshow, with their place in the topology
+      description: >-
+        Give one of site, map, device, quick or scope. A map with no devices of its own gives those on the
+        maps under it; a device gives itself and everything behind it. `worst` is the 25 devices losing the
+        most packets over the last 30 minutes, then the slowest, worst first; the rest are by name.
+      parameters:
+        - { name: site, in: query, schema: { type: integer }, description: Not open to restricted operators }
+        - { name: map, in: query, schema: { type: integer } }
+        - { name: device, in: query, schema: { type: integer } }
+        - { name: quick, in: query, schema: { type: string, enum: [worst, internet, routers] } }
+        - { name: scope, in: query, schema: { type: string }, description: "An include / exclude filter as JSON, as for GET /devices" }
+      responses:
+        "200":
+          description: >-
+            Device summaries (GET /devices with fields=summary) plus `tree_parent_id`, the nearest device above
+            it that's also in the list (null at the top or when nothing says), and `tree_port`, the port it's on there.
+        "403": { description: A restricted operator asking for a site. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/search:
+    get:
+      tags: [Devices]
+      summary: Find a device for Smokeshow
+      description: Pinged devices by name or address, at most 20, each with its site (never for a restricted operator).
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "Devices (id, name, device_type, site), and `meta.more` when there are others." }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/group-history:
+    get:
+      tags: [Devices]
+      summary: Several devices' ping history as one
+      description: >-
+        At each step, the median of the devices' latency and the worst packet loss any of them had. The shape is
+        GET /devices/{id}/history's for the ping family, plus `worst`: the device with the highest average loss,
+        which is also what the loss series' average is.
+      parameters:
+        - { name: ids, in: query, required: true, schema: { type: string, example: "4,8,15" } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: points, in: query, schema: { type: integer, minimum: 10, maximum: 2000 } }
+      responses:
+        "200": { description: The combined history. }
+        "404": { description: None of the devices exist or can be seen. }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /site-suggestions:
     get:
       tags: [Sites]

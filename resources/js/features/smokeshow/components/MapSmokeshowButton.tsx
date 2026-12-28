@@ -1,20 +1,13 @@
 import { useEffect } from 'react';
 import { Wind } from '@phosphor-icons/react';
-import { toCombination } from '../../../lib/scope';
 import { navigateTo, useActiveMapId } from '../../../lib/shellStore';
 import type { NetworkMap } from '../../../types';
 import { useMaps } from '../../maps/api/maps';
-import { readState, sameScope, showQuery } from '../lib/smokeshowStore';
+import { placeKey } from '../lib/place';
 
-/**
- * Open Smokeshow on a map's devices. It's an ordinary smokeshow link, so nothing is saved unless
- * the operator asks to; one they already saved with the same filter opens instead.
- */
+/** Open Smokeshow on a map's devices, in topology order. */
 export function openMapSmokeshow(map: NetworkMap): void {
-    // A map of maps has no devices of its own, so show the ones on the maps under it.
-    const scope = toCombination({ type: 'combination', include: { map_ids: [map.id], submaps: map.device_count === 0 } });
-    const show = readState().shows.find((s) => sameScope(s.scope, scope)) ?? { id: 'link', name: map.name, scope };
-    navigateTo(`/smokeshow?${new URLSearchParams(showQuery(show))}`);
+    navigateTo(`/smokeshow?view=${placeKey({ kind: 'map', id: map.id })}`);
 }
 
 function typing(target: EventTarget | null): boolean {

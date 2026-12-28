@@ -72,7 +72,7 @@ class CheckTopology
         });
     }
 
-    /** @return array<int, array{result: string, extra: int, read_at: ?string}> every device's result, for the lists of sites and maps */
+    /** @return array<int, array{result: string, extra: int, read_at: ?string, parent: ?int, port: ?string}> every device's result, for the lists of sites and maps */
     public function resultsByDevice(): array
     {
         $out = [];
@@ -80,7 +80,12 @@ class CheckTopology
             $check = $this->group($key)->run();
             foreach ($check['devices'] as $r) {
                 $extra = count(array_filter(array_column($r['recorded']['links'], 'extra')));
-                $out[$r['id']] = ['result' => $r['result'], 'extra' => $extra, 'read_at' => $check['read_to']];
+                $out[$r['id']] = [
+                    'result' => $r['result'], 'extra' => $extra, 'read_at' => $check['read_to'],
+                    // Its place in the tree, for Smokeshow's order (App\Support\SmokeTree).
+                    'parent' => $r['tree_parent_id'],
+                    'port' => $r['tree_parent_id'] !== null && $r['tree_parent_id'] === ($r['found']['device']['id'] ?? null) ? $r['found']['port'] : null,
+                ];
             }
         }
 
@@ -91,7 +96,7 @@ class CheckTopology
      * Check every group and count how many reads in a row put each device in the same place.
      * Reading the same tables twice counts once.
      *
-     * @return array<int, array{result: string, extra: int, read_at: ?string}> device => its result
+     * @return array<int, array{result: string, extra: int, read_at: ?string, parent: ?int, port: ?string}> device => its result
      */
     public function record(): array
     {

@@ -58,6 +58,7 @@ use App\Http\Controllers\Api\SyslogController;
 use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
+use App\Http\Controllers\Api\SmokeshowController;
 use App\Http\Controllers\Api\TopologyController;
 use App\Http\Controllers\Api\TraceController;
 use App\Http\Controllers\Api\UpdateCheckController;
@@ -548,6 +549,12 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // The Topologies page: recorded parents and links checked against what the network reports.
     Route::get('topologies', [TopologyController::class, 'index'])->name('topologies.index');
     Route::get('topologies/check', [TopologyController::class, 'show'])->name('topologies.check');
+    // The Smokeshow page: its menu, the devices of what's picked there in topology order, finding one,
+    // and alike devices as one graph.
+    Route::get('smokeshow/menu', [SmokeshowController::class, 'menu'])->name('smokeshow.menu');
+    Route::get('smokeshow/devices', [SmokeshowController::class, 'devices'])->name('smokeshow.devices');
+    Route::get('smokeshow/search', [SmokeshowController::class, 'search'])->name('smokeshow.search');
+    Route::get('smokeshow/group-history', [SmokeshowController::class, 'groupHistory'])->name('smokeshow.group-history');
     // Sites to create from the groupings SiteGroups makes (admin-only, reads too).
     Route::get('site-suggestions', [SiteSuggestionController::class, 'index'])->name('site-suggestions.index');
     Route::post('site-suggestions/apply', [SiteSuggestionController::class, 'apply'])->name('site-suggestions.apply');
