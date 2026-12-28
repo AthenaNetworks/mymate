@@ -163,4 +163,72 @@ final class Upstreams
 
         return $best;
     }
+
+    /**
+     * A test of whether every way up from a device is cut, i.e. each of its upstreams is down or
+     * cut off itself. A device with no upstream is never cut off. Memoised across devices, and a
+     * loop reads as not cut (so it can only ever let an alert through, never hide one).
+     *
+     * @param  array<int, mixed>  $down  ids of the devices that are down, as keys
+     * @return \Closure(int): bool
+     */
+    public function cutOff(array $down): \Closure
+    {
+        $memo = [];
+        $cut = function (int $id) use (&$cut, &$memo, $down): bool {
+            if (isset($memo[$id])) {
+                return $memo[$id];
+            }
+            $memo[$id] = false; // cycle guard
+            $ups = $this->of($id);
+            if ($ups === []) {
+                return false;
+            }
+            foreach ($ups as $u) {
+                if (! array_key_exists($u, $down) && ! $cut($u)) {
+                    return false; // a way up is still open
+                }
+            }
+
+            return $memo[$id] = true;
+        };
+
+        return $cut;
+    }
+
+    /**
+     * The devices a device holds back while it's down: those below it with no other way up, given
+     * what else is down. The device itself counts as down, so the answer is the same just after
+     * it recovers.
+     *
+     * @param  array<int, mixed>  $down  ids of the devices that are down, as keys
+     * @return list<int>
+     */
+    public function heldBackBy(int $id, array $down): array
+    {
+        $below = [];
+        foreach ($this->up as $child => $ups) {
+            foreach ($ups as $u) {
+                $below[$u][] = $child;
+            }
+        }
+        $cut = $this->cutOff([$id => true] + $down);
+        $seen = [$id => true];
+        $queue = $below[$id] ?? [];
+        $out = [];
+        for ($i = 0; $i < count($queue); $i++) {
+            $cur = $queue[$i];
+            if (isset($seen[$cur])) {
+                continue;
+            }
+            $seen[$cur] = true;
+            if (! $cut($cur)) {
+                continue; // still reachable another way, and so is what's below it through it
+            }
+            $out[] = $cur;
+            array_push($queue, ...($below[$cur] ?? []));
+        }
+
+        return $out;
+    }
 }

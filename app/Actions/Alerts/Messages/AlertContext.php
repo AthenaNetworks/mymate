@@ -3,11 +3,13 @@
 namespace App\Actions\Alerts\Messages;
 
 use App\Enums\AlertCondition;
+use App\Enums\DeviceStatus;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\Device;
 use App\Models\Link;
 use App\Support\AlertMessageSettings;
+use App\Support\Upstreams;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -66,7 +68,7 @@ class AlertContext
 
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
-        return $context + $this->dependents($suppressing ? $device : null);
+        return $context + $this->dependents($suppressing ? $device : null, (bool) ($policy->params['use_links'] ?? false));
     }
 
     /**
@@ -240,33 +242,21 @@ class AlertContext
     }
 
     /**
-     * The devices behind this one on the parent chain (children, their children, ...), which a
-     * device-down policy suppresses while it's down.
+     * The devices a device-down policy holds back while this one is down: those behind it on the
+     * parent chain, and with the policy's use_links also those cut off through map links (see
+     * {@see Upstreams}, which the alert evaluator uses for the same decision).
      *
      * @return array<string, mixed>
      */
-    private function dependents(?Device $device): array
+    private function dependents(?Device $device, bool $useLinks = false): array
     {
         $empty = ['dependents' => [], 'dependents_count' => 0, 'dependents_down' => 0, 'dependents_up' => 0, 'suppressing' => false];
         if ($device === null) {
             return $empty;
         }
-        $children = [];
-        foreach (Device::whereNotNull('parent_device_id')->get(['id', 'parent_device_id']) as $d) {
-            $children[$d->parent_device_id][] = $d->id;
-        }
-        $seen = [$device->id => true];
-        $queue = $children[$device->id] ?? [];
-        $ids = [];
-        while ($queue !== []) {
-            $id = array_shift($queue);
-            if (isset($seen[$id])) {
-                continue; // a parent cycle
-            }
-            $seen[$id] = true;
-            $ids[] = $id;
-            array_push($queue, ...($children[$id] ?? []));
-        }
+        $ids = $useLinks
+            ? Upstreams::build()->heldBackBy($device->id, self::downIds())
+            : $this->descendants($device->id);
         if ($ids === []) {
             return ['suppressing' => true] + $empty;
         }
@@ -284,6 +274,40 @@ class AlertContext
             'dependents_up' => $rows->count() - $down,
             'suppressing' => true,
         ];
+    }
+
+    /**
+     * What's down now, as keys. Not the paused ones: their status is only the last thing they read
+     * before they were paused, so they don't cut anything off.
+     *
+     * @return array<int, mixed>
+     */
+    private static function downIds(): array
+    {
+        return Device::where('status', DeviceStatus::Down)->get(['id', 'monitored'])
+            ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->pluck('id')->flip()->all();
+    }
+
+    /** Every device below this one on the parent chain, cycle-guarded. @return list<int> */
+    private function descendants(int $id): array
+    {
+        $children = [];
+        foreach (Device::whereNotNull('parent_device_id')->toBase()->get(['id', 'parent_device_id']) as $d) {
+            $children[$d->parent_device_id][] = (int) $d->id;
+        }
+        $seen = [$id => true];
+        $queue = $children[$id] ?? [];
+        $ids = [];
+        for ($i = 0; $i < count($queue); $i++) {
+            if (isset($seen[$queue[$i]])) {
+                continue; // a parent cycle
+            }
+            $seen[$queue[$i]] = true;
+            $ids[] = $queue[$i];
+            array_push($queue, ...($children[$queue[$i]] ?? []));
+        }
+
+        return $ids;
     }
 
     private static function isDown(Device $d): bool
