@@ -21,7 +21,7 @@ export function SiteSuggestionsList() {
     const apply = useApplySuggestions();
     const [q, setQ] = useState('');
     const [foundBy, setFoundBy] = useState<'' | SiteSuggestion['found_by']>('');
-    const [minDevices, setMinDevices] = useState(3);
+    const [minDevices, setMinDevices] = useState(1);
     const [limit, setLimit] = useState(PAGE);
     const [names, setNames] = useState<Record<string, string>>({});
     const [selected, setSelected] = useState<string[]>([]);

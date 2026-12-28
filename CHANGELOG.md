@@ -54,6 +54,8 @@ of commit subjects.
   behind each router, then the address range they share) as sites to create, named from the
   router. Several can be merged into one site, and devices that lean towards an existing site are
   offered to it. Nothing changes until you create them.
+  Every suggestion is listed to start with, largest first; "At least" cuts it to groups of 3 or 10
+  devices and up.
 - Site kinds are now defined in Settings > Sites: add, rename, reorder and remove them (Other, and
   any kind a site still is, can't be removed). They start as Tower, Cabinet, POP, Office, Data
   center and Other; existing sites keep their kind. The CSV import accepts a kind's name or key.
