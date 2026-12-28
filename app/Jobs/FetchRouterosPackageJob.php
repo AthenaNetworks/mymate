@@ -22,7 +22,9 @@ class FetchRouterosPackageJob implements ShouldQueue
 
     public function __construct(public string $version, public string $arch, public ?string $channel = null)
     {
-        $this->onQueue('default');
+        // Long queue: at up to 10 minutes this outlasts the 90s retry_after of `default`, where a slow
+        // download was handed to a second worker and marked failed while still running.
+        $this->onQueue('upgrade');
     }
 
     public function handle(FetchRouterosPackage $fetch): void

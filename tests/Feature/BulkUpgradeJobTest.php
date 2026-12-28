@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\BulkUpgradeJob;
+use App\Jobs\FetchRouterosPackageJob;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Tests\TestCase;
 
@@ -36,5 +37,14 @@ class BulkUpgradeJobTest extends TestCase
             $this->assertGreaterThan($supervisor['timeout'], $retryAfter, $name);
         }
         $this->assertGreaterThan((new BulkUpgradeJob(range(1, 500)))->timeout, $retryAfter);
+    }
+
+    public function test_the_package_download_runs_on_a_long_queue(): void
+    {
+        $job = new FetchRouterosPackageJob('7.15.3', 'arm');
+        $supervisor = collect(config('horizon.defaults'))->first(fn (array $s) => in_array($job->queue, $s['queue'], true));
+
+        $this->assertNotNull($supervisor);
+        $this->assertGreaterThan($job->timeout, config("queue.connections.{$supervisor['connection']}.retry_after"));
     }
 }

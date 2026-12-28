@@ -135,7 +135,7 @@ class RouterosPackageTest extends TestCase
             ->assertStatus(202)
             ->assertJsonPath('data.version', '7.15.3');
 
-        Queue::assertPushed(FetchRouterosPackageJob::class);
+        Queue::assertPushedOn('upgrade', FetchRouterosPackageJob::class);
     }
 
     public function test_fetch_endpoint_rejects_a_bad_arch(): void
