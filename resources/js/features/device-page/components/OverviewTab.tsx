@@ -213,6 +213,7 @@ export function OverviewTab({ device, summary }: { device: Device; summary: Devi
                                             {a.policy_name ? `${a.policy_name} - ` : ''}
                                             {a.status === 'resolving' ? 'clearing, ' : ''}fired {relativeTime(a.fired_at)}
                                             {a.acknowledged ? ' - acknowledged' : ''}
+                                            {a.held ? ' - not sent, alerts suppressed' : ''}
                                         </p>
                                     </div>
                                 </li>

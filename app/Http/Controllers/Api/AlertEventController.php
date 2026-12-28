@@ -19,12 +19,14 @@ class AlertEventController extends Controller
 
         return AlertEventResource::collection(
             AlertEvent::with(['policy:id,name,condition', 'acknowledgedBy:id,name'])
+                ->notHeld() // those are listed with their alert suppressed device
                 ->when(
                     $status === 'firing' || $status === 'resolved',
                     fn ($q) => $q->where('status', $status),
                     fn ($q) => $q->where('status', '!=', 'pending'), // hide breaches that haven't fired yet
                 )
-                ->latest('fired_at')
+                // One that was held and then sent counts from when it was sent.
+                ->orderByRaw('coalesce(released_at, fired_at) desc')
                 ->limit(200)
                 ->get(),
         );

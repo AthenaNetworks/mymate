@@ -89,7 +89,7 @@ class DeviceController extends Controller
 
         $summary = ($v['fields'] ?? 'full') === 'summary';
         $query = Device::query()
-            ->with($summary ? ['parent:id,name'] : ['parent:id,name', 'site'])
+            ->with($summary ? ['parent:id,name'] : ['parent:id,name', 'site', 'alertSuppression'])
             ->withCount('mapPositions');
         $this->filter($query, $v);
         $this->sort($query, $v['sort'] ?? 'name');
@@ -268,7 +268,7 @@ class DeviceController extends Controller
 
     public function show(Device $device): DeviceResource
     {
-        $device->loadMissing('parent', 'site')->loadCount('mapPositions');
+        $device->loadMissing('parent', 'site', 'alertSuppression')->loadCount('mapPositions');
         DeviceGeo::apply([$device], loadAncestors: true);
 
         return new DeviceResource($device);
@@ -276,7 +276,7 @@ class DeviceController extends Controller
 
     public function update(UpdateDeviceRequest $request, Device $device, UpdateDevice $updateDevice): DeviceResource
     {
-        $device = $updateDevice($device, $request->validated())->loadMissing('parent', 'site');
+        $device = $updateDevice($device, $request->validated())->loadMissing('parent', 'site', 'alertSuppression');
         DeviceGeo::apply([$device], loadAncestors: true);
 
         return new DeviceResource($device);

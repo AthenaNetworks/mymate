@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Actions\Devices\FetchMikrotikIcon;
+use App\Enums\AlertCondition;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\LinkResource;
 use App\Models\Device;
@@ -10,6 +11,7 @@ use App\Models\ImageAsset;
 use App\Models\Link;
 use App\Models\MapNote;
 use App\Models\MapShare;
+use App\Support\AlertSuppressionSettings;
 use App\Support\DeviceGeo;
 use App\Support\MapDetail;
 use Illuminate\Database\Eloquent\Collection;
@@ -102,12 +104,13 @@ class PublicWallController extends Controller
     }
 
     /** The devices on this map, reduced to the fields the wallboard renders. Never any secrets. */
-    public function devices(string $token): JsonResponse
+    public function devices(string $token, AlertSuppressionSettings $suppression): JsonResponse
     {
         $share = $this->share($token);
 
         $deviceIds = $share->map->positions()->pluck('device_id');
-        $devices = Device::whereIn('id', $deviceIds)->get();
+        $devices = Device::whereIn('id', $deviceIds)->with('alertSuppression')->get();
+        $heldByDefault = $suppression->conditions();
 
         $geo = $share->showsGeo();
         if ($geo) {
@@ -135,6 +138,10 @@ class PublicWallController extends Controller
             'loss_pct' => $d->loss_pct,
             'latency_good_ms' => $d->latency_good_ms,
             'latency_bad_ms' => $d->latency_bad_ms,
+            // Alert suppressed: a crossed-out bell, and no sound when its device-down alerts are among
+            // those held. Only yes or no - the reason, the times and who added it stay private.
+            'alerts_suppressed' => $d->alertSuppression !== null,
+            'sounds_off' => (bool) $d->alertSuppression?->holds(AlertCondition::DeviceDown, $heldByDefault),
         ] + ($geo ? [
             // Only on a geo share (GitHub #37), and only the effective position the geo map draws
             // at - not the raw pin, its source, the SNMP coords or the site it came from.
