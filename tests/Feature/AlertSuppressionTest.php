@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\Alerts\EvaluateAlerts;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
+use App\Enums\TransportType;
 use App\Events\AlertStateChanged;
 use App\Events\DeviceStatusChanged;
 use App\Models\AlertEvent;
@@ -20,6 +21,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 /** Alert suppressed devices: alerts recorded but not sent, and what is still sent anyway. */
@@ -164,6 +166,37 @@ class AlertSuppressionTest extends TestCase
         $this->goes($a, DeviceStatus::Down);
         $this->evaluate();
         $this->assertCount(2, $this->sent());
+    }
+
+    public function test_emails_about_suppressed_devices_say_what_happened_in_the_subject(): void
+    {
+        $this->policy->transports()->detach();
+        $this->policy->transports()->attach(AlertTransport::factory()->create(['type' => TransportType::Email, 'config' => ['email' => 'ops@example.test']]));
+        $a = $this->device('ALPHA', ['mgmt_ip' => '10.0.0.1']);
+        $b = $this->device('BRAVO', ['mgmt_ip' => '10.0.0.2']);
+
+        // One device, then the end of its suppression.
+        AlertSuppression::factory()->create(['device_id' => $a->id, 'expires_at' => now()->addMinutes(60)]);
+        $this->travel(1)->minutes();
+        $this->goes($a, DeviceStatus::Down);
+        $this->evaluate();
+        $this->travel(15)->minutes();
+        $this->evaluate();
+        $this->assertSame(['🔴 ALPHA (10.0.0.1) has been down for 15 minutes'], $this->subjects());
+
+        AlertSuppression::factory()->create(['device_id' => $b->id, 'expires_at' => now()->addMinutes(10)]);
+        $this->goes($b, DeviceStatus::Down);
+        $this->evaluate();
+        $this->travel(11)->minutes();
+        $this->evaluate();
+        $this->assertSame('🔔 Alert suppression ended for BRAVO (10.0.0.2), it still has a problem', $this->subjects()[1]);
+    }
+
+    /** @return list<string> the subjects of the emails sent, oldest first */
+    private function subjects(): array
+    {
+        return collect(Mail::mailer()->getSymfonyTransport()->messages())
+            ->map(fn ($m) => (string) $m->getOriginalMessage()->getSubject())->values()->all();
     }
 
     public function test_short_drops_that_share_one_alert_dont_add_up_to_an_outage(): void

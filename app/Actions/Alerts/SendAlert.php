@@ -15,6 +15,7 @@ use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -109,13 +110,18 @@ class SendAlert
      */
     public function sendSustainedOutages(array $items, int $minutes): void
     {
-        $this->sendCombined($items, function (array $events) use ($minutes): string {
+        $this->sendCombined($items, function (array $events) use ($minutes): array {
             $names = self::deviceNames($events);
             $for = $minutes === 1 ? '1 minute' : "{$minutes} minutes";
 
-            return count($names) === 1
-                ? "🔴 {$names[0]} has been down for {$for}. Its alerts are suppressed."
-                : '🔴 '.count($names)." alert suppressed devices have been down for {$for}: ".self::shortList($names, ', ').'.';
+            if (count($names) === 1) {
+                $head = "🔴 {$names[0]} has been down for {$for}";
+
+                return [$head, "{$head}. Its alerts are suppressed."];
+            }
+            $head = '🔴 '.count($names)." alert suppressed devices have been down for {$for}";
+
+            return [$head, "{$head}: ".self::shortList($names, ', ').'.'];
         });
     }
 
@@ -127,7 +133,7 @@ class SendAlert
      */
     public function sendSuppressionEnded(array $items, int $ended): void
     {
-        $this->sendCombined($items, function (array $events) use ($ended): string {
+        $this->sendCombined($items, function (array $events) use ($ended): array {
             $names = self::deviceNames($events);
             $problems = array_values(array_unique(array_map(fn (AlertEvent $e) => $e->message, $events)));
             $total = max($ended, count($names));
@@ -135,7 +141,11 @@ class SendAlert
                 ? "Alert suppression ended for {$names[0]}. It still has a problem:"
                 : "Alert suppression ended for {$total} devices. ".count($names).(count($names) === 1 ? ' still has a problem:' : ' still have a problem:');
 
-            return count($problems) === 1 ? "🔔 {$head} {$problems[0]}" : "🔔 {$head}\n- ".self::shortList($problems, "\n- ");
+            $subject = $total === 1
+                ? "🔔 Alert suppression ended for {$names[0]}, it still has a problem"
+                : "🔔 Alert suppression ended for {$total} devices, ".count($names).(count($names) === 1 ? ' still has a problem' : ' still have a problem');
+
+            return [$subject, count($problems) === 1 ? "🔔 {$head} {$problems[0]}" : "🔔 {$head}\n- ".self::shortList($problems, "\n- ")];
         });
     }
 
@@ -191,7 +201,7 @@ class SendAlert
      * those still get one per alert.
      *
      * @param  list<array{0: AlertPolicy, 1: AlertEvent}>  $items
-     * @param  \Closure(list<AlertEvent>): string  $text
+     * @param  \Closure(list<AlertEvent>): array{0: string, 1: string}  $text  the subject of an email, and the message
      */
     private function sendCombined(array $items, \Closure $text): void
     {
@@ -218,7 +228,8 @@ class SendAlert
                         }
                         $this->deliver($transport, $this->firingText($events[0]), $context);
                     } else {
-                        $this->deliver($transport, $text($events));
+                        [$subject, $message] = $text($events);
+                        $this->deliver($transport, $message, subject: $subject);
                     }
                     AlertEvent::whereKey(array_map(fn (AlertEvent $e) => $e->id, $events))->update(['delivered' => true]);
                 } catch (\Throwable $e) {
@@ -370,19 +381,19 @@ class SendAlert
     /**
      * Send one message through one transport. `config` is the decrypted array. Only the
      * generic Webhook and NOCgenie types carry `$context` (Slack, Teams and Discord reject or ignore
-     * unknown fields, and they're for people, not programs).
+     * unknown fields, and they're for people, not programs). Only an email uses `$subject`.
      *
      * @param  array<string, mixed>|null  $context
      */
-    public function deliver(AlertTransport $transport, string $message, ?array $context = null): void
+    public function deliver(AlertTransport $transport, string $message, ?array $context = null, string $subject = 'My Mate alert'): void
     {
         $config = $transport->config;
 
         match ($transport->type) {
             // Use the operator's SMTP server when configured; else the
             // default mailer (env). apply() returns the mailer name or null (= default).
-            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config): void {
-                $m->to($config['email'])->subject('My Mate alert');
+            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config, $subject): void {
+                $m->to($config['email'])->subject(Str::squish($subject));
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
             // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).
