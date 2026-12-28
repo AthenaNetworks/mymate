@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use App\Actions\Polling\RecordSpeedChange;
 use Database\Factories\NetworkInterfaceFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class NetworkInterface extends Model
 {
@@ -47,8 +49,30 @@ class NetworkInterface extends Model
         'port_counters' => 'array',
     ];
 
+    /**
+     * Port speed history: hooked on the model so discovery, agent results and imports are all
+     * covered. Only a save that touches speed_mbps costs a query.
+     */
+    protected static function booted(): void
+    {
+        static::created(function (NetworkInterface $interface): void {
+            app(RecordSpeedChange::class)($interface);
+        });
+        static::updated(function (NetworkInterface $interface): void {
+            if ($interface->wasChanged('speed_mbps')) {
+                app(RecordSpeedChange::class)($interface);
+            }
+        });
+    }
+
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);
+    }
+
+    /** @return HasMany<InterfaceSpeedChange, $this> */
+    public function speedChanges(): HasMany
+    {
+        return $this->hasMany(InterfaceSpeedChange::class, 'interface_id');
     }
 }

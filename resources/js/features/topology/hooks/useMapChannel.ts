@@ -24,6 +24,7 @@ type DeviceStatusChangedPayload = {
     name?: string;
     previous_status?: DeviceStatus | null;
     monitored?: boolean;
+    alerts_suppressed?: boolean; // alert suppressed device: update the screen, no popup
 };
 
 /**
@@ -130,7 +131,7 @@ export function useMapChannel(
             // device, or the first sweep after a restart), which on a large fleet would fire a
             // notification for every device at once.
             if (prevStatus && prevStatus !== e.status && prevStatus !== 'unknown') {
-                onStatus?.({ id: e.id, name, status: e.status });
+                if (!e.alerts_suppressed) onStatus?.({ id: e.id, name, status: e.status });
                 refreshOutagesSoon();
             }
         });

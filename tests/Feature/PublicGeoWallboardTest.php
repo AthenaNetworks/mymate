@@ -21,10 +21,11 @@ class PublicGeoWallboardTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** The device keys the logical wallboard has always sent - a logical share must not grow. */
+    /** The device keys a logical wallboard sends - nothing geographic, and nothing new by accident. */
     private const LOGICAL_KEYS = [
         'alias', 'id', 'name', 'mgmt_ip', 'status', 'map_x', 'map_y', 'device_type', 'icon', 'icon_color', 'vendor', 'model',
         'cpu_pct', 'mem_used_pct', 'temp_c', 'rtt_ms', 'loss_pct', 'latency_good_ms', 'latency_bad_ms',
+        'alerts_suppressed', 'sounds_off',
     ];
 
     protected function setUp(): void

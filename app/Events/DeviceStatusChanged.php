@@ -2,7 +2,9 @@
 
 namespace App\Events;
 
+use App\Enums\AlertCondition;
 use App\Events\Concerns\ScopableLiveEvent;
+use App\Models\AlertSuppression;
 use App\Models\Device;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
@@ -60,6 +62,8 @@ class DeviceStatusChanged implements ScopableLiveEvent, ShouldBroadcastNow
             'name' => $this->device->name,
             'previous_status' => $this->previousStatus,
             'monitored' => Device::countsAsLive((bool) $this->device->monitored),
+            // Alert suppressed: the map and lists still update, but nobody gets a popup or a sound.
+            'alerts_suppressed' => AlertSuppression::holding($this->device->id, AlertCondition::DeviceDown),
         ];
     }
 }

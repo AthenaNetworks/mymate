@@ -20,7 +20,7 @@ class AlertPolicyController extends Controller
     {
         // firing_count: the list's "N firing" badges, counted here as the events list is capped.
         $policies = AlertPolicy::with('transports:id')
-            ->withCount(['events as firing_count' => fn ($q) => $q->where('status', 'firing')])
+            ->withCount(['events as firing_count' => fn ($q) => $q->where('status', 'firing')->notHeld()])
             ->latest()->get();
         $coverage = ScopeCoverage::forScopes($policies->mapWithKeys(fn (AlertPolicy $p) => [$p->id => $p->scope])->all());
         foreach ($policies as $policy) {

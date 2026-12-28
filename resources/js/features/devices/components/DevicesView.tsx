@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TrashSimple, ArrowRight, ListDashes, DownloadSimple, PencilSimple, Pause, Play, MagnifyingGlass, MapTrifold, CaretLeft, CaretRight, Scroll } from '@phosphor-icons/react';
+import { BellSlash, TrashSimple, ArrowRight, ListDashes, DownloadSimple, PencilSimple, Pause, Play, MagnifyingGlass, MapTrifold, CaretLeft, CaretRight, Scroll } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDeviceStats, useDeviceVersions, type DeviceListParams } from '../api/getDevices';
 import { useDeleteDevice } from '../api/deleteDevice';
 import { useUnplaceDevice } from '../api/unplaceDevice';
@@ -8,6 +8,7 @@ import { useUpgradeDevices, useUpgradePreflight, type UpgradePlanRow } from '../
 import { DeviceForm } from './DeviceForm';
 import { DeviceEditModal } from './DeviceEditModal';
 import { BulkEditDevicesDialog } from './BulkEditDevicesDialog';
+import { SuppressDevicesDialog } from '../../alerts/components/SuppressionView';
 import { useIsAdmin } from '../../auth/api/auth';
 import { useMaps } from '../../maps/api/maps';
 import { DEFAULT_LIST_PREFS, loadListPrefs, saveListPrefs, type MapFilter } from '../lib/listPrefs';
@@ -67,6 +68,7 @@ export function DevicesView() {
     const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
     const [confirmBulkUnplace, setConfirmBulkUnplace] = useState(false);
     const [bulkEditing, setBulkEditing] = useState(false);
+    const [suppressing, setSuppressing] = useState(false);
 
     // Search, filters, sort and paging all happen on the server (GitHub #22) - the list only ever
     // holds one page, so it stays quick at 25k devices. They start from what this browser last
@@ -329,6 +331,14 @@ export function DevicesView() {
                                         >
                                             <Scroll weight="bold" className="h-3.5 w-3.5" />
                                             {syslogSetup.isPending ? 'Queuing...' : 'Enable syslog'}
+                                        </button>
+                                        <button
+                                            onClick={() => setSuppressing(true)}
+                                            title="Keep monitoring the selected devices, but don't send their repeat alerts for a while"
+                                            className="flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1 text-xs font-medium text-white/75 ring-1 ring-white/15 transition-all duration-300 ease-fluid hover:text-white active:scale-[0.98]"
+                                        >
+                                            <BellSlash weight="bold" className="h-3.5 w-3.5" />
+                                            Suppress alerts
                                         </button>
                                         <button
                                             onClick={() => setConfirmBulkUnplace(true)}
@@ -659,6 +669,8 @@ export function DevicesView() {
             {editing && <DeviceEditModal device={editing} onClose={() => setEditing(null)} />}
             {/* The selection stays after a save, so a second round of changes needs no re-picking. */}
             {bulkEditing && <BulkEditDevicesDialog deviceIds={[...selected]} onClose={() => setBulkEditing(false)} />}
+
+            {suppressing && <SuppressDevicesDialog deviceIds={[...selected]} onClose={() => setSuppressing(false)} />}
 
             {confirmBulkDelete && (
                 <ConfirmDialog

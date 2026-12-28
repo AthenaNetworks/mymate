@@ -1,8 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { AlertConditionType, AlertPolicy, AlertPolicyParams, AlertScope } from '../../../types';
 
 const policiesKey = ['alert-policies'] as const;
+
+/** Automatic alert suppression depends on the policies too. */
+function refresh(qc: QueryClient) {
+    void qc.invalidateQueries({ queryKey: ['alert-suppressions'] });
+    return qc.invalidateQueries({ queryKey: policiesKey });
+}
 
 export function useAlertPolicies() {
     return useQuery({
@@ -34,7 +40,7 @@ export function useSaveAlertPolicy() {
                 : await apiClient.post<{ data: AlertPolicy }>('/alert-policies', input);
             return data.data;
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: policiesKey }),
+        onSuccess: () => refresh(qc),
     });
 }
 
@@ -44,6 +50,6 @@ export function useDeleteAlertPolicy() {
         mutationFn: async (id: number): Promise<void> => {
             await apiClient.delete(`/alert-policies/${id}`);
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: policiesKey }),
+        onSuccess: () => refresh(qc),
     });
 }

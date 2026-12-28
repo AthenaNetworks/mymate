@@ -82,7 +82,7 @@ class MapController extends Controller
     {
         $devices = Device::query()
             ->whereIn('devices.id', $map->positions()->select('device_id'))
-            ->with(['parent:id,name', 'site'])
+            ->with(['parent:id,name', 'site', 'alertSuppression'])
             ->withCount('mapPositions')
             ->orderBy('name')
             ->get();

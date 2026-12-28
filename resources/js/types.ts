@@ -72,6 +72,11 @@ export interface Device {
     id: number;
     name: string;
     alias?: string | null; // friendly name for the map card, in place of the hostname (GitHub #53)
+    // Set while the device is alert suppressed: still monitored, its repeat alerts not sent.
+    alert_suppression?: { id: number; reason: string; source: AlertSuppression['source']; starts_at: string; expires_at: string } | null;
+    // The public wallboard gets only these two in its place.
+    alerts_suppressed?: boolean;
+    sounds_off?: boolean; // going down or coming back makes no sound
     mgmt_ip: string | null; // null = a static map object (no IP, never polled)
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
@@ -496,7 +501,9 @@ export type AlertConditionType =
     | 'agent_down'
     | 'optical_power'
     | 'poll_failed'
-    | 'syslog_match';
+    | 'syslog_match'
+    | 'connection_health'
+    | 'site_health';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -710,6 +717,22 @@ export interface AlertPolicyParams {
     min_count?: number;
     quiet_minutes?: number;
     notify_recovery?: boolean;
+    // Trial run: record the alerts as shadow events, deliver nothing.
+    shadow?: boolean;
+    // connection_health: how far above usual counts.
+    latency_margin_ms?: number;
+    latency_margin_pct?: number;
+    latency_ratio?: number;
+    loss_pct?: number;
+    loss_critical_pct?: number;
+    loss_ratio?: number;
+    flap_drops?: number;
+    upstream_grace_minutes?: number;
+    // site_health: restarts that count, and how much slower than the rest of the site.
+    restart_count?: number;
+    restart_hours?: number;
+    segment_margin_ms?: number;
+    segment_margin_pct?: number;
 }
 
 export interface AlertPolicy {
@@ -745,14 +768,40 @@ export interface AlertTransport {
     enabled: boolean;
 }
 
+/** An alert suppressed device: still monitored, but its repeat alerts aren't sent until it ends. */
+export interface AlertSuppression {
+    id: number;
+    device_id: number;
+    device_name: string | null;
+    device_ip: string | null;
+    device_status: DeviceStatus | null;
+    reason: string;
+    source: 'manual' | 'flapping'; // flapping = added by itself, and renewed by every drop
+    conditions: AlertConditionType[] | null; // null = the default list
+    outage_alert: boolean;
+    starts_at: string;
+    expires_at: string;
+    ended_at: string | null;
+    end_reason: 'expired' | 'stopped' | 'paused' | 'switched_off' | null;
+    created_by_name: string | null;
+    ended_by_name: string | null;
+    held_count: number;
+}
+
 export interface AlertEvent {
     id: number;
     policy_id: number;
     policy_name: string | null;
     condition: string | null;
     status: 'firing' | 'resolved';
+    device_id: number | null; // the device the alert is about; null for agents and the like
     message: string;
+    cause: string | null; // e.g. provider, saturated, path_change, flapping, port_speed, failover
+    evidence: Record<string, unknown> | null; // the numbers behind the alert, for its graphs
+    root_event_id: number | null; // the upstream alert this one is grouped under
+    shadow: boolean; // recorded by a policy on trial, never delivered
     delivered: boolean;
+    breach_started_at: string | null;
     fired_at: string;
     resolved_at: string | null;
     acknowledged_at: string | null;
