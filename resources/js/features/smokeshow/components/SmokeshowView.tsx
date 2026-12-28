@@ -6,10 +6,10 @@ import { describeScope, toCombination, type FullScope } from '../../../lib/scope
 import { pushToast } from '../../../lib/toast';
 import { useMaps } from '../../maps/api/maps';
 import { fmtStamp } from '../../device-page/lib/format';
-import { setQuery, useLocationHref } from '../../device-page/lib/location';
+import { queryHref, setQuery, useLocationHref } from '../../device-page/lib/location';
 import { useGraphRange } from '../../device-page/lib/range';
 import { sortDevices, useSmokeDevices, useSmokeMenu, useSmokeRanks } from '../api/smokeshow';
-import { placeKey, placeName, placeQuery, readPlace, type Place } from '../lib/place';
+import { customQuery, placeKey, placeName, placeQuery, readPlace, type Place } from '../lib/place';
 import { behind, plainRow, topologyRows, type SmokeRow } from '../lib/rows';
 import { LOSS_BANDS } from '../lib/smoke';
 import {
@@ -27,6 +27,7 @@ import {
     type SmokeState,
     type Smokeshow,
 } from '../lib/smokeshowStore';
+import { OpenLink } from './OpenLink';
 import { SmokeCard } from './SmokeCard';
 import { SmokeMenu } from './SmokeMenu';
 import { SmokeStrip, StripHeader } from './SmokeStrip';
@@ -99,7 +100,7 @@ export function SmokeshowView() {
 
     const select = (s: Smokeshow) => {
         setPicking(false);
-        setQuery({ ...showQuery(s), view: null, below: null }, { push: true });
+        setQuery(customQuery(s), { push: true });
     };
     const openPlace = (p: Place, below?: number) => {
         setPicking(false);
@@ -325,7 +326,7 @@ function Show({
     }
 
     const status = (error as { response?: { status?: number } } | null)?.response?.status;
-    const only = (r: SmokeRow) => (topology && r.hasBelow && r.device.id !== focus?.id ? () => setQuery({ below: String(r.device.id) }, { push: true }) : null);
+    const only = (r: SmokeRow) => (topology && r.hasBelow && r.device.id !== focus?.id ? { href: queryHref({ below: String(r.device.id) }), open: () => setQuery({ below: String(r.device.id) }, { push: true }) } : null);
     const fold = (r: SmokeRow) => () => setOpened(flip(opened, r.key));
 
     let body: ReactNode;
@@ -396,9 +397,9 @@ function Show({
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                     {focus && (
-                        <button type="button" onClick={() => setQuery({ below: null }, { push: true })} className="text-xs text-emerald-300 hover:text-emerald-200 max-sm:min-h-9">
+                        <OpenLink href={queryHref({ below: null })} onOpen={() => setQuery({ below: null }, { push: true })} className="inline-block text-xs text-emerald-300 hover:text-emerald-200 max-sm:leading-9">
                             Back to all of {name}
-                        </button>
+                        </OpenLink>
                     )}
                     <h2 className="truncate text-base font-semibold text-white/90">{focus?.name ?? name}</h2>
                     <p className="text-xs text-white/45 first-letter:uppercase">{about}</p>

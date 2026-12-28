@@ -5,20 +5,26 @@ import { StatusDot } from '../../../components/StatusDot';
 import { parseUtc } from '../../../lib/parseUtc';
 import { useInView } from '../../device-page/components/HistoryGraph';
 import { fmtStamp, fmtTick, fmtValue } from '../../device-page/lib/format';
+import { devicePageHref } from '../../device-page/lib/location';
 import { setHoverTime, useHoverTime } from '../../device-page/lib/hoverSync';
+import { deviceQuery } from '../lib/deviceQuery';
 import type { GraphRange } from '../../device-page/lib/range';
 import { useSmokeHistory } from '../api/smokeshow';
 import { rowName, type SmokeRow } from '../lib/rows';
 import { LOSS_BANDS, SMOKE_METRICS, buildSmoke, smokePoints, type SmokeData } from '../lib/smoke';
 import { smokePaths } from '../lib/smokePaths';
+import { OpenLink } from './OpenLink';
 
 const H = 34;
 const MARKS = { column: 3, block: 2, blockH: 4 };
 const axis = (a: number) => `rgb(var(--graph-axis) / ${a})`;
 const COLS = 'grid grid-cols-[minmax(0,1fr)_7.5rem] items-center gap-x-3 sm:grid-cols-[minmax(11rem,17rem)_minmax(8rem,1fr)_7.5rem]';
 
+/** Opens only a device and what's behind it. */
+export type OnlyLink = { href: string; open: () => void } | null;
+
 /** Where a row sits and what can be done with it: its place under its parent, its name, and "only this". */
-export function RowName({ row, onName, nameTitle, expanded, onFold, onOnly }: { row: SmokeRow; onName: () => void; nameTitle: string; expanded?: boolean; onFold: () => void; onOnly: (() => void) | null }) {
+export function RowName({ row, href, onName, nameTitle, expanded, onFold, onOnly }: { row: SmokeRow; /** The device's page, for a new tab; a plain click runs onName. */ href: string; onName: () => void; nameTitle: string; expanded?: boolean; onFold: () => void; onOnly: OnlyLink }) {
     const d = row.device;
     const name = rowName(row);
     return (
@@ -31,15 +37,15 @@ export function RowName({ row, onName, nameTitle, expanded, onFold, onOnly }: { 
                     {row.open ? <CaretDown weight="bold" className="h-3 w-3 shrink-0" /> : <CaretRight weight="bold" className="h-3 w-3 shrink-0" />}
                 </button>
             ) : (
-                <button type="button" onClick={onName} title={nameTitle} aria-expanded={expanded} className="min-w-0 truncate text-left font-semibold text-white/90 hover:text-emerald-300 max-sm:min-h-9">
+                <OpenLink href={href} onOpen={onName} title={nameTitle} aria-expanded={expanded} className="min-w-0 truncate font-semibold text-white/90 hover:text-emerald-300 max-sm:leading-9">
                     {name}
-                </button>
+                </OpenLink>
             )}
             {d.paused ? <StatusDot status={d.status} paused pausedAt={d.paused_at} /> : d.status === 'down' && <span className="shrink-0 text-[11px] text-rose-300">down</span>}
             {onOnly && (
-                <button type="button" onClick={onOnly} title="Only this and what's behind it" aria-label={`Only ${name} and what's behind it`} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-white/40 hover:bg-white/5 hover:text-white/85 max-sm:h-9 max-sm:w-9">
+                <OpenLink href={onOnly.href} onOpen={onOnly.open} title="Only this and what's behind it" aria-label={`Only ${name} and what's behind it`} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-white/40 hover:bg-white/5 hover:text-white/85 max-sm:h-9 max-sm:w-9">
                     <ArrowElbowDownRight weight="bold" className="h-3.5 w-3.5" />
-                </button>
+                </OpenLink>
             )}
         </div>
     );
@@ -83,7 +89,7 @@ export function SmokeStrip({
     expanded: boolean;
     onExpand: () => void;
     onFold: () => void;
-    onOnly: (() => void) | null;
+    onOnly: OnlyLink;
 }) {
     const [ref, inView] = useInView<HTMLDivElement>();
     const span = range.to - range.from;
@@ -102,7 +108,7 @@ export function SmokeStrip({
 
     return (
         <div ref={ref} className={`${COLS} ${old ? 'opacity-60' : ''}`}>
-            <RowName row={row} onName={onExpand} nameTitle={expanded ? 'Close the full graph' : 'Show the full graph'} expanded={expanded} onFold={onFold} onOnly={onOnly} />
+            <RowName row={row} href={devicePageHref(d.id, null, deviceQuery(range))} onName={onExpand} nameTitle={`${expanded ? 'Close' : 'Show'} the full graph. Ctrl+click opens the device's page in a new tab.`} expanded={expanded} onFold={onFold} onOnly={onOnly} />
             <div className="max-sm:order-last max-sm:col-span-2">
                 <Plot data={smoke} from={range.from * 1000} to={range.to * 1000} top={top} lossColumns={lossColumns} label={`Latency and packet loss for ${rowName(row)}`} message={message} pausedFrom={pausedFrom} />
             </div>

@@ -1,4 +1,5 @@
 import type { SmokeMenuData } from '../api/smokeshow';
+import { showQuery, type Smokeshow } from './smokeshowStore';
 
 // What the menu opens besides custom smokeshows. In the URL as ?view=site:12, with &below=34 for
 // only that device and what's behind it.
@@ -29,6 +30,9 @@ export const placeQuery = (p: Place, below: number | null = null): Record<string
     name: null,
     scope: null,
 });
+
+/** The query for a custom smokeshow, without what a place left there. */
+export const customQuery = (s: Smokeshow): Record<string, string | null> => ({ ...showQuery(s), view: null, below: null });
 
 /** Its name from the menu, before its devices are loaded. */
 export function placeName(p: Place, menu: SmokeMenuData | undefined): string | null {

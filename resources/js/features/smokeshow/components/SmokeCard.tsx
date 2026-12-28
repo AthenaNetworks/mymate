@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useInView } from '../../device-page/components/HistoryGraph';
-import { openDevicePage } from '../../device-page/lib/location';
+import { devicePageHref, openDevicePage } from '../../device-page/lib/location';
 import { fmtValue } from '../../device-page/lib/format';
 import type { GraphRange } from '../../device-page/lib/range';
 import { SCOPE_DEVICE_TYPES } from '../../../lib/scope';
@@ -9,9 +9,11 @@ import { parseUtc } from '../../../lib/parseUtc';
 import { pausedSince } from '../../../lib/paused';
 import { SMOKE_METRICS, buildSmoke, smokePoints } from '../lib/smoke';
 import { useSmokeHistory } from '../api/smokeshow';
+import { deviceQuery } from '../lib/deviceQuery';
 import { rowName, type SmokeRow } from '../lib/rows';
 import { SmokeChart } from './SmokeChart';
-import { RowName } from './SmokeStrip';
+import { OpenLink } from './OpenLink';
+import { RowName, type OnlyLink } from './SmokeStrip';
 
 const DOT: Record<string, string> = { up: 'bg-emerald-400', down: 'bg-rose-500' };
 
@@ -41,7 +43,7 @@ export function SmokeCard({
     onTop: (key: string, top: number | null) => void;
     onZoom: (fromMs: number, toMs: number) => void;
     onFold?: () => void;
-    onOnly?: (() => void) | null;
+    onOnly?: OnlyLink;
 }) {
     const { device, group } = row;
     const name = rowName(row);
@@ -58,6 +60,7 @@ export function SmokeCard({
     useEffect(() => onTop(row.key, own), [onTop, row.key, own]);
 
     const type = SCOPE_DEVICE_TYPES.find((t) => t.value === device.device_type)?.label;
+    const href = devicePageHref(device.id, null, deviceQuery(range));
     const open = () => openDevicePage(device.id, null, deviceQuery(range));
     const worst = history?.worst && history.worst.loss_pct > 0 ? group?.find((d) => d.id === history.worst?.device_id) : undefined;
     const height = compact ? 140 : 170;
@@ -72,7 +75,7 @@ export function SmokeCard({
             <div className={`mb-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-1 ${compact ? '' : 'justify-between'}`}>
                 {place ? (
                     <h3 className="min-w-0 max-w-full">
-                        <RowName row={row} onName={open} nameTitle="Open this device's graphs" onFold={onFold ?? (() => undefined)} onOnly={onOnly} />
+                        <RowName row={row} href={href} onName={open} nameTitle="Open this device's graphs" onFold={onFold ?? (() => undefined)} onOnly={onOnly} />
                     </h3>
                 ) : (
                     <h3 className="flex min-w-0 max-w-full items-center gap-2 text-[13px] font-semibold text-white/90">
@@ -81,9 +84,9 @@ export function SmokeCard({
                         ) : (
                             <span aria-hidden className={`h-[7px] w-[7px] shrink-0 rounded-full ${DOT[device.status] ?? 'bg-white/30'}`} />
                         )}
-                        <button type="button" onClick={open} title="Open this device's graphs" className="min-w-0 truncate hover:text-emerald-300 max-sm:min-h-9">
+                        <OpenLink href={href} onOpen={open} title="Open this device's graphs" className="min-w-0 truncate hover:text-emerald-300 max-sm:leading-9">
                             {device.name}
-                        </button>
+                        </OpenLink>
                         <span className="shrink-0 text-xs font-normal text-white/45">
                             {type}
                             {paused ? `, paused${since ? ` since ${since}` : ''}` : device.status === 'down' ? ', down now' : ''}
@@ -116,15 +119,4 @@ function Figure({ label, value, title }: { label: string; value: string; title?:
             <span className="text-white/45">{label}</span> {value}
         </span>
     );
-}
-
-/** The device page's Graphs tab over the same time. */
-function deviceQuery(range: GraphRange): URLSearchParams {
-    const q = new URLSearchParams({ tab: 'graphs' });
-    if (range.preset) q.set('range', range.preset);
-    else {
-        q.set('from', String(range.from));
-        q.set('to', String(range.to));
-    }
-    return q;
 }

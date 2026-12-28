@@ -42,10 +42,25 @@ export function devicePath(deviceId: number, portId?: number | null): string {
     return portId ? `/devices/${deviceId}/ports/${portId}` : `/devices/${deviceId}`;
 }
 
+/** The full device page's address, with the graph range when given. */
+export function devicePageHref(deviceId: number, portId?: number | null, query?: URLSearchParams): string {
+    const qs = query?.toString();
+    return devicePath(deviceId, portId) + (qs ? `?${qs}` : '');
+}
+
 /** Open the full device page (optionally a port on it), keeping the graph range when asked. */
 export function openDevicePage(deviceId: number, portId?: number | null, query?: URLSearchParams): void {
-    const qs = query?.toString();
-    navigateTo(devicePath(deviceId, portId) + (qs ? `?${qs}` : ''));
+    navigateTo(devicePageHref(deviceId, portId, query));
+}
+
+/** The current page's address with its query string patched: null or '' removes a value. */
+export function queryHref(patch: Record<string, string | null>): string {
+    const url = new URL(window.location.href);
+    for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === '') url.searchParams.delete(k);
+        else url.searchParams.set(k, v);
+    }
+    return url.pathname + url.search;
 }
 
 /**
@@ -53,12 +68,7 @@ export function openDevicePage(deviceId: number, portId?: number | null, query?:
  * so Back leaves the page instead of stepping through every zoom.
  */
 export function setQuery(patch: Record<string, string | null>, opts: { push?: boolean } = {}): void {
-    const url = new URL(window.location.href);
-    for (const [k, v] of Object.entries(patch)) {
-        if (v === null || v === '') url.searchParams.delete(k);
-        else url.searchParams.set(k, v);
-    }
-    navigateTo(url.pathname + url.search, { replace: !opts.push });
+    navigateTo(queryHref(patch), { replace: !opts.push });
 }
 
 /** Jump to the map with this device selected, on a map it's actually placed on, and frame its card. */

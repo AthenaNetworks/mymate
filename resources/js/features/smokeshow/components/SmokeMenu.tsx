@@ -3,8 +3,10 @@ import { CaretDown, CaretRight, MagnifyingGlass } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { useDebounced } from '../../devices/api/getDevices';
 import { useSmokeSearch, type MenuEntry, type SmokeMenuData } from '../api/smokeshow';
-import { QUICK, placeKey, type Place } from '../lib/place';
+import { queryHref } from '../../device-page/lib/location';
+import { QUICK, customQuery, placeKey, placeQuery, type Place } from '../lib/place';
 import type { Smokeshow } from '../lib/smokeshowStore';
+import { OpenLink } from './OpenLink';
 
 type MapEntry = SmokeMenuData['maps'][number];
 
@@ -81,12 +83,12 @@ export function SmokeMenu({
     }, [menu, current]);
 
     const showItem = (s: Smokeshow) => (
-        <Item key={s.id} current={s.id === current} title={s.name} onClick={() => onShow(s)} extra={s === unsaved ? <span className="shrink-0 text-[10px] text-emerald-300/80">not saved</span> : null}>
+        <Item key={s.id} current={s.id === current} title={s.name} href={queryHref(customQuery(s))} onClick={() => onShow(s)} extra={s === unsaved ? <span className="shrink-0 text-[10px] text-emerald-300/80">not saved</span> : null}>
             {mark(s.name, q)}
         </Item>
     );
     const placeItem = (p: Place, name: string, count: number | null, down = 0, level = 0) => (
-        <Item key={placeKey(p)} current={placeKey(p) === current} level={level} count={count} down={down} title={name} onClick={() => onPlace(p)}>
+        <Item key={placeKey(p)} current={placeKey(p) === current} level={level} count={count} down={down} title={name} href={queryHref(placeQuery(p))} onClick={() => onPlace(p)}>
             {mark(name, q)}
         </Item>
     );
@@ -97,7 +99,7 @@ export function SmokeMenu({
             const open = kids && (above.has(m.id) || folds.isOpen(key, false));
             return (
                 <div key={m.id}>
-                    <Item current={key === current} level={level} count={m.count} down={m.down} title={m.name} fold={kids ? { open, name: m.name, toggle: () => folds.set(key, !open) } : null} onClick={() => onPlace({ kind: 'map', id: m.id })}>
+                    <Item current={key === current} level={level} count={m.count} down={m.down} title={m.name} fold={kids ? { open, name: m.name, toggle: () => folds.set(key, !open) } : null} href={queryHref(placeQuery({ kind: 'map', id: m.id }))} onClick={() => onPlace({ kind: 'map', id: m.id })}>
                         {m.name}
                     </Item>
                     {open && mapItems(m.id, level + 1)}
@@ -208,12 +210,16 @@ function FoundDevices({ q, other, onPlace }: { q: string; other: boolean; onPlac
     return (
         <section>
             <h3 className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/45">Devices</h3>
-            {data.data.map((d) => (
-                <Item key={d.id} onClick={() => (d.site ? onPlace({ kind: 'site', id: d.site.id }, d.id) : onPlace({ kind: 'device', id: d.id }))} extra={<DeviceTypeBadge type={d.device_type} className="h-5 w-8" />}>
-                    {mark(d.name, q)}
-                    {d.site && <span className="block truncate text-[11px] font-normal text-white/45">{d.site.name}</span>}
-                </Item>
-            ))}
+            {data.data.map((d) => {
+                const place: Place = d.site ? { kind: 'site', id: d.site.id } : { kind: 'device', id: d.id };
+                const below = d.site ? d.id : undefined;
+                return (
+                    <Item key={d.id} href={queryHref(placeQuery(place, below))} onClick={() => onPlace(place, below)} extra={<DeviceTypeBadge type={d.device_type} className="h-5 w-8" />}>
+                        {mark(d.name, q)}
+                        {d.site && <span className="block truncate text-[11px] font-normal text-white/45">{d.site.name}</span>}
+                    </Item>
+                );
+            })}
             {data.meta.more && <p className="px-2.5 pt-1 text-xs text-white/45">There are more. Type more of the name.</p>}
         </section>
     );
@@ -229,6 +235,7 @@ function Item({
     expanded,
     extra = null,
     title,
+    href,
     onClick,
 }: {
     children: ReactNode;
@@ -241,9 +248,26 @@ function Item({
     expanded?: boolean;
     extra?: ReactNode;
     title?: string;
+    /** What a new tab opens. Left out when it only folds. */
+    href?: string;
     onClick: () => void;
 }) {
     const caret = fold && (fold.open ? <CaretDown weight="bold" className="h-3 w-3" /> : <CaretRight weight="bold" className="h-3 w-3" />);
+    const look = `flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2.5 text-left max-md:min-h-11 ${fold ? 'pl-1' : 'pl-2.5'}`;
+    const inner = (
+        <>
+            {expanded !== undefined && caret}
+            <span className={`min-w-0 flex-1 truncate ${current ? 'font-semibold' : ''}`}>{children}</span>
+            {down > 0 && (
+                <span className="flex shrink-0 items-center gap-1 text-[11px] text-rose-300">
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                    {down} down
+                </span>
+            )}
+            {extra}
+            {count !== null && <span className="shrink-0 text-[11px] tabular-nums text-white/45">{count}</span>}
+        </>
+    );
     return (
         <div className={`flex items-center rounded-lg text-[13px] transition-colors ${current ? 'bg-white/[0.06] text-white ring-1 ring-white/10' : 'text-white/65 hover:bg-white/[0.03] hover:text-white/90'}`} style={{ paddingLeft: level * 14 }}>
             {fold && expanded === undefined && (
@@ -251,25 +275,15 @@ function Item({
                     {caret}
                 </button>
             )}
-            <button
-                type="button"
-                onClick={onClick}
-                title={title}
-                aria-current={current ? 'true' : undefined}
-                aria-expanded={expanded}
-                className={`flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2.5 text-left max-md:min-h-11 ${fold ? 'pl-1' : 'pl-2.5'}`}
-            >
-                {expanded !== undefined && caret}
-                <span className={`min-w-0 flex-1 truncate ${current ? 'font-semibold' : ''}`}>{children}</span>
-                {down > 0 && (
-                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-rose-300">
-                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                        {down} down
-                    </span>
-                )}
-                {extra}
-                {count !== null && <span className="shrink-0 text-[11px] tabular-nums text-white/45">{count}</span>}
-            </button>
+            {href ? (
+                <OpenLink href={href} onOpen={onClick} title={title} aria-current={current ? 'true' : undefined} className={look}>
+                    {inner}
+                </OpenLink>
+            ) : (
+                <button type="button" onClick={onClick} title={title} aria-expanded={expanded} className={look}>
+                    {inner}
+                </button>
+            )}
         </div>
     );
 }
