@@ -12,9 +12,9 @@ class DeviceSeeder extends Seeder
 {
     public function run(): void
     {
-        $user = env('MYMATE_DEVICE_USER');
-        $pass = env('MYMATE_DEVICE_PASS');
-        $community = env('MYMATE_SNMP_COMMUNITY');
+        $user = config('mymate.seed.device_user');
+        $pass = config('mymate.seed.device_pass');
+        $community = config('mymate.seed.snmp_community');
 
         if (! $user || ! $pass || ! $community) {
             $this->command?->warn(

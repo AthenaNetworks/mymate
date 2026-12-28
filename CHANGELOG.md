@@ -13,6 +13,15 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Fixed
+- Downloading a RouterOS package that takes longer than 90 seconds is no longer handed to a second
+  worker and reported as failed while the first is still fetching it.
+- `php artisan db:seed` picks up the device secrets from `.env` when the config is cached.
+
+### Security
+- Updated Laravel, Reverb, Guzzle, the Symfony components, the WebAuthn libraries and other PHP
+  packages past their published security advisories.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
