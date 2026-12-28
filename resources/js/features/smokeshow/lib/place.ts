@@ -4,11 +4,44 @@ import { showQuery, type Smokeshow } from './smokeshowStore';
 // What the menu opens besides custom smokeshows. In the URL as ?view=site:12, with &below=34 for
 // only that device and what's behind it.
 
-export type QuickView = 'worst' | 'internet' | 'routers';
+/** `worst` is every device, as links from before there were several lists mean it. */
+export type WorstView = 'worst-infrastructure' | 'worst-routers' | 'worst-access' | 'worst-other' | 'worst';
+export type QuickView = WorstView | 'internet' | 'routers';
 export type Place = { kind: 'site' | 'map' | 'device'; id: number } | { kind: 'quick'; id: QuickView };
 
+/** The "Worst right now" lists. Each ranks its own devices, so a noisy printer doesn't push a switch off the list. */
+export const WORST: { id: WorstView; label: string; of: string }[] = [
+    { id: 'worst-infrastructure', label: 'Infrastructure', of: 'Internet connections, routers, switches and access points' },
+    { id: 'worst-routers', label: 'Internet and routers', of: 'Internet connections and routers' },
+    { id: 'worst-access', label: 'Switches and access points', of: 'Switches and access points' },
+    { id: 'worst-other', label: 'Everything else', of: 'Servers and devices of an unknown type' },
+    { id: 'worst', label: 'All devices', of: 'Every kind of device' },
+];
+export const worstOf = (p: Place | null) => (p?.kind === 'quick' ? WORST.find((w) => w.id === p.id) : undefined);
+
+const WORST_KEY = 'mymate.smokeshow.worst.v1';
+
+/** The "Worst right now" list last opened in this browser: what Smokeshow starts on. */
+export function lastWorst(): WorstView {
+    try {
+        const id = window.localStorage.getItem(WORST_KEY);
+        return WORST.find((w) => w.id === id)?.id ?? WORST[0].id;
+    } catch {
+        return WORST[0].id;
+    }
+}
+
+export function keepWorst(id: WorstView) {
+    try {
+        window.localStorage.setItem(WORST_KEY, id);
+    } catch {
+        // blocked storage: it starts on the first one again
+    }
+}
+
+/** The quick views, as they're named on their own. */
 export const QUICK: { id: QuickView; label: string }[] = [
-    { id: 'worst', label: 'Worst right now' },
+    ...WORST.map((w) => ({ id: w.id, label: `Worst right now: ${w.label}` })),
     { id: 'internet', label: 'Internet connections' },
     { id: 'routers', label: 'All routers' },
 ];

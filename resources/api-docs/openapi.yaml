@@ -2223,13 +2223,15 @@ paths:
       summary: Devices for Smokeshow, with their place in the topology
       description: >-
         Give one of site, map, device, quick or scope. A map with no devices of its own gives those on the
-        maps under it; a device gives itself and everything behind it. `worst` is the 25 devices losing the
-        most packets over the last 30 minutes, then the slowest, worst first; the rest are by name.
+        maps under it; a device gives itself and everything behind it. `worst` is the 30 devices losing the
+        most packets over the last 30 minutes, then the slowest, worst first; the rest are by name. The other
+        `worst-` lists rank only some: infrastructure (internet, routers, switches and access points), routers
+        (with internet), access (switches and access points) and other (what isn't infrastructure).
       parameters:
         - { name: site, in: query, schema: { type: integer }, description: Not open to restricted operators }
         - { name: map, in: query, schema: { type: integer } }
         - { name: device, in: query, schema: { type: integer } }
-        - { name: quick, in: query, schema: { type: string, enum: [worst, internet, routers] } }
+        - { name: quick, in: query, schema: { type: string, enum: [worst, worst-infrastructure, worst-routers, worst-access, worst-other, internet, routers] } }
         - { name: scope, in: query, schema: { type: string }, description: "An include / exclude filter as JSON, as for GET /devices" }
       responses:
         "200":

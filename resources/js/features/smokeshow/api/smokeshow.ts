@@ -5,7 +5,7 @@ import { devicePageKeys, fetchHistory, type HistoryParams, type HistoryResult } 
 import type { GraphRange } from '../../device-page/lib/range';
 import type { FullScope } from '../../../lib/scope';
 import type { Device, DeviceType } from '../../../types';
-import type { Place, QuickView } from '../lib/place';
+import { worstOf, type Place, type QuickView } from '../lib/place';
 import type { SmokeSort } from '../lib/smokeshowStore';
 
 // The menu and the devices come from Smokeshow's own endpoints, which know each device's place in
@@ -25,7 +25,7 @@ export interface MenuEntry {
 }
 
 export interface SmokeMenuData {
-    quick: Record<QuickView, number | null>;
+    quick: Partial<Record<QuickView, number | null>>;
     maps: (MenuEntry & { parent_map_id: number | null })[];
     kinds: { key: string; label: string; sites: MenuEntry[] }[];
 }
@@ -45,7 +45,7 @@ export function useSmokeDevices(of: Place | FullScope) {
         queryKey: ['smokeshow', 'devices', params],
         queryFn: async () => (await apiClient.get<{ data: { name: string | null; devices: SmokeDevice[] } }>('/smokeshow/devices', { params })).data.data,
         // The worst ones change all the time: slowly enough here to read the graphs.
-        refetchInterval: 'kind' in of && of.id === 'worst' ? 5 * 60_000 : 60_000,
+        refetchInterval: 'kind' in of && worstOf(of) ? 5 * 60_000 : 60_000,
     });
 }
 

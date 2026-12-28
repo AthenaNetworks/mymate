@@ -123,7 +123,7 @@ export function writeState(s: SmokeState): boolean {
 /**
  * Which smokeshow the URL asks for. A link carries the filter and name as well as the id, so it
  * opens in a browser that hasn't saved it (`saved: false`). An id saved here whose filter differs
- * from the link's shows the link's. With nothing in the URL, the first saved one.
+ * from the link's shows the link's.
  */
 export function showFromUrl(params: URLSearchParams, shows: Smokeshow[]): { show: Smokeshow; saved: boolean } | null {
     const id = params.get('show');
@@ -140,8 +140,7 @@ export function showFromUrl(params: URLSearchParams, shows: Smokeshow[]): { show
         const match = byId && sameScope(byId.scope, linked) ? byId : shows.find((s) => s.name === name && sameScope(s.scope, linked));
         return match ? { show: match, saved: true } : { show: { id: 'link', name, scope: linked }, saved: false };
     }
-    const show = byId ?? shows[0];
-    return show ? { show, saved: true } : null;
+    return byId ? { show: byId, saved: true } : null;
 }
 
 export function showQuery(s: Smokeshow): Record<string, string> {

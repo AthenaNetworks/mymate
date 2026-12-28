@@ -180,6 +180,34 @@ class SmokeshowApiTest extends TestCase
         $this->assertSame(['Lossy', 'Slow', 'Fast'], array_keys($this->tree('quick=worst')));
     }
 
+    public function test_worst_right_now_for_some_kinds_of_device(): void
+    {
+        foreach (['internet', 'router', 'switch', 'ap', 'server', 'unknown'] as $i => $type) {
+            $this->pings($this->device($type, $type), [[5, 10, 50 - $i]]);
+        }
+        $names = fn (string $list) => array_keys($this->tree("quick={$list}"));
+
+        $this->assertSame(['internet', 'router', 'switch', 'ap'], $names('worst-infrastructure'));
+        $this->assertSame(['internet', 'router'], $names('worst-routers'));
+        $this->assertSame(['switch', 'ap'], $names('worst-access'));
+        $this->assertSame(['server', 'unknown'], $names('worst-other'));
+        $this->assertSame(['internet', 'router', 'switch', 'ap', 'server', 'unknown'], $names('worst'));
+    }
+
+    public function test_each_worst_list_has_its_own_thirty(): void
+    {
+        for ($i = 1; $i <= 31; $i++) {
+            $this->pings($this->device("Camera {$i}", 'unknown'), [[5, 10, 50 + $i]]);
+        }
+        $this->pings($this->device('Core', 'router'), [[5, 10, 2]]);
+
+        $all = array_keys($this->tree('quick=worst'));
+        $this->assertCount(30, $all);
+        $this->assertSame('Camera 31', $all[0]);
+        $this->assertNotContains('Core', $all);
+        $this->assertSame(['Core'], array_keys($this->tree('quick=worst-infrastructure')));
+    }
+
     public function test_finding_a_device_by_name_or_address(): void
     {
         $bay = $this->device('Bay 1 switch', 'switch', ['mgmt_ip' => '10.61.0.9']);

@@ -9,7 +9,7 @@ import { fmtStamp } from '../../device-page/lib/format';
 import { queryHref, setQuery, useLocationHref } from '../../device-page/lib/location';
 import { useGraphRange } from '../../device-page/lib/range';
 import { sortDevices, useSmokeDevices, useSmokeMenu, useSmokeRanks } from '../api/smokeshow';
-import { customQuery, placeKey, placeName, placeQuery, readPlace, type Place } from '../lib/place';
+import { customQuery, keepWorst, lastWorst, placeKey, placeName, placeQuery, readPlace, worstOf, type Place } from '../lib/place';
 import { behind, plainRow, topologyRows, type SmokeRow } from '../lib/rows';
 import { LOSS_BANDS } from '../lib/smoke';
 import {
@@ -95,7 +95,11 @@ export function SmokeshowView() {
     const asked = readPlace(params.get('view'));
     const found = useMemo(() => (asked ? null : showFromUrl(params, shows)), [asked === null, params, shows]);
     const show = found?.show ?? null;
-    const place: Place | null = asked ?? (found ? null : { kind: 'quick', id: 'worst' });
+    const place: Place | null = asked ?? (found ? null : { kind: 'quick', id: lastWorst() });
+    const worstId = worstOf(asked)?.id;
+    useEffect(() => {
+        if (worstId) keepWorst(worstId);
+    }, [worstId]);
     const [picking, setPicking] = useState(false); // the menu, on a phone
 
     const select = (s: Smokeshow) => {
@@ -273,7 +277,8 @@ function Show({
 
     // Sites and maps keep one order, custom smokeshows and quick views another. "Worst right now"
     // always opens in its own.
-    const isWorst = place?.id === 'worst';
+    const worst = worstOf(place);
+    const isWorst = worst !== undefined;
     const byPlace = place !== null && place.kind !== 'quick';
     const [worstSort, setWorstSort] = useState<SmokeSort>('now');
     const sort = isWorst ? worstSort : byPlace ? prefs.placeSort : prefs.sort;
@@ -367,8 +372,8 @@ function Show({
     const count = devices ? `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}` : '';
     const about = focus
         ? `${focus.name} and what's behind it, ${count}`
-        : isWorst
-          ? 'Losing the most packets over the last 30 minutes, then the slowest. Devices that are fully down are left out.'
+        : worst
+          ? `${worst.of}: the ones losing the most packets over the last 30 minutes, then the slowest. Devices that are fully down are left out.`
           : place
             ? count
             : `${describeScope(of as FullScope, maps)}${count ? `, ${count}` : ''}`;

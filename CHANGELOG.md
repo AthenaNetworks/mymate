@@ -96,7 +96,9 @@ of commit subjects.
   default, so a whole site nearly fits on a screen: click a name for its full graph, and point at any
   strip to read every device at that moment. Full graphs and Compact are still there. The map's
   Smokeshow button opens that map here. Ctrl+click (or middle-click) a device or anything in the
-  menu to open it in a new tab.
+  menu to open it in a new tab. Worst right now is five lists of up to 30 devices: infrastructure
+  (internet, routers, switches and access points), internet and routers, switches and access points,
+  everything else, and all devices. Smokeshow opens on the one you looked at last.
 - Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
   by type, map or name (the same filter alert policies use) and each gets a graph of its median
   latency, coloured by packet loss, over smoke showing how far the readings spread; a moment of

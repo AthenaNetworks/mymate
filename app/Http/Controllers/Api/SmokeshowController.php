@@ -29,10 +29,17 @@ use Illuminate\Validation\Rule;
  */
 class SmokeshowController extends Controller
 {
-    private const QUICK = ['worst', 'internet', 'routers'];
+    private const QUICK = ['worst', 'worst-infrastructure', 'worst-routers', 'worst-access', 'worst-other', 'internet', 'routers'];
+
+    /** What each "Worst right now" list ranks. `worst` is every device, and `worst-other` what's not infrastructure. */
+    private const WORST_OF = [
+        'worst-infrastructure' => [DeviceType::Internet, DeviceType::Router, DeviceType::Switch, DeviceType::Ap],
+        'worst-routers' => [DeviceType::Internet, DeviceType::Router],
+        'worst-access' => [DeviceType::Switch, DeviceType::Ap],
+    ];
 
     /** "Worst right now": how many devices, and over how many minutes. */
-    private const WORST = 25;
+    private const WORST = 30;
 
     private const WORST_MINUTES = 30;
 
@@ -117,8 +124,8 @@ class SmokeshowController extends Controller
             $all = Device::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
             $query->whereIntegerInRaw('devices.id', $tree->below((int) $in['device'], $all));
         } elseif (isset($in['quick'])) {
-            if ($in['quick'] === 'worst') {
-                $rank = $this->worst();
+            if (str_starts_with($in['quick'], 'worst')) {
+                $rank = $this->worst($in['quick']);
                 $query->whereIntegerInRaw('devices.id', $rank);
             } else {
                 $query->where('device_type', $in['quick'] === 'internet' ? DeviceType::Internet : DeviceType::Router);
@@ -194,14 +201,20 @@ class SmokeshowController extends Controller
     }
 
     /**
-     * The devices losing the most packets over the last half hour, then the slowest. One that's
+     * A list's devices losing the most packets over the last half hour, then the slowest. One that's
      * fully down is left out: it has nothing to draw, and it's already on the Outages page.
      *
      * @return list<int>
      */
-    private function worst(): array
+    private function worst(string $list): array
     {
-        $live = $this->pinged()->toBase()->get(['id', 'monitored'])->filter(fn ($d) => Device::countsAsLive((bool) $d->monitored))->pluck('id')->flip();
+        $of = $this->pinged();
+        if (isset(self::WORST_OF[$list])) {
+            $of->whereIn('device_type', self::WORST_OF[$list]);
+        } elseif ($list === 'worst-other') {
+            $of->where(fn (Builder $w) => $w->whereNotIn('device_type', self::WORST_OF['worst-infrastructure'])->orWhereNull('device_type'));
+        }
+        $live = $of->toBase()->get(['id', 'monitored'])->filter(fn ($d) => Device::countsAsLive((bool) $d->monitored))->pluck('id')->flip();
 
         return DB::table('ping_samples')->where('ts', '>=', now()->subMinutes(self::WORST_MINUTES)->format('Y-m-d H:i:s'))
             ->groupBy('device_id')->havingRaw('count(rtt_ms) > 0')

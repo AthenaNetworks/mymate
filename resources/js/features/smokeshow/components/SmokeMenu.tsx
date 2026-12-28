@@ -4,7 +4,7 @@ import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { useDebounced } from '../../devices/api/getDevices';
 import { useSmokeSearch, type MenuEntry, type SmokeMenuData } from '../api/smokeshow';
 import { queryHref } from '../../device-page/lib/location';
-import { QUICK, customQuery, placeKey, placeQuery, type Place } from '../lib/place';
+import { QUICK, WORST, customQuery, placeKey, placeQuery, type Place } from '../lib/place';
 import type { Smokeshow } from '../lib/smokeshowStore';
 import { OpenLink } from './OpenLink';
 
@@ -145,6 +145,9 @@ export function SmokeMenu({
         );
     } else {
         const kinds = menu?.kinds ?? [];
+        const others = QUICK.filter((v) => !WORST.some((w) => w.id === v.id));
+        const worstOpen = folds.isOpen('worst', true);
+        const foldWorst = () => folds.set('worst', !worstOpen);
         const site = (s: MenuEntry, level: number) => placeItem({ kind: 'site', id: s.id }, s.name, s.count, s.down, level);
         body = (
             <>
@@ -154,7 +157,18 @@ export function SmokeMenu({
                     custom.length,
                     custom.length > 0 ? custom.map(showItem) : <p className="px-2.5 pb-1 text-xs text-white/45">None yet. New custom view makes one from any devices.</p>,
                 )}
-                {section('quick', 'Quick views', QUICK.length, QUICK.map((v) => placeItem({ kind: 'quick', id: v.id }, v.label, menu?.quick[v.id] ?? null)))}
+                {section(
+                    'quick',
+                    'Quick views',
+                    others.length + 1,
+                    <>
+                        <Item count={WORST.length} fold={{ open: worstOpen, name: 'Worst right now', toggle: foldWorst }} onClick={foldWorst} expanded={worstOpen}>
+                            Worst right now
+                        </Item>
+                        {worstOpen && WORST.map((v) => placeItem({ kind: 'quick', id: v.id }, v.label, null, 0, 1))}
+                        {others.map((v) => placeItem({ kind: 'quick', id: v.id }, v.label, menu?.quick[v.id] ?? null))}
+                    </>,
+                )}
                 {menu && menu.maps.length > 0 && section('maps', 'Maps', menu.maps.length, mapItems(null, 0))}
                 {kinds.length > 0 &&
                     section(
