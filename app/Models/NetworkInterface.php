@@ -20,7 +20,7 @@ class NetworkInterface extends Model
         'last_in', 'last_out', 'last_ts', 'last_counter32', 'util_in', 'util_out', 'bps_in', 'bps_out',
         'optical_rx_dbm', 'optical_tx_dbm', 'optical_at',
         'pkts_in', 'pkts_out', 'errors_in', 'errors_out', 'discards_in', 'discards_out', 'port_counters',
-        'is_aggregate', 'members_complete', 'aggregate_interface_id',
+        'is_aggregate', 'members_complete', 'aggregate_interface_id', 'trunk_seen_up_at',
     ];
 
     protected $casts = [
@@ -50,6 +50,7 @@ class NetworkInterface extends Model
         'is_aggregate' => 'boolean',
         'members_complete' => 'boolean',
         'aggregate_interface_id' => 'integer',
+        'trunk_seen_up_at' => 'datetime',
     ];
 
     public function device(): BelongsTo

@@ -40,6 +40,7 @@ class InterfaceResource extends JsonResource
             'is_aggregate' => (bool) $this->is_aggregate,
             'members_complete' => $this->members_complete,
             'aggregate_interface_id' => $this->aggregate_interface_id,
+            'trunk_seen_up_at' => $this->trunk_seen_up_at, // first seen up, null = never (or not a trunk)
         ];
     }
 }

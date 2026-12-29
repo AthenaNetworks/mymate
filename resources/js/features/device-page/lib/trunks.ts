@@ -7,6 +7,9 @@ export interface Trunk {
     complete: boolean;
     // The trunk still works, but a member is known to be down.
     degraded: boolean;
+    // False: down, never seen up, and no member is up either. An empty slot a switch always lists, or
+    // a bond waiting for its first cable. One with a member up is worth seeing: it should have come up.
+    inUse: boolean;
     // What the trunk could carry with every member up; null when no member's speed is known.
     fullMbps: number | null;
 }
@@ -23,6 +26,7 @@ export function trunksOf(ifaces: NetworkInterface[]): Map<number, Trunk> {
             up: members.filter((m) => m.oper_status === 'up').length,
             complete: t.members_complete === true,
             degraded: t.oper_status === 'up' && members.some((m) => m.oper_status === 'down'),
+            inUse: t.trunk_seen_up_at != null || t.oper_status !== 'down' || members.some((m) => m.oper_status === 'up'),
             fullMbps: fastest > 0 ? fastest * members.length : null,
         });
     }

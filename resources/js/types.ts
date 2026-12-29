@@ -98,7 +98,7 @@ export interface Device {
     geo_inherited: boolean;
     credential_id: number | null;
     ssh_credential_id: number | null; // dedicated SSH cred for backups (separate from poll cred)
-    routeros_credential_id: number | null; // optional RouterOS-API cred for OSPF reads on SNMP devices
+    routeros_credential_id: number | null; // optional RouterOS-API cred beside SNMP (OSPF, trunk members, looking glass, syslog setup)
     agent_id: number | null;
     // NOC-console metadata.
     device_type: DeviceType;
@@ -268,6 +268,7 @@ export interface NetworkInterface {
     is_aggregate?: boolean;
     members_complete?: boolean | null;
     aggregate_interface_id?: number | null;
+    trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
 }
 
 export interface Link {

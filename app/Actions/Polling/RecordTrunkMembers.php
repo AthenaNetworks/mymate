@@ -24,7 +24,7 @@ class RecordTrunkMembers
     {
         try {
             $ports = NetworkInterface::where('device_id', $device->id)
-                ->get(['id', 'if_index', 'name', 'is_aggregate', 'members_complete', 'aggregate_interface_id'])
+                ->get(['id', 'if_index', 'name', 'oper_status', 'trunk_seen_up_at', 'is_aggregate', 'members_complete', 'aggregate_interface_id'])
                 ->keyBy('if_index');
             $table = $this->reader->read($device, $ports->map(fn (NetworkInterface $p) => $p->name)->all());
             if ($table !== null) {
@@ -62,6 +62,9 @@ class RecordTrunkMembers
             $port->is_aggregate = $isTrunk;
             $port->members_complete = $isTrunk ? $table->complete[$ifIndex] : null;
             $port->aggregate_interface_id = $trunk === null ? null : $ports->get($trunk)?->id;
+            if ($isTrunk && $port->trunk_seen_up_at === null && $port->oper_status === 'up') {
+                $port->trunk_seen_up_at = now();
+            }
             if ($port->isDirty()) {
                 $port->save();
             }

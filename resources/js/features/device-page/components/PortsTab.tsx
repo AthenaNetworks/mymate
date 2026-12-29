@@ -24,9 +24,13 @@ function portErrors(i: NetworkInterface): number | null {
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
 }
 
+// A port, or the row that trunks not in use are folded into.
+type Row = { i: NetworkInterface; member: boolean; open: boolean } | { fold: number; open: boolean };
+
 /**
  * Every interface with its state and current load. Click through to the port page. A trunk's member
  * ports are listed under it rather than again in the main list; a trunk that lost a member starts open.
+ * Trunks that have never been up are folded into one row at the end.
  */
 export function PortsTab({ device, params }: { device: Device; params: URLSearchParams }) {
     const { data: ifaces, isLoading } = useDeviceInterfaces(device.id);
@@ -37,16 +41,22 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
     const [toggled, setToggled] = useState<Record<number, boolean>>({});
 
     const trunks = useMemo(() => trunksOf(ifaces ?? []), [ifaces]);
-    const rows = useMemo(() => {
+    const [unusedOpen, setUnusedOpen] = useState(false);
+    const { rows, shown } = useMemo(() => {
         const q = query.trim().toLowerCase();
         const hit = (i: NetworkInterface) => !q || i.name.toLowerCase().includes(q) || (i.description ?? '').toLowerCase().includes(q);
-        const out: { i: NetworkInterface; member: boolean; open: boolean }[] = [];
+        const main: Row[] = [];
+        const unused: Row[] = [];
+        let unusedTrunks = 0;
+        let shown = 0; // ports folded away under a closed row still count as listed
         for (const i of ifaces ?? []) {
             if (i.aggregate_interface_id != null && trunks.has(i.aggregate_interface_id)) continue;
             const trunk = trunks.get(i.id);
             if (trunksOnly && !trunk) continue;
             if (!trunk) {
-                if (hit(i)) out.push({ i, member: false, open: false });
+                if (!hit(i)) continue;
+                main.push({ i, member: false, open: false });
+                shown++;
                 continue;
             }
             // A search that matches the trunk shows it as usual, one that matches a member opens it.
@@ -54,13 +64,18 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
             const found = q ? trunk.members.filter(hit) : [];
             if (!self && found.length === 0) continue;
             const open = toggled[i.id] ?? (found.length > 0 || trunk.degraded);
-            out.push({ i, member: false, open });
-            if (open) for (const m of self ? trunk.members : found) out.push({ i: m, member: true, open: false });
+            const members = self ? trunk.members : found;
+            const into = trunk.inUse ? main : unused;
+            if (!trunk.inUse) unusedTrunks++;
+            into.push({ i, member: false, open });
+            if (open) for (const m of members) into.push({ i: m, member: true, open: false });
+            shown += 1 + members.length;
         }
-        return out;
-    }, [ifaces, trunks, query, trunksOnly, toggled]);
-    // Ports folded away under a closed trunk still count as listed.
-    const shown = rows.reduce((n, r) => n + 1 + (!r.member && !r.open ? (trunks.get(r.i.id)?.members.length ?? 0) : 0), 0);
+        if (unusedTrunks === 0) return { rows: main, shown };
+        // Searching looks inside the fold too.
+        const open = q !== '' || unusedOpen;
+        return { rows: [...main, { fold: unusedTrunks, open }, ...(open ? unused : [])], shown };
+    }, [ifaces, trunks, query, trunksOnly, toggled, unusedOpen]);
     const optical = (ifaces ?? []).some((i) => i.optical_rx_dbm !== null || i.optical_tx_dbm !== null);
     const showErrors = (ifaces ?? []).some((i) => portErrors(i) !== null);
 
@@ -135,7 +150,26 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map(({ i, member, open }) => {
+                        {rows.map((r) => {
+                            if ('fold' in r) {
+                                return (
+                                    <tr key="unused" className="border-b border-white/[0.04] last:border-0">
+                                        <td colSpan={7 + (showErrors ? 1 : 0) + (optical ? 1 : 0)} className="p-0">
+                                            <button
+                                                type="button"
+                                                aria-expanded={r.open}
+                                                onClick={() => setUnusedOpen(!unusedOpen)}
+                                                title="Down, and never seen up since My Mate started watching: empty slots the device always lists, or trunks set up ahead of time."
+                                                className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-white/50 transition-colors hover:bg-white/[0.03] hover:text-white/80"
+                                            >
+                                                {r.open ? <CaretDown weight="bold" className="h-3 w-3" /> : <CaretRight weight="bold" className="h-3 w-3" />}
+                                                {r.fold} {r.fold === 1 ? 'trunk' : 'trunks'} not in use
+                                            </button>
+                                        </td>
+                                    </tr>
+                                );
+                            }
+                            const { i, member, open } = r;
                             const trunk = trunks.get(i.id);
                             const u = i.util_in !== null || i.util_out !== null ? Math.max(i.util_in ?? 0, i.util_out ?? 0) : null;
                             const err = portErrors(i);
@@ -174,7 +208,9 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                                         {i.description && <div className={`truncate text-[10px] text-white/40 ${member ? 'pl-5' : ''}`}>{i.description}</div>}
                                     </td>
                                     <td className={td}>
-                                        {i.oper_status === 'down' ? (
+                                        {trunk && !trunk.inUse ? (
+                                            <span className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white/45 ring-1 ring-white/10">not in use</span>
+                                        ) : i.oper_status === 'down' ? (
                                             <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-rose-300 ring-1 ring-rose-400/25">down</span>
                                         ) : trunk?.degraded ? (
                                             <span title={trunkHint(trunk)} className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-300 ring-1 ring-amber-400/25">degraded</span>

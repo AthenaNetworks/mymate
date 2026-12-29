@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Actions\Polling\DiscoverInterfaces;
+use App\Actions\Polling\PollInterfaces;
 use App\Enums\PollMethod;
 use App\Models\Credential;
 use App\Models\Device;
@@ -208,5 +209,49 @@ class TrunkMembersTest extends TestCase
         $this->assertSame($trunk->id, $rows['1/B1']['aggregate_interface_id']);
         $this->assertNull($rows['1/C1']['aggregate_interface_id']);
         $this->assertFalse($rows['1/C1']['is_aggregate']);
+    }
+
+    /** One interface poll, with every port of self::MT at the given ifOperStatus. */
+    private function poll(Device $device, array $oper): void
+    {
+        $oids = config('mymate.snmp.oids');
+        $snmp = new FakeSnmpClient;
+        $snmp->walks[$oids['if_hc_in_octets']] = array_fill_keys(array_keys(self::MT), '1000');
+        $snmp->walks[$oids['if_hc_out_octets']] = array_fill_keys(array_keys(self::MT), '1000');
+        $snmp->walks[$oids['if_oper_status']] = $oper;
+        $this->app->instance(SnmpClient::class, $snmp);
+        app(PollInterfaces::class)([$device->id]);
+    }
+
+    public function test_a_trunk_is_in_use_from_the_first_time_it_is_seen_up_and_stays_so(): void
+    {
+        $device = $this->device();
+        $this->discover($device, self::MT, self::MT_TYPES);
+        $down = [1 => '1', 2 => '2', 3 => '1', 40 => '1', 44 => '2'];
+
+        $this->poll($device, $down);
+        $this->assertSame('down', $this->trunk($device, 'bond1')->oper_status);
+        $this->assertNull($this->trunk($device, 'bond1')->trunk_seen_up_at);
+
+        $this->travel(1)->minutes();
+        $this->poll($device, [44 => '1'] + $down);
+        $seen = $this->trunk($device, 'bond1')->trunk_seen_up_at;
+        $this->assertNotNull($seen);
+        $this->assertNull($this->trunk($device, 'sfp1')->trunk_seen_up_at); // up, but not a trunk
+
+        $this->travel(5)->minutes();
+        $this->poll($device, $down);
+        $this->discover($device, self::MT, self::MT_TYPES);
+        $this->assertSame('down', $this->trunk($device, 'bond1')->oper_status);
+        $this->assertTrue($seen->equalTo($this->trunk($device, 'bond1')->trunk_seen_up_at));
+    }
+
+    public function test_a_trunk_already_up_when_it_is_learned_counts_as_seen(): void
+    {
+        $device = $this->device();
+        NetworkInterface::create(['device_id' => $device->id, 'if_index' => 44, 'name' => 'bond1', 'oper_status' => 'up']);
+        $this->discover($device, self::MT, self::MT_TYPES);
+
+        $this->assertNotNull($this->trunk($device, 'bond1')->trunk_seen_up_at);
     }
 }
