@@ -142,20 +142,27 @@ class RecordNeighbors
 
     /**
      * An existing link between the two devices already accounts for this cable: on each end its
-     * interface is the same, or one of them isn't known.
+     * interface is the same, or one of them isn't known. A trunk and its member ports count as the same.
      */
     public function covered(int $a, ?int $aIf, int $b, ?int $bIf): bool
     {
-        $fits = fn (?int $x, ?int $y) => $x === null || $y === null || $x === $y;
-
-        return Link::withoutGlobalScopes()
+        $links = Link::withoutGlobalScopes()
             ->where(fn ($q) => $q->where(['a_device_id' => $a, 'b_device_id' => $b])->orWhere(['a_device_id' => $b, 'b_device_id' => $a]))
-            ->get(['a_device_id', 'a_interface_id', 'b_device_id', 'b_interface_id'])
-            ->contains(function (Link $l) use ($a, $aIf, $bIf, $fits) {
-                [$lA, $lB] = $l->a_device_id === $a ? [$l->a_interface_id, $l->b_interface_id] : [$l->b_interface_id, $l->a_interface_id];
+            ->get(['a_device_id', 'a_interface_id', 'b_device_id', 'b_interface_id']);
+        if ($links->isEmpty()) {
+            return false;
+        }
+        $trunks = NetworkInterface::query()->whereNotNull('aggregate_interface_id')
+            ->whereIn('id', $links->flatMap(fn (Link $l) => [$l->a_interface_id, $l->b_interface_id])->push($aIf, $bIf)->filter()->unique())
+            ->pluck('aggregate_interface_id', 'id');
+        $whole = fn (?int $port) => $trunks[$port] ?? $port;
+        $fits = fn (?int $x, ?int $y) => $x === null || $y === null || $whole($x) === $whole($y);
 
-                return $fits($lA, $aIf) && $fits($lB, $bIf);
-            });
+        return $links->contains(function (Link $l) use ($a, $aIf, $bIf, $fits) {
+            [$lA, $lB] = $l->a_device_id === $a ? [$l->a_interface_id, $l->b_interface_id] : [$l->b_interface_id, $l->a_interface_id];
+
+            return $fits($lA, $aIf) && $fits($lB, $bIf);
+        });
     }
 
     /** Looked up per neighbour, so a big fleet isn't loaded for every discovery pass. */

@@ -42,6 +42,12 @@ final class TopologyCheck
 
     public const UNVERIFIED = 'unverified';
 
+    /** What a finding rests on, for the ones good enough to accept without a second look. */
+    public const STRONG = ['lldp', 'mlag', 'only_mac'];
+
+    /** Types that should have a link; for a printer or a camera the parent is enough. */
+    private const WANTS_LINK = ['router', 'switch', 'ap', 'server'];
+
     /** "Wrong" needs this many reads that agree. */
     public const READS_NEEDED = 2;
 
@@ -999,8 +1005,20 @@ final class TopologyCheck
                 'legs' => $this->legsInfo($f),
                 'sure' => $f['sure'],
                 'reads' => $reads,
+                'by' => $by = $this->strength($f, (int) $reads),
+                'strong' => in_array($by, self::STRONG, true),
+                'others' => $f['others'],
             ],
             'virtual' => $vm,
+            'changes' => $changes = $this->changes($id, $result, $problems, $links, $extra),
+            'needs_host' => $host = $this->needsHost($id, $parent),
+            // What the changes were worked out from. Accepting sends it back, so nothing is saved
+            // that isn't what was looked at.
+            'token' => $changes === [] && $host === null ? null : sha1((string) json_encode([
+                $parent,
+                array_map(fn (array $c) => [$c['key'], self::ids($c['before']), self::ids($c['after'])], $changes),
+                $host['place'] ?? null,
+            ])),
             'evidence' => $this->evidence($id, $parent, $links),
             'tree_parent_id' => null,
         ];
@@ -1075,7 +1093,7 @@ final class TopologyCheck
         // Switches, routers, access points and servers should have a link; for a printer or a
         // camera the parent is enough. A link also stands in for a parent: My Mate works the
         // parent out from it.
-        $wantsLink = in_array($this->type($id), ['router', 'switch', 'ap', 'server'], true);
+        $wantsLink = in_array($this->type($id), self::WANTS_LINK, true);
         if ($toUp === [] && ($parent === null || $wantsLink) && $this->directOther($id, $links) === null) {
             $missing[] = $parent === null ? 'unrecorded' : 'link';
         }
@@ -1164,17 +1182,178 @@ final class TopologyCheck
         if ($parent !== null) {
             return [self::UNVERIFIED, [], "It's a virtual machine, so its parent should be the host or cluster it runs on, not {$this->devices[$parent]->name}."];
         }
-        $hosts = [];
-        foreach ($this->members() as $x => $d) {
-            if ($x !== $id && $d->type === 'server' && ! $this->isSwitch($x) && ! $this->isVm($x) && $samePort($x)) {
-                $hosts[] = $x;
-            }
-        }
+        $hosts = $this->hostsBeside($id);
         if (count($hosts) === 1) {
             return [self::INCOMPLETE, ['host'], "It's a virtual machine on the same port as {$this->devices[$hosts[0]]->name}, which is probably its host."];
         }
 
         return [self::UNVERIFIED, [], "It's a virtual machine with no host or cluster recorded, and My Mate can't tell which one runs it."];
+    }
+
+    /** @return list<int> the servers on the same port as a virtual machine: any of them could run it */
+    private function hostsBeside(int $id): array
+    {
+        $f = $this->found[$id];
+
+        return array_values(array_filter(array_keys($this->members()), fn (int $x) => $x !== $id && $this->type($x) === 'server'
+            && ! $this->isSwitch($x) && ! $this->isVm($x) && ($this->found[$x] ?? null) !== null && $this->samePlace($this->found[$x], $f)));
+    }
+
+    /**
+     * A virtual machine with no host or cluster recorded: the port it's behind, and what it probably
+     * runs on, which is a server on that port or the one its neighbours there are recorded on.
+     *
+     * @return ?array{place: string, hosts: list<array<string, mixed>>}
+     */
+    private function needsHost(int $id, ?int $parent): ?array
+    {
+        $f = $this->found[$id];
+        $isHost = fn (?int $x) => $x !== null && $this->type($x) === 'server' && ! $this->isSwitch($x) && ! $this->isVm($x);
+        if ($f === null || ! $this->isVm($id) || $isHost($parent)) {
+            return null;
+        }
+        $place = $this->placeKey($f);
+        $hosts = array_fill_keys($this->hostsBeside($id), 0);
+        foreach ($this->members() as $x => $d) {
+            if ($x !== $id && $isHost($d->parent_id) && $this->found[$x] !== null && $this->placeKey($this->found[$x]) === $place && $this->isVm($x)) {
+                $hosts[$d->parent_id] = ($hosts[$d->parent_id] ?? 0) + 1;
+            }
+        }
+        arsort($hosts);
+
+        return ['place' => $place, 'hosts' => array_map(fn (int $x) => $this->ref($x), array_keys($hosts))];
+    }
+
+    // --- What would put it right -------------------------------------------------------------
+
+    /**
+     * What a place rests on. A MAC with others on its port may be behind a switch My Mate doesn't
+     * know, and one seen in a single read may not be there in the next.
+     */
+    private function strength(array $f, int $reads): string
+    {
+        return match (true) {
+            $f['by'] === 'lldp' => 'lldp',
+            ! $f['sure'] => 'unsure',
+            $f['others'] > 0 => 'shared',
+            $reads < self::READS_NEEDED => 'once',
+            $f['port'] !== null && ($this->half[$f['port']]['known'] ?? false) => 'mlag',
+            default => 'only_mac',
+        };
+    }
+
+    /**
+     * The changes that would make what's recorded match what was found. A link that's there is
+     * corrected, never replaced, so its place and look on maps stay. Links to somewhere the network
+     * doesn't show are left alone, apart from the one that's moved: only extra links are removed.
+     *
+     * @param  list<string>  $problems
+     * @param  list<object>  $links
+     * @param  array<int, true>  $extra
+     * @return list<array{key: string, kind: 'link_set'|'link_add'|'link_remove'|'parent', link_id: ?int, before: ?array<string, mixed>, after: ?array<string, mixed>}>
+     */
+    private function changes(int $id, string $result, array $problems, array $links, array $extra): array
+    {
+        $out = [];
+        $f = $this->found[$id];
+        $gone = $extra;
+        if ($f !== null && in_array($result, [self::WRONG, self::INCOMPLETE], true) && ! in_array('host', $problems, true)) {
+            $legs = $this->legs($f);
+            $needed = array_filter($legs, fn (?int $port, int $on) => $on === $f['device'] || $this->legInUse($port), ARRAY_FILTER_USE_BOTH);
+            $add = fn (int $on) => [
+                'key' => "add:{$on}", 'kind' => 'link_add', 'link_id' => null, 'before' => null,
+                'after' => $this->end($on, $needed[$on], $f['own']),
+            ];
+            if (array_intersect($problems, ['port', 'member', 'leg']) !== []) {
+                foreach ($legs as $on => $port) {
+                    $here = array_values(array_filter($links, fn (object $l) => $l->far === $on));
+                    $states = array_map(fn (object $l) => $this->linkPorts($id, $l, ['device' => $on, 'port' => $port] + $f)[0], $here);
+                    if ($here === []) {
+                        if (isset($needed[$on]) && in_array('leg', $problems, true)) {
+                            $out[] = $add($on);
+                        }
+
+                        continue;
+                    }
+                    // The one judgePlaced() went by, in the same order.
+                    $state = array_find(['ok', 'member', 'missing', 'unsure', 'wrong'], fn (string $s) => in_array($s, $states, true));
+                    if ($state === 'ok' || $state === 'unsure') {
+                        continue;
+                    }
+                    $l = $here[array_search($state, $states, true)];
+                    $own = $l->own_port !== null ? (int) $l->own_port : null;
+                    $out[] = $this->setLink($l, $state === 'member'
+                        ? $this->end($on, $this->whole($l->far_port !== null ? (int) $l->far_port : null), $this->whole($own))
+                        : $this->end($on, $port ?? ($l->far_port !== null ? (int) $l->far_port : null), $f['own'] ?? $own));
+                    // Once this one matches, others to the same switch without a port are left over.
+                    foreach ($here as $o) {
+                        if ($o !== $l && $port !== null && $this->recordedPort($o->far_port) === null) {
+                            $gone[$o->id] = true;
+                        }
+                    }
+                }
+            }
+            if (in_array('link', $problems, true) || (in_array('unrecorded', $problems, true) && in_array($this->type($id), self::WANTS_LINK, true))) {
+                $on = array_keys($needed);
+                if ($result === self::WRONG && in_array('link', $problems, true)) {
+                    $l = array_find($links, fn (object $l) => ! array_key_exists($l->far, $legs) && ! isset($this->direct[$id][$l->far]) && ! isset($this->peers[$id][$l->far]));
+                    if ($l !== null) {
+                        $first = array_shift($on);
+                        $own = $l->own_port !== null && $this->recordedPort($l->own_port) !== null ? (int) $l->own_port : null;
+                        $out[] = $this->setLink($l, $this->end($first, $needed[$first], $f['own'] ?? $own));
+                    }
+                }
+                foreach ($on as $x) {
+                    $out[] = $add($x);
+                }
+            }
+            if (array_intersect($problems, ['parent', 'unrecorded']) !== []) {
+                $was = $this->devices[$id]->parent_id;
+                $out[] = [
+                    'key' => 'parent', 'kind' => 'parent', 'link_id' => null,
+                    'before' => $was !== null ? ['device' => $this->ref($was)] : null, 'after' => ['device' => $this->ref($f['device'])],
+                ];
+            }
+        }
+        foreach ($links as $l) {
+            if (isset($gone[$l->id])) {
+                $out[] = ['key' => "remove:{$l->id}", 'kind' => 'link_remove', 'link_id' => $l->id, 'before' => $this->end($l->far, $l->far_port, $l->own_port), 'after' => null];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $after
+     * @return array<string, mixed>
+     */
+    private function setLink(object $l, array $after): array
+    {
+        return ['key' => "link:{$l->id}", 'kind' => 'link_set', 'link_id' => $l->id, 'before' => $this->end($l->far, $l->far_port, $l->own_port), 'after' => $after];
+    }
+
+    /**
+     * A link as seen from the device it's for: what's at the far end, and the port at each.
+     *
+     * @return array{device: ?array<string, mixed>, port: ?string, port_id: ?int, own_port: ?string, own_port_id: ?int}
+     */
+    private function end(int $far, int|string|null $port, int|string|null $own): array
+    {
+        return [
+            'device' => $this->ref($far),
+            'port' => $this->recordedPort($port), 'port_id' => $port !== null ? (int) $port : null,
+            'own_port' => $this->recordedPort($own), 'own_port_id' => $own !== null ? (int) $own : null,
+        ];
+    }
+
+    /**
+     * @param  ?array<string, mixed>  $end
+     * @return ?list<?int>
+     */
+    private static function ids(?array $end): ?array
+    {
+        return $end === null ? null : [$end['device']['id'] ?? null, $end['port_id'] ?? null, $end['own_port_id'] ?? null];
     }
 
     private function isVm(int $id): bool
