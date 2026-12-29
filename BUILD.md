@@ -119,6 +119,7 @@ worth knowing about:
 | `MYMATE_LOG_LEVEL` | `info` | Set to `debug` for per tick heartbeats |
 | `MYMATE_MAP_PORTALS_DEFAULT` | `shown` | `hidden` (or `false`) opens maps without their inter-map portals, for anyone who hasn't chosen with the toolbar toggle (remembered per browser) |
 | `MYMATE_MAP_PORTALS_TOGGLE` | `true` | `false` removes the map toolbar's show/hide portals toggle, so everyone gets the default (any remembered choice is ignored) |
+| `MYMATE_NEIGHBOR_HISTORY_DAYS` | `30` | Days the device page's Neighbors tab keeps a neighbour that's no longer reported (a moved or unplugged cable); `0` keeps them forever |
 
 The device secrets the seeder reads (`MYMATE_DEVICE_USER`, `MYMATE_DEVICE_PASS`,
 `MYMATE_SNMP_COMMUNITY`) come from `CREDS`.
