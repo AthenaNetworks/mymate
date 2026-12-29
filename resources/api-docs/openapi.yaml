@@ -3495,6 +3495,11 @@ components:
         util_out: { type: number, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        is_aggregate: { type: boolean, description: "Whether this is a trunk (LACP group, bond)." }
+        members_complete: { type: boolean, nullable: true, description: "Trunks: whether its member ports include ones that are down. False = some may be missing. Null = not a trunk." }
+        aggregate_interface_id: { type: integer, nullable: true, description: "The trunk this port is a member of." }
+        trunk_seen_up_at: { type: string, format: date-time, nullable: true, description: "Trunks: when it was first seen up. Null = never, or not a trunk." }
+        expected_members: { type: integer, nullable: true, description: "Trunks: how many member ports should be up. Null = all of them." }
 
     ThroughputSample:
       type: object
