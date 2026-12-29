@@ -72,6 +72,13 @@ class AlertContext
             $context['alert']['label'] = $recovery ? 'RESOLVED' : TrunkContext::label($context['trunk']);
         }
 
+        $context['units'] = $condition === AlertCondition::DeviceUnits && $device !== null ? UnitContext::for($device, $event->evidence ?? []) : null;
+        if ($context['units'] !== null) {
+            $context['units']['failover_at'] = $this->time($context['units']['failover_at'], $tz);
+            $context['alert']['subject'] = UnitContext::subject($context['units'], $context['device'], $recovery);
+            $context['alert']['label'] = $recovery ? 'RESOLVED' : UnitContext::label($context['units']);
+        }
+
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
         return $context + $this->dependents($suppressing ? $device : null);
@@ -107,17 +114,18 @@ class AlertContext
         }
         $name = $devices['name'];
         $trunk = $condition === AlertCondition::TrunkPorts ? TrunkContext::sample($devices, $recovery) : null;
+        $units = $condition === AlertCondition::DeviceUnits ? UnitContext::sample($recovery, $started->copy()) : null;
 
         return $this->base($tz) + [
             'alert' => [
                 'id' => 0,
                 'kind' => $condition->value,
                 'kind_label' => $condition->label(),
-                'label' => $recovery ? 'RESOLVED' : self::label($condition),
+                'label' => $recovery ? 'RESOLVED' : ($units !== null ? UnitContext::label($units) : self::label($condition)),
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
-                'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
-                'subject' => $trunk !== null ? TrunkContext::subject($trunk) : self::nameAndIp($name, $devices['ip'] ?? null),
+                'message' => $units !== null ? "{$units['headline']} on {$name}." : ($condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label()),
+                'subject' => $units !== null ? UnitContext::subject($units, $devices, $recovery) : ($trunk !== null ? TrunkContext::subject($trunk) : self::nameAndIp($name, $devices['ip'] ?? null)),
                 'started_at' => $started,
                 'fired_at' => $started->copy()->addMinutes(3),
                 'resolved_at' => $recovery ? $started->copy()->addMinutes($minutes) : null,
@@ -129,6 +137,7 @@ class AlertContext
             'policy' => ['id' => 0, 'name' => 'Device down', 'threshold' => $condition === AlertCondition::HighUtil ? 90 : null],
             'link' => null,
             'trunk' => $trunk,
+            'units' => $units,
             'device' => $devices,
             'interface' => in_array($condition, [AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::LowThroughput], true) ? ['id' => 0, 'name' => 'ether2'] : ($trunk !== null ? ['id' => 0, 'name' => $trunk['name']] : null),
             'dependents' => $condition === AlertCondition::DeviceDown ? $deps : [],
@@ -164,6 +173,7 @@ class AlertContext
             AlertCondition::LowThroughput => 'LOW THROUGHPUT',
             AlertCondition::InterfaceDown => 'INTERFACE DOWN',
             AlertCondition::TrunkPorts => 'TRUNK LOST A PORT',
+            AlertCondition::DeviceUnits => 'UNIT PROBLEM',
             AlertCondition::UpgradeFailed => 'UPGRADE FAILED',
             AlertCondition::NewDiscovery => 'NEW DEVICE',
             AlertCondition::BackupFailed => 'BACKUP FAILED',

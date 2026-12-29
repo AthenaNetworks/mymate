@@ -3,6 +3,7 @@
 namespace App\Services\Trunks;
 
 use App\Actions\Links\RecordNeighbors;
+use App\Models\DeviceUnit;
 use App\Models\Link;
 use App\Models\NetworkInterface;
 use Carbon\Carbon;
@@ -28,6 +29,9 @@ class TrunkEnds
 
     /** @var array<int, Collection<int, NetworkInterface>> */
     private array $ports = [];
+
+    /** @var array<int, list<string>> */
+    private array $units = [];
 
     /**
      * @param  iterable<TrunkState>  $trunks
@@ -83,6 +87,7 @@ class TrunkEnds
     {
         $best = $heard?->map(fn (object $row) => $this->read($row))->sortByDesc('score')->first();
         $names = $best['names'] ?? [];
+        $unit = $best !== null ? $this->unitName($best['device_id'], $best['name']) : null;
         $port = $best['port'] ?? null;
         $deviceId = $best['device_id'] ?? null;
         $heardAs = null;
@@ -107,13 +112,24 @@ class TrunkEnds
 
         return new TrunkEnd(
             deviceId: $deviceId,
-            heardAs: $heardAs ?? ($deviceId === null ? ($best['name'] ?? null) : null),
+            heardAs: $heardAs ?? $unit ?? ($deviceId === null ? ($best['name'] ?? null) : null),
             portId: $port?->id,
             portName: $port?->name ?? self::label($names),
             trunkId: $trunk?->id,
             trunkName: $trunk?->name ?? self::trunkInPath($names),
             seenAt: isset($best['seen']) ? Carbon::parse($best['seen']) : null,
         );
+    }
+
+    /** The name on the cable when it's one unit's of the device, rather than the device's own. */
+    private function unitName(?int $deviceId, ?string $name): ?string
+    {
+        if ($deviceId === null || $name === null) {
+            return null;
+        }
+        $this->units[$deviceId] ??= DeviceUnit::where('device_id', $deviceId)->pluck('name')->map(strtolower(...))->all();
+
+        return in_array(strtolower($name), $this->units[$deviceId], true) ? $name : null;
     }
 
     /** @return array{score: int, names: list<string>, name: ?string, device_id: ?int, port: ?NetworkInterface, seen: string} */

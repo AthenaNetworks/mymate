@@ -47,6 +47,10 @@ class UpdateAlertPolicyRequest extends FormRequest
             'params.restart_hours' => ['nullable', 'integer', 'min:1', 'max:168'],
             'params.segment_margin_ms' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'params.segment_margin_pct' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            // device_units: what to tell about, and when a failover closes (0 = when the first unit is active again).
+            'params.units' => ['nullable', 'array:down,change,standby,link'],
+            'params.units.*' => ['boolean'],
+            'params.failover_close_minutes' => ['nullable', 'integer', 'min:0', 'max:10080'],
             // Dependency-aware suppression for device_down. Default true.
             'params.suppress_dependent' => ['nullable', 'boolean'],
             // Which interfaces interface_down / per-interface low_throughput watch.

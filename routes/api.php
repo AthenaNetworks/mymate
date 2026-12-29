@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\DeviceHealthController;
 use App\Http\Controllers\Api\DeviceHistoryController;
 use App\Http\Controllers\Api\DeviceIconController;
 use App\Http\Controllers\Api\DeviceNeighborController;
+use App\Http\Controllers\Api\DeviceUnitController;
 use App\Http\Controllers\Api\DiscoverDeviceController;
 use App\Http\Controllers\Api\DiscoveryCandidateController;
 use App\Http\Controllers\Api\FactoryResetController;
@@ -317,6 +318,11 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('device-icons', [DeviceIconController::class, 'byModel'])->name('devices.icon-by-model');
     Route::get('devices/{device}/icon', [DeviceIconController::class, 'show'])
         ->name('devices.icon');
+    // The boxes behind an HA pair or a chassis stack, and forgetting one that was taken out.
+    Route::get('devices/{device}/units', [DeviceUnitController::class, 'index'])
+        ->name('devices.units');
+    Route::delete('devices/{device}/units/{unit}', [DeviceUnitController::class, 'destroy'])
+        ->name('devices.units.destroy');
     // Device page: current storage entries and per-processor load (history is the storage / cpu
     // families in App\Actions\History\HistoryFamilies).
     Route::get('devices/{device}/storage', [DeviceHealthController::class, 'storage'])

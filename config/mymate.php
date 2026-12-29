@@ -160,6 +160,25 @@ return [
         ],
     ],
 
+    // Devices that are several boxes behind one address (UnitReader): which makes can be, by
+    // sysObjectID, and where each one lists its units.
+    'units' => [
+        'object_ids' => [
+            '1.3.6.1.4.1.12356.101' => 'ha',          // FortiGate
+            '1.3.6.1.4.1.11.2.3.7' => 'chassis',      // HP / Aruba switches: one is under .11, a VSF stack under .8
+        ],
+        'fortigate' => [
+            'mode' => '.1.3.6.1.4.1.12356.101.13.1.1.0',   // fgHaSystemMode: 1 standalone, 2 active-active, 3 active-passive
+            'units' => '.1.3.6.1.4.1.12356.101.13.2.1.1',  // fgHaStatsEntry
+            'serial' => '.1.3.6.1.4.1.12356.100.1.1.1.0',  // fnSysSerial, of whichever unit answers
+        ],
+        'vsf' => [ // HP-VSF-VC-MIB
+            'topology' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.1.4.0',
+            'members' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.3.1',
+            'port_status' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.5.1.1', // by ifIndex, 1 = up
+        ],
+    ],
+
     // SNMP throughput driver. Short timeout so a filtered port fails fast.
     'snmp' => [
         'timeout_us' => (int) env('MYMATE_SNMP_TIMEOUT_US', 1_000_000), // 1s

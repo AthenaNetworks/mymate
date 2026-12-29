@@ -101,6 +101,20 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         ],
     },
     {
+        name: 'Units',
+        color: 'text-orange-300',
+        vars: [
+            { name: 'units.headline', hint: 'What happened, for unit alerts: "fw-b took over from fw-a"' },
+            { name: 'units.summary', hint: 'How every unit is now, in one line' },
+            { name: 'units.kind', hint: 'down, change (a failover), standby or link' },
+            { name: 'units.level', hint: 'warning or critical' },
+            { name: 'units.list', insert: '{% for u in units.list %}\n- {{ u.name }} ({{ u.role }}): {{ u.state }}\n{% endfor %}', hint: 'Every unit: name, role, serial, state, ok' },
+            { name: 'units.included', insert: '{% for i in units.included %}\n- [{{ i.name }}]({{ i.url }}) on {{ i.device }} {{ i.text }}\n{% endfor %}', hint: 'Trunks this took down, not sent on their own: name, device, url, text' },
+            { name: 'units.failover_at', hint: 'When the active unit last changed' },
+            { name: 'units.url', hint: 'The Units tab on the device page' },
+        ],
+    },
+    {
         name: 'Trunk',
         color: 'text-teal-300',
         vars: [

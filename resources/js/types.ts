@@ -111,6 +111,7 @@ export interface Device {
     vendor: string | null;
     model: string | null;
     serial: string | null;
+    units_kind?: 'ha' | 'chassis' | null; // several boxes behind this one address
     cpu: string | null;
     ram_bytes: number | null;
     arch: string | null;
@@ -506,7 +507,8 @@ export type AlertConditionType =
     | 'syslog_match'
     | 'connection_health'
     | 'site_health'
-    | 'trunk_ports';
+    | 'trunk_ports'
+    | 'device_units';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -747,6 +749,10 @@ export interface AlertPolicyParams {
     loss_ratio?: number;
     flap_drops?: number;
     upstream_grace_minutes?: number;
+    // device_units: what to tell about (all of it unless false), and how long every unit must be
+    // fine before a failover closes. 0 = when the first unit is active again.
+    units?: Partial<Record<'down' | 'change' | 'standby' | 'link', boolean>>;
+    failover_close_minutes?: number;
     // site_health: restarts that count, and how much slower than the rest of the site.
     restart_count?: number;
     restart_hours?: number;

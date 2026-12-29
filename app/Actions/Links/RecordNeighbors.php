@@ -3,6 +3,7 @@
 namespace App\Actions\Links;
 
 use App\Models\Device;
+use App\Models\DeviceUnit;
 use App\Models\Link;
 use App\Models\LinkSuggestion;
 use App\Models\NetworkInterface;
@@ -10,6 +11,7 @@ use App\Services\Neighbors\Neighbor;
 use App\Services\Neighbors\NeighborTables;
 use App\Support\EngineLog;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Turn one device's neighbour tables into link suggestions (GitHub #85). Never draws a link: a
@@ -65,7 +67,9 @@ class RecordNeighbors
                 $far = $this->port($this->interfacesOf($remote->id), $neighbor->remotePorts);
                 $n += $this->suggest($device->id, $local, $remote->id, $far, $neighbor->protocol) ? 1 : 0;
             }
-            $seen[] = ['neighbor' => $neighbor, 'interface_id' => $local, 'remote_device_id' => $remote?->id];
+            // One unit of a pair is known by its own name. That's remembered with the cable, but not
+            // suggested as a link: the pair's port is drawn once.
+            $seen[] = ['neighbor' => $neighbor, 'interface_id' => $local, 'remote_device_id' => $remote?->id ?? $this->unitOf($device, $neighbor)];
         }
         ($this->sightings)($device, $seen, $tables);
 
@@ -194,6 +198,21 @@ class RecordNeighbors
         }
 
         return null;
+    }
+
+    /** The device an HA unit belongs to, when the neighbour goes by one's name or serial. */
+    private function unitOf(Device $device, Neighbor $nb): ?int
+    {
+        $names = array_values(array_filter([$nb->remoteName, $nb->remoteChassis], fn (?string $n) => $n !== null && trim($n) !== ''));
+        if ($names === []) {
+            return null;
+        }
+        $names = array_map(fn (string $n) => strtolower(trim($n)), $names);
+        $ids = DeviceUnit::whereIn('device_id', Device::withoutGlobalScopes()->where('units_kind', 'ha')->where('id', '!=', $device->id)->select('id'))
+            ->where(fn ($q) => $q->whereIn(DB::raw('lower(name)'), $names)->orWhereIn(DB::raw('lower(serial)'), $names))
+            ->distinct()->limit(2)->pluck('device_id');
+
+        return $ids->count() === 1 ? $ids[0] : null;
     }
 
     private function localInterface(int $deviceId, Neighbor $nb): ?int

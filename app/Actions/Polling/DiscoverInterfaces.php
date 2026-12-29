@@ -2,6 +2,8 @@
 
 namespace App\Actions\Polling;
 
+use App\Actions\Units\RecordDeviceUnits;
+use App\Enums\PollMethod;
 use App\Models\Device;
 use App\Models\NetworkInterface;
 use App\Services\Polling\ThroughputDriverFactory;
@@ -14,7 +16,7 @@ use App\Support\EngineLog;
  */
 class DiscoverInterfaces
 {
-    public function __construct(private ThroughputDriverFactory $drivers, private PruneStaleInterfaces $prune, private RecordTrunkMembers $trunks) {}
+    public function __construct(private ThroughputDriverFactory $drivers, private PruneStaleInterfaces $prune, private RecordTrunkMembers $trunks, private RecordDeviceUnits $units) {}
 
     public function __invoke(Device $device): int
     {
@@ -50,9 +52,16 @@ class DiscoverInterfaces
             $interface->save();
         }
 
-        ($this->prune)($device->id, array_map(fn ($row) => (int) $row['if_index'], $found));
-        if ($found !== []) {
-            ($this->trunks)($device);
+        if ($found !== [] && $device->poll_method === PollMethod::Snmp) {
+            $this->units->detect($device);
+        }
+        // A chassis that is down can take its ports out of the list. They're coming back, so the
+        // ports, their links and the trunks they're in stay as they are until then.
+        if ($device->units_kind !== 'chassis' || ! $device->units()->whereNotNull('down_since')->exists()) {
+            ($this->prune)($device->id, array_map(fn ($row) => (int) $row['if_index'], $found));
+            if ($found !== []) {
+                ($this->trunks)($device);
+            }
         }
 
         $count = count($found);

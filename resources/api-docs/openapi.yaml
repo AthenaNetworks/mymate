@@ -348,6 +348,75 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Interface" }
+  /devices/{device}/units:
+    parameters:
+      - { name: device, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [Devices]
+      summary: The boxes behind a device that is several
+      description: >-
+        For a FortiGate HA pair or HP / Aruba VSF chassis: each unit with its role and state, the last
+        failover, a pair's cables per unit, and what goes down with each chassis. `data` is null for a
+        device that is one box.
+      responses:
+        "200":
+          description: The units.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    nullable: true
+                    properties:
+                      kind: { type: string, enum: [ha, chassis] }
+                      mode: { type: string, nullable: true }
+                      read_at: { type: string, format: date-time, nullable: true }
+                      status:
+                        type: object
+                        properties:
+                          level: { type: string, enum: [ok, warning, critical] }
+                          title: { type: string }
+                          text: { type: string }
+                      units:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            serial: { type: string, nullable: true }
+                            model: { type: string, nullable: true }
+                            role: { type: string, enum: [active, standby, member], nullable: true }
+                            state: { type: string, enum: [up, starting, down, missing, unknown] }
+                            ready: { type: boolean, description: "Up, in sync and with all its cables." }
+                            text: { type: string }
+                            synced: { type: boolean, nullable: true }
+                            uptime_seconds: { type: integer, nullable: true }
+                            seen_at: { type: string, format: date-time, nullable: true }
+                            down_since: { type: string, format: date-time, nullable: true }
+                            trunks: { type: array, items: { type: object }, description: "Trunks on other devices its cables end in." }
+                      cables: { type: array, items: { type: object }, description: "HA pairs: each port in use, with its state on every unit." }
+                      chassis: { type: object, nullable: true, description: "Chassis: trunks that keep running or go down with each one, and the ports joining them." }
+                      failover:
+                        type: object
+                        nullable: true
+                        properties:
+                          from: { type: string }
+                          to: { type: string }
+                          at: { type: string, format: date-time }
+  /devices/{device}/units/{unit}:
+    parameters:
+      - { name: device, in: path, required: true, schema: { type: integer } }
+      - { name: unit, in: path, required: true, schema: { type: integer } }
+    delete:
+      tags: [Devices]
+      summary: Forget a unit that was taken out or replaced
+      description: Admin only. Only a unit the device no longer lists can be removed.
+      responses:
+        "204": { description: Removed. }
+        "422": { description: The device still lists this unit. }
   /interfaces/{interface}:
     parameters:
       - { name: interface, in: path, required: true, schema: { type: integer } }
@@ -3923,7 +3992,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health, trunk_ports]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health, trunk_ports, device_units]
         params:
           type: object
           properties:

@@ -11,6 +11,7 @@ export const ALERT_CONDITIONS: { value: AlertConditionType; label: string }[] = 
     { value: 'low_throughput', label: 'Low link throughput' },
     { value: 'interface_down', label: 'Interface / port down' },
     { value: 'trunk_ports', label: 'Trunk lost ports (LACP / bond)' },
+    { value: 'device_units', label: 'Unit problem (HA or chassis)' },
     { value: 'high_metric', label: 'High device metric (CPU / memory / temperature)' },
     { value: 'connection_health', label: 'Connection health (latency / loss above usual)' },
     { value: 'site_health', label: 'Site health (restarts, uplink speed, slow segments)' },

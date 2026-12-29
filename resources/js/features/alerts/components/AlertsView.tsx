@@ -5,6 +5,7 @@ import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
 import { InterfaceFilterEditor, interfaceFilterSummary } from './InterfaceFilterEditor';
 import { TrunkPreview } from './TrunkPreview';
+import { UnitFields, unitSummary } from './UnitFields';
 import { SyslogRuleFields, syslogRuleSummary } from './SyslogRuleFields';
 import { useAlertPolicies, useSaveAlertPolicy, useDeleteAlertPolicy, type AlertPolicyInput } from '../api/alertPolicies';
 import {
@@ -29,13 +30,13 @@ import { TemplatesView } from './TemplatesView';
 import { useAlertTemplates } from '../api/alertTemplates';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health', 'trunk_ports'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health', 'trunk_ports', 'device_units'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
 // the same setting; the one-shot events (upgrade/backup failed, new discovery) have nothing to
 // sustain - they stay true until something else changes them.
-const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health', 'trunk_ports'];
+const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health', 'trunk_ports', 'device_units'];
 
 // connection_health's thresholds, as the server defaults them (ConnectionHealth::DEFAULTS).
 const HEALTH_DEFAULTS = {
@@ -280,6 +281,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                         : condition === 'connection_health' ? { shadow: true, duration_minutes: 20 }
                         : condition === 'site_health' ? { shadow: true, duration_minutes: 30 }
                         : condition === 'trunk_ports' ? { duration_minutes: 2 }
+                        : condition === 'device_units' ? { duration_minutes: 1 }
                         : {};
                     // Trunks aren't picked one by one.
                     if (condition === 'trunk_ports' && form.params?.interfaces?.mode === 'selected') Object.assign(health, { interfaces: { mode: 'all' } });
@@ -446,6 +448,7 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     <TrunkPreview scope={form.scope ?? { type: 'all' }} interfaces={form.params?.interfaces ?? { mode: 'all' }} />
                 </>
             )}
+            {form.condition === 'device_units' && <UnitFields params={form.params ?? {}} onChange={(params) => set('params', params)} />}
             {form.condition === 'high_metric' && (
                 <>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/70">
@@ -918,6 +921,9 @@ function policyTriggers(p: AlertPolicy): string[] {
         case 'connection_health':
             out.push(`Loss from ${t.loss_pct ?? HEALTH_DEFAULTS.loss_pct}%`);
             out.push(`${t.flap_drops ?? HEALTH_DEFAULTS.flap_drops} drops = flapping`);
+            break;
+        case 'device_units':
+            out.push(...unitSummary(t));
             break;
         case 'site_health':
             out.push(`${t.restart_count ?? SITE_DEFAULTS.restart_count} restarts in ${t.restart_hours ?? SITE_DEFAULTS.restart_hours} h`);

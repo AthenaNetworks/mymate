@@ -2,6 +2,7 @@
 
 namespace App\Actions\Polling;
 
+use App\Actions\Units\RecordDeviceUnits;
 use App\Enums\PollMethod;
 use App\Events\DeviceMetricsUpdated;
 use App\Models\Device;
@@ -28,6 +29,7 @@ class PollDeviceMetrics
         private OpticalPowerReader $optical,
         private RecordOpticalPower $recordOptical,
         private RecordDeviceResources $recordResources,
+        private RecordDeviceUnits $units,
     ) {}
 
     /** @param  list<int>  $deviceIds */
@@ -64,6 +66,10 @@ class PollDeviceMetrics
 
                 continue;
             }
+
+            // The boxes behind an HA pair or a chassis stack. Before the uptime is judged below: after a
+            // failover it's another box's.
+            $this->units->refresh($device);
 
             // OSPF (neighbours + per-interface cost) over the RouterOS API - SNMP can't expose
             // it at all. Use the device's own credential when it's routeros-polled, else the

@@ -35,9 +35,10 @@ class TrunkAlerts
      * @param  \Closure(Builder, string): void  $scoped  limits a query's device column to the policy's devices
      * @param  array<int, bool>  $claimed  devices a narrower policy reports instead
      * @param  \Closure(int): bool  $silent  whether a device's alerts are on hold (maintenance)
+     * @param  UnitCover|null  $cover  the ports a unit alert speaks for
      * @return array<string, ActiveAlert>
      */
-    public function __invoke(AlertPolicy $policy, \Closure $scoped, array $claimed, \Closure $silent): array
+    public function __invoke(AlertPolicy $policy, \Closure $scoped, array $claimed, \Closure $silent, ?UnitCover $cover = null): array
     {
         $open = AlertEvent::withShadow()->where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->where('dedupe_key', 'like', 'device:%:trunk%')
@@ -57,10 +58,22 @@ class TrunkAlerts
             $alert = new ActiveAlert(self::message($seen, $ends, $devices), [
                 'level' => $seen->level, 'trunk' => $seen->trunk->name, 'up' => $seen->up, 'total' => $seen->total, 'expected' => $seen->expected,
             ]);
-            $out[$critical ? "{$key}:down" : $key] = $alert;
+            $found = [$critical ? "{$key}:down" : $key => $alert];
             if ($critical && isset($open[$key])) {
-                $out[$key] = $alert->with(['rootKey' => "{$key}:down"]);
+                $found[$key] = $alert->with(['rootKey' => "{$key}:down"]);
             }
+
+            $down = $seen->members->where('oper_status', 'down');
+            $by = fn (string $ask): \Closure => fn (NetworkInterface $m): bool => $cover->{$ask}($m->id)
+                || (($ends[$m->id] ?? null)?->portId !== null && $cover->{$ask}($ends[$m->id]->portId));
+            if ($cover !== null && $down->isNotEmpty() && $down->every($by('takes'))) {
+                // Nothing new to say, but what was already sent isn't over either.
+                $found = array_filter($found, fn (string $k) => ($open[$k] ?? 'pending') !== 'pending', ARRAY_FILTER_USE_KEY);
+                $found = array_map(fn (ActiveAlert $a) => isset($found[$a->rootKey ?? '']) ? $a : $a->with(['rootKey' => null]), $found);
+            } elseif ($cover !== null && $down->contains($by('watches'))) {
+                $found = array_map(fn (ActiveAlert $a) => $a->with(['holdMinutes' => 1]), $found);
+            }
+            $out += $found;
         }
 
         return $out;

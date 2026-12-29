@@ -4,6 +4,7 @@ namespace App\Actions\Alerts\Messages;
 
 use App\Actions\Alerts\TrunkAlerts;
 use App\Models\Device;
+use App\Models\DeviceUnit;
 use App\Models\NetworkInterface;
 use App\Services\Trunks\TrunkEnd;
 use App\Services\Trunks\TrunkEnds;
@@ -128,13 +129,22 @@ final class TrunkContext
             'name' => $device?->name ?? $end->heardAs,
             'ip' => $device?->mgmt_ip,
             // The unit of a pair, when the device isn't known by the name on the cable.
-            'unit' => $device !== null && $end->heardAs !== $device->name ? $end->heardAs : null,
+            'unit' => $device !== null && $end->heardAs !== null && $end->heardAs !== $device->name ? self::unit($device, $end->heardAs) : null,
             'down' => $device !== null && TrunkAlerts::isDown($device),
             'url' => $device !== null ? self::url("/devices/{$device->id}") : null,
             'trunk' => $end->trunkName,
             'trunk_url' => $end->trunkId !== null ? self::url("/devices/{$end->deviceId}/ports/{$end->trunkId}") : null,
             'maps' => $maps[$end->deviceId ?? 0] ?? [],
         ];
+    }
+
+    /** "HA2 (standby)", or just the name when the pair's units aren't known. */
+    private static function unit(Device $device, string $name): string
+    {
+        $unit = $device->units->first(fn (DeviceUnit $u) => strtolower($u->name) === strtolower($name));
+        $role = $unit?->down_since !== null ? 'down' : $unit?->role;
+
+        return $name.($role !== null ? " ({$role})" : '');
     }
 
     /** One cable; it's down when either end says so. */

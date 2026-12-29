@@ -14,6 +14,15 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- Units: a device that is several boxes behind one address now has a Units tab, for FortiGate HA pairs
+  and HP / Aruba VSF chassis polled over SNMP by the server. It shows each unit's role, state and
+  uptime, the last failover, every cable of both firewalls (the standby's too, SNMP v1 / v2c only),
+  and which trunks would go down with each chassis.
+- Unit alerts (new condition `device_units`): a unit that is down or missing, the active unit
+  changing, a standby that couldn't take over (out of sync, or a cable or trunk lost), and the link
+  between chassis losing ports. A failover alert closes once every unit has been fine for a set time (an hour
+  unless changed), or when the first unit is active again. Trunk and port alerts caused by the same
+  unit are listed in the unit alert rather than sent on their own.
 - Trunk alerts (new condition `trunk_ports`): an alert when a trunk (LACP group or bond) has fewer
   member ports up than expected, and a critical one when it has none left. A cable between two
   devices My Mate watches is one alert, not two, and it names both ends: the devices, the trunks and
@@ -81,6 +90,8 @@ of commit subjects.
   graphs show these alerts too (latency for a slow segment, traffic for an uplink).
 
 ### Fixed
+- A failover of a FortiGate pair is no longer recorded as a reboot, and no longer puts a spike in the
+  traffic graphs: each unit has counters and an uptime of its own.
 - Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power
   policy, for example, reset it to Rx, below, -25 dBm.
 - Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
