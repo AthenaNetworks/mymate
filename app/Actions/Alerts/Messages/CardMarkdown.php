@@ -174,6 +174,8 @@ class CardMarkdown
                     $cells[] = trim($this->inline($cell));
                 }
             }
+            // A blank corner cell would leave the line starting with a separator.
+            $cells = ($cells[0] ?? null) === '' ? array_slice($cells, 1) : $cells;
             $this->add(self::text(implode(' · ', $cells), ['spacing' => 'Small'] + ($i === 0 ? ['weight' => 'Bolder'] : [])));
         }
     }

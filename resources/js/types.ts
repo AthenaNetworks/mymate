@@ -269,6 +269,7 @@ export interface NetworkInterface {
     members_complete?: boolean | null;
     aggregate_interface_id?: number | null;
     trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
+    expected_members?: number | null; // how many members should be up, null = all of them
 }
 
 export interface Link {
@@ -504,7 +505,8 @@ export type AlertConditionType =
     | 'poll_failed'
     | 'syslog_match'
     | 'connection_health'
-    | 'site_health';
+    | 'site_health'
+    | 'trunk_ports';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -635,6 +637,22 @@ export interface AlertScope {
     device_ids?: number[];
     include?: ScopeRule;
     exclude?: ScopeRule;
+}
+
+/** What a trunk_ports policy would report right now (POST /alert-policies/trunk-preview). */
+export interface TrunkAlertPreview {
+    watched: number; // trunks in use that it covers
+    faults: {
+        interface_id: number;
+        name: string;
+        description: string | null;
+        device_id: number;
+        device_name: string;
+        up: number;
+        total: number;
+        expected: number;
+        level: 'warning' | 'critical';
+    }[];
 }
 
 /** What a scope covers right now (POST /scopes/preview). */

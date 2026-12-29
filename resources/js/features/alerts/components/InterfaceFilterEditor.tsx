@@ -31,11 +31,13 @@ export function InterfaceFilterEditor({
     value,
     scope,
     allowAll = true,
+    trunks = false,
     onChange,
 }: {
     value: AlertInterfaceFilter;
     scope: AlertScope;
     allowAll?: boolean;
+    trunks?: boolean; // choosing trunks: by all, map link or name, not picked one by one
     onChange: (f: AlertInterfaceFilter) => void;
 }) {
     const listed = listedDeviceIds(scope); // the devices the scope lists by name, less those it excepts by name
@@ -57,22 +59,22 @@ export function InterfaceFilterEditor({
     return (
         <div className="space-y-2 rounded-xl bg-white/[0.02] p-2.5 ring-1 ring-white/[0.06]">
             <label className="flex items-center justify-between gap-3 text-sm text-white/70">
-                <span>Interfaces</span>
+                <span>{trunks ? 'Trunks' : 'Interfaces'}</span>
                 <select
                     className="w-52 rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-emerald-400/60"
                     value={value.mode}
                     onChange={(e) => onChange({ ...value, mode: e.target.value as AlertInterfaceFilter['mode'] })}
                 >
-                    {allowAll && <option value="all">Every interface</option>}
+                    {allowAll && <option value="all">{trunks ? 'Every trunk in use' : 'Every interface'}</option>}
                     <option value="linked">Only ones on a map link</option>
                     <option value="match">Name or description matches...</option>
-                    <option value="selected">Pick interfaces...</option>
+                    {!trunks && <option value="selected">Pick interfaces...</option>}
                 </select>
             </label>
 
             {value.mode === 'linked' && (
                 <p className="px-1 text-[11px] text-white/35">
-                    Only ports that are one end of a link on a map - usually your uplinks and backhaul.
+                    {trunks ? 'Only trunks that are one end of a link on a map, or have a member port that is.' : 'Only ports that are one end of a link on a map - usually your uplinks and backhaul.'}
                 </p>
             )}
 
@@ -82,6 +84,7 @@ export function InterfaceFilterEditor({
                     <p className="px-1 text-[11px] text-white/35">
                         Comma separated, * and ? wildcards, not case sensitive. Checked against the port name and its
                         description/comment, so tagging ports "uplink" on the router and matching *uplink* works too.
+                        {trunks && ' A trunk counts when it or any of its member ports matches.'}
                     </p>
                 </>
             )}

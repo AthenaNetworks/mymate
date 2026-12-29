@@ -5,7 +5,7 @@ import { linkColor } from '../../topology/lib/linkColor';
 import { formatRate } from '../../../lib/formatRate';
 import { openDevicePage } from '../lib/location';
 import { fmtValue } from '../lib/format';
-import { trunkHint, trunkLabel, trunksOf } from '../lib/trunks';
+import { isSpare, trunkHint, trunkLabel, trunksOf } from '../lib/trunks';
 import { Empty } from './ui';
 import type { Device, NetworkInterface } from '../../../types';
 
@@ -192,6 +192,7 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                             }
                             const { i, member, open } = r;
                             const trunk = trunks.get(i.id);
+                            const parent = member && i.aggregate_interface_id != null ? trunks.get(i.aggregate_interface_id) : undefined;
                             const u = i.util_in !== null || i.util_out !== null ? Math.max(i.util_in ?? 0, i.util_out ?? 0) : null;
                             const err = portErrors(i);
                             return (
@@ -231,6 +232,8 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                                     <td className={td}>
                                         {trunk && !trunk.inUse ? (
                                             <span className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white/45 ring-1 ring-white/10">not in use</span>
+                                        ) : parent && isSpare(parent, i) ? (
+                                            <span title="This trunk isn't expected to use every port." className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold uppercase whitespace-nowrap text-white/45 ring-1 ring-white/10">not connected</span>
                                         ) : i.oper_status === 'down' ? (
                                             <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-rose-300 ring-1 ring-rose-400/25">down</span>
                                         ) : trunk?.degraded ? (

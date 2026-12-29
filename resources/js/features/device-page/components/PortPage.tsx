@@ -10,6 +10,9 @@ import { openDevicePage } from '../lib/location';
 import { HistoryGraph } from './HistoryGraph';
 import { RangeBar } from './RangeBar';
 import { BillingSection } from './BillingSection';
+import { TrunkCard } from './TrunkCard';
+import { trunksOf } from '../lib/trunks';
+import { useIsAdmin } from '../../auth/api/auth';
 import type { ChartRefLine } from './TimeChart';
 import { Card, Detail, Empty } from './ui';
 import type { Device } from '../../../types';
@@ -28,6 +31,8 @@ export function PortPage({ device, portId, params }: { device: Device; portId: n
     const [billing, setBilling] = useState<BillingResult | null>(null);
     const [billOnGraph, setBillOnGraph] = useState(true);
     const iface = ifaces?.find((i) => i.id === portId) ?? null;
+    const isAdmin = useIsAdmin();
+    const trunk = useMemo(() => trunksOf(ifaces ?? []).get(portId), [ifaces, portId]);
 
     const sections = useMemo(() => (catalog && iface ? portSections(catalog, String(portId), iface.name) : []), [catalog, iface, portId]);
 
@@ -83,6 +88,8 @@ export function PortPage({ device, portId, params }: { device: Device; portId: n
                     )}
                 </div>
             </Card>
+
+            {trunk && <TrunkCard deviceId={device.id} iface={iface} trunk={trunk} canEdit={isAdmin} />}
 
             <div className="sticky top-0 z-20 -mx-4 bg-surface-deep/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6">
                 <RangeBar control={control} maxDays={catalog?.max_days} />

@@ -101,6 +101,20 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         ],
     },
     {
+        name: 'Trunk',
+        color: 'text-teal-300',
+        vars: [
+            { name: 'trunk.name', hint: 'The trunk, for trunk alerts' },
+            { name: 'trunk.count', hint: '"1 of 2 ports up"' },
+            { name: 'trunk.level', hint: 'warning, or critical when no port is up' },
+            { name: 'trunk.speed', hint: '"10G of 20G", when it runs slower than it could' },
+            { name: 'trunk.near.name', hint: 'The device at this end. Also ip, url, trunk, trunk_url and maps' },
+            { name: 'trunk.far.name', hint: 'The device at the other end. Also ip, url, trunk, trunk_url, maps and unit (which one of a pair)' },
+            { name: 'trunk.links', insert: '{% for l in trunk.links %}\n- {{ l.from }} to {{ l.to }}: {% if l.down %}down{% else %}up{% endif %}\n{% endfor %}', hint: 'Every cable: from, from_url, to, to_url, down' },
+            { name: 'trunk.far_seen_at', hint: 'When this end last heard the other' },
+        ],
+    },
+    {
         name: 'Graphs',
         color: 'text-rose-300',
         vars: [

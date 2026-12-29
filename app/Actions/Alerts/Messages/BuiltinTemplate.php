@@ -34,6 +34,23 @@ final class BuiltinTemplate
 
 Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} ({{ alert.duration }}){% endif %}.
 
+{% if trunk -%}
+| | This end | Far end |
+| --- | --- | --- |
+| Device | [{{ trunk.near.name }}]({{ trunk.near.url }}) | {% if trunk.far.url %}[{{ trunk.far.name }}]({{ trunk.far.url }}){% else %}{{ trunk.far.name | default: "unknown" }}{% endif %}{% if trunk.far.unit %}, {{ trunk.far.unit }}{% endif %}{% if trunk.far.down %} (down){% endif %} |
+| Trunk | [{{ trunk.near.trunk }}]({{ trunk.near.trunk_url }}) | {% if trunk.far.trunk_url %}[{{ trunk.far.trunk }}]({{ trunk.far.trunk_url }}){% else %}{{ trunk.far.trunk | default: "unknown" }}{% endif %} |
+{% if trunk.near.maps.size > 0 or trunk.far.maps.size > 0 -%}
+| Maps | {% for m in trunk.near.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}{% if trunk.near.maps.size == 0 or trunk.near == nil %}none{% endif %} | {% for m in trunk.far.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}{% if trunk.far.maps.size == 0 or trunk.far == nil %}none{% endif %} |
+{% endif %}
+
+{% if trunk.links.size > 0 -%}
+| Link | This end | Far end | State |
+| --- | --- | --- | --- |
+{% for l in trunk.links -%}
+| {{ forloop.index }} | {{ l.from }} | {{ l.to | default: "unknown" }} | {% if l.down %}**Down**{% else %}Up{% endif %} |
+{% endfor %}
+{% endif -%}
+{% endif -%}
 {% if device -%}
 - Site: {{ device.site | default: "none" }}
 {% if device.parent -%}
@@ -45,13 +62,13 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 {% if device.last_rtt_ms -%}
 - Last reply: {{ device.last_rtt_ms }} ms at {{ device.last_ping_at | date: "%H:%M" }}
 {% endif -%}
-{% if interface -%}
+{% if interface and trunk == nil -%}
 - Interface: {{ interface.name }}
 {% endif -%}
 - Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
-{% if device.maps.size > 0 %}
+{% unless trunk %}[Open device]({{ device.url }}) · {% endunless %}[Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+{% if device.maps.size > 0 and trunk == nil %}
 **On maps:** {% for m in device.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}
 {% endif %}
 {% else -%}
@@ -81,11 +98,28 @@ LIQUID;
 
 {% if alert.duration %}{% if alert.kind == "device_down" %}Down{% else %}From{% endif %} {{ alert.started_at | date: "%H:%M" }} to {{ alert.resolved_at | date: "%H:%M %Z" }} ({{ alert.duration }}).{% else %}Resolved at {{ alert.resolved_at | date: "%H:%M %Z" }}.{% endif %}
 
+{% if trunk -%}
+| | This end | Far end |
+| --- | --- | --- |
+| Device | [{{ trunk.near.name }}]({{ trunk.near.url }}) | {% if trunk.far.url %}[{{ trunk.far.name }}]({{ trunk.far.url }}){% else %}{{ trunk.far.name | default: "unknown" }}{% endif %}{% if trunk.far.unit %}, {{ trunk.far.unit }}{% endif %}{% if trunk.far.down %} (down){% endif %} |
+| Trunk | [{{ trunk.near.trunk }}]({{ trunk.near.trunk_url }}) | {% if trunk.far.trunk_url %}[{{ trunk.far.trunk }}]({{ trunk.far.trunk_url }}){% else %}{{ trunk.far.trunk | default: "unknown" }}{% endif %} |
+{% if trunk.near.maps.size > 0 or trunk.far.maps.size > 0 -%}
+| Maps | {% for m in trunk.near.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}{% if trunk.near.maps.size == 0 or trunk.near == nil %}none{% endif %} | {% for m in trunk.far.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}{% if trunk.far.maps.size == 0 or trunk.far == nil %}none{% endif %} |
+{% endif %}
+
+{% if trunk.links.size > 0 -%}
+| Link | This end | Far end | State |
+| --- | --- | --- | --- |
+{% for l in trunk.links -%}
+| {{ forloop.index }} | {{ l.from }} | {{ l.to | default: "unknown" }} | {% if l.down %}**Down**{% else %}Up{% endif %} |
+{% endfor %}
+{% endif -%}
+{% endif -%}
 {% if device -%}
 - Site: {{ device.site | default: "none" }}
 - Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+{% unless trunk %}[Open device]({{ device.url }}) · {% endunless %}[Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
 {% else -%}
 Policy: {{ policy.name }}
 

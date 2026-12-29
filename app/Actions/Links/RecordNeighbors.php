@@ -215,7 +215,7 @@ class RecordNeighbors
      * @param  Collection<int, NetworkInterface>  $ifaces
      * @param  list<string>  $names
      */
-    private function port(Collection $ifaces, array $names): ?int
+    public static function port(Collection $ifaces, array $names): ?int
     {
         foreach ($names as $name) {
             $want = strtolower($name);

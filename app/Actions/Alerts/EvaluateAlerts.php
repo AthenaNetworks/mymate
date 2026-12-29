@@ -131,7 +131,7 @@ class EvaluateAlerts
     {
         $this->stillDown = [];
         $this->scopeExcept = $scope['except'];
-        $active = $this->activeConditions($policy, $scope['ids']);
+        $active = $this->activeConditions($policy, $scope['ids'], $guard, $suppressDeviceIds);
         if ($suppressDeviceIds !== []) {
             $active = $this->dropClaimedDevices($active, $suppressDeviceIds);
         }
@@ -316,7 +316,7 @@ class EvaluateAlerts
      */
     private function downAndUnjudged(AlertPolicy $policy, array $keys, ?array $scope, array $claimed): array
     {
-        if (! in_array($policy->condition, [AlertCondition::ConnectionHealth, AlertCondition::SiteHealth], true)) {
+        if (! in_array($policy->condition, [AlertCondition::ConnectionHealth, AlertCondition::SiteHealth, AlertCondition::TrunkPorts], true)) {
             return [];
         }
         $inScope = $scope === null ? null : array_flip($scope);
@@ -349,14 +349,22 @@ class EvaluateAlerts
      */
     private static function wasSentAlone(AlertEvent $event): bool
     {
+        // A trunk that lost a port, then its last one, and got them all back: one recovery, for the
+        // trunk being down.
+        if ($event->root_event_id !== null && preg_match('/:trunk$/', $event->dedupe_key) === 1
+            && AlertEvent::withShadow()->find($event->root_event_id)?->delivered) {
+            return false;
+        }
+
         return $event->root_event_id === null || $event->delivered;
     }
 
     /**
      * @param  array<int>|null  $scope  targeting: null = fleet-wide, else the in-scope device ids
+     * @param  array<int, bool>  $claimed  device ids a narrower policy owns
      * @return array<string, string|ActiveAlert> dedupe_key => human message, or message + evidence + cause
      */
-    private function activeConditions(AlertPolicy $policy, ?array $scope): array
+    private function activeConditions(AlertPolicy $policy, ?array $scope, MaintenanceGuard $guard, array $claimed): array
     {
         return match ($policy->condition) {
             // Dependency suppression is on by default - opt out per policy.
@@ -366,6 +374,12 @@ class EvaluateAlerts
                 ? $this->lowThroughputInterfaces((float) ($policy->params['threshold'] ?? 1), $scope, InterfaceFilter::fromParams($policy->params ?? []))
                 : $this->lowThroughput((float) ($policy->params['threshold'] ?? 1), $scope),
             AlertCondition::InterfaceDown => $this->interfacesDown($scope, InterfaceFilter::fromParams($policy->params ?? [])),
+            AlertCondition::TrunkPorts => app(TrunkAlerts::class)(
+                $policy,
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+                $claimed,
+                fn (int $deviceId): bool => $guard->covers($deviceId),
+            ),
             AlertCondition::UpgradeFailed => $this->failedUpgrades($scope),
             // Discovery candidates aren't devices yet -> device-scope doesn't apply; always fleet-wide.
             AlertCondition::NewDiscovery => $this->newCandidates(),

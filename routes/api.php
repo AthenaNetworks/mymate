@@ -59,6 +59,7 @@ use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
 use App\Http\Controllers\Api\TraceController;
+use App\Http\Controllers\Api\TrunkAlertPreviewController;
 use App\Http\Controllers\Api\UpdateCheckController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserGroupController;
@@ -214,6 +215,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // A device's interfaces (link binder picks each end from these).
     Route::get('devices/{device}/interfaces', [InterfaceController::class, 'index'])
         ->name('devices.interfaces');
+    // How many of a trunk's ports are meant to be up. A write, so admin-only.
+    Route::patch('interfaces/{interface}', [InterfaceController::class, 'update'])
+        ->name('interfaces.update');
     // On-demand interface (re)discovery - when a device shows no
     // interfaces, an operator can trigger discovery instead of waiting for the loop.
     Route::post('devices/{device}/discover', DiscoverDeviceController::class)
@@ -513,6 +517,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Maintenance windows: scheduled alert suppression for planned work.
     Route::apiResource('maintenance-windows', MaintenanceWindowController::class)
         ->only(['index', 'store', 'update', 'destroy']);
+    // The trunks a trunk_ports policy would report now. A POST, so admin-only; nothing is saved.
+    Route::post('alert-policies/trunk-preview', TrunkAlertPreviewController::class)
+        ->middleware('throttle:120,1')->name('alert-policies.trunk-preview');
     // How many devices a targeting scope covers (the scope editor's "Matches N devices"). A POST,
     // so admin-only like the editors that use it; nothing is saved.
     Route::post('scopes/preview', ScopePreviewController::class)

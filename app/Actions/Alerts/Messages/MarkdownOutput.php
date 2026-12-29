@@ -26,7 +26,7 @@ final class MarkdownOutput
 
     /**
      * Plain text: paragraphs and headings as lines with a blank line between, list items as
-     * "- item", and links as "text: url" (or just the url when the text is the url).
+     * "- item", table rows as "a | b", and links as "text: url" (or just the url when the text is the url).
      */
     public static function text(string $markdown): string
     {
@@ -70,11 +70,29 @@ final class MarkdownOutput
             $tag = strtolower($child->tagName);
             $out .= match (true) {
                 in_array($tag, ['ul', 'ol'], true) => self::list($child, $tag === 'ol')."\n",
+                $tag === 'table' => self::table($child)."\n",
                 $tag === 'hr' => "---\n\n",
                 $tag === 'pre' => rtrim($child->textContent)."\n\n",
                 $tag === 'blockquote', $tag === 'div' => self::blocks($child),
                 default => trim(self::inline($child))."\n\n",
             };
+        }
+
+        return $out;
+    }
+
+    /** One line per row, "a | b | c". */
+    private static function table(DOMElement $table): string
+    {
+        $out = '';
+        foreach ($table->getElementsByTagName('tr') as $row) {
+            $cells = [];
+            foreach ($row->childNodes as $cell) {
+                if ($cell instanceof DOMElement) {
+                    $cells[] = trim(self::inline($cell));
+                }
+            }
+            $out .= implode(' | ', ($cells[0] ?? null) === '' ? array_slice($cells, 1) : $cells)."\n";
         }
 
         return $out;

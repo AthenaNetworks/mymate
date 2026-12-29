@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../../../components/Dialog';
 import { ScopeEditor } from '../../../components/ScopeEditor';
 import { ScopeChips } from '../../../components/ScopeChips';
 import { InterfaceFilterEditor, interfaceFilterSummary } from './InterfaceFilterEditor';
+import { TrunkPreview } from './TrunkPreview';
 import { SyslogRuleFields, syslogRuleSummary } from './SyslogRuleFields';
 import { useAlertPolicies, useSaveAlertPolicy, useDeleteAlertPolicy, type AlertPolicyInput } from '../api/alertPolicies';
 import {
@@ -28,13 +29,13 @@ import { TemplatesView } from './TemplatesView';
 import { useAlertTemplates } from '../api/alertTemplates';
 
 // device-scoped conditions; new_discovery is fleet-wide (candidates aren\'t devices yet).
-const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health'];
+const SCOPED_CONDITIONS: AlertConditionType[] = ['device_down', 'high_util', 'low_throughput', 'interface_down', 'upgrade_failed', 'backup_failed', 'high_metric', 'probe_down', 'probe_slow', 'optical_power', 'poll_failed', 'syslog_match', 'connection_health', 'site_health', 'trunk_ports'];
 
 
 // Conditions that get the generic "Sustained for" field. device_down has its own wording for
 // the same setting; the one-shot events (upgrade/backup failed, new discovery) have nothing to
 // sustain - they stay true until something else changes them.
-const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health'];
+const SUSTAINABLE_CONDITIONS: AlertConditionType[] = ['high_util', 'low_throughput', 'interface_down', 'high_metric', 'optical_power', 'probe_down', 'probe_slow', 'agent_down', 'connection_health', 'site_health', 'trunk_ports'];
 
 // connection_health's thresholds, as the server defaults them (ConnectionHealth::DEFAULTS).
 const HEALTH_DEFAULTS = {
@@ -278,7 +279,10 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                         initial ? {}
                         : condition === 'connection_health' ? { shadow: true, duration_minutes: 20 }
                         : condition === 'site_health' ? { shadow: true, duration_minutes: 30 }
+                        : condition === 'trunk_ports' ? { duration_minutes: 2 }
                         : {};
+                    // Trunks aren't picked one by one.
+                    if (condition === 'trunk_ports' && form.params?.interfaces?.mode === 'selected') Object.assign(health, { interfaces: { mode: 'all' } });
                     setForm((f) => ({ ...f, condition, params: { ...f.params, threshold: DEFAULT_THRESHOLD[condition] ?? f.params?.threshold, ...health } }));
                 }}
             >
@@ -425,6 +429,21 @@ function PolicyForm({ initial, transports, onDone }: { initial?: AlertPolicy; tr
                     <p className="px-1 text-[11px] text-white/35">
                         Fires per port when an interface goes operationally down while its device stays up (eg a customer port drops but the uplink is fine). Scope it to the devices you care about, and narrow the ports above if you only want some of them.
                     </p>
+                </>
+            )}
+            {form.condition === 'trunk_ports' && (
+                <>
+                    <InterfaceFilterEditor
+                        trunks
+                        value={form.params?.interfaces ?? { mode: 'all' }}
+                        scope={form.scope ?? { type: 'all' }}
+                        onChange={(interfaces) => set('params', { ...form.params, interfaces })}
+                    />
+                    <p className="px-1 text-[11px] text-white/35">
+                        One alert per trunk when fewer ports are up than expected, naming both ends. With no ports left it's sent again as critical.
+                        Trunks not in use never fire.
+                    </p>
+                    <TrunkPreview scope={form.scope ?? { type: 'all' }} interfaces={form.params?.interfaces ?? { mode: 'all' }} />
                 </>
             )}
             {form.condition === 'high_metric' && (
@@ -905,7 +924,7 @@ function policyTriggers(p: AlertPolicy): string[] {
             out.push(`Segments ${t.segment_margin_ms ?? SITE_DEFAULTS.segment_margin_ms} ms slower than the site`);
             break;
     }
-    if (p.condition === 'interface_down' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
+    if (p.condition === 'interface_down' || p.condition === 'trunk_ports' || (p.condition === 'low_throughput' && t.target === 'interfaces')) {
         const ports = interfaceFilterSummary(t.interfaces);
         if (ports) out.push(ports.charAt(0).toUpperCase() + ports.slice(1));
     }

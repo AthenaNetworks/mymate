@@ -348,6 +348,34 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Interface" }
+  /interfaces/{interface}:
+    parameters:
+      - { name: interface, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Interfaces]
+      summary: Set how many of a trunk's ports should be up
+      description: >-
+        Admin only. For a trunk (LACP, bond) that is meant to run on fewer member ports than it has.
+        Trunk alerts and the Ports tab then treat that many as normal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_members]
+              properties:
+                expected_members: { type: integer, nullable: true, minimum: 1, description: "Null = all of them." }
+      responses:
+        "200":
+          description: The interface.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Interface" }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /devices/{device}/neighbors:
     parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
     get:
@@ -2358,6 +2386,48 @@ paths:
         "422":
           description: Delivery failed.
 
+  /alert-policies/trunk-preview:
+    post:
+      tags: [Alerts]
+      summary: Preview what a trunk_ports policy would report now
+      description: Admin only. Nothing is saved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope: { $ref: "#/components/schemas/Scope" }
+                params: { type: object, description: "The policy's params; only `interfaces` is used." }
+      responses:
+        "200":
+          description: The trunks it watches and what is wrong with them now.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      watched: { type: integer, description: "Trunks in use that the policy covers." }
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            interface_id: { type: integer }
+                            name: { type: string }
+                            description: { type: string, nullable: true }
+                            device_id: { type: integer }
+                            device_name: { type: string }
+                            up: { type: integer }
+                            total: { type: integer }
+                            expected: { type: integer }
+                            level: { type: string, enum: [warning, critical] }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # ------------------------------------------------------------ Maintenance
   /scopes/preview:
     post:
@@ -3853,7 +3923,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health, trunk_ports]
         params:
           type: object
           properties:

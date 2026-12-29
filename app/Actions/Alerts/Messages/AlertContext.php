@@ -64,6 +64,14 @@ class AlertContext
 
         $context['link'] = $this->link($event->dedupe_key);
 
+        $context['trunk'] = $condition === AlertCondition::TrunkPorts && preg_match('/:iface:(\d+):trunk/', $event->dedupe_key, $m) === 1
+            ? TrunkContext::for((int) $m[1], $event->evidence['level'] ?? null) : null;
+        if ($context['trunk'] !== null) {
+            $context['trunk']['far_seen_at'] = $this->time($context['trunk']['far_seen_at'], $tz);
+            $context['alert']['subject'] = TrunkContext::subject($context['trunk']);
+            $context['alert']['label'] = $recovery ? 'RESOLVED' : TrunkContext::label($context['trunk']);
+        }
+
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
         return $context + $this->dependents($suppressing ? $device : null);
@@ -98,6 +106,7 @@ class AlertContext
             $deps[] = ['name' => "ap-0{$i}", 'ip' => "10.20.0.2{$i}", 'down' => $recovery ? $i === 6 : true];
         }
         $name = $devices['name'];
+        $trunk = $condition === AlertCondition::TrunkPorts ? TrunkContext::sample($devices, $recovery) : null;
 
         return $this->base($tz) + [
             'alert' => [
@@ -108,7 +117,7 @@ class AlertContext
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
                 'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
-                'subject' => self::nameAndIp($name, $devices['ip'] ?? null),
+                'subject' => $trunk !== null ? TrunkContext::subject($trunk) : self::nameAndIp($name, $devices['ip'] ?? null),
                 'started_at' => $started,
                 'fired_at' => $started->copy()->addMinutes(3),
                 'resolved_at' => $recovery ? $started->copy()->addMinutes($minutes) : null,
@@ -119,8 +128,9 @@ class AlertContext
             ],
             'policy' => ['id' => 0, 'name' => 'Device down', 'threshold' => $condition === AlertCondition::HighUtil ? 90 : null],
             'link' => null,
+            'trunk' => $trunk,
             'device' => $devices,
-            'interface' => in_array($condition, [AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::LowThroughput], true) ? ['id' => 0, 'name' => 'ether2'] : null,
+            'interface' => in_array($condition, [AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::LowThroughput], true) ? ['id' => 0, 'name' => 'ether2'] : ($trunk !== null ? ['id' => 0, 'name' => $trunk['name']] : null),
             'dependents' => $condition === AlertCondition::DeviceDown ? $deps : [],
             'dependents_count' => $condition === AlertCondition::DeviceDown ? count($deps) : 0,
             'dependents_down' => $condition === AlertCondition::DeviceDown ? count(array_filter($deps, fn ($d) => $d['down'])) : 0,
@@ -153,6 +163,7 @@ class AlertContext
             AlertCondition::HighUtil => 'HIGH UTILISATION',
             AlertCondition::LowThroughput => 'LOW THROUGHPUT',
             AlertCondition::InterfaceDown => 'INTERFACE DOWN',
+            AlertCondition::TrunkPorts => 'TRUNK LOST A PORT',
             AlertCondition::UpgradeFailed => 'UPGRADE FAILED',
             AlertCondition::NewDiscovery => 'NEW DEVICE',
             AlertCondition::BackupFailed => 'BACKUP FAILED',
@@ -163,6 +174,8 @@ class AlertContext
             AlertCondition::OpticalPower => 'OPTICAL POWER',
             AlertCondition::PollFailed => 'POLLING FAILED',
             AlertCondition::SyslogMatch => 'SYSLOG',
+            AlertCondition::ConnectionHealth => 'CONNECTION HEALTH',
+            AlertCondition::SiteHealth => 'SITE HEALTH',
             null => 'ALERT',
         };
     }
@@ -191,11 +204,6 @@ class AlertContext
     private function device(Device $device, string $tz): array
     {
         $device->loadMissing(['site', 'parent', 'agent']);
-        $maps = DB::table('device_map_positions')
-            ->join('maps', 'maps.id', '=', 'device_map_positions.map_id')
-            ->where('device_map_positions.device_id', $device->id)
-            ->orderBy('maps.name')
-            ->get(['maps.id', 'maps.name']);
 
         return [
             'id' => $device->id,
@@ -216,8 +224,28 @@ class AlertContext
             'agent' => $device->agent?->name,
             'url' => $this->url("/devices/{$device->id}"),
             'events_url' => $this->url("/devices/{$device->id}?tab=events"),
-            'maps' => $maps->map(fn ($m) => ['name' => (string) $m->name, 'url' => $this->url(self::mapPath((int) $m->id, (string) $m->name))])->all(),
+            'maps' => self::maps([$device->id])[$device->id] ?? [],
         ];
+    }
+
+    /**
+     * The maps each device is on, by name.
+     *
+     * @param  list<int>  $deviceIds
+     * @return array<int, list<array{name: string, url: string}>> by device id
+     */
+    public static function maps(array $deviceIds): array
+    {
+        return DB::table('device_map_positions')
+            ->join('maps', 'maps.id', '=', 'device_map_positions.map_id')
+            ->whereIntegerInRaw('device_map_positions.device_id', $deviceIds)
+            ->orderBy('maps.name')
+            ->get(['device_map_positions.device_id', 'maps.id', 'maps.name'])
+            ->groupBy('device_id')
+            ->map(fn ($maps) => $maps->map(fn ($m) => [
+                'name' => (string) $m->name,
+                'url' => rtrim((string) config('app.url'), '/').self::mapPath((int) $m->id, (string) $m->name),
+            ])->values()->all())->all();
     }
 
     /** @return array{id:int, name:string}|null */

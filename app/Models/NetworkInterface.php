@@ -22,7 +22,7 @@ class NetworkInterface extends Model
         'last_in', 'last_out', 'last_ts', 'last_counter32', 'util_in', 'util_out', 'bps_in', 'bps_out',
         'optical_rx_dbm', 'optical_tx_dbm', 'optical_at',
         'pkts_in', 'pkts_out', 'errors_in', 'errors_out', 'discards_in', 'discards_out', 'port_counters',
-        'is_aggregate', 'members_complete', 'aggregate_interface_id', 'trunk_seen_up_at',
+        'is_aggregate', 'members_complete', 'aggregate_interface_id', 'trunk_seen_up_at', 'expected_members',
     ];
 
     protected $casts = [
@@ -53,6 +53,7 @@ class NetworkInterface extends Model
         'members_complete' => 'boolean',
         'aggregate_interface_id' => 'integer',
         'trunk_seen_up_at' => 'datetime',
+        'expected_members' => 'integer',
     ];
 
     /**
@@ -69,6 +70,12 @@ class NetworkInterface extends Model
                 app(RecordSpeedChange::class)($interface);
             }
         });
+    }
+
+    /** A trunk's member ports. */
+    public function members(): HasMany
+    {
+        return $this->hasMany(self::class, 'aggregate_interface_id');
     }
 
     public function device(): BelongsTo
