@@ -1,18 +1,19 @@
 import { useIsAdmin } from '../../auth/api/auth';
 import { primaryBtn, quietBtn, td, th } from '../../sites/lib/ui';
 import { SortTh, type Sort } from '../../sites/components/SortTh';
-import type { CheckedDevice } from '../api/topologies';
+import type { CheckedDevice, Strength } from '../api/topologies';
 import { deviceCount, strengthText } from '../lib/changes';
 import { useHistoryState } from '../lib/historyState';
-import { extraLinks, extraText, foundPlaces, recordedPlaces, resultLabel } from '../lib/tree';
+import { sortProblems, type Col } from '../lib/problems';
+import { extraLinks, extraText, foundPlaces, recordedLinks, recordedParent } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
 import { DeviceLink, DeviceName, Ip, Places, rowClick } from './DeviceLink';
+import { EvidenceFilter } from './EvidenceFilter';
 import { ResultPill } from './ResultPill';
 import { Segments } from './Segments';
 import type { Accept } from './useAccept';
 import { ViewOnMap } from './ViewOnMap';
 
-type Col = 'name' | 'result';
 type Show = 'fix' | 'unverified';
 
 interface Rows {
@@ -34,6 +35,8 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
     const isAdmin = useIsAdmin();
     const [show, setShow] = useHistoryState<Show>('show', 'fix');
     const [sort, setSort] = useHistoryState<Sort<Col>>('sort', { col: 'result', dir: 'asc' });
+    const [kinds, setKinds] = useHistoryState<ReadonlySet<Strength>>('evidence', new Set());
+    const filtered = show === 'fix' && kinds.size > 0;
     const vms = devices.filter((d) => d.needs_host !== null).sort(byName);
     const fix = devices.filter((d) => d.needs_host === null && (d.result === 'wrong' || d.result === 'incomplete'));
     const unverified = devices.filter((d) => d.needs_host === null && d.result === 'unverified');
@@ -53,31 +56,38 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
             return next;
         }),
     };
-    const rank = (d: CheckedDevice) => (d.result === 'wrong' ? 0 : 1) + resultLabel(d);
-    const shown = [...(show === 'fix' ? fix : unverified)].sort((a, b) => {
-        const by = sort.col === 'name' ? byName(a, b) : rank(a).localeCompare(rank(b));
-        return (sort.dir === 'asc' ? by : -by) || byName(a, b);
-    });
-    const picked = show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
-    const onSort = (col: Col) => setSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' }));
+    // The last column isn't the same in the two lists, so sorting by it doesn't carry over.
+    const sorted: Sort<Col> = sort.col === (show === 'fix' ? 'why' : 'evidence') ? { col: 'result', dir: 'asc' } : sort;
+    const shown = sortProblems(show !== 'fix' ? unverified : filtered ? fix.filter((d) => d.found !== null && kinds.has(d.found.by)) : fix, sorted);
+    // Only what's on the page is reviewed: ticks the filter hides are kept for later.
+    const ticked = show === 'fix' ? [...fix, ...extra].filter(ticks.has) : [];
+    const picked = filtered ? shown.filter(ticks.has) : show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
+    const hidden = ticked.length - picked.length;
+    const onSort = (col: Col) => setSort({ col, dir: sorted.col === col && sorted.dir === 'asc' ? 'desc' : 'asc' });
     const boxes = isAdmin && show === 'fix' ? ticks : null;
+    // The side panel shows the evidence too, and leaves less room.
+    const evidence = show === 'fix' && rows.selected === null;
 
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <Segments
-                    label="Show"
-                    value={show}
-                    onChange={setShow}
-                    options={[{ value: 'fix', label: `Can be fixed ${fixable}` }, { value: 'unverified', label: `Can't verify ${unverified.length}` }]}
-                />
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <Segments
+                        label="Show"
+                        value={show}
+                        onChange={setShow}
+                        options={[{ value: 'fix', label: `Can be fixed ${fixable}` }, { value: 'unverified', label: `Can't verify ${unverified.length}` }]}
+                    />
+                    {show === 'fix' && (fix.length > 0 || filtered) && <EvidenceFilter devices={fix} value={kinds} onChange={setKinds} />}
+                </div>
                 {boxes && (fix.some(canAccept) || extra.some(canAccept)) && (
                     <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="text-xs text-white/60" aria-live="polite">{picked.length} selected.{suggest && ' Strong evidence is ticked for you.'}</span>
+                        <span className="text-xs text-white/60" aria-live="polite">{picked.length} selected.{hidden > 0 ? ` ${hidden} more ticked, hidden by the filter.` : suggest && ' Strong evidence is ticked for you.'}</span>
                         {picked.length > 0 && (
                             <button
                                 type="button"
                                 onClick={() => {
+                                    if (filtered) return ticks.set(picked, false);
                                     setSuggest(false);
                                     setFlipped(new Set());
                                 }}
@@ -92,21 +102,22 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                     </div>
                 )}
             </div>
-            {shown.length === 0 && show === 'fix' && fixable > 0 ? null : shown.length === 0 ? (
+            {shown.length === 0 && show === 'fix' && fixable > 0 && !filtered ? null : shown.length === 0 ? (
                 <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]">
-                    {show === 'fix' ? 'Nothing to fix: everything that could be checked matches.' : 'Everything here could be checked.'}
+                    {filtered && fixable > 0 ? 'Nothing left with this evidence.' : show === 'fix' ? 'Nothing to fix: everything that could be checked matches.' : 'Everything here could be checked.'}
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-                    <table className="w-full min-w-[820px] table-fixed border-collapse">
+                    <table className={`w-full table-fixed border-collapse ${evidence ? 'min-w-[960px]' : 'min-w-[800px]'}`}>
                         <thead>
                             <tr className="border-b border-white/10">
                                 {boxes && <TickAll devices={shown} ticks={boxes} label="Select all devices" />}
-                                <SortTh col="name" width="w-[24%]" sort={sort} onSort={onSort}>Device</SortTh>
-                                <SortTh col="result" width="w-[185px]" sort={sort} onSort={onSort}>Result</SortTh>
-                                <th scope="col" className={`${th} w-[28%]`}>Recorded</th>
-                                <th scope="col" className={`${th} ${show === 'fix' ? 'w-[28%]' : 'w-[48%]'}`}>{show === 'fix' ? 'Found' : 'Why'}</th>
-                                {show === 'fix' && <th scope="col" className={`${th} w-[20%]`}>Evidence</th>}
+                                <SortTh col="name" width="w-[22%]" sort={sorted} onSort={onSort}>Device</SortTh>
+                                <SortTh col="result" width="w-[185px]" sort={sorted} onSort={onSort}>Result</SortTh>
+                                <SortTh col="parent" width="w-[17%]" sort={sorted} onSort={onSort}>Recorded parent</SortTh>
+                                <SortTh col="link" width="w-[22%]" sort={sorted} onSort={onSort}>Recorded link</SortTh>
+                                {show === 'fix' ? <SortTh col="found" width="w-[23%]" sort={sorted} onSort={onSort}>Found</SortTh> : <SortTh col="why" width="w-[39%]" sort={sorted} onSort={onSort}>Why</SortTh>}
+                                {evidence && <SortTh col="evidence" width="w-[16%]" sort={sorted} onSort={onSort}>Evidence</SortTh>}
                                 <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
                             </tr>
                         </thead>
@@ -114,17 +125,18 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                             {shown.map((d) => (
                                 <Row key={d.id} device={d} ticks={boxes} {...rows}>
                                     <td className={td}><ResultPill device={d} /></td>
-                                    <td className={td}><Places places={recordedPlaces(d)} /></td>
+                                    <td className={td}><Places places={[recordedParent(d)]} /></td>
+                                    <td className={td}><Places places={recordedLinks(d)} /></td>
                                     <td className={`${td} break-words`}>{show === 'fix' ? <Places places={foundPlaces(d)} /> : d.reason}</td>
-                                    {show === 'fix' && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
+                                    {evidence && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
                                 </Row>
                             ))}
                         </tbody>
                     </table>
                 </div>
             )}
-            {show === 'fix' && vms.length > 0 && <VmTable vms={vms} accept={isAdmin ? accept : null} />}
-            {show === 'fix' && extra.length > 0 && <ExtraTable devices={extra} ticks={boxes} {...rows} />}
+            {show === 'fix' && !filtered && vms.length > 0 && <VmTable vms={vms} accept={isAdmin ? accept : null} />}
+            {show === 'fix' && !filtered && extra.length > 0 && <ExtraTable devices={extra} ticks={boxes} {...rows} />}
         </div>
     );
 }
@@ -238,7 +250,7 @@ function ExtraTable({ devices, ticks, ...rows }: Rows & { devices: CheckedDevice
                     <tbody>
                         {devices.map((d) => (
                             <Row key={d.id} device={d} ticks={ticks} {...rows}>
-                                <td className={td}><Places places={recordedPlaces(d).slice(0, 1)} /></td>
+                                <td className={td}><Places places={recordedLinks(d).slice(0, 1)} /></td>
                                 <td className={td}><span className="text-amber-300">{extraText(d)}</span></td>
                                 <td className={td}>{ticks && d.maps.length === 0 ? <span className="text-white/55">Not on a map</span> : <ViewOnMap device={d} />}</td>
                             </Row>

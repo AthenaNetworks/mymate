@@ -139,12 +139,58 @@ class TopologyChangeTest extends TestCase
         $this->assertFixes($ap, ['link_add', 'parent']);
         $this->assertFixes($printer, ['parent']); // a printer doesn't need a link
         $this->assertFixes($wrong, ['parent']);
-        $this->assertFixes($bay, ['link_set']);
+        $this->assertFixes($bay, ['link_set', 'parent']);
+    }
+
+    public function test_a_blank_parent_is_filled_in_whatever_else_is_accepted(): void
+    {
+        [$bay3, $bay2, $link] = $this->movedBay();
+        $bay3->update(['parent_device_id' => null]);
+        $this->twoReads();
+        $this->assertSame(['link', 'no_parent'], $this->check($bay3)['problems']);
+        $this->assertFixes($bay3, ['link_set', 'parent'], 'wrong link');
+
+        $link->update(['a_device_id' => $bay2->id, 'a_interface_id' => $this->port($bay2, '2', 'down')]);
+        $this->assertFixes($bay3, ['link_set', 'parent'], 'wrong port');
+        $link->update(['a_interface_id' => null]);
+        $this->assertFixes($bay3, ['link_set', 'parent'], 'no port');
+        $link->update(['a_interface_id' => $this->port($bay2, '49')]);
+        $this->assertSame(['no_parent'], $this->check($bay3)['problems']);
+        $this->assertFixes($bay3, ['parent'], 'only the parent');
+        $this->accept($this->item($bay3));
+        $this->assertSame($bay2->id, $bay3->refresh()->parent_device_id);
+    }
+
+    public function test_a_parent_is_filled_in_beside_an_mlag_link(): void
+    {
+        [$a, $b] = $this->pair();
+        $server = $this->device('Files', 'server');
+        $this->learns($a, 'bond1', $server);
+        $this->learns($b, 'bond1', $server);
+        $this->link($server, null, $a, 'bond1');
+        $this->twoReads();
+        $this->assertSame(['leg', 'no_parent'], $this->check($server)['problems']);
+        $this->assertFixes($server, ['link_add', 'parent']);
+    }
+
+    public function test_a_parent_goes_with_the_link_that_is_recorded(): void
+    {
+        // LLDP has it on two cables, and the link is the one that isn't its way to the router.
+        $bay = $this->bay('Bay 1', '20');
+        $this->lldp($bay, '50', $this->mdf, '20');
+        $this->lldp($bay, '49', $this->router, 'ether1');
+        $this->link($bay, '49', $this->router, 'ether1');
+        $this->twoReads();
+        $this->assertSame('MDF', $this->check($bay)['found']['device']['name']);
+        $this->assertFixes($bay, ['parent']);
+        $this->accept($this->item($bay));
+        $this->assertSame($this->router->id, $bay->refresh()->parent_device_id);
     }
 
     public function test_a_wrong_port_a_member_port_and_a_leftover_link_are_corrected(): void
     {
         $bay = $this->trunkedBay();
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $link = $this->link($bay, 'sfp1', $this->mdf, '1/B1');
         $this->twoReads();
         $this->assertFixes($bay, ['link_set'], 'member');
@@ -176,6 +222,7 @@ class TopologyChangeTest extends TestCase
         $this->assertFixes($server, ['link_add', 'link_add', 'parent']);
 
         $this->link($server, null, $b, 'bond1');
+        $server->update(['parent_device_id' => $b->id]);
         $this->assertSame(['leg'], $this->check($server)['problems']);
         $this->assertFixes($server, ['link_add']);
         // Its own port, where the first link says it, goes on the second one too.

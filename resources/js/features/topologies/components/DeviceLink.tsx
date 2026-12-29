@@ -42,15 +42,19 @@ export function DeviceName({ device: d, open, onSelect }: { device: DeviceRef; o
     );
 }
 
+const TONE = { bad: 'text-rose-300', missing: 'text-amber-300', none: 'text-white/50' };
+
 /** Where something is recorded or found, a line each: the device as a link, its port, and its address. */
 export function Places({ places, ip = true }: { places: Place[]; ip?: boolean }) {
     return (
         <div className="flex flex-col gap-1">
             {places.map((p, i) => (
                 <div key={i} className="min-w-0 break-words">
-                    {p.before}
-                    {p.device && <DeviceLink id={p.device.id} className="hover:text-white hover:underline">{p.device.name}</DeviceLink>}
-                    {p.after}
+                    <span className={p.tone && TONE[p.tone]}>
+                        {p.before}
+                        {p.device && <DeviceLink id={p.device.id} className="hover:text-white hover:underline">{p.device.name}</DeviceLink>}
+                        {p.after}
+                    </span>
                     {ip && p.device?.mgmt_ip && <div><Ip ip={p.device.mgmt_ip} /></div>}
                 </div>
             ))}

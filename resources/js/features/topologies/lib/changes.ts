@@ -8,6 +8,9 @@ function endPlace(e: ChangeEnd, own: boolean): Place {
     return { before: '', device: e.device, after: e.port ? ` ${portText(e.port)}${near}` : `${near}, no port` };
 }
 
+/** The order they're shown in: the parent, then links, as in the tables. */
+export const parentFirst = (changes: Change[]) => [...changes].sort((a, b) => Number(b.kind === 'parent') - Number(a.kind === 'parent'));
+
 /** A change as its old and new place. The device's own port is left out when it stays the same. */
 export function changePlaces(c: Change): { label: string; before: Place | null; after: Place | null } {
     const parent = (e: ChangeEnd | null): Place => ({ before: e ? '' : 'none', device: e?.device ?? null, after: '' });
@@ -27,7 +30,7 @@ export function changeTodo(c: Change): string {
     return c.before?.device.id === c.after?.device.id && !c.before?.port ? `Set the link's ports: ${after}` : `Move the link to ${after}`;
 }
 
-/** "2 links corrected, 1 added. 4 parents set." */
+/** "4 parents set. 2 links corrected, 1 added." */
 export function changeSummary(changes: Change[]): string {
     const n = (kind: Change['kind']) => changes.filter((c) => c.kind === kind).length;
     const links: string[] = [];
@@ -35,7 +38,7 @@ export function changeSummary(changes: Change[]): string {
         if (count > 0) links.push(`${count}${links.length === 0 ? (count === 1 ? ' link' : ' links') : ''} ${verb}`);
     }
     const parents = n('parent');
-    return [links.join(', '), parents > 0 ? `${parents} ${parents === 1 ? 'parent' : 'parents'} set` : ''].filter(Boolean).map((t) => `${t}.`).join(' ');
+    return [parents > 0 ? `${parents} ${parents === 1 ? 'parent' : 'parents'} set` : '', links.join(', ')].filter(Boolean).map((t) => `${t}.`).join(' ');
 }
 
 /** How sure the network is, for the Evidence column. */
