@@ -87,7 +87,9 @@ function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDev
     const [items, setItems] = useState<AcceptItem[]>(() => devices.flatMap((d) => (d.token !== null ? [{ device: d.id, token: d.token }] : [])));
     const { data, isError, error, isPlaceholderData, refetch } = useChangePreview(items);
     const left = new Set(items.map((i) => i.device));
-    const rows = data?.devices.filter((d) => left.has(d.id)) ?? [];
+    // In the order they were listed in.
+    const place = new Map(devices.map((d, i) => [d.id, i]));
+    const rows = data?.devices.filter((d) => left.has(d.id)).sort((a, b) => place.get(a.id)! - place.get(b.id)!) ?? [];
     const skipped = data?.skipped.filter((s) => left.has(s.device.id)) ?? [];
     const leaveOut = (id: number) => (items.length === 1 ? onClose() : setItems(items.filter((i) => i.device !== id)));
 
@@ -126,7 +128,8 @@ function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDev
                         <p className="text-xs text-white/55">Corrected links keep their place and look on maps. You can undo this from Changes.</p>
                     </>
                 )}
-                <div className="flex items-center justify-end gap-2">
+                {/* Always in reach, however long the list is. */}
+                <div className="sticky -bottom-6 -mx-6 -mb-6 flex items-center justify-end gap-2 bg-surface px-6 pb-6 pt-3">
                     <button type="button" onClick={onClose} className={quietBtn}>Cancel</button>
                     <button type="button" disabled={busy || isError || isPlaceholderData || rows.length === 0} onClick={() => onApply(items.filter((i) => rows.some((r) => r.id === i.device)))} className={primaryBtn}>
                         {busy ? 'Saving…' : `Apply to ${deviceCount(rows.length || items.length)}`}

@@ -46,7 +46,7 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
                         The link on {portText(d.recorded.links[0].far_port ?? '')} matches the network, so {extra === 1 ? 'this one is' : 'these are'} probably left over.
                     </p>
                     {!isAdmin && d.maps.length > 0 && <p>To remove {extra === 1 ? 'it' : 'them'}, open the device on a map and delete {extra === 1 ? 'the link' : 'the links'} in its panel.</p>}
-                    <ViewOnMap device={d} />
+                    {(!isAdmin || d.maps.length > 0) && <ViewOnMap device={d} />}
                 </section>
             )}
             <section className="flex flex-col gap-3">

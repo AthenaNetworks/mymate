@@ -3,7 +3,7 @@ import { ArrowUUpLeft, CaretDown, CaretRight } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { relativeTime } from '../../../lib/relativeTime';
 import { useCurrentUser, useIsAdmin } from '../../auth/api/auth';
-import { quietBtn, td, th } from '../../sites/lib/ui';
+import { quietBtn, td } from '../../sites/lib/ui';
 import { useTopologyChanges, type ChangeBatch, type Scope } from '../api/topologies';
 import { deviceCount } from '../lib/changes';
 import { ChangeLines } from './ChangeLines';
@@ -65,24 +65,25 @@ function Batch({ batch: b, open, onToggle, onSelect, onUndo, undoing }: { batch:
             {open && (
                 <div className="overflow-x-auto border-t border-white/10">
                     <table className="w-full min-w-[640px] table-fixed border-collapse">
+                        <colgroup><col className="w-[28%]" /><col /><col className="w-[190px]" /></colgroup>
                         <thead className="sr-only">
                             <tr>
-                                <th scope="col" className={`${th} w-[28%]`}>Device</th>
-                                <th scope="col" className={th}>Change</th>
-                                <th scope="col" className={`${th} w-[200px]`}>Undo</th>
+                                <th scope="col">Device</th>
+                                <th scope="col">Change</th>
+                                <th scope="col">Undo</th>
                             </tr>
                         </thead>
                         <tbody>
                             {b.devices.map((d) => (
                                 <tr key={d.id} className="border-b border-white/[0.05] last:border-0">
-                                    <th scope="row" className="w-[28%] px-3 py-2 text-left align-top text-sm font-normal">
+                                    <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
                                         <div className="flex min-w-0 items-center gap-2">
                                             <DeviceTypeBadge type={d.device.device_type} className="h-5 w-8" />
                                             <button type="button" onClick={() => onSelect(d.device.id)} title={d.device.name} className="min-w-0 truncate text-left font-semibold text-white hover:underline">{d.device.name}</button>
                                         </div>
                                     </th>
                                     <td className={td}><ChangeLines changes={d.changes} /></td>
-                                    <td className="w-[200px] px-3 py-2 text-right align-top text-xs text-white/60">
+                                    <td className="px-3 py-2 text-right align-top text-xs text-white/60">
                                         {d.undone ? undoneText(d.undone) : (d.blocked ?? (isAdmin && b.devices.length > 1 && button('Undo', [d.id], `Undo ${d.device.name}`)))}
                                     </td>
                                 </tr>

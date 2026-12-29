@@ -52,13 +52,12 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
             return next;
         }),
     };
-    const picked = [...fix, ...extra].filter(ticks.has);
-
     const rank = (d: CheckedDevice) => (d.result === 'wrong' ? 0 : 1) + resultLabel(d);
     const shown = [...(show === 'fix' ? fix : unverified)].sort((a, b) => {
         const by = sort.col === 'name' ? byName(a, b) : rank(a).localeCompare(rank(b));
         return (sort.dir === 'asc' ? by : -by) || byName(a, b);
     });
+    const picked = show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
     const onSort = (col: Col) => setSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' }));
     const boxes = isAdmin && show === 'fix' ? ticks : null;
 
@@ -116,7 +115,7 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                                     <td className={td}><ResultPill device={d} /></td>
                                     <td className={`${td} break-words`}>{recordedText(d)}</td>
                                     <td className={`${td} break-words`}>{show === 'fix' ? foundText(d) : d.reason}</td>
-                                    {show === 'fix' && <td className={`${td} ${d.found && !d.found.strong ? 'text-amber-300' : ''}`}>{d.found && strengthText(d.found)}</td>}
+                                    {show === 'fix' && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
                                 </Row>
                             ))}
                         </tbody>
@@ -235,7 +234,7 @@ function ExtraTable({ devices, ticks, ...rows }: Rows & { devices: CheckedDevice
                             <Row key={d.id} device={d} ticks={ticks} {...rows}>
                                 <td className={`${td} break-words`}>{recordedText(d).split('; ')[0]}</td>
                                 <td className={td}><span className="text-amber-300">{extraText(d)}</span></td>
-                                <td className={td}><ViewOnMap device={d} /></td>
+                                <td className={td}>{ticks && d.maps.length === 0 ? <span className="text-white/55">Not on a map</span> : <ViewOnMap device={d} />}</td>
                             </Row>
                         ))}
                     </tbody>

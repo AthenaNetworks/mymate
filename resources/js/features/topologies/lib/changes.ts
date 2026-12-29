@@ -52,7 +52,7 @@ const NAMED = 4;
 
 /** Whose down alerts are held back by one parent, in a sentence. */
 export function alertText({ parent, devices }: Preview['alerts'][number]): string {
-    const names = devices.slice(0, NAMED).map((d) => (d.behind > 0 ? `${d.name} (and the ${deviceCount(d.behind)} behind it)` : d.name));
+    const names = devices.slice(0, NAMED).map((d) => (d.behind > 0 ? `${d.name} (and the ${d.behind === 1 ? 'device' : `${d.behind} devices`} behind it)` : d.name));
     if (devices.length > NAMED) names.push(`${devices.length - NAMED} more`);
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
     const other = devices.filter((d) => d.other_way !== null);
