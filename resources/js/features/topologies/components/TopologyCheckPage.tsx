@@ -7,6 +7,7 @@ import { quietBtn } from '../../sites/lib/ui';
 import { useTopologyCheck, type CheckedDevice, type Scope, type TopologyCheck } from '../api/topologies';
 import { scopeUrl, trailText, type Step } from '../lib/scope';
 import { extraLinks } from '../lib/tree';
+import { ChangesList } from './ChangesList';
 import { useDeviceMenu } from './DeviceMenu';
 import { EvidencePanel } from './EvidencePanel';
 import { ProblemsTable } from './ProblemsTable';
@@ -14,14 +15,15 @@ import { CountPills } from './ResultPill';
 import { Segments } from './Segments';
 import { TopologyDiagram } from './TopologyDiagram';
 import { TreeTable } from './TreeTable';
+import { useAccept } from './useAccept';
 
 const NONE: CheckedDevice[] = [];
 
-type Tab = 'tree' | 'diagram' | 'problems';
+type Tab = 'tree' | 'diagram' | 'problems' | 'changes';
 
-const isTab = (v: string | null): v is Tab => v === 'diagram' || v === 'problems';
+const isTab = (v: string | null): v is Tab => v === 'diagram' || v === 'problems' || v === 'changes';
 
-/** One site, map, or everything below a device: its tree, a diagram of it, and its problems. */
+/** One site, map, or everything below a device: its tree, a diagram of it, its problems, and what was changed from here. */
 export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: string | null; trail: Step[] }) {
     const { data, isLoading, isError, isFetching, refetch } = useTopologyCheck(scope, trailText(trail));
     const [selected, setSelected] = useState<number | null>(null);
@@ -29,7 +31,7 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
     const device = data?.devices.find((d) => d.id === selected);
     const problems = data ? data.devices.filter((d) => !['top', 'verified'].includes(d.result) || extraLinks(d).length > 0).length : 0;
     const extra = data?.devices.reduce((n, d) => n + extraLinks(d).length, 0) ?? 0;
-    const Table = tab === 'problems' ? ProblemsTable : TreeTable;
+    const { accept, element: acceptDialogs } = useAccept(data?.devices ?? NONE, setSelected);
     const toggle = useCallback((id: number) => setSelected((s) => (s === id ? null : id)), []);
     // A device to open the diagram on, until the tab is changed by hand: after that it's left where it was.
     const [focus, setFocus] = useState<number | null>(null);
@@ -76,7 +78,7 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
                                 setFocus(null);
                                 setQuery({ view: v === 'tree' ? null : v });
                             }}
-                            options={[{ value: 'tree', label: 'Tree' }, { value: 'diagram', label: 'Diagram' }, { value: 'problems', label: `Problems ${problems}` }]}
+                            options={[{ value: 'tree', label: 'Tree' }, { value: 'diagram', label: 'Diagram' }, { value: 'problems', label: `Problems ${problems}` }, { value: 'changes', label: 'Changes' }]}
                         />
                         </div>
                         {data.devices.length === 0 ? (
@@ -86,14 +88,19 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
                                 <div className={`min-w-0 flex-1 basis-full lg:basis-0 ${fill ? 'h-[70vh] lg:h-full' : ''}`}>
                                     {fill ? (
                                         <TopologyDiagram devices={data.devices} selected={selected} onSelect={setSelected} scope={scope} trail={trail} focus={focus} />
+                                    ) : tab === 'changes' ? (
+                                        <ChangesList scope={scope} onSelect={toggle} />
+                                    ) : tab === 'problems' ? (
+                                        <ProblemsTable devices={data.devices} selected={selected} onSelect={toggle} menu={menu} accept={accept} />
                                     ) : (
-                                        <Table devices={data.devices} selected={selected} onSelect={toggle} menu={menu} />
+                                        <TreeTable devices={data.devices} selected={selected} onSelect={toggle} menu={menu} />
                                     )}
                                 </div>
-                                {device && <EvidencePanel device={device} onClose={() => setSelected(null)} />}
+                                {device && <EvidencePanel device={device} accept={accept} onClose={() => setSelected(null)} />}
                             </div>
                         )}
                         {menu.element}
+                        {acceptDialogs}
                     </>
                 )}
             </div>

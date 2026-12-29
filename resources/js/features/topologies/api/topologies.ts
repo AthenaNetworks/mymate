@@ -1,9 +1,11 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { DeviceStatus, DeviceType } from '../../../types';
+import { deviceKeys } from '../../devices/api/getDevices';
+import { linkKeys } from '../../topology/api/getLinks';
 
 // The Topologies page: recorded parents and links checked against MAC tables and LLDP reports.
-// Read-only; the checks run on what discovery already collected.
+// The checks run on what discovery already collected. Admins can accept what was found, and undo that.
 
 export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified';
 /** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. `leg`: it has a link to only one switch of an MLAG pair. */
@@ -51,6 +53,24 @@ export interface Leg {
     info: PortInfo | null;
 }
 
+/** How sure the network is about where a device is. `others`: that many more MACs are on the port. */
+export type Strength = 'lldp' | 'mlag' | 'only_mac' | 'shared' | 'once' | 'unsure';
+
+/** One end of a change: the device it's linked to or behind, and for a link the ports. */
+export interface ChangeEnd {
+    device: DeviceRef;
+    port?: string | null;
+    own_port?: string | null;
+}
+
+export interface Change {
+    key: string;
+    kind: 'link_set' | 'link_add' | 'link_remove' | 'parent';
+    link_id: number | null;
+    before: ChangeEnd | null;
+    after: ChangeEnd | null;
+}
+
 export interface CheckedDevice {
     id: number;
     name: string;
@@ -68,8 +88,14 @@ export interface CheckedDevice {
         links: { id: number; device: DeviceRef | null; far_port: string | null; own_port: string | null; extra: boolean }[];
     };
     /** Where the network shows it. `sure` is false when it only fits what's recorded. */
-    found: { device: DeviceRef; port: string | null; own_port: string | null; port_info: PortInfo | null; own_port_info: PortInfo | null; legs: Leg[]; sure: boolean; reads: number } | null;
+    found: { device: DeviceRef; port: string | null; own_port: string | null; port_info: PortInfo | null; own_port_info: PortInfo | null; legs: Leg[]; sure: boolean; reads: number; by: Strength; strong: boolean; others: number } | null;
     virtual: boolean;
+    /** What accepting would change. */
+    changes: Change[];
+    /** A virtual machine that isn't recorded on a host: where it was found, and what it may run on. */
+    needs_host: { place: string; hosts: DeviceRef[] } | null;
+    /** Stands for what `changes` was worked out from. Sent back when accepting; null with nothing to accept. */
+    token: string | null;
     /** The maps it's on; only for a device with an extra link. */
     maps: { id: number; name: string }[];
     facts: Facts;
@@ -117,5 +143,83 @@ export function useTopologyCheck(scope: Scope, trail: string) {
         queryKey: ['topologies', 'check', scope.kind, scope.id, trail],
         refetchInterval: 60_000, // the devices' status and readings
         queryFn: async (): Promise<TopologyCheck> => (await apiClient.get<{ data: TopologyCheck }>('/topologies/check', { params: { [scope.kind]: scope.id, trail: trail || undefined } })).data.data,
+    });
+}
+
+/** A device to accept: `keys` for some of its changes only, `host` for what a virtual machine runs on. */
+export interface AcceptItem {
+    device: number;
+    token: string;
+    keys?: string[];
+    host?: number;
+}
+
+export interface Skipped {
+    device: DeviceRef;
+    reason: string;
+}
+
+export interface Preview {
+    devices: (DeviceRef & { changes: Change[] })[];
+    skipped: Skipped[];
+    /** Whose down alerts the new parents hold back. `other_way`: the other switch of an MLAG pair, which still reaches it. */
+    alerts: { parent: DeviceRef; devices: { id: number; name: string; behind: number; other_way: string | null }[] }[];
+}
+
+type Who = { id: number; name: string } | null;
+
+export interface ChangeBatch {
+    batch: string;
+    user: Who;
+    at: string;
+    devices: {
+        id: number;
+        device: DeviceRef;
+        changes: Change[];
+        undone: { at: string; user: Who } | null;
+        /** Why it can't be undone. */
+        blocked: string | null;
+    }[];
+}
+
+/** What accepting would do. Nothing is saved. */
+export function useChangePreview(items: AcceptItem[]) {
+    return useQuery({
+        queryKey: ['topology-preview', items],
+        enabled: items.length > 0,
+        placeholderData: keepPreviousData,
+        staleTime: 0,
+        gcTime: 0,
+        retry: false,
+        queryFn: async (): Promise<Preview> => (await apiClient.post<{ data: Preview }>('/topologies/changes/preview', { items })).data.data,
+    });
+}
+
+export function useTopologyChanges(scope: Scope) {
+    return useQuery({
+        queryKey: ['topologies', 'changes', scope.kind, scope.id],
+        queryFn: async () => (await apiClient.get<{ data: ChangeBatch[]; meta: { more: boolean } }>('/topologies/changes', { params: { [scope.kind]: scope.id } })).data,
+    });
+}
+
+/** Links and parents show on maps, device pages and lists too. */
+function useRefresh() {
+    const qc = useQueryClient();
+    return () => Promise.all([['topologies'], deviceKeys.all, linkKeys.all].map((queryKey) => qc.invalidateQueries({ queryKey })));
+}
+
+export function useAcceptChanges() {
+    const refresh = useRefresh();
+    return useMutation({
+        mutationFn: async (items: AcceptItem[]) => (await apiClient.post<{ data: { changed: number[]; skipped: Skipped[] } }>('/topologies/changes', { items })).data.data,
+        onSettled: () => void refresh(),
+    });
+}
+
+export function useUndoChanges() {
+    const refresh = useRefresh();
+    return useMutation({
+        mutationFn: async (changes: number[]) => (await apiClient.post<{ data: { undone: number[]; skipped: Skipped[] } }>('/topologies/changes/undo', { changes })).data.data,
+        onSettled: () => void refresh(),
     });
 }

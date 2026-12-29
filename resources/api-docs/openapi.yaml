@@ -2149,7 +2149,7 @@ paths:
       description: >-
         Not open to restricted operators. Checks the parent and links of every device at a site, on a map,
         or below a device (itself included) against LLDP, MAC tables and ARP. Give one of site, map or
-        device. Read-only.
+        device. Changes nothing.
       parameters:
         - { name: site, in: query, schema: { type: integer } }
         - { name: map, in: query, schema: { type: integer } }
@@ -2184,6 +2184,151 @@ paths:
                       read_from: { type: string, format: date-time, nullable: true, description: "The oldest MAC table used" }
                       read_to: { type: string, format: date-time, nullable: true, description: "The newest MAC table used" }
         "403": { description: A restricted operator. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/changes:
+    get:
+      tags: [Sites]
+      summary: What was accepted from the check
+      description: >-
+        Not open to restricted operators. The links and parents changed by accepting what the check found,
+        for the devices at a site, on a map, or below a device, the newest 50 batches first. Give one of
+        site, map or device.
+      parameters:
+        - { name: site, in: query, schema: { type: integer } }
+        - { name: map, in: query, schema: { type: integer } }
+        - { name: device, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: Batches, each with the devices changed together.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        batch: { type: string, format: uuid }
+                        user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                        at: { type: string, format: date-time }
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer, description: "The change, to undo it with" }
+                              device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                              changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" } }
+                              undone:
+                                type: object
+                                nullable: true
+                                properties:
+                                  at: { type: string, format: date-time }
+                                  user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                              blocked: { type: string, nullable: true, description: "Why it can't be undone" }
+                  meta: { type: object, properties: { more: { type: boolean, description: "There are older batches" } } }
+        "403": { description: A restricted operator. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    post:
+      tags: [Sites]
+      summary: Accept what the check found
+      description: >-
+        Admin only. The check is run again first: a device whose token no longer matches is skipped, as is one
+        whose new parent would make a loop. Each device is changed as a whole or not at all, and one that is
+        skipped doesn't hold up the others.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologyAccept" }
+      responses:
+        "200":
+          description: What was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      changed: { type: array, items: { type: integer }, description: "The changes, to undo them with" }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/changes/preview:
+    post:
+      tags: [Sites]
+      summary: What accepting would do
+      description: Admin only. Takes the same body as accepting, and saves nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologyAccept" }
+      responses:
+        "200":
+          description: The changes, and whose down alerts the new parents hold back.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      devices:
+                        type: array
+                        items:
+                          allOf:
+                            - { $ref: "#/components/schemas/TopologyDeviceRef" }
+                            - { type: object, properties: { changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" } } } }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+                      alerts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            parent: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                                  name: { type: string }
+                                  behind: { type: integer, description: "How many devices are behind it" }
+                                  other_way: { type: string, nullable: true, description: "The other switch of an MLAG pair, which still reaches it" }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/changes/undo:
+    post:
+      tags: [Sites]
+      summary: Undo accepted changes
+      description: >-
+        Admin only. Puts back what was recorded before. A device whose link or parent something else has
+        changed since is skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [changes], properties: { changes: { type: array, minItems: 1, maxItems: 1000, items: { type: integer } } } }
+      responses:
+        "200":
+          description: What was put back.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      undone: { type: array, items: { type: integer } }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
         "422": { $ref: "#/components/responses/ValidationError" }
   /site-suggestions:
     get:
@@ -4173,7 +4318,19 @@ components:
                   info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
             sure: { type: boolean, description: "False when it only fits what's recorded" }
             reads: { type: integer, description: "How many reads in a row agree" }
+            by: { type: string, enum: [lldp, mlag, only_mac, shared, once, unsure], description: "How it was found. shared: there are other MACs on the port; once: only one read so far" }
+            strong: { type: boolean, description: "lldp, mlag or only_mac" }
+            others: { type: integer, description: "Other MACs on the port" }
         virtual: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" }, description: "What accepting would change" }
+        needs_host:
+          type: object
+          nullable: true
+          description: A virtual machine that isn't recorded on a host.
+          properties:
+            place: { type: string, description: "The same for every one found in the same place" }
+            hosts: { type: array, items: { $ref: "#/components/schemas/TopologyDeviceRef" }, description: "What it may run on, the likeliest first" }
+        token: { type: string, nullable: true, description: "Send it back when accepting. Null when there's nothing to accept." }
         maps:
           type: array
           description: The maps it's on. Only filled in for a device with an extra link.
@@ -4203,6 +4360,44 @@ components:
               detail: { type: string, nullable: true }
               at: { type: string, format: date-time, nullable: true }
         tree_parent_id: { type: integer, nullable: true }
+    TopologyChange:
+      type: object
+      properties:
+        key: { type: string, example: "link:41", description: "Names the change within its device" }
+        kind: { type: string, enum: [link_set, link_add, link_remove, parent] }
+        link_id: { type: integer, nullable: true }
+        before: { allOf: [ { $ref: "#/components/schemas/TopologyChangeEnd" } ], nullable: true }
+        after: { allOf: [ { $ref: "#/components/schemas/TopologyChangeEnd" } ], nullable: true }
+    TopologyChangeEnd:
+      type: object
+      description: The device it is linked to or behind. The ports are only there for a link.
+      properties:
+        device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+        port: { type: string, nullable: true }
+        port_id: { type: integer, nullable: true }
+        own_port: { type: string, nullable: true }
+        own_port_id: { type: integer, nullable: true }
+    TopologyAccept:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            required: [device, token]
+            properties:
+              device: { type: integer }
+              token: { type: string, description: "From the check" }
+              keys: { type: array, items: { type: string }, description: "Which of its changes; all of them when left out" }
+              host: { type: integer, nullable: true, description: "What a virtual machine runs on. Only this is set then." }
+    TopologySkipped:
+      type: object
+      properties:
+        device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+        reason: { type: string }
     SiteSuggestion:
       type: object
       properties:

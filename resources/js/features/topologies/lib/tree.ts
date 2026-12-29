@@ -127,25 +127,6 @@ export function foundText(d: CheckedDevice): string {
     return `${ends(d.found.device.name, d.found.port, d.found.own_port, false)}${up ? ` (${up})` : ''}`;
 }
 
-/** What would put a wrong or incomplete record right, one line each. */
-export function fixes(d: CheckedDevice): string[] {
-    if (!d.found || (d.result !== 'wrong' && d.result !== 'incomplete')) return [];
-    const at = `${d.found.device.name}${d.found.port ? ` ${portText(d.found.port)}` : ''}`;
-    const has = (p: Problem) => d.problems.includes(p);
-    const out: string[] = [];
-    if (has('host')) return ['Set the parent to the host it runs on.'];
-    if (has('link') && d.result === 'wrong') out.push(`Move the link to ${at}.`);
-    else if (has('link') || (has('unrecorded') && ['router', 'switch', 'ap', 'server'].includes(d.device_type))) out.push(`Add a link to ${at}.`);
-    if (has('port')) out.push(`Set the link's ports: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
-    if (has('member')) out.push(`Move the link from the member port to the trunk: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
-    if (has('leg')) {
-        const linked = new Set(d.recorded.links.map((l) => l.device?.id));
-        for (const l of d.found.legs) if (l.in_use && !linked.has(l.device.id)) out.push(`Add a link to ${l.device.name} ${portText(l.port)}, the other half of the MLAG trunk.`);
-    }
-    if (has('parent') || has('unrecorded')) out.push(`Set the parent to ${d.found.device.name}.`);
-    return out;
-}
-
 /** How many devices are behind each one, all the way down. */
 export function countBehind(devices: CheckedDevice[]): Map<number, number> {
     const up = new Map(devices.map((d) => [d.id, d.tree_parent_id]));
