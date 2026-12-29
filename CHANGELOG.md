@@ -33,7 +33,9 @@ of commit subjects.
   leave behind, is still verified but tagged "Extra link", with a button to a map to delete it.
   The lists of sites and maps count them in a column of their own, which can be sorted.
   A trunk and its member ports count as one place: a link belongs on the trunk, and one recorded on a
-  member port is incomplete. Where My Mate can't see all of a trunk's members it says so instead of
+  member port is incomplete. A device on an MLAG pair is on both switches: either can be its parent,
+  and it should have a link to each. The pair is read from RouterOS, or worked out from LLDP and MAC
+  tables where there's no login (which never makes anything wrong). Where My Mate can't see all of a trunk's members it says so instead of
   calling a port wrong.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew

@@ -72,7 +72,7 @@ export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): stri
         return d.problems.includes('link') && d.problems.includes('parent') ? 'Wrong link and parent' : (names[d.problems[0]] ?? 'Wrong');
     }
     if (d.result === 'incomplete') {
-        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', link: 'No link', host: 'No host' };
+        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host' };
         return names[d.problems[0]] ?? 'Incomplete';
     }
     return { top: 'Top', verified: 'Verified', unverified: "Can't verify" }[d.result];
@@ -119,6 +119,10 @@ export function fixes(d: CheckedDevice): string[] {
     else if (has('link') || (has('unrecorded') && ['router', 'switch', 'ap', 'server'].includes(d.device_type))) out.push(`Add a link to ${at}.`);
     if (has('port')) out.push(`Set the link's ports: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
     if (has('member')) out.push(`Move the link from the member port to the trunk: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
+    if (has('leg')) {
+        const linked = new Set(d.recorded.links.map((l) => l.device?.id));
+        for (const l of d.found.legs) if (l.in_use && !linked.has(l.device.id)) out.push(`Add a link to ${l.device.name} ${portText(l.port)}, the other half of the MLAG trunk.`);
+    }
     if (has('parent') || has('unrecorded')) out.push(`Set the parent to ${d.found.device.name}.`);
     return out;
 }

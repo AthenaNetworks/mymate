@@ -4126,7 +4126,7 @@ components:
         paused: { type: boolean }
         mgmt_ip: { type: string, nullable: true }
         result: { type: string, enum: [top, verified, wrong, incomplete, unverified] }
-        problems: { type: array, items: { type: string, enum: [parent, link, port, member, host, unrecorded] } }
+        problems: { type: array, items: { type: string, enum: [parent, link, port, member, leg, host, unrecorded] } }
         reason: { type: string, nullable: true, description: "Why it can't be verified" }
         recorded:
           type: object
@@ -4151,6 +4151,16 @@ components:
             own_port: { type: string, nullable: true }
             port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
             own_port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
+            legs:
+              type: array
+              description: "The two switches of an MLAG pair and the trunk on each, the one above first. Empty when it isn't on one."
+              items:
+                type: object
+                properties:
+                  device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                  port: { type: string }
+                  status: { type: string, nullable: true }
+                  in_use: { type: boolean, description: "It has been up, so it should have a link" }
             sure: { type: boolean, description: "False when it only fits what's recorded" }
             reads: { type: integer, description: "How many reads in a row agree" }
         virtual: { type: boolean }
