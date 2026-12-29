@@ -157,7 +157,7 @@ class BulkUpdateDevicesRequest extends FormRequest
             $validator->errors()->add('changes.ssh_credential_id', 'The backup credential has to be an SSH credential.');
         }
         if (($changes['routeros_credential_id'] ?? null) !== null && $types[(int) $changes['routeros_credential_id']] !== 'routeros') {
-            $validator->errors()->add('changes.routeros_credential_id', 'The OSPF credential has to be a RouterOS credential.');
+            $validator->errors()->add('changes.routeros_credential_id', 'The RouterOS API credential has to be a RouterOS credential.');
         }
 
         $credId = $changes['credential_id'] ?? null;
