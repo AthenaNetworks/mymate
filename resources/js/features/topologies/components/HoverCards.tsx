@@ -7,7 +7,7 @@ import { pausedSince } from '../../../lib/paused';
 import { relativeTime } from '../../../lib/relativeTime';
 import { fmtDuration } from '../../device-page/lib/format';
 import type { CheckedDevice, PortInfo } from '../api/topologies';
-import { extraLinks, extraText, foundText, nodeName, recordedText, type TreeNode } from '../lib/tree';
+import { extraLinks, extraText, foundText, nodeName, portText, recordedText, trunkText, type TreeNode } from '../lib/tree';
 import { ResultPill, ResultPills } from './ResultPill';
 
 const GAP = 10;
@@ -155,6 +155,22 @@ function RunCard({ node, ...place }: { node: TreeNode } & Place) {
     );
 }
 
+/** A trunk's member ports, the ones that are down in amber. */
+function Members({ info }: { info: PortInfo | null }) {
+    if (!info?.trunk) return null;
+    return (
+        <div className="break-words text-xs text-white/65">
+            Trunk{trunkText(info) ? `, ${trunkText(info)}` : ''}:{' '}
+            {info.trunk.members.map((m, i) => (
+                <span key={m.port}>
+                    {i > 0 && ', '}
+                    <span className={`font-mono ${m.status === 'down' ? 'text-amber-300' : 'text-white/85'}`}>{m.port}{m.status === 'down' ? ' down' : ''}</span>
+                </span>
+            ))}
+        </div>
+    );
+}
+
 /** One end of a line: the device, its port, and what the port is doing. */
 function End({ name, port, info, toward }: { name: string; port: string | null; info: PortInfo | null; toward: string }) {
     const state = info && known(info.status && `Port ${info.status}`, info.speed_mbps !== null && formatMbps(info.speed_mbps));
@@ -163,6 +179,7 @@ function End({ name, port, info, toward }: { name: string; port: string | null; 
             <div className="break-words font-semibold text-white">{name}</div>
             <div className="break-words font-mono text-xs text-white/85">{port ?? 'Port not known'}{info?.description && info.description !== port ? ` (${info.description})` : ''}</div>
             {state && <div className="text-xs text-white/65">{state}</div>}
+            <Members info={info} />
             {info && info.status !== 'down' && (info.bps_in !== null || info.bps_out !== null) && (
                 <div className="text-xs text-white/65">{formatRate(info.bps_out)} to {toward}, {formatRate(info.bps_in)} from it</div>
             )}
@@ -176,9 +193,16 @@ export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDe
     const d = node.device;
     // The device may be drawn under a switch the evidence doesn't name: then the ports aren't this line's.
     const f = d.found?.device.id === up.id ? d.found : null;
+    const other = f?.legs.find((l) => l.device.id !== up.id);
     return (
         <Card {...place} wide>
             <End name={up.name} port={f?.port ?? null} info={f?.port_info ?? null} toward={d.name} />
+            {other && (
+                <>
+                    <p className="text-xs text-white/55">MLAG: the other half is on {other.device.name}{other.in_use ? '' : `, ${portText(other.port)}, not in use`}</p>
+                    {other.in_use && <End name={other.device.name} port={other.port} info={other.info} toward={d.name} />}
+                </>
+            )}
             <Line />
             <End name={d.name} port={f?.own_port ?? null} info={f?.own_port_info ?? null} toward={up.name} />
             <Line />

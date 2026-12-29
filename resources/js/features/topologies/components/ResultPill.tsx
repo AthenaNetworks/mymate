@@ -1,6 +1,6 @@
 import { Check, Minus, TreeStructure, WarningCircle, X, type Icon } from '@phosphor-icons/react';
 import type { CheckedDevice, CheckResult, Counts } from '../api/topologies';
-import { extraLinks, resultLabel } from '../lib/tree';
+import { downLegs, extraLinks, resultLabel } from '../lib/tree';
 
 const LOOK: Record<CheckResult, { icon: Icon; tint: string }> = {
     top: { icon: TreeStructure, tint: 'bg-white/[0.06] text-white/70' },
@@ -41,13 +41,19 @@ function ExtraPill({ children }: { children: React.ReactNode }) {
     );
 }
 
-/** The result, and a tag when there are extra links: those don't change the result. */
+/** The result, and a tag for extra links and for an MLAG leg that's down: those don't change the result. */
 export function ResultPills({ device }: { device: CheckedDevice }) {
     const n = extraLinks(device).length;
+    const down = downLegs(device);
     return (
         <span className="flex flex-wrap gap-1.5">
             <ResultPill device={device} />
             {n > 0 && <ExtraPill>{n === 1 ? 'Extra link' : `${n} extra links`}</ExtraPill>}
+            {down.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full py-0.5 pl-2 pr-2.5 text-xs font-semibold text-amber-300 ring-1 ring-inset ring-amber-400/45" title={down.map((l) => `${l.device.name} ${l.port}`).join(', ')}>
+                    <WarningCircle weight="bold" className="h-3 w-3" aria-hidden="true" /> {down.length > 1 ? 'Both legs down' : 'MLAG leg down'}
+                </span>
+            )}
         </span>
     );
 }

@@ -111,6 +111,9 @@ final class TopologyCheck
     /** @var array<int, list<object>> */
     private array $portsOf = [];
 
+    /** @var array<int, list<object>> trunk => its member ports */
+    private array $membersOf = [];
+
     /**
      * @param  array<int, object>  $devices  id => {id, name, type, status, paused, polled, ip, parent_id, chassis, group, error}.
      *                                       Devices of other groups that a parent or link names are here too.
@@ -138,6 +141,9 @@ final class TopologyCheck
     {
         foreach ($this->ports as $p) {
             $this->portsOf[(int) $p->device_id][] = $p;
+            if (($p->aggregate_interface_id ?? null) !== null) {
+                $this->membersOf[(int) $p->aggregate_interface_id][] = $p;
+            }
         }
         $this->findRouters();
         $this->findMacs();
@@ -1077,13 +1083,14 @@ final class TopologyCheck
         return [$missing === [] ? self::VERIFIED : self::INCOMPLETE, $missing, null];
     }
 
-    /** @return list<array{device: ?array<string, mixed>, port: string, status: ?string, in_use: bool}> both legs of an MLAG trunk, else none */
+    /** @return list<array{device: ?array<string, mixed>, port: string, status: ?string, in_use: bool, info: ?array<string, mixed>}> both legs of an MLAG trunk, else none */
     private function legsInfo(array $f): array
     {
         $legs = $this->legs($f);
 
         return count($legs) < 2 ? [] : array_map(fn (int $on, int $port) => [
             'device' => $this->ref($on), 'port' => $this->portName($port), 'status' => $this->ports[$port]->oper_status, 'in_use' => $this->legInUse($port),
+            'info' => $this->portInfo($port),
         ], array_keys($legs), array_values($legs));
     }
 
@@ -1099,7 +1106,7 @@ final class TopologyCheck
         return $p !== null && ($this->half[$port]['sure'] ?? false) && ($p->oper_status === 'up' || ($p->trunk_seen_up_at ?? null) !== null);
     }
 
-    /** @return ?array{description: ?string, status: ?string, speed_mbps: ?int, bps_in: ?int, bps_out: ?int} */
+    /** @return ?array{description: ?string, status: ?string, speed_mbps: ?int, bps_in: ?int, bps_out: ?int, trunk: ?array<string, mixed>} */
     private function portInfo(?int $port): ?array
     {
         $p = $port !== null ? ($this->ports[$port] ?? null) : null;
@@ -1110,6 +1117,21 @@ final class TopologyCheck
             'speed_mbps' => $p->speed_mbps ?? null,
             'bps_in' => $p->bps_in ?? null,
             'bps_out' => $p->bps_out ?? null,
+            'trunk' => $this->trunkInfo((int) $p->id),
+        ];
+    }
+
+    /** @return ?array{up: int, total: int, complete: bool, members: list<array{port: string, status: ?string}>} a trunk's member ports; null when it isn't one or none are known */
+    private function trunkInfo(int $port): ?array
+    {
+        $members = $this->membersOf[$port] ?? [];
+
+        return $members === [] ? null : [
+            // One with no state yet isn't known to be down.
+            'up' => count(array_filter($members, fn (object $m) => $m->oper_status !== 'down')),
+            'total' => count($members),
+            'complete' => $this->membersKnown($port),
+            'members' => array_map(fn (object $m) => ['port' => (string) $m->name, 'status' => $m->oper_status], $members),
         ];
     }
 
@@ -1355,9 +1377,14 @@ final class TopologyCheck
             foreach ($n['wires'] as $c) {
                 $port = $this->portName($c['port']) ?? $c['port_name'];
                 $own = $this->portName($c['own']);
+                $in = fn (?int $p) => $p !== null && $this->whole($p) !== $p ? $this->portName($this->whole($p)) : null;
+                $trunks = implode(' and ', array_filter([
+                    ($t = $in($c['port'])) !== null ? "{$port} is in trunk {$t}" : null,
+                    ($t = $in($c['own'])) !== null ? "{$own} is in trunk {$t}" : null,
+                ]));
                 $out[] = [
                     'title' => "LLDP connects it to {$this->devices[$up]->name}".($port !== null ? " port {$port}" : ''),
-                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').'LLDP only crosses one cable.',
+                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').($trunks !== '' ? "{$trunks}. " : '').'LLDP only crosses one cable.',
                     'at' => $n['at'],
                 ];
             }

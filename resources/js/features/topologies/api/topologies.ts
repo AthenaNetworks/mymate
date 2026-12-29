@@ -22,6 +22,8 @@ export interface PortInfo {
     speed_mbps: number | null;
     bps_in: number | null;
     bps_out: number | null;
+    /** Its member ports, when it's a trunk. `complete`: false when ones that are down may be missing. */
+    trunk: { up: number; total: number; complete: boolean; members: { port: string; status: string | null }[] } | null;
 }
 
 /** The latest readings and hardware details, null where unknown. */
@@ -46,6 +48,7 @@ export interface Leg {
     port: string;
     status: string | null;
     in_use: boolean;
+    info: PortInfo | null;
 }
 
 export interface CheckedDevice {

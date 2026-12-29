@@ -4116,6 +4116,15 @@ components:
         speed_mbps: { type: integer, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        trunk:
+          type: object
+          nullable: true
+          description: Its member ports, when it's a trunk and any are known.
+          properties:
+            up: { type: integer }
+            total: { type: integer }
+            complete: { type: boolean, description: "False when members that are down may be missing" }
+            members: { type: array, items: { type: object, properties: { port: { type: string }, status: { type: string, nullable: true } } } }
     TopologyDevice:
       type: object
       properties:
@@ -4161,6 +4170,7 @@ components:
                   port: { type: string }
                   status: { type: string, nullable: true }
                   in_use: { type: boolean, description: "It has been up, so it should have a link" }
+                  info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
             sure: { type: boolean, description: "False when it only fits what's recorded" }
             reads: { type: integer, description: "How many reads in a row agree" }
         virtual: { type: boolean }

@@ -373,16 +373,16 @@ class TopologyCheckTest extends TestCase
     public function test_two_trunks_to_one_device_stay_two_cables(): void
     {
         // A firewall pair is one device here: each unit has its own trunk on the switch.
-        $this->trunk($this->mdf, 'Trk71', ['1/E1', '2/E1']);
-        $this->trunk($this->mdf, 'Trk72', ['1/F1', '2/F1']);
+        $this->trunk($this->mdf, 'Trk8', ['1/D1', '2/D1']);
+        $this->trunk($this->mdf, 'Trk9', ['1/D2', '2/D2']);
         $pair = $this->device('Firewall pair', 'server');
         $this->trunk($pair, 'agg1', ['x3', 'x4']);
-        foreach (['1/E1' => 'x3', '2/E1' => 'x4', '1/F1' => 'x3', '2/F1' => 'x4'] as $port => $own) {
+        foreach (['1/D1' => 'x3', '2/D1' => 'x4', '1/D2' => 'x3', '2/D2' => 'x4'] as $port => $own) {
             $this->lldp($this->mdf, $port, $pair, $own);
         }
-        $link = $this->link($pair, 'agg1', $this->mdf, 'Trk71');
+        $link = $this->link($pair, 'agg1', $this->mdf, 'Trk8');
         $this->assertSame('verified', $this->check($pair)['result']);
-        $link->update(['b_interface_id' => $this->port($this->mdf, 'Trk72')]);
+        $link->update(['b_interface_id' => $this->port($this->mdf, 'Trk9')]);
         $this->assertSame('verified', $this->check($pair)['result']);
     }
 
@@ -467,6 +467,21 @@ class TopologyCheckTest extends TestCase
         $first->update(['b_interface_id' => $this->port($b, 'bond2', 'up')]);
         $this->learns($b, 'bond2', '02:00:00:09:00:02');
         $this->assertSame(['wrong', ['port']], $this->outcome($server));
+    }
+
+    public function test_trunks_come_with_their_member_ports(): void
+    {
+        $bay = $this->trunkedBay();
+        $this->lldp($this->mdf, '1/B1', $bay, 'sfp1');
+        NetworkInterface::whereKey($this->port($this->mdf, '2/B1'))->update(['oper_status' => 'down']);
+        $r = $this->check($bay);
+
+        $trunk = $r['found']['port_info']['trunk'];
+        $this->assertSame([1, 2, true], [$trunk['up'], $trunk['total'], $trunk['complete']]);
+        $this->assertEqualsCanonicalizing([['port' => '1/B1', 'status' => 'up'], ['port' => '2/B1', 'status' => 'down']], $trunk['members']);
+        $this->assertSame(2, $r['found']['own_port_info']['trunk']['up']);
+        $this->assertStringContainsString('1/B1 is in trunk Trk5 and sfp1 is in trunk bond1.', $r['evidence'][0]['detail']);
+        $this->assertNull($this->check($this->mdf)['found']['port_info']['trunk'] ?? null);
     }
 
     public function test_the_switches_of_an_mlag_pair_are_side_by_side(): void
@@ -776,7 +791,7 @@ class TopologyCheckTest extends TestCase
 
         $this->assertSame(['Acme', 'S24', 1.5, 3600], [$rows[$bay->id]['facts']['vendor'], $rows[$bay->id]['facts']['model'], $rows[$bay->id]['facts']['rtt_ms'], $rows[$bay->id]['facts']['uptime_seconds']]);
         $this->assertSame(now()->toIso8601String(), $rows[$bay->id]['facts']['uptime_at']);
-        $this->assertEquals(['description' => 'To bay 1', 'status' => 'up', 'speed_mbps' => 1000, 'bps_in' => 5_000_000, 'bps_out' => 7_000_000], $rows[$bay->id]['found']['port_info']);
+        $this->assertEquals(['description' => 'To bay 1', 'status' => 'up', 'speed_mbps' => 1000, 'bps_in' => 5_000_000, 'bps_out' => 7_000_000, 'trunk' => null], $rows[$bay->id]['found']['port_info']);
         $this->assertSame('up', $rows[$bay->id]['found']['own_port_info']['status']);
         $this->assertNull($rows[$this->router->id]['found']);
     }
