@@ -254,7 +254,8 @@ class CheckTopology
             group: $key,
             fdb: DB::table('fdb_entries')->whereIn('device_id', $ids)->where('seen_at', '>=', $since)->get(['device_id', 'interface_id', 'mac', 'seen_at']),
             arp: DB::table('arp_entries')->whereIn('device_id', $ids)->where('seen_at', '>=', $since)->get(['device_id', 'ip', 'mac']),
-            ports: DB::table('interfaces')->whereIn('device_id', $all)->get(['id', 'device_id', 'if_index', 'name', 'description', 'oper_status', 'speed_mbps', 'bps_in', 'bps_out'])->keyBy('id')->all(),
+            ports: DB::table('interfaces')->whereIn('device_id', $all)->orderBy('if_index')->get(['id', 'device_id', 'if_index', 'name', 'description', 'oper_status', 'speed_mbps', 'bps_in', 'bps_out', 'is_aggregate', 'members_complete', 'aggregate_interface_id',
+                'trunk_seen_up_at', 'mlag_id', 'mlag_peer_port'])->keyBy('id')->all(),
             links: $links,
             // Only what the latest read reported: an unplugged cable's row stays behind as history.
             neighbors: DB::table('neighbor_sightings as n')->join('devices as d', 'd.id', '=', 'n.device_id')

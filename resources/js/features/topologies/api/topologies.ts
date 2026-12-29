@@ -6,8 +6,8 @@ import type { DeviceStatus, DeviceType } from '../../../types';
 // Read-only; the checks run on what discovery already collected.
 
 export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified';
-/** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. */
-export type Problem = 'parent' | 'link' | 'port' | 'host' | 'unrecorded';
+/** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. `leg`: it has a link to only one switch of an MLAG pair. */
+export type Problem = 'parent' | 'link' | 'port' | 'member' | 'leg' | 'host' | 'unrecorded';
 
 export interface DeviceRef {
     id: number;
@@ -22,6 +22,8 @@ export interface PortInfo {
     speed_mbps: number | null;
     bps_in: number | null;
     bps_out: number | null;
+    /** Its member ports, when it's a trunk. `complete`: false when ones that are down may be missing. */
+    trunk: { up: number; total: number; complete: boolean; members: { port: string; status: string | null }[] } | null;
 }
 
 /** The latest readings and hardware details, null where unknown. */
@@ -38,6 +40,15 @@ export interface Facts {
     uptime_at: string | null;
     last_change: string | null;
     paused_at: string | null;
+}
+
+/** One half of an MLAG trunk: the switch, and its trunk there. `in_use`: it has been up, so it should have a link. */
+export interface Leg {
+    device: DeviceRef;
+    port: string;
+    status: string | null;
+    in_use: boolean;
+    info: PortInfo | null;
 }
 
 export interface CheckedDevice {
@@ -57,7 +68,7 @@ export interface CheckedDevice {
         links: { id: number; device: DeviceRef | null; far_port: string | null; own_port: string | null; extra: boolean }[];
     };
     /** Where the network shows it. `sure` is false when it only fits what's recorded. */
-    found: { device: DeviceRef; port: string | null; own_port: string | null; port_info: PortInfo | null; own_port_info: PortInfo | null; sure: boolean; reads: number } | null;
+    found: { device: DeviceRef; port: string | null; own_port: string | null; port_info: PortInfo | null; own_port_info: PortInfo | null; legs: Leg[]; sure: boolean; reads: number } | null;
     virtual: boolean;
     /** The maps it's on; only for a device with an extra link. */
     maps: { id: number; name: string }[];

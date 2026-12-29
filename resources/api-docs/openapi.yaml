@@ -3740,6 +3740,12 @@ components:
         util_out: { type: number, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        is_aggregate: { type: boolean, description: "Whether this is a trunk (LACP group, bond)." }
+        members_complete: { type: boolean, nullable: true, description: "Trunks: whether its member ports include ones that are down. False = some may be missing. Null = not a trunk." }
+        aggregate_interface_id: { type: integer, nullable: true, description: "The trunk this port is a member of." }
+        trunk_seen_up_at: { type: string, format: date-time, nullable: true, description: "Trunks: when it was first seen up. Null = never, or not a trunk." }
+        mlag_id: { type: integer, nullable: true, description: "Trunks: the MLAG id it shares with its other half, on the other switch of the pair. Read from the RouterOS API only." }
+        mlag_peer_port: { type: boolean, description: "Whether this port leads to the other switch of an MLAG pair. Read from the RouterOS API only." }
 
     ThroughputSample:
       type: object
@@ -4192,6 +4198,15 @@ components:
         speed_mbps: { type: integer, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        trunk:
+          type: object
+          nullable: true
+          description: Its member ports, when it's a trunk and any are known.
+          properties:
+            up: { type: integer }
+            total: { type: integer }
+            complete: { type: boolean, description: "False when members that are down may be missing" }
+            members: { type: array, items: { type: object, properties: { port: { type: string }, status: { type: string, nullable: true } } } }
     TopologyDevice:
       type: object
       properties:
@@ -4202,7 +4217,7 @@ components:
         paused: { type: boolean }
         mgmt_ip: { type: string, nullable: true }
         result: { type: string, enum: [top, verified, wrong, incomplete, unverified] }
-        problems: { type: array, items: { type: string, enum: [parent, link, port, host, unrecorded] } }
+        problems: { type: array, items: { type: string, enum: [parent, link, port, member, leg, host, unrecorded] } }
         reason: { type: string, nullable: true, description: "Why it can't be verified" }
         recorded:
           type: object
@@ -4227,6 +4242,17 @@ components:
             own_port: { type: string, nullable: true }
             port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
             own_port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
+            legs:
+              type: array
+              description: "The two switches of an MLAG pair and the trunk on each, the one above first. Empty when it isn't on one."
+              items:
+                type: object
+                properties:
+                  device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                  port: { type: string }
+                  status: { type: string, nullable: true }
+                  in_use: { type: boolean, description: "It has been up, so it should have a link" }
+                  info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
             sure: { type: boolean, description: "False when it only fits what's recorded" }
             reads: { type: integer, description: "How many reads in a row agree" }
         virtual: { type: boolean }

@@ -162,6 +162,10 @@ return [
         'oids' => [
             'if_descr' => '.1.3.6.1.2.1.2.2.1.2',
             'if_name' => '.1.3.6.1.2.1.31.1.1.1.1',
+            // Trunk members, read at discovery (App\Services\Trunks\TrunkReader).
+            'if_type' => '.1.3.6.1.2.1.2.2.1.3',
+            'if_stack_status' => '.1.3.6.1.2.1.31.1.2.1.3', // index higher.lower ifIndex
+            'lag_port_attached' => '.1.2.840.10006.300.43.1.2.1.1.13', // dot3adAggPortAttachedAggID
             'if_alias' => '.1.3.6.1.2.1.31.1.1.1.18', // operator-set port description (ifAlias)
             'if_high_speed' => '.1.3.6.1.2.1.31.1.1.1.15',
             'if_hc_in_octets' => '.1.3.6.1.2.1.31.1.1.1.6',

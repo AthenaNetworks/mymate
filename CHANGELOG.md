@@ -32,6 +32,12 @@ of commit subjects.
   A device with a link that matches and another to the same switch without a port, as an import can
   leave behind, is still verified but tagged "Extra link", with a button to a map to delete it.
   The lists of sites and maps count them in a column of their own, which can be sorted.
+  A trunk and its member ports count as one place: a link belongs on the trunk, and one recorded on a
+  member port is incomplete. A device on an MLAG pair is on both switches: either can be its parent,
+  and it should have a link to each. The pair is read from RouterOS, or worked out from LLDP and MAC
+  tables where there's no login (which never makes anything wrong). Trunks show how many of their ports are up,
+  and an MLAG leg that's down is tagged. Where My Mate can't see all of a trunk's members it says so instead of
+  calling a port wrong.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a
@@ -114,6 +120,19 @@ of commit subjects.
   devices. It opens as a dialog (a sheet along the bottom on a phone), and the header says what
   the grid is narrowed to. A saved pick of devices carries over; the selection is still kept in
   each browser. The device list API (`GET /api/devices`) accepts the same `scope`, as JSON.
+- Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
+  which trunk, and a device's Ports tab lists them under it, with how many are up. A trunk that has
+  lost a member shows as degraded, with its speed against what it should be, instead of plain "up".
+  Read over SNMP from ifStackTable or the LAG MIB. A MikroTik only names its trunk members over SNMP
+  while they're up, so add a RouterOS login (a user group with the `api` policy) to see all of them;
+  without one the trunk says "maybe more". Devices polled by a remote agent don't show trunks yet.
+  Trunks that are down and have never been seen up (empty slots a UniFi switch always lists, bonds set
+  up ahead of time) are folded into one "not in use" row; one moves to the list the first time it comes
+  up, and stays there. An "Expand all" / "Collapse all" button opens or closes every trunk at once.
+  With a RouterOS login, a trunk's MLAG id and the port to the pair's other switch are read too.
+  Three new migrations, on `interfaces`.
+- The device form's "RouterOS API credential (for OSPF)" is now "(alongside SNMP)" and says what it's
+  used for: OSPF, trunk members, the looking glass and syslog setup.
 
 ### Changed
 - Interface re-discovery is spread across the discover interval instead of running for every

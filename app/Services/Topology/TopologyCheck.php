@@ -18,6 +18,14 @@ use App\Services\Neighbors\Octets;
  *     has the device behind that port. The nearest such switch is the one with none of the
  *     others behind it.
  *
+ * A trunk (LACP group, bond) and its member ports are one place. LLDP names the member a cable is in
+ * and MAC tables name the trunk, so every port is turned into its trunk as it's read; `wires` keeps
+ * the members, to show.
+ *
+ * In MLAG one trunk's cables go to two switches acting as a pair, each with its own half of it. The
+ * halves are one place too, with two legs: a device there is on both switches, either can be its
+ * parent, and it should have a link to each.
+ *
  * Two rules keep it honest. Missing evidence is never "wrong": a device that's down, or behind a
  * switch My Mate can't read, is "can't verify". And "wrong" needs the same answer from two reads
  * of the tables, because a single read can come back short.
@@ -40,8 +48,11 @@ final class TopologyCheck
     /** Interfaces that aren't sockets. */
     private const VIRTUAL_PORT = '/^(lo|vlan|bridge|br-|ovpn|l2tp|pptp|sstp|wg|wireguard|gre|eoip|ipip|pppoe|veth|docker|tun|tap|null|dummy|vrrp|zerotier|<)/i';
 
-    /** A trunk of several cables: its member ports and the trunk itself are the same connection. */
-    private const TRUNK_PORT = '/^(trk|lag|bond|po\d|port-?channel|ae\d|team|lacp|agg|bridge)/i';
+    /** Named like a trunk, for devices whose trunks My Mate can't read (behind a remote agent, say). */
+    private const TRUNK_NAME = '/^(trk|lag|bond|po\d|port-?channel|ae\d|team|lacp|agg)/i';
+
+    /** A bridge spans the whole device, so a link recorded on it says nothing about the port. */
+    private const BRIDGE_NAME = '/^bridge/i';
 
     /** MAC prefixes of virtual machines: VMware, Hyper-V, QEMU/KVM, Xen, Proxmox, Nutanix, VirtualBox. */
     private const VM_PREFIXES = ['00:50:56', '00:0c:29', '00:05:69', '00:1c:14', '00:15:5d', '52:54:00', '00:16:3e', 'bc:24:11', '50:6b:8d', '08:00:27'];
@@ -79,8 +90,14 @@ final class TopologyCheck
     /** @var array<int, array<int, int>> device => switch => the port it's behind there */
     private array $seen = [];
 
-    /** @var array<int, array<int, array{cables: list<array{port: ?int, own: ?int, port_name: ?string}>, at: string}>> device => what LLDP says it's plugged into, and each cable */
+    /** @var array<int, array<int, array{cables: list<array{port: ?int, own: ?int, port_name: ?string}>, wires: list<array{port: ?int, own: ?int, port_name: ?string}>, at: string}>> device => what LLDP says it's plugged into: each wire, and each cable, which is a trunk's wires together */
     private array $direct = [];
+
+    /** @var array<int, array{other: int, known: bool, sure: bool}> trunk => the other half of it, in MLAG. `known` from the switches' own settings, else worked out; `sure` unless that was from MACs alone */
+    private array $half = [];
+
+    /** @var array<int, array<int, array<int, true>>> switch => the other switch of its MLAG pair => the ports between them */
+    private array $peers = [];
 
     /** @var array<int, ?array<string, mixed>> device => where it was found */
     private array $found = [];
@@ -94,13 +111,16 @@ final class TopologyCheck
     /** @var array<int, list<object>> */
     private array $portsOf = [];
 
+    /** @var array<int, list<object>> trunk => its member ports */
+    private array $membersOf = [];
+
     /**
      * @param  array<int, object>  $devices  id => {id, name, type, status, paused, polled, ip, parent_id, chassis, group, error}.
      *                                       Devices of other groups that a parent or link names are here too.
      * @param  string  $group  the group being checked
      * @param  iterable<object>  $fdb  {device_id, interface_id, mac, seen_at}
      * @param  iterable<object>  $arp  {device_id, ip, mac}
-     * @param  array<int, object>  $ports  id => {id, device_id, if_index, name, description, oper_status, speed_mbps, bps_in, bps_out}
+     * @param  array<int, object>  $ports  id => {id, device_id, if_index, name, description, oper_status, speed_mbps, bps_in, bps_out, is_aggregate, members_complete, aggregate_interface_id, trunk_seen_up_at, mlag_id, mlag_peer_port}
      * @param  iterable<object>  $links  {id, a_device_id, a_interface_id, b_device_id, b_interface_id}
      * @param  iterable<object>  $neighbors  current LLDP reports {device_id, interface_id, remote_device_id, remote_ports, seen_at}
      * @param  array<int, object>  $reads  device => {signature, reads}
@@ -121,10 +141,14 @@ final class TopologyCheck
     {
         foreach ($this->ports as $p) {
             $this->portsOf[(int) $p->device_id][] = $p;
+            if (($p->aggregate_interface_id ?? null) !== null) {
+                $this->membersOf[(int) $p->aggregate_interface_id][] = $p;
+            }
         }
         $this->findRouters();
         $this->findMacs();
         $this->readTables();
+        $this->findPairs();
         $this->readNeighbors();
         $this->indexLinks();
         foreach ($this->members() as $id => $d) {
@@ -162,7 +186,7 @@ final class TopologyCheck
         $out = [];
         foreach ($this->found as $id => $f) {
             if ($f !== null && $f['at'] !== null) {
-                $out[$id] = ['signature' => self::signature($f), 'at' => $f['at']];
+                $out[$id] = ['signature' => $this->placeKey($f), 'at' => $f['at']];
             }
         }
 
@@ -173,6 +197,29 @@ final class TopologyCheck
     private static function signature(array $found): string
     {
         return $found['device'].':'.($found['port'] ?? '');
+    }
+
+    /** The same place whichever leg of an MLAG trunk it was found on, so the reads still agree. */
+    private function placeKey(array $f): string
+    {
+        $half = $f['port'] !== null ? ($this->half[$f['port']] ?? null) : null;
+
+        return $half === null ? self::signature($f) : 'mlag:'.min($f['port'], $half['other']).':'.max($f['port'], $half['other']);
+    }
+
+    /**
+     * The switches a found device is on, and the port on each: one, or the two legs of an MLAG trunk.
+     *
+     * @return array<int, ?int> device => port, the one it was found on first
+     */
+    private function legs(?array $f): array
+    {
+        if ($f === null) {
+            return [];
+        }
+        $other = $f['port'] !== null ? ($this->half[$f['port']]['other'] ?? null) : null;
+
+        return [$f['device'] => $f['port']] + ($other !== null ? [(int) $this->ports[$other]->device_id => $other] : []);
     }
 
     /** @return array<int, object> the group's own devices */
@@ -292,6 +339,27 @@ final class TopologyCheck
         }
     }
 
+    /** The trunk a port is a member of, else the port itself. */
+    private function whole(?int $port): ?int
+    {
+        $trunk = $port !== null ? ($this->ports[$port]->aggregate_interface_id ?? null) : null;
+
+        return $trunk !== null && isset($this->ports[(int) $trunk]) ? (int) $trunk : $port;
+    }
+
+    private function isTrunk(int $port): bool
+    {
+        $p = $this->ports[$port] ?? null;
+
+        return $p !== null && (($p->is_aggregate ?? false) || preg_match(self::TRUNK_NAME, (string) $p->name) === 1);
+    }
+
+    /** Whether all of a trunk's members are known, so that any other port certainly isn't one. */
+    private function membersKnown(int $trunk): bool
+    {
+        return ($this->ports[$trunk]->members_complete ?? null) === true;
+    }
+
     private static function number(string $mac): int
     {
         return (int) hexdec(str_replace(':', '', $mac));
@@ -303,7 +371,7 @@ final class TopologyCheck
         foreach ($this->fdb as $f) {
             $id = (int) $f->device_id;
             if ($this->isMember($id)) {
-                $this->table[$id][(int) $f->interface_id][strtolower($f->mac)] = true;
+                $this->table[$id][$this->whole((int) $f->interface_id)][strtolower($f->mac)] = true;
                 $this->tableAt[$id] = max($this->tableAt[$id] ?? '', (string) $f->seen_at);
             }
         }
@@ -315,7 +383,7 @@ final class TopologyCheck
         $toRouter = [];
         foreach ($this->neighbors as $n) {
             if ($n->interface_id !== null && isset($this->routers[(int) $n->remote_device_id])) {
-                $toRouter[(int) $n->device_id][(int) $n->interface_id] = true;
+                $toRouter[(int) $n->device_id][$this->whole((int) $n->interface_id)] = true;
             }
         }
         foreach ($this->table as $id => $ports) {
@@ -347,6 +415,116 @@ final class TopologyCheck
         }
     }
 
+    /**
+     * MLAG pairs: which trunks are two halves of one, and which ports join the pair.
+     *
+     * Known where both switches were read over the RouterOS API: the port each calls its peer port has
+     * the other at the far end, and the halves share an id. (The id alone won't do, two pairs can use
+     * the same one.) Elsewhere it's worked out, for two switches cabled to each other: one trunk whose
+     * members land on both, or a MAC that both have on a trunk.
+     */
+    private function findPairs(): void
+    {
+        $between = []; // device => device => the ports LLDP has between them
+        $lands = [];   // trunk => switch => the trunk there that one of its members is plugged into
+        foreach ($this->neighbors as $n) {
+            [$d, $r] = [(int) $n->device_id, (int) $n->remote_device_id];
+            if ($d === $r || ! $this->isMember($d) || ! $this->isMember($r)) {
+                continue;
+            }
+            $here = $this->whole($n->interface_id !== null ? (int) $n->interface_id : null);
+            $there = $this->whole($this->portNamed($r, is_string($n->remote_ports) ? (array) json_decode($n->remote_ports, true) : []));
+            foreach ([[$d, $here, $r, $there], [$r, $there, $d, $here]] as [$x, $port, $y, $far]) {
+                $between[$x][$y] ??= [];
+                if ($port !== null) {
+                    $between[$x][$y][$port] = true;
+                    if ($far !== null && $this->isTrunk($port) && $this->isTrunk($far)) {
+                        $lands[$port][$y][$far] = true;
+                    }
+                }
+            }
+        }
+
+        $ids = $peerPorts = [];
+        foreach ($this->ports as $id => $p) {
+            $d = (int) $p->device_id;
+            if (($p->mlag_id ?? null) !== null) {
+                $ids[$d][(int) $p->mlag_id] = (int) $id;
+            }
+            if ($p->mlag_peer_port ?? false) {
+                $peerPorts[$d][$this->whole((int) $id)] = true;
+            }
+        }
+        foreach ($peerPorts as $a => $ports) {
+            foreach ($between[$a] ?? [] as $b => $cables) {
+                if (array_intersect_key($cables, $ports) === [] || isset($this->peers[$a][$b])) {
+                    continue;
+                }
+                foreach (array_intersect_key($ids[$a] ?? [], $ids[$b] ?? []) as $id => $port) {
+                    $this->join($port, $ids[$b][$id], true, true, $ports, $peerPorts[$b] ?? $between[$b][$a]);
+                }
+            }
+        }
+
+        foreach ($lands as $at) {
+            if (count($at) !== 2 || max(array_map('count', $at)) > 1) {
+                continue;
+            }
+            [$a, $b] = array_keys($at);
+            [$p, $q] = [array_key_first($at[$a]), array_key_first($at[$b])];
+            if (isset($between[$a][$b]) && ! isset($this->half[$p]) && ! isset($this->half[$q])) {
+                $this->join($p, $q, false, true, $between[$a][$b], $between[$b][$a]);
+            }
+        }
+
+        $shared = [];
+        foreach ($this->seen as $on) {
+            foreach ($on as $a => $p) {
+                foreach ($on as $b => $q) {
+                    if ($a < $b && isset($between[$a][$b]) && $this->isTrunk($p) && $this->isTrunk($q)
+                        && ! isset($between[$a][$b][$p]) && ! isset($between[$b][$a][$q])) {
+                        $shared[$p][$q] = $shared[$q][$p] = [$a, $b];
+                    }
+                }
+            }
+        }
+        foreach ($shared as $p => $others) {
+            $q = array_key_first($others);
+            if (count($others) === 1 && count($shared[$q]) === 1 && ! isset($this->half[$p]) && ! isset($this->half[$q])) {
+                [$a, $b] = [(int) $this->ports[$p]->device_id, (int) $this->ports[$q]->device_id];
+                $this->join($p, $q, false, false, $between[$a][$b], $between[$b][$a]);
+            }
+        }
+
+        // Each switch of a pair learns what the other has over the cable between them. That says
+        // nothing about where a device is when the other one has it on a port of its own, or, for
+        // the other switch itself, when that isn't its way to the router.
+        $was = $this->seen;
+        foreach ($was as $who => $on) {
+            foreach ($on as $a => $port) {
+                foreach ($this->peers[$a] ?? [] as $b => $ports) {
+                    $own = $who === $b ? ($this->uplink[$b] ?? null) : ($on[$b] ?? null);
+                    if (isset($ports[$port]) && $own !== null && ! isset($this->peers[$b][$a][$own])) {
+                        unset($this->seen[$who][$a]);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, true>  $pPeers  the ports from $p's switch to $q's
+     * @param  array<int, true>  $qPeers  and back
+     */
+    private function join(int $p, int $q, bool $known, bool $sure, array $pPeers, array $qPeers): void
+    {
+        [$a, $b] = [(int) $this->ports[$p]->device_id, (int) $this->ports[$q]->device_id];
+        $this->half[$p] = ['other' => $q, 'known' => $known, 'sure' => $sure];
+        $this->half[$q] = ['other' => $p, 'known' => $known, 'sure' => $sure];
+        $this->peers[$a][$b] = ($this->peers[$a][$b] ?? []) + $pPeers;
+        $this->peers[$b][$a] = ($this->peers[$b][$a] ?? []) + $qPeers;
+    }
+
     /** LLDP reports, turned into "this device is plugged into that one". */
     private function readNeighbors(): void
     {
@@ -360,12 +538,20 @@ final class TopologyCheck
             $names = is_string($n->remote_ports) ? (array) json_decode($n->remote_ports, true) : [];
             $there = $this->portNamed($r, $names);
             $below = fn (int $child, int $up) => $child === $d
-                ? $this->addCable($child, $up, $there, $here, $names[0] ?? null, (string) $n->seen_at)
-                : $this->addCable($child, $up, $here, $there, null, (string) $n->seen_at);
+                ? $this->addWire($child, $up, $there, $here, $names[0] ?? null, (string) $n->seen_at)
+                : $this->addWire($child, $up, $here, $there, null, (string) $n->seen_at);
+            [$hereWhole, $thereWhole] = [$this->whole($here), $this->whole($there)];
 
             $dRouter = isset($this->routers[$d]);
             $rRouter = isset($this->routers[$r]);
-            if ($dRouter && $rRouter) {
+            if (isset($this->peers[$d][$r]) && ! $dRouter && ! $rRouter) {
+                // An MLAG pair is side by side, unless one gets to the router through the other.
+                if (isset($this->peers[$d][$r][$this->uplink[$d] ?? 0])) {
+                    $below($d, $r);
+                } elseif (isset($this->peers[$r][$d][$this->uplink[$r] ?? 0])) {
+                    $below($r, $d);
+                }
+            } elseif ($dRouter && $rRouter) {
                 // Between routers nothing says which is upstream: take what's recorded.
                 if ($this->devices[$d]->parent_id === $r) {
                     $below($d, $r);
@@ -373,19 +559,24 @@ final class TopologyCheck
                     $below($r, $d);
                 }
             } elseif ($dRouter) {
-                $this->routerBehind($d, $r, $there) ? $below($d, $r) : $below($r, $d);
+                $this->routerBehind($d, $r, $thereWhole) ? $below($d, $r) : $below($r, $d);
             } elseif ($rRouter) {
-                $this->routerBehind($r, $d, $here) ? $below($r, $d) : $below($d, $r);
+                $this->routerBehind($r, $d, $hereWhole) ? $below($r, $d) : $below($d, $r);
             } elseif (isset($this->seen[$d][$r]) !== isset($this->seen[$r][$d])) {
                 isset($this->seen[$d][$r]) ? $below($d, $r) : $below($r, $d);
             } elseif ($this->isSwitch($r) && ! $this->isSwitch($d)) {
                 $below($d, $r);
             } elseif ($this->isSwitch($d) && ! $this->isSwitch($r)) {
                 $below($r, $d);
-            } elseif ($here !== null && ($this->uplink[$d] ?? null) !== null && isset($this->table[$d][$here])) {
-                $here === $this->uplink[$d] ? $below($d, $r) : $below($r, $d);
-            } elseif ($there !== null && ($this->uplink[$r] ?? null) !== null && isset($this->table[$r][$there])) {
-                $there === $this->uplink[$r] ? $below($r, $d) : $below($d, $r);
+            } elseif ($hereWhole !== null && ($this->uplink[$d] ?? null) !== null && isset($this->table[$d][$hereWhole])) {
+                $hereWhole === $this->uplink[$d] ? $below($d, $r) : $below($r, $d);
+            } elseif ($thereWhole !== null && ($this->uplink[$r] ?? null) !== null && isset($this->table[$r][$thereWhole])) {
+                $thereWhole === $this->uplink[$r] ? $below($r, $d) : $below($d, $r);
+            }
+        }
+        foreach ($this->direct as $child => $ups) {
+            foreach ($ups as $up => $n) {
+                $this->direct[$child][$up]['cables'] = $this->bundle($n['wires']);
             }
         }
     }
@@ -413,28 +604,82 @@ final class TopologyCheck
             && array_intersect_key($this->table[$switch][$uplink], $macs) === [];
     }
 
-    /** One cable reported from one end, or from the other end too: the two reports are matched by a port they share. */
-    private function addCable(int $child, int $up, ?int $port, ?int $own, ?string $portName, string $at): void
+    /** One wire reported from one end, or from the other end too: the two reports are matched by a port they share. */
+    private function addWire(int $child, int $up, ?int $port, ?int $own, ?string $portName, string $at): void
     {
-        $cables = $this->direct[$child][$up]['cables'] ?? [];
-        $match = null;
-        foreach ($cables as $i => $c) {
-            $fits = fn (?int $a, ?int $b) => $a === null || $b === null || $a === $b;
-            $shared = ($port !== null && $c['port'] === $port) || ($own !== null && $c['own'] === $own);
-            if ($shared && $fits($c['port'], $port) && $fits($c['own'], $own)) {
-                $match = $i;
-                break;
-            }
-        }
+        $wires = $this->direct[$child][$up]['wires'] ?? [];
         $new = ['port' => $port, 'own' => $own, 'port_name' => $portName];
+        $match = array_find_key($wires, fn (array $w) => self::sharesEnd($w, $new) && self::fits($w['port'], $port) && self::fits($w['own'], $own));
         if ($match === null) {
-            $cables[] = $new;
+            $wires[] = $new;
         } else {
             foreach ($new as $k => $v) {
-                $cables[$match][$k] ??= $v;
+                $wires[$match][$k] ??= $v;
             }
         }
-        $this->direct[$child][$up] = ['cables' => $cables, 'at' => max($at, $this->direct[$child][$up]['at'] ?? '')];
+        $this->direct[$child][$up] = ['cables' => [], 'wires' => $wires, 'at' => max($at, $this->direct[$child][$up]['at'] ?? '')];
+    }
+
+    /**
+     * The wires between two devices, with a trunk's put together as one cable between the trunks. When
+     * the members at one end aren't known to be a trunk, that end is left open: the wires share a trunk
+     * at the other end, so they are one there too, but which one isn't known.
+     *
+     * @param  list<array{port: ?int, own: ?int, port_name: ?string}>  $wires
+     * @return list<array{port: ?int, own: ?int, port_name: ?string}>
+     */
+    private function bundle(array $wires): array
+    {
+        $cables = [];
+        $open = []; // cable => the ends that can't be named
+        foreach ($wires as $w) {
+            $new = ['port' => $this->whole($w['port']), 'own' => $this->whole($w['own']), 'port_name' => $w['port_name']];
+            // Two different trunks at one end are two cables, even when the other end is shared: a
+            // firewall pair has one trunk of its own to a different trunk of the switch for each unit.
+            $loose = fn (?int $a, ?int $b) => self::fits($a, $b) || (! $this->isTrunk($a) && ! $this->isTrunk($b));
+            $match = array_find_key($cables, fn (array $c) => self::sharesEnd($c, $new) && (
+                (self::fits($c['port'], $new['port']) && self::fits($c['own'], $new['own']))
+                || ($new['port'] !== null && $c['port'] === $new['port'] && $this->isTrunk($new['port']) && $loose($c['own'], $new['own']))
+                || ($new['own'] !== null && $c['own'] === $new['own'] && $this->isTrunk($new['own']) && $loose($c['port'], $new['port']))
+            ));
+            if ($match === null) {
+                $cables[] = $new;
+
+                continue;
+            }
+            foreach (['port', 'own'] as $end) {
+                if (! self::fits($cables[$match][$end], $new[$end])) {
+                    $open[$match][$end] = true;
+                } else {
+                    $cables[$match][$end] ??= $new[$end];
+                }
+            }
+            $cables[$match]['port_name'] ??= $new['port_name'];
+        }
+        foreach ($open as $i => $ends) {
+            foreach (array_keys($ends) as $end) {
+                $cables[$i][$end] = null;
+                if ($end === 'port') {
+                    $cables[$i]['port_name'] = null; // one member's name, not the trunk's
+                }
+            }
+        }
+
+        return $cables;
+    }
+
+    private static function fits(?int $a, ?int $b): bool
+    {
+        return $a === null || $b === null || $a === $b;
+    }
+
+    /**
+     * @param  array<string, mixed>  $a
+     * @param  array<string, mixed>  $b
+     */
+    private static function sharesEnd(array $a, array $b): bool
+    {
+        return ($b['port'] !== null && $a['port'] === $b['port']) || ($b['own'] !== null && $a['own'] === $b['own']);
     }
 
     /**
@@ -522,14 +767,15 @@ final class TopologyCheck
     {
         $nearest = $this->nearest($id);
         $direct = $this->direct[$id] ?? [];
+        $recorded = array_flip(array_column($this->linksOf[$id] ?? [], 'far'));
+        if (($p = $this->devices[$id]->parent_id) !== null) {
+            $recorded[$p] = true;
+        }
         if ($direct !== []) {
             // With several LLDP upstreams (a ring, a standby path, more than one router) prefer the one
             // the MACs go through, then the one that's recorded.
-            $recorded = array_flip(array_column($this->linksOf[$id] ?? [], 'far'));
-            if (($p = $this->devices[$id]->parent_id) !== null) {
-                $recorded[$p] = true;
-            }
-            $up = array_key_first(array_intersect_key($direct, array_flip($nearest)) ?: array_intersect_key($direct, $recorded) ?: $direct);
+            $likely = array_intersect_key($direct, array_flip($nearest)) ?: $direct;
+            $up = array_key_first(array_intersect_key($likely, $recorded) ?: $likely);
             $cable = $this->mainCable($id, $up);
 
             return [
@@ -540,12 +786,16 @@ final class TopologyCheck
         if (isset($this->routers[$id])) {
             return null;
         }
+        if (count($nearest) === 2 && $this->areHalves($this->seen[$id][$nearest[0]], $this->seen[$id][$nearest[1]])) {
+            sort($nearest);
+            $nearest = array_slice(array_values(array_filter($nearest, fn (int $s) => isset($recorded[$s]))) ?: $nearest, 0, 1);
+        }
         if (count($nearest) === 1) {
             $up = $nearest[0];
             $port = $this->seen[$id][$up];
             $others = count(array_diff_key($this->table[$up][$port], $this->macs[$id] ?? []));
 
-            return ['device' => $up, 'port' => $port, 'port_name' => null, 'own' => $this->uplink[$id] ?? null, 'by' => 'mac', 'sure' => true, 'at' => $this->tableAt[$up], 'others' => $others];
+            return ['device' => $up, 'port' => $port, 'port_name' => null, 'own' => $this->uplink[$id] ?? null, 'by' => 'mac', 'sure' => $this->half[$port]['sure'] ?? true, 'at' => $this->tableAt[$up], 'others' => $others];
         }
         if ($nearest === [] && ($this->uplink[$id] ?? null) !== null && count($this->routers) === 1 && ! isset($this->seen[$id])) {
             return ['device' => array_key_first($this->routers), 'port' => null, 'port_name' => null, 'own' => $this->uplink[$id], 'by' => 'gateway', 'sure' => false, 'at' => $this->tableAt[$id], 'others' => 0];
@@ -554,14 +804,25 @@ final class TopologyCheck
         return null;
     }
 
+    private function areHalves(?int $p, ?int $q): bool
+    {
+        return $p !== null && $q !== null && ($this->half[$p]['other'] ?? null) === $q;
+    }
+
+    /** Found on the same port, or on the two halves of one MLAG trunk. */
+    private function samePlace(array $a, array $b): bool
+    {
+        return ($a['device'] === $b['device'] && $a['port'] === $b['port']) || $this->areHalves($a['port'], $b['port']);
+    }
+
     /** @return list<int> the switches that see a device and have no other such switch behind them */
     private function nearest(int $id): array
     {
         $see = array_keys($this->seen[$id] ?? []);
 
-        return array_values(array_filter($see, function (int $s) use ($see) {
+        return array_values(array_filter($see, function (int $s) use ($see, $id) {
             foreach ($see as $other) {
-                if ($other !== $s && $this->isAbove($s, $other)) {
+                if ($other !== $s && ! $this->areHalves($this->seen[$id][$s], $this->seen[$id][$other]) && $this->isAbove($s, $other)) {
                     return false;
                 }
             }
@@ -605,7 +866,7 @@ final class TopologyCheck
             return null;
         }
         foreach ($this->found as $other => $o) {
-            if ($other !== $id && $o !== null && $o['device'] === $f['device'] && $o['port'] === $f['port']
+            if ($other !== $id && $o !== null && $this->samePlace($o, $f) && ! isset($this->peers[$id][$other])
                 && $this->isSwitch($other) && ! $this->recordedBelow($other, $id)) {
                 return $other;
             }
@@ -649,6 +910,10 @@ final class TopologyCheck
         if ($f === null || ! $f['sure']) {
             return false;
         }
+        $legs = $this->legs($f);
+        if (array_key_exists($x, $legs)) {
+            return false;
+        }
         $o = $this->found[$x] ?? null;
         if ($f['by'] === 'lldp' || $this->type($x) === 'router') {
             return true;
@@ -656,8 +921,8 @@ final class TopologyCheck
         // Somewhere behind the same port, however many switches down: the device may well be on it.
         $seen = [];
         for ($at = $o; $at !== null && ! isset($seen[$at['device']]); $at = $this->found[$at['device']] ?? null) {
-            if ($at['device'] === $f['device']) {
-                if ($at['port'] === null || $at['port'] === $f['port']) {
+            if (array_key_exists($at['device'], $legs)) {
+                if ($at['port'] === null || $this->samePlace($at, $f)) {
                     return false;
                 }
                 break;
@@ -698,7 +963,7 @@ final class TopologyCheck
         $reads = null;
         if ($f !== null) {
             $r = $this->reads[$id] ?? null;
-            $reads = $r !== null && $r->signature === self::signature($f) ? (int) $r->reads : 0;
+            $reads = $r !== null && $r->signature === $this->placeKey($f) ? (int) $r->reads : 0;
         }
         if ($result === self::WRONG && $reads < self::READS_NEEDED) {
             $result = self::UNVERIFIED;
@@ -731,6 +996,7 @@ final class TopologyCheck
                 'own_port' => $this->portName($f['own']),
                 'port_info' => $this->portInfo($f['port']),
                 'own_port_info' => $this->portInfo($f['own']),
+                'legs' => $this->legsInfo($f),
                 'sure' => $f['sure'],
                 'reads' => $reads,
             ],
@@ -748,22 +1014,40 @@ final class TopologyCheck
     {
         $f = $this->found[$id];
         $up = $f['device'];
-        $toUp = array_values(array_filter($links, fn (object $l) => $l->far === $up));
-        $elsewhere = array_values(array_filter($links, fn (object $l) => $l->far !== $up && ! isset($this->direct[$id][$l->far])));
+        $legs = $this->legs($f);
+        $toUp = array_values(array_filter($links, fn (object $l) => array_key_exists($l->far, $legs)));
+        $elsewhere = array_values(array_filter($links, fn (object $l) => ! array_key_exists($l->far, $legs) && ! isset($this->direct[$id][$l->far]) && ! isset($this->peers[$id][$l->far])));
         $wrong = [];
         $missing = [];
+        $unsure = null; // why the recorded port can't be told from the one it was found on
         $blocked = null; // something unreadable that keeps this from being settled
 
-        $other = $parent !== null && $parent !== $up && ! isset($this->direct[$id][$parent]) ? $parent : null;
+        $other = $parent !== null && ! array_key_exists($parent, $legs) && ! isset($this->direct[$id][$parent]) && ! isset($this->peers[$id][$parent]) ? $parent : null;
         if ($other !== null) {
             $this->ruledOut($id, $other) ? $wrong[] = 'parent' : $blocked = $other;
         }
 
         if ($toUp !== []) {
-            $states = array_map(fn (object $l) => $this->linkPorts($id, $l, $f), $toUp);
-            if (! in_array('ok', $states, true)) {
-                in_array('missing', $states, true) ? $missing[] = 'port' : $wrong[] = 'port';
+            foreach ($legs as $on => $port) {
+                $states = [];
+                foreach ($toUp as $l) {
+                    if ($l->far === $on) {
+                        $states[] = $this->linkPorts($id, $l, ['device' => $on, 'port' => $port] + $f);
+                    }
+                }
+                $has = fn (string $state) => in_array($state, array_column($states, 0), true);
+                match (true) {
+                    $states === [] => $this->legInUse($port) ? $missing[] = 'leg' : null,
+                    $has('ok') => null,
+                    $has('member') => $missing[] = 'member',
+                    $has('missing') => $missing[] = 'port',
+                    $has('unsure') => $unsure = array_find($states, fn (array $s) => $s[0] === 'unsure')[1],
+                    // Two switches that only look like an MLAG pair can confirm a port, not contradict one.
+                    ! ($this->half[$port]['sure'] ?? true) => $unsure = "It's on both ".implode(' and ', array_map(fn (int $s) => $this->devices[$s]->name, array_keys($legs))).', which look like an MLAG pair, but not on the port that is recorded.',
+                    default => $wrong[] = 'port',
+                };
             }
+            [$wrong, $missing] = [array_values(array_unique($wrong)), array_values(array_unique($missing))];
         } elseif ($elsewhere !== []) {
             $not = array_filter($elsewhere, fn (object $l) => $this->ruledOut($id, $l->far));
             count($not) === count($elsewhere) ? $wrong[] = 'link' : $blocked ??= $elsewhere[0]->far;
@@ -773,11 +1057,14 @@ final class TopologyCheck
             return [self::WRONG, [...$wrong, ...$missing], null];
         }
         if ($blocked !== null) {
-            return [self::UNVERIFIED, [], $f['sure']
+            return [self::UNVERIFIED, [], $f['by'] !== 'gateway'
                 ? "It's somewhere behind {$this->placeName($f)}, but {$this->devices[$blocked]->name} doesn't show it, so the last step can't be checked."
                 : "Nothing on the network shows whether it's plugged into {$this->devices[$blocked]->name}."];
         }
-        if (! $f['sure'] && $parent === null && $toUp === []) {
+        if ($unsure !== null) {
+            return [self::UNVERIFIED, [], $unsure];
+        }
+        if ($f['by'] === 'gateway' && $parent === null && $toUp === []) {
             return [self::UNVERIFIED, [], 'Nothing is recorded, and no switch My Mate can read shows where it is.'];
         }
         $between = $this->switchBetween($id);
@@ -796,7 +1083,30 @@ final class TopologyCheck
         return [$missing === [] ? self::VERIFIED : self::INCOMPLETE, $missing, null];
     }
 
-    /** @return ?array{description: ?string, status: ?string, speed_mbps: ?int, bps_in: ?int, bps_out: ?int} */
+    /** @return list<array{device: ?array<string, mixed>, port: string, status: ?string, in_use: bool, info: ?array<string, mixed>}> both legs of an MLAG trunk, else none */
+    private function legsInfo(array $f): array
+    {
+        $legs = $this->legs($f);
+
+        return count($legs) < 2 ? [] : array_map(fn (int $on, int $port) => [
+            'device' => $this->ref($on), 'port' => $this->portName($port), 'status' => $this->ports[$port]->oper_status, 'in_use' => $this->legInUse($port),
+            'info' => $this->portInfo($port),
+        ], array_keys($legs), array_values($legs));
+    }
+
+    /**
+     * Whether one leg of an MLAG trunk should have a link. Not when that half has never been up: every
+     * half is set up on both switches, also for a device with a cable to only one. And not when the
+     * pair was only guessed from MACs.
+     */
+    private function legInUse(?int $port): bool
+    {
+        $p = $port !== null ? ($this->ports[$port] ?? null) : null;
+
+        return $p !== null && ($this->half[$port]['sure'] ?? false) && ($p->oper_status === 'up' || ($p->trunk_seen_up_at ?? null) !== null);
+    }
+
+    /** @return ?array{description: ?string, status: ?string, speed_mbps: ?int, bps_in: ?int, bps_out: ?int, trunk: ?array<string, mixed>} */
     private function portInfo(?int $port): ?array
     {
         $p = $port !== null ? ($this->ports[$port] ?? null) : null;
@@ -807,6 +1117,21 @@ final class TopologyCheck
             'speed_mbps' => $p->speed_mbps ?? null,
             'bps_in' => $p->bps_in ?? null,
             'bps_out' => $p->bps_out ?? null,
+            'trunk' => $this->trunkInfo((int) $p->id),
+        ];
+    }
+
+    /** @return ?array{up: int, total: int, complete: bool, members: list<array{port: string, status: ?string}>} a trunk's member ports; null when it isn't one or none are known */
+    private function trunkInfo(int $port): ?array
+    {
+        $members = $this->membersOf[$port] ?? [];
+
+        return $members === [] ? null : [
+            // One with no state yet isn't known to be down.
+            'up' => count(array_filter($members, fn (object $m) => $m->oper_status !== 'down')),
+            'total' => count($members),
+            'complete' => $this->membersKnown($port),
+            'members' => array_map(fn (object $m) => ['port' => (string) $m->name, 'status' => $m->oper_status], $members),
         ];
     }
 
@@ -830,7 +1155,7 @@ final class TopologyCheck
     private function judgeVm(int $id, ?int $parent): array
     {
         $f = $this->found[$id];
-        $samePort = fn (int $x) => ($o = $this->found[$x] ?? null) !== null && $o['device'] === $f['device'] && $o['port'] === $f['port'];
+        $samePort = fn (int $x) => ($o = $this->found[$x] ?? null) !== null && $this->samePlace($o, $f);
         if ($parent !== null && $this->type($parent) === 'server' && ! $this->isSwitch($parent)) {
             return $samePort($parent)
                 ? [self::VERIFIED, [], null]
@@ -875,9 +1200,10 @@ final class TopologyCheck
     private function upLinks(int $id): array
     {
         $up = $this->found[$id]['device'] ?? null;
-        $out = array_filter($this->linksOf[$id] ?? [], function (object $l) use ($id, $up) {
+        $legs = $this->legs($this->found[$id] ?? null);
+        $out = array_filter($this->linksOf[$id] ?? [], function (object $l) use ($id, $legs) {
             $x = $l->far;
-            if ($x === $up || $x === $this->devices[$id]->parent_id) {
+            if (array_key_exists($x, $legs) || $x === $this->devices[$id]->parent_id) {
                 return true;
             }
             if (! isset($this->devices[$x]) || ! (in_array($this->type($x), ['router', 'ap'], true) || $this->isSwitch($x))) {
@@ -909,9 +1235,10 @@ final class TopologyCheck
         if ($f === null) {
             return [$links, []];
         }
-        $toUp = array_filter($links, fn (object $l) => $l->far === $f['device']);
+        $legs = $this->legs($f);
+        $toUp = array_filter($links, fn (object $l) => array_key_exists($l->far, $legs));
         $real = array_filter($toUp, fn (object $l) => $this->recordedPort($l->far_port) !== null);
-        $match = array_filter($real, fn (object $l) => $this->linkPorts($id, $l, $f) === 'ok');
+        $match = array_filter($real, fn (object $l) => in_array($this->linkPorts($id, $l, ['device' => $l->far, 'port' => $legs[$l->far]] + $f)[0], ['ok', 'member'], true));
         // A port that can't be ruled out matches too, but the very one it was found on comes first.
         $rank = fn (object $l) => match (true) {
             in_array($l, $match, true) => (int) $l->far_port === $f['port'] ? 0 : 1,
@@ -921,8 +1248,9 @@ final class TopologyCheck
         };
         usort($links, fn (object $a, object $b) => $rank($a) <=> $rank($b) ?: $a->id <=> $b->id);
         $extra = [];
-        foreach ($match === [] ? [] : $toUp as $l) {
-            if (! in_array($l, $real, true)) {
+        $matched = array_column($match, 'far', 'far');
+        foreach ($toUp as $l) {
+            if (isset($matched[$l->far]) && ! in_array($l, $real, true)) {
                 $extra[$l->id] = true;
             }
         }
@@ -931,48 +1259,80 @@ final class TopologyCheck
     }
 
     /**
-     * A link to the right device: are its ports right too?
+     * A link to the right device: are its ports right too? `member` is the right trunk, but one of its
+     * member ports: the link belongs on the trunk. `unsure` comes with the reason.
      *
      * @param  array<string, mixed>  $f
-     * @return 'ok'|'missing'|'wrong'
+     * @return array{0: 'ok'|'member'|'missing'|'unsure'|'wrong', 1: ?string}
      */
-    private function linkPorts(int $id, object $l, array $f): string
+    private function linkPorts(int $id, object $l, array $f): array
     {
+        $far = $l->far_port !== null ? (int) $l->far_port : null;
+        $own = $l->own_port !== null ? (int) $l->own_port : null;
+        $right = $this->whole($far) === $far && $this->whole($own) === $own ? 'ok' : 'member';
         // Any of the cables between the two will do: a second one (a WAN handoff, a standby) is as real.
         foreach ($this->direct[$id][$l->far]['cables'] ?? [] as $c) {
-            if ($c['port'] !== null && $c['own'] !== null && (int) $l->far_port === $c['port'] && (int) $l->own_port === $c['own']) {
-                return 'ok';
+            if ($c['port'] !== null && $c['own'] !== null && $this->whole($far) === $c['port'] && $this->whole($own) === $c['own']) {
+                return [$right, null];
             }
         }
-        $state = 'ok';
-        foreach ([[$l->far_port, $f['port']], [$l->own_port, $f['own']]] as [$recorded, $found]) {
+        $states = [];
+        foreach ([[$far, $f['port']], [$own, $f['own']]] as [$recorded, $found]) {
             if ($found === null) {
                 continue; // nothing to compare with
             }
-            $port = $recorded !== null ? ($this->ports[(int) $recorded] ?? null) : null;
+            $port = $recorded !== null ? ($this->ports[$recorded] ?? null) : null;
             if ($port === null || $this->isPlaceholder($port)) {
-                $state = 'missing';
-            } elseif ((int) $recorded !== $found && $this->certainlyNot($port, $found)) {
-                return 'wrong';
+                $states['missing'] = null;
+            } elseif ($this->whole($recorded) !== $found) {
+                [$state, $why] = $this->otherPort($port, $found, $f['by']);
+                $states[$state] ??= $why;
+            } elseif ($recorded !== $found) {
+                $states['member'] = null;
+            }
+        }
+        foreach (['wrong', 'unsure', 'missing', 'member'] as $state) {
+            if (array_key_exists($state, $states)) {
+                return [$state, $states[$state]];
             }
         }
 
-        return $state;
+        return ['ok', null];
     }
 
     /**
-     * Two different ports, and not a trunk and one of its members. A trunk's MACs are listed on the
-     * trunk, so a port that's up with no MACs of its own may well be a member of it.
+     * A link recorded on one port of a device, found on another. Wrong when the recorded port plainly
+     * leads somewhere else: it's down, or has MACs of its own. Not when it could be a member of the
+     * trunk it was found on, or the other way round, that My Mate doesn't know of.
+     *
+     * @return array{0: 'ok'|'unsure'|'wrong', 1: ?string}
      */
-    private function certainlyNot(object $recorded, int $found): bool
+    private function otherPort(object $recorded, int $found, string $by): array
     {
-        $name = (string) ($this->ports[$found]->name ?? '');
-        if (preg_match(self::TRUNK_PORT, (string) $recorded->name) === 1 || preg_match(self::TRUNK_PORT, $name) === 1) {
-            return false;
+        $name = (string) $recorded->name;
+        if (preg_match(self::BRIDGE_NAME, $name) === 1) {
+            return ['ok', null];
         }
-        $device = (int) $recorded->device_id;
+        $foundName = $this->portName($found);
+        $whole = $this->whole((int) $recorded->id);
+        $port = $this->ports[$whole];
+        $down = $port->oper_status === 'down';
+        $learned = isset($this->table[(int) $recorded->device_id][$whole]);
 
-        return $recorded->oper_status === 'down' || isset($this->table[$device][(int) $recorded->id]);
+        // A member's MACs are listed on its trunk, so a port with its own isn't in one.
+        $inFound = $this->isTrunk($found) && ! $this->isTrunk($whole) && ! $this->membersKnown($found) && ! $learned;
+        // Found by MAC, the port has MACs of its own; LLDP also works on a member.
+        $foundIn = $by === 'lldp' && $this->isTrunk($whole) && ! $this->isTrunk($found) && ! $this->membersKnown($whole);
+        if ($inFound || $foundIn) {
+            [$trunk, $member] = $inFound ? [$foundName, $name] : [$name, $foundName];
+
+            return ['unsure', "The link is recorded on {$name} and it was found on {$foundName}. My Mate doesn't know all of {$trunk}'s member ports, so {$member} may be one of them."];
+        }
+        if ($down || $learned) {
+            return ['wrong', null];
+        }
+
+        return ['unsure', "The link is recorded on {$name} and it was found on {$foundName}. {$name} is up but no MACs have been learned on it, so it may be a second cable."];
     }
 
     private function isPlaceholder(object $port): bool
@@ -1014,15 +1374,32 @@ final class TopologyCheck
     {
         $out = [];
         foreach ($this->direct[$id] ?? [] as $up => $n) {
-            foreach ($n['cables'] as $c) {
+            foreach ($n['wires'] as $c) {
                 $port = $this->portName($c['port']) ?? $c['port_name'];
                 $own = $this->portName($c['own']);
+                $in = fn (?int $p) => $p !== null && $this->whole($p) !== $p ? $this->portName($this->whole($p)) : null;
+                $trunks = implode(' and ', array_filter([
+                    ($t = $in($c['port'])) !== null ? "{$port} is in trunk {$t}" : null,
+                    ($t = $in($c['own'])) !== null ? "{$own} is in trunk {$t}" : null,
+                ]));
                 $out[] = [
                     'title' => "LLDP connects it to {$this->devices[$up]->name}".($port !== null ? " port {$port}" : ''),
-                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').'LLDP only crosses one cable.',
+                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').($trunks !== '' ? "{$trunks}. " : '').'LLDP only crosses one cable.',
                     'at' => $n['at'],
                 ];
             }
+        }
+        $legs = $this->legs($this->found[$id] ?? null);
+        if (count($legs) === 2) {
+            [$a, $b] = array_map(fn (int $on) => "{$this->devices[$on]->name} {$this->portName($legs[$on])}", array_keys($legs));
+            $known = $this->half[reset($legs)]['known'];
+            $out[] = [
+                'title' => $known ? "{$a} and {$b} are one MLAG trunk" : "{$a} and {$b} look like one MLAG trunk",
+                'detail' => $known
+                    ? "They have the same MLAG id ({$this->ports[reset($legs)]->mlag_id}), and the two switches are a pair."
+                    : 'The two switches are connected to each other and both have it on a trunk. A RouterOS login on both would settle it.',
+                'at' => null,
+            ];
         }
         foreach ($this->nearest($id) as $s) {
             $port = $this->seen[$id][$s];
@@ -1038,10 +1415,9 @@ final class TopologyCheck
             $out[] = ['title' => "Its way to the router is port {$this->portName($this->uplink[$id])}", 'detail' => null, 'at' => $this->tableAt[$id]];
         }
         // What the network says about the place that's recorded instead.
-        $up = $this->found[$id]['device'] ?? null;
         foreach ($links as $l) {
             $p = $l->far_port !== null ? ($this->ports[(int) $l->far_port] ?? null) : null;
-            if ($l->far === $up || $p === null || $this->isPlaceholder($p) || ! isset($this->table[$l->far]) || isset($this->table[$l->far][(int) $p->id])) {
+            if (array_key_exists($l->far, $legs) || $p === null || $this->isPlaceholder($p) || ! isset($this->table[$l->far]) || isset($this->table[$l->far][$this->whole((int) $p->id)])) {
                 continue;
             }
             $out[] = [

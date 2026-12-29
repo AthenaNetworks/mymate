@@ -14,7 +14,7 @@ use App\Support\EngineLog;
  */
 class DiscoverInterfaces
 {
-    public function __construct(private ThroughputDriverFactory $drivers, private PruneStaleInterfaces $prune) {}
+    public function __construct(private ThroughputDriverFactory $drivers, private PruneStaleInterfaces $prune, private RecordTrunkMembers $trunks) {}
 
     public function __invoke(Device $device): int
     {
@@ -51,6 +51,9 @@ class DiscoverInterfaces
         }
 
         ($this->prune)($device->id, array_map(fn ($row) => (int) $row['if_index'], $found));
+        if ($found !== []) {
+            ($this->trunks)($device);
+        }
 
         $count = count($found);
         $device->forceFill([

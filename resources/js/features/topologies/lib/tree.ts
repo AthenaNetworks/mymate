@@ -1,4 +1,4 @@
-import type { CheckedDevice, Problem } from '../api/topologies';
+import type { CheckedDevice, Leg, PortInfo, Problem } from '../api/topologies';
 
 /** A device in the tree, or a run of alike devices folded into one row. */
 export interface TreeNode {
@@ -18,7 +18,7 @@ const FOLD_AT = 4;
 /**
  * The checked devices as a tree. Devices with nothing under them that share a parent, a type and a
  * result are folded into one node ("7 access points"), unless `open` names that node. One with an
- * extra link stays out, so that shows.
+ * extra link or an MLAG leg down stays out, so that shows.
  */
 export function buildTree(devices: CheckedDevice[], open: ReadonlySet<string> | null): TreeNode[] {
     const here = new Set(devices.map((d) => d.id));
@@ -36,7 +36,7 @@ export function buildTree(devices: CheckedDevice[], open: ReadonlySet<string> | 
                 byPlace.compare(a.found?.port ?? '~', b.found?.port ?? '~') ||
                 byPlace.compare(a.name, b.name),
         );
-        const alike = (d: CheckedDevice) => (childrenOf.has(d.id) || extraLinks(d).length > 0 ? null : `${up ?? 'top'}:${d.device_type}:${d.result}:${d.problems.join()}`);
+        const alike = (d: CheckedDevice) => (childrenOf.has(d.id) || extraLinks(d).length > 0 || downLegs(d).length > 0 ? null : `${up ?? 'top'}:${d.device_type}:${d.result}:${d.problems.join()}`);
         const runs = new Map<string, CheckedDevice[]>();
         for (const d of kids) {
             const k = alike(d);
@@ -72,7 +72,7 @@ export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): stri
         return d.problems.includes('link') && d.problems.includes('parent') ? 'Wrong link and parent' : (names[d.problems[0]] ?? 'Wrong');
     }
     if (d.result === 'incomplete') {
-        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', link: 'No link', host: 'No host' };
+        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host' };
         return names[d.problems[0]] ?? 'Incomplete';
     }
     return { top: 'Top', verified: 'Verified', unverified: "Can't verify" }[d.result];
@@ -84,13 +84,30 @@ export const portText = (port: string) => (/^\d/.test(port) ? `port ${port}` : p
 const ends = (device: string, port: string | null, own: string | null, missing: boolean) =>
     `${device}${port ? ` ${portText(port)}` : missing ? ' port ?' : ''}${own ? ` to ${port && /^\d/.test(port) ? own : portText(own)}` : ''}`;
 
-/** What My Mate has recorded: the link, else the parent. */
+/** "2 of 2 up", for a trunk whose member ports are known. Nothing for one with a single port that's up. */
+export function trunkText(info: PortInfo | null | undefined): string | null {
+    const t = info?.trunk;
+    if (!t || (t.total === 1 && t.up === 1 && t.complete)) return null;
+    return `${t.up} of ${t.total} up${t.complete ? '' : ', maybe more'}`;
+}
+
+/** The legs of an MLAG trunk that are down. One that has never been up isn't in use, so it doesn't count. */
+export const downLegs = (d: CheckedDevice): Leg[] => d.found?.legs.filter((l) => l.in_use && l.status === 'down') ?? [];
+
+const legText = (l: Leg) => {
+    const state = !l.in_use && l.status !== 'up' ? 'not in use' : l.status === 'down' ? 'down' : trunkText(l.info);
+    return `${l.device.name} ${portText(l.port)}${state ? ` (${state})` : ''}`;
+};
+
+/** What My Mate has recorded: the link, or one to each switch of an MLAG pair, else the parent. */
 export function recordedText(d: CheckedDevice): string {
+    const legs = d.found?.legs.map((l) => l.device.id) ?? [];
+    const both = legs.map((id) => d.recorded.links.find((l) => l.device?.id === id && !l.extra)).filter((l) => l !== undefined);
     const l = d.recorded.links[0];
     const p = d.recorded.parent;
     const parts: string[] = [];
-    if (l) parts.push(ends(l.device?.name ?? 'a removed device', l.far_port, l.own_port, true));
-    if (p && (!l || p.id !== l.device?.id)) parts.push(`Parent: ${p.name}`);
+    for (const x of both.length > 1 ? both : l ? [l] : []) parts.push(ends(x.device?.name ?? 'a removed device', x.far_port, x.own_port, true));
+    if (p && (!l || (p.id !== l.device?.id && !(both.length > 1 && legs.includes(p.id))))) parts.push(`Parent: ${p.name}`);
     return parts.join('; ') || 'No link or parent';
 }
 
@@ -105,7 +122,9 @@ export function extraText(d: CheckedDevice): string {
 export function foundText(d: CheckedDevice): string {
     if (d.result === 'top') return 'Top of this network';
     if (!d.found) return 'Not found';
-    return ends(d.found.device.name, d.found.port, d.found.own_port, false);
+    if (d.found.legs.length > 1) return `${d.found.legs.map(legText).join(' + ')}${d.found.own_port ? ` to ${portText(d.found.own_port)}` : ''}`;
+    const up = trunkText(d.found.port_info) ?? trunkText(d.found.own_port_info);
+    return `${ends(d.found.device.name, d.found.port, d.found.own_port, false)}${up ? ` (${up})` : ''}`;
 }
 
 /** What would put a wrong or incomplete record right, one line each. */
@@ -118,6 +137,11 @@ export function fixes(d: CheckedDevice): string[] {
     if (has('link') && d.result === 'wrong') out.push(`Move the link to ${at}.`);
     else if (has('link') || (has('unrecorded') && ['router', 'switch', 'ap', 'server'].includes(d.device_type))) out.push(`Add a link to ${at}.`);
     if (has('port')) out.push(`Set the link's ports: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
+    if (has('member')) out.push(`Move the link from the member port to the trunk: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
+    if (has('leg')) {
+        const linked = new Set(d.recorded.links.map((l) => l.device?.id));
+        for (const l of d.found.legs) if (l.in_use && !linked.has(l.device.id)) out.push(`Add a link to ${l.device.name} ${portText(l.port)}, the other half of the MLAG trunk.`);
+    }
     if (has('parent') || has('unrecorded')) out.push(`Set the parent to ${d.found.device.name}.`);
     return out;
 }

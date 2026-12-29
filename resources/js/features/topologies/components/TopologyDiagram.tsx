@@ -1,13 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import { MiniMap, Panel, ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { CornersOut, Minus, Plus } from '@phosphor-icons/react';
+import { CornersOut, Minus, Plus, WarningCircle } from '@phosphor-icons/react';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { useTheme } from '../../../lib/theme';
 import type { CheckedDevice, CheckResult, Scope } from '../api/topologies';
 import { GAP_Y, H, INDENT, layout, W, type Box } from '../lib/diagram';
 import { placeOf, rememberPlace, type Step } from '../lib/scope';
-import { buildTree, countBehind, extraLinks, extraText, nodeName, type TreeNode } from '../lib/tree';
+import { buildTree, countBehind, downLegs, extraLinks, extraText, nodeName, type TreeNode } from '../lib/tree';
 import { useDeviceMenu } from './DeviceMenu';
 import { DeviceCard, LineCard } from './HoverCards';
 import { FindDevice } from './FindDevice';
@@ -27,6 +27,7 @@ const KEY: { cls: string; dash?: string; text: string }[] = [
     { cls: 'stroke-rose-400', dash: '5 5', text: 'Where the selected device is recorded, but not found' },
     { cls: 'stroke-white/35', dash: '5 5', text: "Can't verify" },
 ];
+const LEG: (typeof KEY)[number] = { cls: 'stroke-sky-400', text: "The selected device's second MLAG leg" };
 
 const MINI: Record<CheckResult, string> = { top: '#64748b', verified: '#34d399', wrong: '#fb7185', incomplete: '#fbbf24', unverified: '#64748b' };
 
@@ -57,6 +58,7 @@ const DeviceBox = memo(function DeviceBox({ data: { box: b, on, open } }: NodePr
                 <span className="flex items-center gap-2">
                     <ResultPill device={d} />
                     {!b.node.group && extraLinks(d).length > 0 && <ExtraIcon className="h-3.5 w-3.5 text-amber-300" label={extraText(d)} />}
+                    {!b.node.group && downLegs(d).length > 0 && <WarningCircle weight="bold" className="h-3.5 w-3.5 text-amber-300" aria-label="MLAG leg down" />}
                 </span>
             </button>
         </>
@@ -214,7 +216,7 @@ function Diagram({ devices, selected, onSelect, scope, trail, focus = null }: Pr
     return (
         <div className="flex h-full min-h-[420px] flex-col gap-3">
             <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-white/70">
-                {KEY.map((k) => (
+                {(devices.some((d) => (d.found?.legs.length ?? 0) > 1) ? [...KEY, LEG] : KEY).map((k) => (
                     <li key={k.text} className="flex items-center gap-2">
                         <svg width="26" height="4" aria-hidden="true"><line x1="0" y1="2" x2="26" y2="2" strokeWidth="2" strokeDasharray={k.dash} className={k.cls} /></svg>
                         {k.text}
@@ -322,6 +324,9 @@ const Lines = memo(function Lines({ boxes, byKey, selected, hovered }: { boxes: 
     const d = to?.node.device;
     const said = d?.result !== 'wrong' ? undefined : d.problems.includes('link') ? d.recorded.links[0]?.device?.id : d.problems.includes('parent') ? d.recorded.parent?.id : undefined;
     const from = said !== undefined ? byKey.get(String(said)) : undefined;
+    // And the other switch of the MLAG pair it's on, which the tree has no room for.
+    const leg = d?.found?.legs.find((l) => l.in_use && l.device.id !== to?.up?.node.device.id);
+    const peer = leg && byKey.get(String(leg.device.id));
 
     return (
         <svg width="1" height="1" className="pointer-events-none absolute left-0 top-0 overflow-visible" fill="none" strokeWidth="2" aria-hidden="true">
@@ -345,6 +350,13 @@ const Lines = memo(function Lines({ boxes, byKey, selected, hovered }: { boxes: 
                     </g>
                 );
             })}
+            {peer && to && (
+                <path
+                    d={`M${peer.x + W / 2 - 30} ${peer.y + H}C${peer.x + W / 2 - 30} ${peer.y + H + 60} ${to.x + W - 48} ${to.y - 60} ${to.x + W - 48} ${to.y}`}
+                    strokeDasharray={leg.status === 'down' ? '2 6' : undefined}
+                    className={LEG.cls}
+                />
+            )}
             {from && to && (
                 <path
                     d={`M${from.x + W / 2 + 30} ${from.y + H}C${from.x + W / 2 + 30} ${from.y + H + 60} ${to.x + W - 24} ${to.y - 60} ${to.x + W - 24} ${to.y}`}
