@@ -76,6 +76,13 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
         const open = q !== '' || unusedOpen;
         return { rows: [...main, { fold: unusedTrunks, open }, ...(open ? unused : [])], shown };
     }, [ifaces, trunks, query, trunksOnly, toggled, unusedOpen]);
+    // Expand or collapse every trunk at once, the "not in use" row included.
+    const foldable = rows.filter((r) => 'fold' in r || (trunks.get(r.i.id)?.members.length ?? 0) > 0);
+    const allOpen = foldable.every((r) => r.open);
+    const setAll = (open: boolean) => {
+        setToggled(Object.fromEntries([...trunks.keys()].map((id) => [id, open])));
+        setUnusedOpen(open);
+    };
     const optical = (ifaces ?? []).some((i) => i.optical_rx_dbm !== null || i.optical_tx_dbm !== null);
     const showErrors = (ifaces ?? []).some((i) => portErrors(i) !== null);
 
@@ -113,7 +120,11 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                 <MagnifyingGlass weight="light" className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                 <input
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                        setQuery(e.target.value);
+                        // A new search opens the trunks it finds ports in, even ones closed earlier.
+                        setToggled((t) => Object.fromEntries(Object.entries(t).filter(([, open]) => open)));
+                    }}
                     placeholder="Search ports..."
                     className="w-full rounded-lg bg-white/[0.04] py-1.5 pr-3 pl-8 text-xs text-white ring-1 ring-white/10 outline-none placeholder:text-white/30 focus:ring-emerald-400/40"
                 />
@@ -132,6 +143,16 @@ export function PortsTab({ device, params }: { device: Device; params: URLSearch
                         </button>
                     ))}
                 </div>
+            )}
+            {foldable.length > 0 && (
+                <button
+                    type="button"
+                    onClick={() => setAll(!allOpen)}
+                    title={allOpen ? 'Hide the member ports of every trunk' : 'Show the member ports of every trunk, those not in use too'}
+                    className="rounded-full px-2.5 py-1 text-xs text-white/50 ring-1 ring-white/10 transition-colors hover:text-white/80 sm:ml-auto"
+                >
+                    {allOpen ? 'Collapse all' : 'Expand all'}
+                </button>
             )}
             </div>
             <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
