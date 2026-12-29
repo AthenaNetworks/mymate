@@ -13,6 +13,15 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
+  which trunk, and a device's Ports tab lists them under it, with how many are up. A trunk that has
+  lost a member shows as degraded, with its speed against what it should be, instead of plain "up".
+  Read over SNMP from ifStackTable or the LAG MIB. A MikroTik only names its trunk members over SNMP
+  while they're up, so add a RouterOS login (a user group with the `api` policy) to see all of them;
+  without one the trunk says "maybe more". Devices polled by a remote agent don't show trunks yet.
+  New migration, on `interfaces`.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

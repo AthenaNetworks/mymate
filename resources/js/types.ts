@@ -263,6 +263,11 @@ export interface NetworkInterface {
     errors_out?: number | null;
     discards_in?: number | null;
     discards_out?: number | null;
+    // Trunks (LACP groups, bonds): whether this is one, whether its member list can be trusted to
+    // include members that are down, and the trunk this port is in.
+    is_aggregate?: boolean;
+    members_complete?: boolean | null;
+    aggregate_interface_id?: number | null;
 }
 
 export interface Link {

@@ -35,6 +35,11 @@ class InterfaceResource extends JsonResource
             'errors_out' => $this->errors_out,
             'discards_in' => $this->discards_in,
             'discards_out' => $this->discards_out,
+            // Trunks: whether this is one, whether its member list can be trusted to include members
+            // that are down (null = not a trunk), and the trunk this port is a member of.
+            'is_aggregate' => (bool) $this->is_aggregate,
+            'members_complete' => $this->members_complete,
+            'aggregate_interface_id' => $this->aggregate_interface_id,
         ];
     }
 }
