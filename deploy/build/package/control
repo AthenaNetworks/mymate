@@ -7,7 +7,7 @@ Depends: php8.4-fpm (>= 8.4.27), php8.4-cli (>= 8.4.27), php8.4-pgsql, php8.4-my
  php8.4-mbstring, php8.4-xml, php8.4-curl, php8.4-bcmath, php8.4-gd,
  php8.4-zip, php8.4-intl,
  postgresql, postgresql-client, redis-server, nginx,
- libcap2-bin, openssl, adduser, ca-certificates, netbase, git
+ fonts-dejavu-core, libcap2-bin, openssl, adduser, ca-certificates, netbase, git
 Recommends: certbot, python3-certbot-nginx, iputils-ping, mtr-tiny
 Section: net
 Priority: optional
