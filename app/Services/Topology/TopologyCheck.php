@@ -799,7 +799,9 @@ final class TopologyCheck
         if (count($nearest) === 1) {
             $up = $nearest[0];
             $port = $this->seen[$id][$up];
-            $others = count(array_diff_key($this->table[$up][$port], $this->macs[$id] ?? []));
+            // What a switch has behind it comes in on the same port, and says nothing against it.
+            $behind = ($this->uplink[$id] ?? null) !== null ? array_diff_key($this->table[$id] ?? [], [$this->uplink[$id] => true]) : [];
+            $others = count(array_diff_key($this->table[$up][$port], $this->macs[$id] ?? [], ...array_values($behind)));
 
             return ['device' => $up, 'port' => $port, 'port_name' => null, 'own' => $this->uplink[$id] ?? null, 'by' => 'mac', 'sure' => $this->half[$port]['sure'] ?? true, 'at' => $this->tableAt[$up], 'others' => $others];
         }
@@ -1260,9 +1262,9 @@ final class TopologyCheck
         if ($f !== null && in_array($result, [self::WRONG, self::INCOMPLETE], true) && ! in_array('host', $problems, true)) {
             $legs = $this->legs($f);
             $needed = array_filter($legs, fn (?int $port, int $on) => $on === $f['device'] || $this->legInUse($port), ARRAY_FILTER_USE_BOTH);
-            $add = fn (int $on) => [
+            $add = fn (int $on, ?int $own = null) => [
                 'key' => "add:{$on}", 'kind' => 'link_add', 'link_id' => null, 'before' => null,
-                'after' => $this->end($on, $needed[$on], $f['own']),
+                'after' => $this->end($on, $needed[$on], $f['own'] ?? $own),
             ];
             if (array_intersect($problems, ['port', 'member', 'leg']) !== []) {
                 foreach ($legs as $on => $port) {
@@ -1270,7 +1272,9 @@ final class TopologyCheck
                     $states = array_map(fn (object $l) => $this->linkPorts($id, $l, ['device' => $on, 'port' => $port] + $f)[0], $here);
                     if ($here === []) {
                         if (isset($needed[$on]) && in_array('leg', $problems, true)) {
-                            $out[] = $add($on);
+                            // Both cables of an MLAG trunk go into the same trunk on the device.
+                            $other = array_find($links, fn (object $l) => array_key_exists($l->far, $legs) && $this->recordedPort($l->own_port) !== null);
+                            $out[] = $add($on, $other !== null ? $this->whole((int) $other->own_port) : null);
                         }
 
                         continue;

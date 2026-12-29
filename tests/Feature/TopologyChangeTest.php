@@ -178,6 +178,10 @@ class TopologyChangeTest extends TestCase
         $this->link($server, null, $b, 'bond1');
         $this->assertSame(['leg'], $this->check($server)['problems']);
         $this->assertFixes($server, ['link_add']);
+        // Its own port, where the first link says it, goes on the second one too.
+        Link::query()->where('a_device_id', $server->id)->update(['a_interface_id' => $this->port($server, 'team0')]);
+        $this->assertSame(['bond1', 'team0'], array_values(array_intersect_key($this->check($server)['changes'][0]['after'], ['port' => 0, 'own_port' => 0])));
+        $this->assertFixes($server, ['link_add']);
         $alerts = $this->asAdmin()->postJson('/api/topologies/changes/preview', ['items' => [$this->item($server)]])->assertOk()->json('data.alerts');
         $this->assertSame([], $alerts); // no parent is set here
     }
@@ -199,6 +203,10 @@ class TopologyChangeTest extends TestCase
         $this->assertSame(['only_mac', true, 0], $by($alone));
         $this->assertSame(['shared', false, 2], $by($shared));
         $this->assertSame(['lldp', true, 0], $by($told));
+        // The bay switch shows four devices and strangers behind it, so those on its port aren't beside it.
+        $this->assertSame(['only_mac', true, 0], $by($bay));
+        $this->learns($this->mdf, '19', '02:00:00:09:00:09'); // this one it doesn't know
+        $this->assertSame(['shared', false, 1], $by($bay));
     }
 
     public function test_a_device_changed_since_it_was_looked_at_is_skipped(): void
