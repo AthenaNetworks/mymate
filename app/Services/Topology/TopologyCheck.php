@@ -1682,10 +1682,10 @@ final class TopologyCheck
         return $up;
     }
 
-    /** @return ?array{id: int, name: string, device_type: string} */
+    /** @return ?array{id: int, name: string, device_type: string, mgmt_ip: ?string} */
     private function ref(?int $id): ?array
     {
-        return $id !== null && isset($this->devices[$id]) ? ['id' => $id, 'name' => $this->devices[$id]->name, 'device_type' => $this->type($id)] : null;
+        return $id !== null && isset($this->devices[$id]) ? ['id' => $id, 'name' => $this->devices[$id]->name, 'device_type' => $this->type($id), 'mgmt_ip' => $this->devices[$id]->ip] : null;
     }
 
     /** @param  array<string, mixed>  $f */

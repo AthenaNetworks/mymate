@@ -15,6 +15,7 @@ export interface DeviceRef {
     id: number;
     name: string;
     device_type: DeviceType;
+    mgmt_ip: string | null;
 }
 
 /** What a port is doing, from the last poll. In and out are as the port's own device counts them. */

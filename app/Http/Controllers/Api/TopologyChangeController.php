@@ -36,11 +36,21 @@ class TopologyChangeController extends Controller
         };
 
         $batches = TopologyChange::query()->whereIn('device_id', $ids)->groupBy('batch')->orderByRaw('max(id) desc')->limit(self::BATCHES + 1)->pluck('batch');
-        $rows = TopologyChange::query()->with(['device:id,name,alias,device_type', 'user:id,name', 'undoneBy:id,name'])
+        $rows = TopologyChange::query()->with(['device:id,name,alias,device_type,mgmt_ip', 'user:id,name', 'undoneBy:id,name'])
             ->whereIn('batch', $batches->take(self::BATCHES))->whereIn('device_id', $ids)->orderBy('id')->get();
         $blocked = $change->blocked($rows);
         $who = fn (?User $u) => $u !== null ? ['id' => $u->id, 'name' => $u->name] : null;
         $byBatch = $rows->groupBy('batch');
+        // The names are as they were when it was accepted; the addresses are today's, to reach the device by.
+        $ends = $rows->flatMap(fn (TopologyChange $c) => $c->changes)->flatMap(fn (array $x) => [$x['before']['device']['id'] ?? null, $x['after']['device']['id'] ?? null]);
+        $ips = Device::query()->whereIn('id', $ends->filter()->unique()->values())->pluck('mgmt_ip', 'id');
+        $end = function (?array $e) use ($ips): ?array {
+            if (isset($e['device'])) {
+                $e['device']['mgmt_ip'] = $ips[$e['device']['id']] ?? null;
+            }
+
+            return $e;
+        };
 
         return response()->json([
             'data' => $batches->take(self::BATCHES)->map(fn (string $b) => [
@@ -49,8 +59,8 @@ class TopologyChangeController extends Controller
                 'at' => $byBatch[$b]->first()->created_at->toIso8601String(),
                 'devices' => $byBatch[$b]->map(fn (TopologyChange $c) => [
                     'id' => $c->id,
-                    'device' => ['id' => $c->device_id, 'name' => $c->device->alias ?: $c->device->name, 'device_type' => (string) $c->device->device_type?->value],
-                    'changes' => array_map(fn (array $x) => array_intersect_key($x, array_flip(['key', 'kind', 'link_id', 'before', 'after'])), $c->changes),
+                    'device' => ChangeTopology::ref($c->device),
+                    'changes' => array_map(fn (array $x) => ['key' => $x['key'], 'kind' => $x['kind'], 'link_id' => $x['link_id'], 'before' => $end($x['before']), 'after' => $end($x['after'])], $c->changes),
                     'undone' => $c->undone_at !== null ? ['at' => $c->undone_at->toIso8601String(), 'user' => $who($c->undoneBy)] : null,
                     'blocked' => $blocked[$c->id] ?? null,
                 ])->values(),

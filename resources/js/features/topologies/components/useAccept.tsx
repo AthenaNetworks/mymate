@@ -10,6 +10,7 @@ import { useAcceptChanges, useChangePreview, useUndoChanges, type AcceptItem, ty
 import { alertText, changeSummary, deviceCount } from '../lib/changes';
 import { foundText } from '../lib/tree';
 import { ChangeLines } from './ChangeLines';
+import { Ip } from './DeviceLink';
 
 const fail = (title: string) => (e: unknown) => pushToast({ tone: 'down', title, detail: validationMessage(e) });
 
@@ -109,7 +110,7 @@ function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDev
                                 <li key={d.id} className={`${box} flex items-start gap-3`}>
                                     <DeviceTypeBadge type={d.device_type} className="h-5 w-8 shrink-0" />
                                     <div className="flex min-w-0 flex-1 flex-col gap-1">
-                                        <h3 className="break-words text-sm font-semibold text-white">{d.name}</h3>
+                                        <h3 className="flex flex-wrap items-baseline gap-x-2.5 text-sm font-semibold text-white"><span className="min-w-0 break-words">{d.name}</span> <Ip ip={d.mgmt_ip} className="font-normal" /></h3>
                                         <ChangeLines changes={d.changes} />
                                     </div>
                                     <button type="button" onClick={() => leaveOut(d.id)} aria-label={`Leave out ${d.name}`} title="Leave out" className="rounded-lg p-1 text-white/55 hover:text-white">
@@ -147,7 +148,7 @@ function SkippedList({ skipped, label, onShow }: { skipped: Skipped[]; label: st
                 <li key={s.device.id} className={`${box} flex items-start gap-3`}>
                     <DeviceTypeBadge type={s.device.device_type} className="h-5 w-8 shrink-0" />
                     <div className="min-w-0 flex-1 text-sm">
-                        <h3 className="break-words font-semibold text-white">{s.device.name}</h3>
+                        <h3 className="flex flex-wrap items-baseline gap-x-2.5 font-semibold text-white"><span className="min-w-0 break-words">{s.device.name}</span> <Ip ip={s.device.mgmt_ip} className="font-normal" /></h3>
                         <p className="text-white/75"><span className="text-amber-300">{label}.</span> {s.reason}</p>
                     </div>
                     {onShow && <button type="button" onClick={() => onShow(s.device.id)} className={quietBtn}>Show</button>}
@@ -190,11 +191,11 @@ function HostDialog({ vms, devices, busy, onApply, onClose }: { vms: CheckedDevi
         if (!next.delete(id)) next.add(id);
         return next;
     });
-    const option = (value: number | 'other', name: string, detail: string) => (
+    const option = (value: number | 'other', name: string, detail: string, ip?: string | null) => (
         <label key={value} className={`${box} flex cursor-pointer items-start gap-3 ${choice === value ? 'ring-emerald-400/60' : ''}`}>
             <input type="radio" name="host" checked={choice === value} onChange={() => setChoice(value)} className="mt-0.5 h-4 w-4 accent-emerald-500" />
             <span className="min-w-0 text-sm">
-                <span className="block break-words font-semibold text-white">{name}</span>
+                <span className="flex flex-wrap items-baseline gap-x-2.5"><span className="min-w-0 break-words font-semibold text-white">{name}</span>{ip !== undefined && <> <Ip ip={ip} /></>}</span>
                 <span className="text-white/65">{detail}</span>
             </span>
         </label>
@@ -209,7 +210,7 @@ function HostDialog({ vms, devices, busy, onApply, onClose }: { vms: CheckedDevi
                     <div className="flex flex-col gap-2">
                         {hosts.map((h) => {
                             const n = running(h.id);
-                            return option(h.id, h.name, n > 0 ? `${n} virtual ${n === 1 ? 'machine is' : 'machines are'} already recorded on it.` : 'Found in the same place.');
+                            return option(h.id, h.name, n > 0 ? `${n} virtual ${n === 1 ? 'machine is' : 'machines are'} already recorded on it.` : 'Found in the same place.', h.mgmt_ip);
                         })}
                         {option('other', 'Another device', 'Search for it.')}
                         {choice === 'other' && <DevicePicker value={other} onChange={setOther} placeholder="Select a host or cluster" />}
@@ -220,9 +221,9 @@ function HostDialog({ vms, devices, busy, onApply, onClose }: { vms: CheckedDevi
                         <legend className={groupLabel}>Virtual machines</legend>
                         <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
                             {vms.map((v) => (
-                                <label key={v.id} className="flex min-w-0 items-center gap-2.5 text-sm text-white/85">
-                                    <input type="checkbox" checked={!off.has(v.id)} onChange={() => toggle(v.id)} className="h-4 w-4 shrink-0 accent-emerald-500" />
-                                    <span className="truncate" title={v.name}>{v.name}</span>
+                                <label key={v.id} className="flex min-w-0 items-start gap-2.5 text-sm text-white/85">
+                                    <input type="checkbox" checked={!off.has(v.id)} onChange={() => toggle(v.id)} className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500" />
+                                    <span className="flex min-w-0 flex-col items-start"><span className="max-w-full truncate" title={v.name}>{v.name}</span> <Ip ip={v.mgmt_ip} /></span>
                                 </label>
                             ))}
                         </div>

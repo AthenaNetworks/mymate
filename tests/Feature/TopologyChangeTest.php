@@ -241,7 +241,7 @@ class TopologyChangeTest extends TestCase
         $this->assertSame('MDF', $data['devices'][0]['changes'][0]['before']['device']['name']);
         $this->assertSame(['26', '49'], [$data['devices'][0]['changes'][0]['before']['port'], $data['devices'][0]['changes'][0]['after']['port']]);
         $this->assertSame([[
-            'parent' => ['id' => $bay2->id, 'name' => 'Bay 2', 'device_type' => 'switch'],
+            'parent' => ['id' => $bay2->id, 'name' => 'Bay 2', 'device_type' => 'switch', 'mgmt_ip' => $bay2->mgmt_ip],
             'devices' => [['id' => $bay3->id, 'name' => 'Bay 3', 'behind' => 1, 'other_way' => null]],
         ]], $data['alerts']);
     }
@@ -367,6 +367,27 @@ class TopologyChangeTest extends TestCase
         $this->assertSame($this->admin->id, $this->getJson("/api/topologies/changes?site={$this->site->id}")->json('data.0.devices.0.undone.user.id'));
         $bay3->delete();
         $this->assertSame([['Printer']], $names("site={$this->site->id}"));
+    }
+
+    public function test_every_device_named_comes_with_its_address(): void
+    {
+        [$bay3, $bay2] = $this->movedBay();
+        $this->twoReads();
+        $row = collect($this->asAdmin()->getJson("/api/topologies/check?site={$this->site->id}")->assertOk()->json('data.devices'))->firstWhere('id', $bay3->id);
+        $this->assertSame(
+            [$bay3->mgmt_ip, $this->mdf->mgmt_ip, $this->mdf->mgmt_ip, $bay2->mgmt_ip],
+            [$row['mgmt_ip'], $row['recorded']['parent']['mgmt_ip'], $row['recorded']['links'][0]['device']['mgmt_ip'], $row['found']['device']['mgmt_ip']],
+        );
+        $item = $this->item($bay3);
+        $preview = $this->postJson('/api/topologies/changes/preview', ['items' => [$item]])->json('data.devices.0');
+        $this->assertSame([$bay3->mgmt_ip, $bay2->mgmt_ip], [$preview['mgmt_ip'], $preview['changes'][0]['after']['device']['mgmt_ip']]);
+
+        // The list shows the address a device has now, not the one it had then.
+        $this->accept($item);
+        $bay2->update(['mgmt_ip' => '10.50.9.9']);
+        $change = $this->getJson("/api/topologies/changes?site={$this->site->id}")->json('data.0.devices.0');
+        $this->assertSame($bay3->mgmt_ip, $change['device']['mgmt_ip']);
+        $this->assertSame([$this->mdf->mgmt_ip, '10.50.9.9'], [$change['changes'][0]['before']['device']['mgmt_ip'], $change['changes'][0]['after']['device']['mgmt_ip']]);
     }
 
     public function test_the_lists_of_sites_are_up_to_date_after_a_change(): void

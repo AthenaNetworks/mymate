@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { X } from '@phosphor-icons/react';
 import { useIsAdmin } from '../../auth/api/auth';
 import { card, primaryBtn, quietBtn } from '../../sites/lib/ui';
-import { openDevicePage } from '../../device-page/lib/location';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { CheckedDevice } from '../api/topologies';
 import { changeTodo } from '../lib/changes';
-import { extraLinks, foundText, portText, recordedText } from '../lib/tree';
+import { extraLinks, foundPlaces, portText, recordedPlaces } from '../lib/tree';
+import { DeviceLink, Ip, Places } from './DeviceLink';
 import { ResultPill } from './ResultPill';
 import type { Accept } from './useAccept';
 import { ViewOnMap } from './ViewOnMap';
@@ -31,11 +31,13 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
                     <X className="h-4 w-4" />
                 </button>
             </div>
-            <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1 text-sm">
+            <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-sm">
+                <dt className="text-white/55">IP address</dt>
+                <dd><Ip ip={d.mgmt_ip} /></dd>
                 <dt className="text-white/55">Recorded</dt>
-                <dd className="break-words text-white/85">{recordedText(d)}</dd>
+                <dd className="break-words text-white/85"><Places places={recordedPlaces(d)} /></dd>
                 <dt className="text-white/55">Found</dt>
-                <dd className="break-words text-white/85">{foundText(d)}</dd>
+                <dd className="break-words text-white/85"><Places places={foundPlaces(d)} /></dd>
             </dl>
             {d.reason && <p className="text-sm text-white/80">{d.reason}</p>}
             {extra > 0 && (
@@ -78,7 +80,7 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
             )}
             <div className="flex flex-wrap items-center gap-2">
                 {isAdmin && d.needs_host && <button type="button" disabled={accept.busy} onClick={() => accept.chooseHost([d])} className={primaryBtn}>Choose where it runs</button>}
-                <button type="button" onClick={() => openDevicePage(d.id)} className={quietBtn}>Open device</button>
+                <DeviceLink id={d.id} className={quietBtn}>Open device</DeviceLink>
             </div>
         </aside>
     );

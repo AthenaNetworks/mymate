@@ -1,20 +1,20 @@
-import { useState } from 'react';
 import { ArrowUUpLeft, CaretDown, CaretRight } from '@phosphor-icons/react';
-import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { relativeTime } from '../../../lib/relativeTime';
 import { useCurrentUser, useIsAdmin } from '../../auth/api/auth';
 import { quietBtn, td } from '../../sites/lib/ui';
 import { useTopologyChanges, type ChangeBatch, type Scope } from '../api/topologies';
 import { deviceCount } from '../lib/changes';
+import { useHistoryState } from '../lib/historyState';
 import { ChangeLines } from './ChangeLines';
+import { DeviceName, rowClick } from './DeviceLink';
 import { useUndo } from './useAccept';
 
 /** What was accepted for the devices here, newest first, with a way back. */
-export function ChangesList({ scope, onSelect }: { scope: Scope; onSelect: (id: number) => void }) {
+export function ChangesList({ scope, selected, onSelect }: { scope: Scope; selected: number | null; onSelect: (id: number) => void }) {
     const { data, isLoading, isError } = useTopologyChanges(scope);
     const { undo, undoing } = useUndo();
     // The newest one is open; the rest are until they're clicked.
-    const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
+    const [flipped, setFlipped] = useHistoryState<ReadonlySet<string>>('batches', new Set());
     const flip = (batch: string) => setFlipped((s) => {
         const next = new Set(s);
         if (!next.delete(batch)) next.add(batch);
@@ -30,14 +30,14 @@ export function ChangesList({ scope, onSelect }: { scope: Scope; onSelect: (id: 
         <div className="flex flex-col gap-3">
             <p className="text-sm text-white/70">Links and parents changed from this page. Undo puts back what was recorded before.</p>
             {data.data.map((b, i) => (
-                <Batch key={b.batch} batch={b} open={(i === 0) !== flipped.has(b.batch)} onToggle={() => flip(b.batch)} onSelect={onSelect} onUndo={undo} undoing={undoing} />
+                <Batch key={b.batch} batch={b} open={(i === 0) !== flipped.has(b.batch)} onToggle={() => flip(b.batch)} selected={selected} onSelect={onSelect} onUndo={undo} undoing={undoing} />
             ))}
             {data.meta.more && <p className="text-xs text-white/55">Only the newest {data.data.length} are shown.</p>}
         </div>
     );
 }
 
-function Batch({ batch: b, open, onToggle, onSelect, onUndo, undoing }: { batch: ChangeBatch; open: boolean; onToggle: () => void; onSelect: (id: number) => void; onUndo: (ids: number[]) => void; undoing: boolean }) {
+function Batch({ batch: b, open, onToggle, selected, onSelect, onUndo, undoing }: { batch: ChangeBatch; open: boolean; onToggle: () => void; selected: number | null; onSelect: (id: number) => void; onUndo: (ids: number[]) => void; undoing: boolean }) {
     const { data: me } = useCurrentUser();
     const isAdmin = useIsAdmin();
     const who = (u: ChangeBatch['user'], start = false) => (u === null ? (start ? 'A removed user' : 'a removed user') : u.id === me?.id ? (start ? 'You' : 'you') : u.name);
@@ -75,14 +75,11 @@ function Batch({ batch: b, open, onToggle, onSelect, onUndo, undoing }: { batch:
                         </thead>
                         <tbody>
                             {b.devices.map((d) => (
-                                <tr key={d.id} className="border-b border-white/[0.05] last:border-0">
+                                <tr key={d.id} onClick={rowClick(() => onSelect(d.device.id))} className={`cursor-pointer border-b border-white/[0.05] last:border-0 ${selected === d.device.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
                                     <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
-                                        <div className="flex min-w-0 items-center gap-2">
-                                            <DeviceTypeBadge type={d.device.device_type} className="h-5 w-8" />
-                                            <button type="button" onClick={() => onSelect(d.device.id)} title={d.device.name} className="min-w-0 truncate text-left font-semibold text-white hover:underline">{d.device.name}</button>
-                                        </div>
+                                        <DeviceName device={d.device} open={selected === d.device.id} onSelect={onSelect} />
                                     </th>
-                                    <td className={td}><ChangeLines changes={d.changes} /></td>
+                                    <td className={td}><ChangeLines changes={d.changes} links /></td>
                                     <td className="px-3 py-2 text-right align-top text-xs text-white/60">
                                         {d.undone ? undoneText(d.undone) : (d.blocked ?? (isAdmin && b.devices.length > 1 && button('Undo', [d.id], `Undo ${d.device.name}`)))}
                                     </td>

@@ -4253,6 +4253,7 @@ components:
         id: { type: integer }
         name: { type: string }
         device_type: { type: string }
+        mgmt_ip: { type: string, nullable: true }
     TopologyPort:
       type: object
       properties:

@@ -61,7 +61,7 @@ class ChangeTopology
         [$rows, $skipped, $parents] = $this->prepare($items);
 
         return [
-            'devices' => array_map(fn (array $r) => ['id' => $r['id'], 'name' => $r['name'], 'device_type' => $r['device_type'], 'changes' => $r['changes']], array_values($rows)),
+            'devices' => array_map(fn (array $r) => ['id' => $r['id'], 'name' => $r['name'], 'device_type' => $r['device_type'], 'mgmt_ip' => $r['mgmt_ip'], 'changes' => $r['changes']], array_values($rows)),
             'skipped' => $skipped,
             'alerts' => $this->alerts($rows, $parents),
         ];
@@ -130,7 +130,7 @@ class ChangeTopology
                     $undone[] = $row->id;
                     $devices[] = $row->device_id;
                 } catch (TopologyChangeRefused $e) {
-                    $skipped[] = self::skip(['id' => $row->device_id, 'name' => $row->device->alias ?: $row->device->name, 'device_type' => (string) $row->device->device_type?->value], $e->getMessage());
+                    $skipped[] = self::skip(self::ref($row->device), $e->getMessage());
                 }
             }
             $this->refuseLoops($devices);
@@ -178,7 +178,7 @@ class ChangeTopology
         $items = array_column($items, null, 'device');
         // A fresh one: it keeps what it has loaded, and this has to see what's there now.
         $found = array_column(app(CheckTopology::class)->forDevices(array_keys($items))['devices'], null, 'id');
-        $hosts = Device::query()->whereIn('id', array_filter(array_column($items, 'host')))->get(['id', 'name', 'alias', 'device_type'])->keyBy('id');
+        $hosts = Device::query()->whereIn('id', array_filter(array_column($items, 'host')))->get(['id', 'name', 'alias', 'device_type', 'mgmt_ip'])->keyBy('id');
         $rows = $skipped = [];
         foreach ($items as $id => $item) {
             $r = $found[$id] ?? null;
@@ -200,7 +200,7 @@ class ChangeTopology
                 $r['changes'] = [[
                     'key' => 'parent', 'kind' => 'parent', 'link_id' => null,
                     'before' => $r['recorded']['parent'] !== null ? ['device' => $r['recorded']['parent']] : null,
-                    'after' => ['device' => ['id' => $host->id, 'name' => $host->alias ?: $host->name, 'device_type' => (string) $host->device_type?->value]],
+                    'after' => ['device' => self::ref($host)],
                 ]];
             } else {
                 $r['changes'] = array_values(array_filter($r['changes'], fn (array $c) => in_array($c['key'], $item['keys'] ?? array_column($r['changes'], 'key'), true)));
@@ -298,11 +298,17 @@ class ChangeTopology
 
     /**
      * @param  array<string, mixed>  $device
-     * @return array{device: array{id: int, name: string, device_type: string}, reason: string}
+     * @return array{device: array{id: int, name: string, device_type: string, mgmt_ip: ?string}, reason: string}
      */
     private static function skip(array $device, string $reason): array
     {
-        return ['device' => ['id' => $device['id'], 'name' => $device['name'], 'device_type' => $device['device_type']], 'reason' => $reason];
+        return ['device' => ['id' => $device['id'], 'name' => $device['name'], 'device_type' => $device['device_type'], 'mgmt_ip' => $device['mgmt_ip']], 'reason' => $reason];
+    }
+
+    /** @return array{id: int, name: string, device_type: string, mgmt_ip: ?string} */
+    public static function ref(Device $d): array
+    {
+        return ['id' => $d->id, 'name' => $d->alias ?: $d->name, 'device_type' => (string) $d->device_type?->value, 'mgmt_ip' => $d->mgmt_ip];
     }
 
     // --- Saving, and putting back ----------------------------------------------------------

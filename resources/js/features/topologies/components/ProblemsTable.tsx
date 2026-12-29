@@ -1,12 +1,12 @@
-import { useState } from 'react';
-import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { useIsAdmin } from '../../auth/api/auth';
 import { primaryBtn, quietBtn, td, th } from '../../sites/lib/ui';
 import { SortTh, type Sort } from '../../sites/components/SortTh';
 import type { CheckedDevice } from '../api/topologies';
 import { deviceCount, strengthText } from '../lib/changes';
-import { extraLinks, extraText, foundText, recordedText, resultLabel } from '../lib/tree';
+import { useHistoryState } from '../lib/historyState';
+import { extraLinks, extraText, foundPlaces, recordedPlaces, resultLabel } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
+import { DeviceLink, DeviceName, Ip, Places, rowClick } from './DeviceLink';
 import { ResultPill } from './ResultPill';
 import { Segments } from './Segments';
 import type { Accept } from './useAccept';
@@ -32,8 +32,8 @@ const canAccept = (d: CheckedDevice) => d.changes.length > 0 && d.token !== null
 /** The same findings as a flat list: what can be put right, and what can't be checked. */
 export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: CheckedDevice[]; accept: Accept }) {
     const isAdmin = useIsAdmin();
-    const [show, setShow] = useState<Show>('fix');
-    const [sort, setSort] = useState<Sort<Col>>({ col: 'result', dir: 'asc' });
+    const [show, setShow] = useHistoryState<Show>('show', 'fix');
+    const [sort, setSort] = useHistoryState<Sort<Col>>('sort', { col: 'result', dir: 'asc' });
     const vms = devices.filter((d) => d.needs_host !== null).sort(byName);
     const fix = devices.filter((d) => d.needs_host === null && (d.result === 'wrong' || d.result === 'incomplete'));
     const unverified = devices.filter((d) => d.needs_host === null && d.result === 'unverified');
@@ -41,8 +41,9 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
     const fixable = new Set([...fix, ...vms, ...extra]).size;
 
     // Ticked to begin with where the evidence is strong; `flipped` are the ones changed by hand.
-    const [suggest, setSuggest] = useState(true);
-    const [flipped, setFlipped] = useState<ReadonlySet<number>>(new Set());
+    // Kept for coming Back from a device's page.
+    const [suggest, setSuggest] = useHistoryState('suggest', true);
+    const [flipped, setFlipped] = useHistoryState<ReadonlySet<number>>('flipped', new Set());
     const isExtra = new Set(extra.map((d) => d.id));
     const ticks: Ticks = {
         has: (d) => canAccept(d) && (suggest && (isExtra.has(d.id) || d.found?.strong === true)) !== flipped.has(d.id),
@@ -113,8 +114,8 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                             {shown.map((d) => (
                                 <Row key={d.id} device={d} ticks={boxes} {...rows}>
                                     <td className={td}><ResultPill device={d} /></td>
-                                    <td className={`${td} break-words`}>{recordedText(d)}</td>
-                                    <td className={`${td} break-words`}>{show === 'fix' ? foundText(d) : d.reason}</td>
+                                    <td className={td}><Places places={recordedPlaces(d)} /></td>
+                                    <td className={`${td} break-words`}>{show === 'fix' ? <Places places={foundPlaces(d)} /> : d.reason}</td>
                                     {show === 'fix' && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
                                 </Row>
                             ))}
@@ -130,17 +131,14 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
 
 function Row({ device: d, ticks, selected, onSelect, menu, children }: Rows & { device: CheckedDevice; ticks: Ticks | null; children: React.ReactNode }) {
     return (
-        <tr onContextMenu={rowMenu(menu, d)} className={`group border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
+        <tr onContextMenu={rowMenu(menu, d)} onClick={rowClick(() => onSelect(d.id))} className={`group cursor-pointer border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
             {ticks && (
                 <td className="py-2 pl-3 align-top">
                     {canAccept(d) && <input type="checkbox" checked={ticks.has(d)} onChange={(e) => ticks.set([d], e.target.checked)} aria-label={`Select ${d.name}`} className="mt-0.5 h-4 w-4 accent-emerald-500" />}
                 </td>
             )}
             <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
-                <div className="flex min-w-0 items-center gap-2">
-                    <DeviceTypeBadge type={d.device_type} className="h-5 w-8" />
-                    <button type="button" onClick={() => onSelect(d.id)} title={d.name} className="min-w-0 truncate text-left font-semibold text-white hover:underline">{d.name}</button>
-                </div>
+                <DeviceName device={d} open={selected === d.id} onSelect={onSelect} />
             </th>
             {children}
             <RowMenuCell menu={menu} device={d} />
@@ -191,9 +189,17 @@ function VmTable({ vms, accept }: { vms: CheckedDevice[]; accept: Accept | null 
                     <tbody>
                         {[...places].map(([place, list]) => (
                             <tr key={place} className="border-b border-white/[0.05] last:border-0">
-                                <th scope="row" className={`${td} break-words text-left font-semibold text-white`}>{foundText(list[0])}</th>
-                                <td className={`${td} break-words`} title={list.map((d) => d.name).join(', ')}>
-                                    {list.length > 1 && `${list.length}: `}{list.slice(0, 4).map((d) => d.name).join(', ')}{list.length > 4 && ` and ${list.length - 4} more`}
+                                <th scope="row" className={`${td} break-words text-left font-semibold text-white`}><Places places={foundPlaces(list[0])} /></th>
+                                <td className={`${td} break-words`} title={list.map((d) => `${d.name} ${d.mgmt_ip ?? ''}`.trim()).join(', ')}>
+                                    <div className="flex flex-wrap gap-x-5 gap-y-1">
+                                        {list.slice(0, 4).map((d) => (
+                                            <div key={d.id} className="flex min-w-0 flex-col items-start">
+                                                <DeviceLink id={d.id} className="max-w-full truncate hover:text-white hover:underline">{d.name}</DeviceLink>
+                                                <Ip ip={d.mgmt_ip} />
+                                            </div>
+                                        ))}
+                                        {list.length > 4 && <span className="text-white/60">and {list.length - 4} more</span>}
+                                    </div>
                                 </td>
                                 {accept && (
                                     <td className="px-3 py-2 text-right align-top">
@@ -232,7 +238,7 @@ function ExtraTable({ devices, ticks, ...rows }: Rows & { devices: CheckedDevice
                     <tbody>
                         {devices.map((d) => (
                             <Row key={d.id} device={d} ticks={ticks} {...rows}>
-                                <td className={`${td} break-words`}>{recordedText(d).split('; ')[0]}</td>
+                                <td className={td}><Places places={recordedPlaces(d).slice(0, 1)} /></td>
                                 <td className={td}><span className="text-amber-300">{extraText(d)}</span></td>
                                 <td className={td}>{ticks && d.maps.length === 0 ? <span className="text-white/55">Not on a map</span> : <ViewOnMap device={d} />}</td>
                             </Row>

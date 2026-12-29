@@ -1,24 +1,26 @@
 import type { Change, ChangeEnd, CheckedDevice, Preview } from '../api/topologies';
-import { portText } from './tree';
+import { placeText, portText, type Place } from './tree';
 
 export const deviceCount = (n: number) => `${n} ${n === 1 ? 'device' : 'devices'}`;
 
-function endText(e: ChangeEnd, own: boolean): string {
+function endPlace(e: ChangeEnd, own: boolean): Place {
     const near = own && e.own_port ? ` to ${portText(e.own_port)}` : '';
-    return e.port ? `${e.device.name} ${portText(e.port)}${near}` : `${e.device.name}${near}, no port`;
+    return { before: '', device: e.device, after: e.port ? ` ${portText(e.port)}${near}` : `${near}, no port` };
 }
 
-/** A change as its old and new value. The device's own port is left out when it stays the same. */
-export function changeText(c: Change): { label: string; before: string | null; after: string | null } {
-    if (c.kind === 'parent') return { label: 'Parent', before: c.before?.device.name ?? 'none', after: c.after?.device.name ?? 'none' };
-    if (c.kind === 'link_remove') return { label: 'Remove', before: c.before ? `Extra link to ${endText(c.before, false)}` : 'Extra link', after: null };
+/** A change as its old and new place. The device's own port is left out when it stays the same. */
+export function changePlaces(c: Change): { label: string; before: Place | null; after: Place | null } {
+    const parent = (e: ChangeEnd | null): Place => ({ before: e ? '' : 'none', device: e?.device ?? null, after: '' });
+    if (c.kind === 'parent') return { label: 'Parent', before: parent(c.before), after: parent(c.after) };
+    if (c.kind === 'link_remove') return { label: 'Remove', before: c.before ? { ...endPlace(c.before, false), before: 'Extra link to ' } : { before: 'Extra link', device: null, after: '' }, after: null };
     const own = c.kind === 'link_add' || c.before?.own_port !== c.after?.own_port;
-    return { label: c.kind === 'link_add' ? 'New link' : 'Link', before: c.before && endText(c.before, own), after: c.after && endText(c.after, own) };
+    return { label: c.kind === 'link_add' ? 'New link' : 'Link', before: c.before && endPlace(c.before, own), after: c.after && endPlace(c.after, own) };
 }
 
 /** The same as something to do: "Move the link to Bay 2 port 49". */
 export function changeTodo(c: Change): string {
-    const { after } = changeText(c);
+    const to = changePlaces(c).after;
+    const after = to ? placeText(to) : '';
     if (c.kind === 'parent') return `Set the parent to ${after}`;
     if (c.kind === 'link_remove') return `Remove the extra link to ${c.before?.device.name ?? 'it'}`;
     if (c.kind === 'link_add') return `Add a link to ${after}`;
