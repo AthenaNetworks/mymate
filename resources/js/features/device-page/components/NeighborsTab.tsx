@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CaretDown, CaretRight, MagnifyingGlass } from '@phosphor-icons/react';
-import { useDeviceNeighbors, type NeighborDeviceRef, type NeighborLink, type NeighborPort } from '../api/neighbors';
+import { useDeviceNeighbors, type NeighborDeviceRef, type NeighborLink, type NeighborPort, type NeighborRow } from '../api/neighbors';
 import { openDevicePage } from '../lib/location';
 import { relativeTime } from '../../../lib/relativeTime';
 import { Card, Empty } from './ui';
@@ -36,6 +36,40 @@ function LinkBadge({ link }: { link: NeighborLink | null }) {
     );
 }
 
+type Protocol = NeighborRow['protocol'];
+
+const PROTOCOLS: { value: Protocol; label: string }[] = [
+    { value: 'lldp', label: 'LLDP' },
+    { value: 'cdp', label: 'CDP' },
+    { value: 'mndp', label: 'MNDP' },
+];
+
+/** One chip per protocol: click to hide or show the neighbours it found. */
+function ProtocolChips({ found, hidden, onToggle }: { found: NeighborRow[]; hidden: Protocol[]; onToggle: (p: Protocol) => void }) {
+    return (
+        <div role="group" aria-label="Show neighbors found by" className="mb-3 flex flex-wrap gap-1.5">
+            {PROTOCOLS.map((p) => {
+                const on = !hidden.includes(p.value);
+                return (
+                    <button
+                        key={p.value}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => onToggle(p.value)}
+                        title={`${on ? 'Hide' : 'Show'} neighbors found by ${p.label}`}
+                        className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 transition-colors max-sm:h-[34px] max-sm:px-3 max-sm:text-xs ${
+                            on ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/30' : 'text-white/45 ring-white/10 hover:text-white/75'
+                        }`}
+                    >
+                        {p.label}
+                        <span className="font-mono tabular-nums opacity-80">{found.filter((n) => n.protocol === p.value).length}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 const portLabel = (p: NeighborPort) => p.interface?.name ?? 'Unknown port';
 
 /** "mac: SNMP walk failed ...; arp: not read" -> one line per table group. */
@@ -57,6 +91,8 @@ function errorLines(error: string): { group: string; why: string }[] {
 export function NeighborsTab({ device }: { device: Device }) {
     const [history, setHistory] = useState(false);
     const [filter, setFilter] = useState('');
+    // Not remembered: every protocol shows again each time the tab is opened.
+    const [hidden, setHidden] = useState<Protocol[]>([]);
     const [open, setOpen] = useState<Record<string, boolean>>({});
     const [showArp, setShowArp] = useState(false);
     const { data, isLoading, error } = useDeviceNeighbors(device.id, history);
@@ -76,9 +112,10 @@ export function NeighborsTab({ device }: { device: Device }) {
     if (isLoading) return <Empty>Loading neighbor data...</Empty>;
     if (error || !data) return <Empty>Couldn't load the neighbor data.</Empty>;
 
-    const neighbors = data.neighbors.filter((n) =>
+    const found = data.neighbors.filter((n) =>
         hit(n.remote_name, n.remote_ip, n.remote_chassis_id, ...n.remote_ports, n.interface?.name, n.local_port, n.device?.name),
     );
+    const neighbors = found.filter((n) => !hidden.includes(n.protocol));
     const arp = data.arp.filter((a) => hit(a.ip, a.mac, a.device?.name));
     const notReadYet = data.read_at === null;
 
@@ -134,8 +171,17 @@ export function NeighborsTab({ device }: { device: Device }) {
                 <Empty>{data.supported ? "This device's neighbor tables haven't been read yet. They're read with its next interface discovery." : 'Nothing collected for this device.'}</Empty>
             ) : (
                 <>
-                    <Card title={`Neighbors (LLDP / CDP / MNDP) · ${neighbors.length}`}>
-                        {neighbors.length === 0 ? (
+                    <Card title={`Neighbors (LLDP / CDP / MNDP) · ${neighbors.length === found.length ? found.length : `${neighbors.length} of ${found.length}`}`}>
+                        <ProtocolChips
+                            found={found}
+                            hidden={hidden}
+                            onToggle={(p) => setHidden((h) => (h.includes(p) ? h.filter((x) => x !== p) : [...h, p]))}
+                        />
+                        {hidden.length === PROTOCOLS.length ? (
+                            <Empty>LLDP, CDP and MNDP are all hidden. Click a chip to show its neighbors.</Empty>
+                        ) : found.length > 0 && neighbors.length === 0 ? (
+                            <Empty>The neighbors found here are hidden. Click a chip to show them.</Empty>
+                        ) : neighbors.length === 0 ? (
                             <Empty>{q ? 'No neighbors match the filter.' : history ? 'This device has never reported an LLDP, CDP or MNDP neighbor.' : 'This device reports no LLDP, CDP or MNDP neighbors right now.'}</Empty>
                         ) : (
                             <div className="overflow-x-auto">

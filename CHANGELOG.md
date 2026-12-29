@@ -20,7 +20,8 @@ of commit subjects.
   link or a suggestion. Neighbours keep a first and last seen time, and "Include neighbors no longer
   seen" shows ones that have gone or moved port, for `MYMATE_NEIGHBOR_HISTORY_DAYS` (30 by default).
   The tab also lists the MACs each port has learned, with an IP and device where one is known, and
-  the device's ARP cache. It shows when the tables were last read and, when part of a read fails
+  the device's ARP cache. LLDP, CDP and MNDP chips show how many neighbours each protocol found and
+  hide or show them. It shows when the tables were last read and, when part of a read fails
   (eg a RouterOS user without permission for the bridge host table), which part and why. Restricted
   operators don't get the tab.
 - `php artisan mymate:neighbors:report` lists every device whose neighbours are read (SNMP or the
