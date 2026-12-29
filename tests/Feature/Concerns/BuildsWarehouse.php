@@ -31,6 +31,8 @@ trait BuildsWarehouse
     protected function setUp(): void
     {
         parent::setUp();
+        // One switch's reports are of one read: a second ticking over between them would make the first ones old.
+        $this->freezeSecond();
         $this->site = Site::create(['name' => 'Riverside Warehouse', 'kind' => 'other']);
         $this->router = $this->device('Router', 'router', ['mgmt_ip' => '10.50.0.1'], self::GATEWAY);
         $this->port($this->router, 'ether1');
