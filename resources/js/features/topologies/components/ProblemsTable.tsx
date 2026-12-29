@@ -4,7 +4,7 @@ import { SortTh, type Sort } from '../../sites/components/SortTh';
 import type { CheckedDevice } from '../api/topologies';
 import { deviceCount, strengthText } from '../lib/changes';
 import { useHistoryState } from '../lib/historyState';
-import { extraLinks, extraText, foundPlaces, recordedPlaces, resultLabel } from '../lib/tree';
+import { extraLinks, extraText, foundPlaces, recordedLinks, recordedParent, resultLabel } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
 import { DeviceLink, DeviceName, Ip, Places, rowClick } from './DeviceLink';
 import { ResultPill } from './ResultPill';
@@ -61,6 +61,8 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
     const picked = show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
     const onSort = (col: Col) => setSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' }));
     const boxes = isAdmin && show === 'fix' ? ticks : null;
+    // The side panel shows the evidence too, and leaves less room.
+    const evidence = show === 'fix' && rows.selected === null;
 
     return (
         <div className="flex flex-col gap-3">
@@ -98,15 +100,16 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-                    <table className="w-full min-w-[820px] table-fixed border-collapse">
+                    <table className={`w-full table-fixed border-collapse ${evidence ? 'min-w-[960px]' : 'min-w-[800px]'}`}>
                         <thead>
                             <tr className="border-b border-white/10">
                                 {boxes && <TickAll devices={shown} ticks={boxes} label="Select all devices" />}
-                                <SortTh col="name" width="w-[24%]" sort={sort} onSort={onSort}>Device</SortTh>
+                                <SortTh col="name" width="w-[22%]" sort={sort} onSort={onSort}>Device</SortTh>
                                 <SortTh col="result" width="w-[185px]" sort={sort} onSort={onSort}>Result</SortTh>
-                                <th scope="col" className={`${th} w-[28%]`}>Recorded</th>
-                                <th scope="col" className={`${th} ${show === 'fix' ? 'w-[28%]' : 'w-[48%]'}`}>{show === 'fix' ? 'Found' : 'Why'}</th>
-                                {show === 'fix' && <th scope="col" className={`${th} w-[20%]`}>Evidence</th>}
+                                <th scope="col" className={`${th} w-[22%]`}>Recorded link</th>
+                                <th scope="col" className={`${th} w-[17%]`}>Recorded parent</th>
+                                <th scope="col" className={`${th} ${show === 'fix' ? 'w-[23%]' : 'w-[39%]'}`}>{show === 'fix' ? 'Found' : 'Why'}</th>
+                                {evidence && <th scope="col" className={`${th} w-[16%]`}>Evidence</th>}
                                 <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
                             </tr>
                         </thead>
@@ -114,9 +117,10 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                             {shown.map((d) => (
                                 <Row key={d.id} device={d} ticks={boxes} {...rows}>
                                     <td className={td}><ResultPill device={d} /></td>
-                                    <td className={td}><Places places={recordedPlaces(d)} /></td>
+                                    <td className={td}><Places places={recordedLinks(d)} /></td>
+                                    <td className={td}><Places places={[recordedParent(d)]} /></td>
                                     <td className={`${td} break-words`}>{show === 'fix' ? <Places places={foundPlaces(d)} /> : d.reason}</td>
-                                    {show === 'fix' && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
+                                    {evidence && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
                                 </Row>
                             ))}
                         </tbody>
@@ -238,7 +242,7 @@ function ExtraTable({ devices, ticks, ...rows }: Rows & { devices: CheckedDevice
                     <tbody>
                         {devices.map((d) => (
                             <Row key={d.id} device={d} ticks={ticks} {...rows}>
-                                <td className={td}><Places places={recordedPlaces(d).slice(0, 1)} /></td>
+                                <td className={td}><Places places={recordedLinks(d).slice(0, 1)} /></td>
                                 <td className={td}><span className="text-amber-300">{extraText(d)}</span></td>
                                 <td className={td}>{ticks && d.maps.length === 0 ? <span className="text-white/55">Not on a map</span> : <ViewOnMap device={d} />}</td>
                             </Row>

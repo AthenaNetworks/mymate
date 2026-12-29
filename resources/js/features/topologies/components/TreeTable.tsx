@@ -4,7 +4,7 @@ import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { td, th } from '../../sites/lib/ui';
 import type { CheckedDevice } from '../api/topologies';
 import { useHistoryState } from '../lib/historyState';
-import { buildTree, extraLinks, extraText, foundPlaces, nodeName, recordedPlaces, type TreeNode } from '../lib/tree';
+import { buildTree, extraLinks, extraText, foundPlaces, nodeName, recordedLinks, recordedParent, type TreeNode } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
 import { DeviceName, Places, rowClick } from './DeviceLink';
 import { ResultPills } from './ResultPill';
@@ -32,13 +32,14 @@ export function TreeTable({ devices, selected, onSelect, menu }: { devices: Chec
 
     return (
         <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-            <table className="w-full min-w-[820px] table-fixed border-collapse">
+            <table className="w-full min-w-[900px] table-fixed border-collapse">
                 <thead>
                     <tr className="border-b border-white/10">
-                        <th scope="col" className={`${th} w-[42%]`}>Device</th>
-                        <th scope="col" className={`${th} w-[29%]`}>Recorded in My Mate</th>
-                        <th scope="col" className={`${th} w-[29%]`}>Found on the network</th>
-                        <th scope="col" className={`${th} w-[150px]`}>Result</th>
+                        <th scope="col" className={`${th} w-[33%]`}>Device</th>
+                        <th scope="col" className={`${th} w-[24%]`}>Recorded link</th>
+                        <th scope="col" className={`${th} w-[17%]`}>Recorded parent</th>
+                        <th scope="col" className={`${th} w-[25%]`}>Found on the network</th>
+                        <th scope="col" className={`${th} w-[190px]`}>Result</th>
                         <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
                     </tr>
                 </thead>
@@ -74,9 +75,10 @@ export function TreeTable({ devices, selected, onSelect, menu }: { devices: Chec
                                     </div>
                                 </th>
                                 <td className={`${td} break-words`}>
-                                    {!node.group && d.result !== 'top' && <Places places={recordedPlaces(d)} ip={false} />}
+                                    {!node.group && d.result !== 'top' && <Places places={recordedLinks(d)} ip={false} />}
                                     {!node.group && extraLinks(d).length > 0 && <div className="text-xs text-amber-300">+ {extraText(d)}</div>}
                                 </td>
+                                <td className={td}>{!node.group && d.result !== 'top' && <Places places={[recordedParent(d)]} ip={false} />}</td>
                                 <td className={`${td} break-words`}><Places places={node.group && d.found ? [{ before: 'On ', device: d.found.device, after: '' }] : foundPlaces(d)} ip={false} /></td>
                                 <td className={td}><ResultPills device={d} /></td>
                                 <RowMenuCell menu={menu} device={node.group ? null : d} />

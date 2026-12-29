@@ -4281,7 +4281,7 @@ components:
         paused: { type: boolean }
         mgmt_ip: { type: string, nullable: true }
         result: { type: string, enum: [top, verified, wrong, incomplete, unverified] }
-        problems: { type: array, items: { type: string, enum: [parent, link, port, member, leg, host, unrecorded] } }
+        problems: { type: array, items: { type: string, enum: [parent, no_parent, link, port, member, leg, host, unrecorded] }, description: "parent: the recorded one is wrong. no_parent: there's a link but no parent" }
         reason: { type: string, nullable: true, description: "Why it can't be verified" }
         recorded:
           type: object

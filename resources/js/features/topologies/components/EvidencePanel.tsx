@@ -5,7 +5,7 @@ import { card, primaryBtn, quietBtn } from '../../sites/lib/ui';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { CheckedDevice } from '../api/topologies';
 import { changeTodo } from '../lib/changes';
-import { extraLinks, foundPlaces, portText, recordedPlaces } from '../lib/tree';
+import { extraLinks, foundPlaces, portText, recordedLinks, recordedParent } from '../lib/tree';
 import { DeviceLink, Ip, Places } from './DeviceLink';
 import { ResultPill } from './ResultPill';
 import type { Accept } from './useAccept';
@@ -34,8 +34,10 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
             <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-sm">
                 <dt className="text-white/55">IP address</dt>
                 <dd><Ip ip={d.mgmt_ip} /></dd>
-                <dt className="text-white/55">Recorded</dt>
-                <dd className="break-words text-white/85"><Places places={recordedPlaces(d)} /></dd>
+                <dt className="text-white/55">Link</dt>
+                <dd className="break-words text-white/85"><Places places={recordedLinks(d)} /></dd>
+                <dt className="text-white/55">Parent</dt>
+                <dd className="break-words text-white/85"><Places places={[recordedParent(d)]} /></dd>
                 <dt className="text-white/55">Found</dt>
                 <dd className="break-words text-white/85"><Places places={foundPlaces(d)} /></dd>
             </dl>

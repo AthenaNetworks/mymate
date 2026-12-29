@@ -1074,7 +1074,7 @@ final class TopologyCheck
         }
 
         if ($wrong !== []) {
-            return [self::WRONG, [...$wrong, ...$missing], null];
+            return [self::WRONG, [...$wrong, ...$missing, ...($parent === null ? ['no_parent'] : [])], null];
         }
         if ($blocked !== null) {
             return [self::UNVERIFIED, [], $f['by'] !== 'gateway'
@@ -1093,11 +1093,13 @@ final class TopologyCheck
         }
 
         // Switches, routers, access points and servers should have a link; for a printer or a
-        // camera the parent is enough. A link also stands in for a parent: My Mate works the
-        // parent out from it.
+        // camera the parent is enough. A link doesn't stand in for a parent: alerts only follow links
+        // when their policy says so, and upgrades, outages and the geo map never do.
         $wantsLink = in_array($this->type($id), self::WANTS_LINK, true);
         if ($toUp === [] && ($parent === null || $wantsLink) && $this->directOther($id, $links) === null) {
             $missing[] = $parent === null ? 'unrecorded' : 'link';
+        } elseif ($parent === null) {
+            $missing[] = 'no_parent';
         }
 
         return [$missing === [] ? self::VERIFIED : self::INCOMPLETE, $missing, null];
@@ -1311,11 +1313,13 @@ final class TopologyCheck
                     $out[] = $add($x);
                 }
             }
-            if (array_intersect($problems, ['parent', 'unrecorded']) !== []) {
+            if (array_intersect($problems, ['parent', 'no_parent', 'unrecorded']) !== []) {
                 $was = $this->devices[$id]->parent_id;
+                // Plugged into two places by LLDP, and linked to the other one: the parent goes with the link.
+                $linked = $result === self::INCOMPLETE && array_find($links, fn (object $l) => array_key_exists($l->far, $legs)) === null ? $this->directOther($id, $links) : null;
                 $out[] = [
                     'key' => 'parent', 'kind' => 'parent', 'link_id' => null,
-                    'before' => $was !== null ? ['device' => $this->ref($was)] : null, 'after' => ['device' => $this->ref($f['device'])],
+                    'before' => $was !== null ? ['device' => $this->ref($was)] : null, 'after' => ['device' => $this->ref($linked ?? $f['device'])],
                 ];
             }
         }

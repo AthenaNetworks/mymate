@@ -18,7 +18,9 @@ of commit subjects.
   against what the network itself reports, from the MAC tables and LLDP neighbours My Mate already
   collects. Pick a site, a map, or everything below a device to see it as a tree, a diagram or a list of
   problems, with what's recorded beside what was found: verified, wrong, incomplete (a port, link
-  or parent missing) or can't be verified, each with the evidence behind it. Something is only called
+  or parent missing) or can't be verified, each with the evidence behind it. The recorded link and the
+  recorded parent have a column each. A link doesn't stand in for a parent: a device with the right link
+  and no parent is incomplete ("No parent"). Something is only called
   wrong once two reads in a row agree, and never because a device is down or behind a switch My Mate
   can't read. Checking changes nothing. New command `mymate:topology:check`, run
   every 10 minutes by the scheduler, and a new migration: `topology_reads`.
@@ -40,7 +42,8 @@ of commit subjects.
   calling a port wrong.
 - Topologies: accept what the check found. Tick devices under Problems (the ones with strong evidence, LLDP
   or the only MAC on a port, are ticked for you), review every link and parent that would change, and save them
-  together, or accept one device from the panel beside it. A corrected link keeps its place and look on
+  together, or accept one device from the panel beside it. Accepting a link also fills in a blank parent,
+  so the two always agree. A corrected link keeps its place and look on
   maps. Virtual machines found on one port get their host or cluster in one go, and extra links without a
   port are removed. The review says whose down alerts the new parents hold back. A device that changed
   while you were looking is skipped, not guessed at. Everything accepted is listed under a new Changes

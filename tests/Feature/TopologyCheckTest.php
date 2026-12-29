@@ -27,6 +27,7 @@ class TopologyCheckTest extends TestCase
     {
         $bay = $this->bay('Bay 1', '19');
         $this->link($bay, '50', $this->mdf, '19');
+        $bay->update(['parent_device_id' => $this->mdf->id]);
 
         $r = $this->check($bay);
         $this->assertSame('verified', $r['result']);
@@ -56,7 +57,7 @@ class TopologyCheckTest extends TestCase
 
         $this->twoReads();
         $r = $this->check($bay3);
-        $this->assertSame(['wrong', ['link']], [$r['result'], $r['problems']]);
+        $this->assertSame(['wrong', ['link', 'no_parent']], [$r['result'], $r['problems']]);
         $this->assertSame(['Bay 2', '49', '49'], [$r['found']['device']['name'], $r['found']['port'], $r['found']['own_port']]);
         $this->assertSame($bay2->id, $r['tree_parent_id']);
         $titles = array_column($r['evidence'], 'title');
@@ -80,6 +81,25 @@ class TopologyCheckTest extends TestCase
         $this->assertSame('verified', $this->check($printer)['result']);
     }
 
+    public function test_a_link_without_a_parent_is_incomplete(): void
+    {
+        $camera = $this->device('Camera', 'unknown');
+        $bay = $this->bay('Bay 1', '19', $camera);
+        $this->learns($bay, '4', $camera);
+        $this->link($bay, '50', $this->mdf, '19');
+        $this->link($camera, null, $bay, '4');
+        foreach ([$bay, $camera] as $d) {
+            $this->assertSame(['incomplete', ['no_parent']], $this->outcome($d));
+        }
+
+        // With its parent set, a camera needs no link; a switch does.
+        $bay->update(['parent_device_id' => $this->mdf->id]);
+        $camera->update(['parent_device_id' => $bay->id]);
+        Link::query()->whereNotIn('b_device_id', [$this->router->id])->delete();
+        $this->assertSame(['verified', []], $this->outcome($camera));
+        $this->assertSame(['incomplete', ['link']], $this->outcome($bay));
+    }
+
     public function test_missing_ports_and_missing_records_are_incomplete(): void
     {
         $ap = $this->device('AP 1', 'ap');
@@ -89,6 +109,7 @@ class TopologyCheckTest extends TestCase
         $this->learns($bay, '2', $ap2);
         $link = $this->link($bay, null, $this->mdf, '19');
         $ap2->update(['parent_device_id' => $bay->id]);
+        $bay->update(['parent_device_id' => $this->mdf->id]);
 
         $this->assertSame(['incomplete', ['port']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
         $this->assertSame(['unrecorded'], $this->check($ap)['problems']);
@@ -107,6 +128,7 @@ class TopologyCheckTest extends TestCase
         $ap = $this->device('AP 1', 'ap');
         $bay = $this->bay('Bay 1', '19', $ap);
         $this->learns($bay, '1', $ap);
+        $ap->update(['parent_device_id' => $bay->id]);
         // As the Dude import leaves them: older, with stand-in ports.
         $stub = NetworkInterface::factory()->create(['device_id' => $bay->id, 'name' => '-> AP 1', 'if_index' => 1_000_000]);
         $old = Link::create(['a_device_id' => $ap->id, 'b_device_id' => $bay->id, 'b_interface_id' => $stub->id]);
@@ -148,6 +170,7 @@ class TopologyCheckTest extends TestCase
         $other = $this->device('Camera', 'unknown', ['parent_device_id' => $this->mdf->id]);
         $this->learns($this->mdf, '20', $other);
         $link = $this->link($bay, '50', $this->mdf, '20'); // where the camera is
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $this->twoReads();
         $this->assertSame(['wrong', ['port']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
 
@@ -163,6 +186,7 @@ class TopologyCheckTest extends TestCase
     public function test_a_link_on_the_wrong_trunk_is_wrong(): void
     {
         $bay = $this->trunkedBay();
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $this->trunk($this->mdf, 'Trk7', ['1/B2', '2/B2']);
         $this->learns($this->mdf, 'Trk7', $this->device('Bay 2', 'switch'));
         $link = $this->link($bay, 'bond1', $this->mdf, 'Trk5');
@@ -178,6 +202,7 @@ class TopologyCheckTest extends TestCase
     public function test_a_link_on_a_member_port_belongs_on_the_trunk(): void
     {
         $bay = $this->trunkedBay();
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $link = $this->link($bay, 'sfp1', $this->mdf, '1/B1');
         $this->assertSame(['incomplete', ['member']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
         $link->update(['a_interface_id' => $this->port($bay, 'bond1')]);
@@ -248,7 +273,7 @@ class TopologyCheckTest extends TestCase
         // A firewall pair is one device here: each unit has its own trunk on the switch.
         $this->trunk($this->mdf, 'Trk8', ['1/D1', '2/D1']);
         $this->trunk($this->mdf, 'Trk9', ['1/D2', '2/D2']);
-        $pair = $this->device('Firewall pair', 'server');
+        $pair = $this->device('Firewall pair', 'server', ['parent_device_id' => $this->mdf->id]);
         $this->trunk($pair, 'agg1', ['x3', 'x4']);
         foreach (['1/D1' => 'x3', '2/D1' => 'x4', '1/D2' => 'x3', '2/D2' => 'x4'] as $port => $own) {
             $this->lldp($this->mdf, $port, $pair, $own);
@@ -296,9 +321,9 @@ class TopologyCheckTest extends TestCase
         $this->assertSame('Peer A bond1 and Peer B bond1 are one MLAG trunk', $this->check($server)['evidence'][0]['title']);
 
         $first = $this->link($server, 'team0', $b, 'bond1');
-        $this->assertSame(['incomplete', ['leg']], $this->outcome($server));
+        $this->assertSame(['incomplete', ['leg', 'no_parent']], $this->outcome($server));
         $this->link($server, 'team0', $a, 'bond1');
-        $this->assertSame(['verified', []], $this->outcome($server));
+        $this->assertSame(['incomplete', ['no_parent']], $this->outcome($server));
 
         // Either switch will do as the parent, and picking the other doesn't start the reads again.
         foreach ([$a, $b] as $parent) {
@@ -308,7 +333,7 @@ class TopologyCheckTest extends TestCase
         }
         $server->update(['parent_device_id' => $this->router->id]);
         $this->assertSame(['wrong', ['parent']], $this->outcome($server));
-        $server->update(['parent_device_id' => null]);
+        $server->update(['parent_device_id' => $a->id]);
 
         $first->update(['b_interface_id' => $this->port($b, 'bond2', 'up')]);
         $this->learns($b, 'bond2', '02:00:00:09:00:02');
@@ -338,6 +363,7 @@ class TopologyCheckTest extends TestCase
         $this->link($a, 'peer', $b, 'peer');
         $this->twoReads();
         foreach ([$a, $b] as $s) {
+            $s->update(['parent_device_id' => $this->mdf->id]);
             $this->assertSame(['verified', []], $this->outcome($s));
             $this->assertSame($this->mdf->id, $this->check($s)['tree_parent_id']);
         }
@@ -361,7 +387,7 @@ class TopologyCheckTest extends TestCase
     public function test_an_mlag_leg_that_is_down_still_counts_and_one_never_used_does_not(): void
     {
         [$a, $b] = $this->pair();
-        $server = $this->device('Server', 'server');
+        $server = $this->device('Server', 'server', ['parent_device_id' => $b->id]);
         // Only B has a cable to it that's up, so A learns its MAC over the cable between the two.
         $this->learns($b, 'bond1', $server);
         $this->learns($a, 'peer', $server);
@@ -390,7 +416,7 @@ class TopologyCheckTest extends TestCase
     public function test_an_mlag_pair_is_worked_out_from_lldp_without_a_login(): void
     {
         [$a, $b] = $this->pair(login: false);
-        $bay = $this->device('Bay 1', 'switch');
+        $bay = $this->device('Bay 1', 'switch', ['parent_device_id' => $a->id]);
         $this->trunk($bay, 'Trk1', ['1', '2']);
         $this->learns($bay, 'Trk1', self::GATEWAY);
         $this->lldp($a, 'sfp1', $bay, '1');
@@ -408,7 +434,7 @@ class TopologyCheckTest extends TestCase
     public function test_a_pair_guessed_from_macs_confirms_but_never_contradicts(): void
     {
         [$a, $b] = $this->pair(login: false);
-        $server = $this->device('Server', 'server');
+        $server = $this->device('Server', 'server', ['parent_device_id' => $a->id]);
         $this->learns($a, 'bond1', $server);
         $this->learns($b, 'bond1', $server);
         $link = $this->link($server, 'team0', $a, 'bond1');
@@ -530,6 +556,7 @@ class TopologyCheckTest extends TestCase
         $this->lldp($b, '50', $this->mdf, '20');
         $this->lldp($b, '49', $this->router, 'ether1'); // a standby cable
         $this->link($b, '49', $this->router, 'ether1');
+        $b->update(['parent_device_id' => $this->router->id]);
         $this->twoReads();
 
         $r = $this->check($b);
@@ -587,6 +614,7 @@ class TopologyCheckTest extends TestCase
         $bay = $this->bay('Bay 1', '19', $lab);
         $this->learns($bay, '7', $lab);
         $this->link($bay, '50', $this->mdf, '19');
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $this->lldp($lab, 'ether1', $bay, '7');
         $this->twoReads();
         $this->assertSame('verified', $this->check($bay)['result']);
@@ -606,6 +634,7 @@ class TopologyCheckTest extends TestCase
     {
         $bay = $this->bay('Bay 1', '19');
         $this->link($bay, '50', $this->mdf, '19');
+        $bay->update(['parent_device_id' => $this->mdf->id]);
         $map = Map::factory()->create(['name' => 'Floor']);
         DB::table('device_map_positions')->insert(['map_id' => $map->id, 'device_id' => $bay->id, 'x' => 0, 'y' => 0]);
         $before = [Device::query()->pluck('parent_device_id', 'id')->all(), Link::query()->count()];

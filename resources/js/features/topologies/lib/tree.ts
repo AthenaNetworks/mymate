@@ -72,7 +72,7 @@ export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): stri
         return d.problems.includes('link') && d.problems.includes('parent') ? 'Wrong link and parent' : (names[d.problems[0]] ?? 'Wrong');
     }
     if (d.result === 'incomplete') {
-        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host' };
+        const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host', no_parent: 'No parent' };
         return names[d.problems[0]] ?? 'Incomplete';
     }
     return { top: 'Top', verified: 'Verified', unverified: "Can't verify" }[d.result];
@@ -86,6 +86,8 @@ export interface Place {
     before: string;
     device: DeviceRef | null;
     after: string;
+    /** `bad`: not where the network shows it. `missing`: there should be one. `none`: there isn't one, and that's fine or can't be told. */
+    tone?: 'bad' | 'missing' | 'none';
 }
 
 export const placeText = (p: Place) => `${p.before}${p.device?.name ?? ''}${p.after}`;
@@ -109,19 +111,23 @@ const legState = (l: Leg) => {
     return state ? ` (${state})` : '';
 };
 
-/** What My Mate has recorded: the link, or one to each switch of an MLAG pair, else the parent. */
-export function recordedPlaces(d: CheckedDevice): Place[] {
+/** The link My Mate has recorded, or one to each switch of an MLAG pair. */
+export function recordedLinks(d: CheckedDevice): Place[] {
     const legs = d.found?.legs.map((l) => l.device.id) ?? [];
     const both = legs.map((id) => d.recorded.links.find((l) => l.device?.id === id && !l.extra)).filter((l) => l !== undefined);
-    const l = d.recorded.links[0];
-    const p = d.recorded.parent;
-    const places: Place[] = (both.length > 1 ? both : l ? [l] : [])
-        .map((x) => ({ before: x.device ? '' : 'a removed device', device: x.device, after: portsText(x.far_port, x.own_port, true) }));
-    if (p && (!l || (p.id !== l.device?.id && !(both.length > 1 && legs.includes(p.id))))) places.push({ before: 'Parent: ', device: p, after: '' });
-    return places.length > 0 ? places : words('No link or parent');
+    const links = both.length > 1 ? both : d.recorded.links.slice(0, 1);
+    if (links.length === 0) return [{ before: 'none', device: null, after: '', tone: d.changes.some((c) => c.kind === 'link_add') ? 'missing' : 'none' }];
+    const moved = new Set(d.result === 'wrong' ? d.changes.filter((c) => c.kind === 'link_set').map((c) => c.link_id) : []);
+    return links.map((l) => ({ before: l.device ? '' : 'a removed device', device: l.device, after: portsText(l.far_port, l.own_port, true), tone: moved.has(l.id) ? 'bad' : undefined }));
 }
 
-export const recordedText = (d: CheckedDevice) => recordedPlaces(d).map(placeText).join('; ');
+export function recordedParent(d: CheckedDevice): Place {
+    const p = d.recorded.parent;
+    if (p) return { before: '', device: p, after: '', tone: d.result === 'wrong' && d.problems.includes('parent') ? 'bad' : undefined };
+    return { before: 'none', device: null, after: '', tone: (['wrong', 'incomplete'].includes(d.result) && d.problems.some((x) => x === 'no_parent' || x === 'unrecorded' || x === 'host')) ? 'missing' : 'none' };
+}
+
+export const placesText = (places: Place[]) => places.map(placeText).join('; ');
 
 /** Links to the same device as the one that matches the network, but with no port: probably left over. */
 export const extraLinks = (d: CheckedDevice) => d.recorded.links.filter((l) => l.extra);

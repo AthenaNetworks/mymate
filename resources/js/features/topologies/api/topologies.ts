@@ -8,8 +8,8 @@ import { linkKeys } from '../../topology/api/getLinks';
 // The checks run on what discovery already collected. Admins can accept what was found, and undo that.
 
 export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified';
-/** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. `leg`: it has a link to only one switch of an MLAG pair. */
-export type Problem = 'parent' | 'link' | 'port' | 'member' | 'leg' | 'host' | 'unrecorded';
+/** What's wrong or missing: the parent (`no_parent`: there's a link, but no parent), the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. `leg`: it has a link to only one switch of an MLAG pair. */
+export type Problem = 'parent' | 'no_parent' | 'link' | 'port' | 'member' | 'leg' | 'host' | 'unrecorded';
 
 export interface DeviceRef {
     id: number;

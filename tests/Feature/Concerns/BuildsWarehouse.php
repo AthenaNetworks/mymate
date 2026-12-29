@@ -37,7 +37,7 @@ trait BuildsWarehouse
         $this->router = $this->device('Router', 'router', ['mgmt_ip' => '10.50.0.1'], self::GATEWAY);
         $this->port($this->router, 'ether1');
         $this->port($this->router, 'ether3');
-        $this->mdf = $this->device('MDF', 'switch');
+        $this->mdf = $this->device('MDF', 'switch', ['parent_device_id' => $this->router->id]);
         $this->learns($this->mdf, '24', self::GATEWAY);
         $this->link($this->mdf, '24', $this->router, 'ether3');
     }

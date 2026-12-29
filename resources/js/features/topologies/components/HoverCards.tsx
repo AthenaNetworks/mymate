@@ -7,7 +7,7 @@ import { pausedSince } from '../../../lib/paused';
 import { relativeTime } from '../../../lib/relativeTime';
 import { fmtDuration } from '../../device-page/lib/format';
 import type { CheckedDevice, PortInfo } from '../api/topologies';
-import { extraLinks, extraText, foundText, nodeName, portText, recordedText, trunkText, type TreeNode } from '../lib/tree';
+import { extraLinks, extraText, foundText, nodeName, placesText, portText, recordedLinks, recordedParent, trunkText, type TreeNode } from '../lib/tree';
 import { ResultPill, ResultPills } from './ResultPill';
 
 const GAP = 10;
@@ -117,7 +117,8 @@ export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind:
                 <span className="font-mono text-xs text-white">{d.mgmt_ip ?? 'No IP'}</span>
             </div>
             <ResultPills device={d} />
-            <Row name="Recorded">{recordedText(d)}</Row>
+            <Row name="Link">{placesText(recordedLinks(d))}</Row>
+            <Row name="Parent">{placesText([recordedParent(d)])}</Row>
             <Row name="Found">{foundText(d)}</Row>
             <Extra device={d} />
             {because && <Row name="Why">{because}</Row>}
@@ -207,7 +208,8 @@ export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDe
             <End name={d.name} port={f?.own_port ?? null} info={f?.own_port_info ?? null} toward={up.name} />
             <Line />
             <ResultPills device={d} />
-            <Row name="Recorded">{recordedText(d)}</Row>
+            <Row name="Link">{placesText(recordedLinks(d))}</Row>
+            <Row name="Parent">{placesText([recordedParent(d)])}</Row>
             <Row name="Found">{foundText(d)}</Row>
             <Extra device={d} />
             {d.reason && <Row name="Why">{d.reason}</Row>}
