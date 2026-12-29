@@ -174,9 +174,9 @@ export function DeviceEditModal({ device, onClose }: { device: Device; onClose: 
                             )}
                         </label>
 
-                        {/* Optional RouterOS-API credential for reads SNMP can't do (OSPF neighbours). */}
+                        {/* Optional RouterOS-API credential for what SNMP can't do on a MikroTik. */}
                         <label className="space-y-1 block">
-                            <span className={label}>RouterOS API credential (for OSPF)</span>
+                            <span className={label}>RouterOS API credential (alongside SNMP)</span>
                             {routerosCreds.length > 0 ? (
                                 <select value={routerosCredentialId} onChange={(e) => setRouterosCredentialId(e.target.value)} className={field}>
                                     <option value="">None</option>
@@ -187,7 +187,7 @@ export function DeviceEditModal({ device, onClose }: { device: Device; onClose: 
                             ) : (
                                 <p className="px-1 text-xs text-white/40">No RouterOS credentials yet - add one (type "RouterOS") under Settings.</p>
                             )}
-                            <p className="px-1 text-[11px] text-white/35">Reads OSPF neighbours over the API on an SNMP-polled MikroTik (RouterOS doesn't expose OSPF over SNMP).</p>
+                            <p className="px-1 text-[11px] text-white/35">For a MikroTik polled over SNMP: reads what SNMP doesn't give (OSPF, trunk members that are down) and is used for the looking glass and syslog setup. The login's user group needs the api policy.</p>
                         </label>
 
                         <div className="space-y-1 block">
