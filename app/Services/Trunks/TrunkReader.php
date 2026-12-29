@@ -6,6 +6,8 @@ use App\Models\Device;
 use App\Services\Neighbors\NeighborTables;
 use App\Services\Neighbors\Octets;
 use App\Services\RouterOs\RouterOsClient;
+use App\Services\RouterOs\RouterOsClientException;
+use App\Services\RouterOs\RouterOsConnection;
 use App\Services\RouterOs\RouterOsTarget;
 use App\Services\Snmp\SnmpClient;
 use App\Services\Snmp\SnmpClientException;
@@ -16,7 +18,7 @@ use App\Support\EngineLog;
  * Reads which ports belong to which trunk (LACP group, bond, LAG). Sources, best first:
  *
  *  1. RouterOS API, `/interface/bonding/print`, when the device has a RouterOS login (as its poll
- *     credential or beside it). Lists every slave, down ones included.
+ *     credential or beside it). Lists every slave, down ones included, and it's the only source of MLAG.
  *  2. ifStackTable, on trunks found by ifType. HP/Aruba and FortiGate keep down members in it.
  *  3. IEEE8023-LAG-MIB, port => the trunk it's attached to. A port that's down may be detached.
  *  4. The device's own LLDP port descriptions, which RouterOS writes as a path
@@ -71,12 +73,13 @@ class TrunkReader
         $conn = $this->routerOs->open($target);
         try {
             $rows = $conn->query('/interface/bonding/print');
+            $peers = $this->mlagPeerPorts($conn, $names);
         } finally {
             $conn->close();
         }
 
         $byName = array_flip($names);
-        $members = $complete = [];
+        $members = $complete = $mlag = [];
         foreach ($rows as $row) {
             $trunk = $byName[$row['name'] ?? ''] ?? null;
             if ($trunk === null) {
@@ -88,9 +91,40 @@ class TrunkReader
                 static fn (?int $port): bool => $port !== null,
             ));
             $complete[$trunk] = true;
+            if (ctype_digit((string) ($row['mlag-id'] ?? ''))) {
+                $mlag[$trunk] = (int) $row['mlag-id'];
+            }
         }
 
-        return new TrunkTable($members, $complete);
+        return new TrunkTable($members, $complete, mlagIds: $mlag, mlagPeerPorts: $peers);
+    }
+
+    /**
+     * The ports that lead to the other switch of an MLAG pair: a setting of the bridge.
+     *
+     * @param  array<int, string>  $names
+     * @return list<int>|null null when the bridges can't be read, which mustn't cost the trunks
+     */
+    private function mlagPeerPorts(RouterOsConnection $conn, array $names): ?array
+    {
+        try {
+            $rows = $conn->query('/interface/bridge/print');
+        } catch (RouterOsClientException) {
+            return null;
+        }
+        $byName = array_flip($names);
+        $ports = [];
+        foreach ($rows as $row) {
+            if (isset($row['message']) && ! isset($row['name'])) {
+                return null; // refused: RouterOS answers with a message, not an error
+            }
+            $port = $byName[$row['mlag-peer-port'] ?? ''] ?? null;
+            if ($port !== null) {
+                $ports[] = $port;
+            }
+        }
+
+        return $ports;
     }
 
     /** @param array<int, string> $names */

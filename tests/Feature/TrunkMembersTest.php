@@ -168,6 +168,30 @@ class TrunkMembersTest extends TestCase
         $this->assertTrue($this->trunk($device, 'bond1')->members_complete);
     }
 
+    public function test_mlag_is_read_with_a_routeros_login_and_kept_when_a_read_falls_back(): void
+    {
+        $device = $this->device(['routeros_credential_id' => $this->routerOsLogin()]);
+        $bond = ['name' => 'bond1', 'slaves' => 'sfp1', 'mode' => '802.3ad', 'mlag-id' => '11'];
+        $bridge = ['name' => 'bridge', 'mlag-peer-port' => 'sfp2', 'mlag-priority' => '64'];
+        $read = function (array $bond, array $bridge) use ($device): array {
+            $this->app->instance(RouterOsClient::class, new FakeRouterOsClient(['/interface/bonding/print' => [$bond], '/interface/bridge/print' => [$bridge]]));
+            $this->discover($device, self::MT, self::MT_TYPES);
+
+            return [$this->trunk($device, 'bond1')->mlag_id, NetworkInterface::where('device_id', $device->id)->where('mlag_peer_port', true)->pluck('name')->all()];
+        };
+        $this->assertSame([11, ['sfp2']], $read($bond, $bridge));
+
+        // The login stops working, or can't read bridges: what was known stays.
+        $this->app->instance(RouterOsClient::class, new FakeRouterOsClient([], new RouterOsClientException('refused')));
+        $this->discover($device, self::MT, self::MT_TYPES, [NeighborTables::LLDP_LOC_PORT_DESC => [2 => 'bond1/sfp1']]);
+        $this->assertSame(11, $this->trunk($device, 'bond1')->mlag_id);
+        $this->assertSame([11, ['sfp2']], $read($bond, ['message' => 'not enough permissions (9)']));
+
+        // Turned off on the switch.
+        $this->assertSame([null, []], $read(['mlag-id' => ''] + $bond, ['mlag-peer-port' => 'none'] + $bridge));
+        $this->assertTrue($this->trunk($device, 'bond1')->members_complete);
+    }
+
     public function test_a_refused_routeros_login_falls_back_to_snmp(): void
     {
         $device = $this->device(['routeros_credential_id' => $this->routerOsLogin()]);

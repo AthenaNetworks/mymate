@@ -21,6 +21,7 @@ class NetworkInterface extends Model
         'optical_rx_dbm', 'optical_tx_dbm', 'optical_at',
         'pkts_in', 'pkts_out', 'errors_in', 'errors_out', 'discards_in', 'discards_out', 'port_counters',
         'is_aggregate', 'members_complete', 'aggregate_interface_id', 'trunk_seen_up_at',
+        'mlag_id', 'mlag_peer_port',
     ];
 
     protected $casts = [
@@ -51,6 +52,8 @@ class NetworkInterface extends Model
         'members_complete' => 'boolean',
         'aggregate_interface_id' => 'integer',
         'trunk_seen_up_at' => 'datetime',
+        'mlag_id' => 'integer',
+        'mlag_peer_port' => 'boolean',
     ];
 
     public function device(): BelongsTo

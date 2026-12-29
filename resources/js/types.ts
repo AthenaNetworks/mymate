@@ -272,6 +272,8 @@ export interface NetworkInterface {
     members_complete?: boolean | null;
     aggregate_interface_id?: number | null;
     trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
+    mlag_id?: number | null; // MLAG: shared with the trunk's other half, on the pair's other switch
+    mlag_peer_port?: boolean; // MLAG: this port leads to the pair's other switch
 }
 
 export interface Link {

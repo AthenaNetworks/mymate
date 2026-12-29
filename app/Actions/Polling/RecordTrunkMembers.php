@@ -14,7 +14,8 @@ use Illuminate\Support\Collection;
  *
  * A complete list replaces what was stored. An incomplete one (see TrunkReader) can't tell "left
  * the trunk" from "is down", so a member it no longer mentions stays, until the device reports the
- * port in another trunk or in none. A failed read changes nothing.
+ * port in another trunk or in none. A failed read changes nothing. MLAG comes from the RouterOS API
+ * only, so a read that fell back to SNMP leaves what's stored.
  */
 class RecordTrunkMembers
 {
@@ -24,7 +25,7 @@ class RecordTrunkMembers
     {
         try {
             $ports = NetworkInterface::where('device_id', $device->id)
-                ->get(['id', 'if_index', 'name', 'oper_status', 'trunk_seen_up_at', 'is_aggregate', 'members_complete', 'aggregate_interface_id'])
+                ->get(['id', 'if_index', 'name', 'oper_status', 'trunk_seen_up_at', 'is_aggregate', 'members_complete', 'aggregate_interface_id', 'mlag_id', 'mlag_peer_port'])
                 ->keyBy('if_index');
             $table = $this->reader->read($device, $ports->map(fn (NetworkInterface $p) => $p->name)->all());
             if ($table !== null) {
@@ -62,6 +63,14 @@ class RecordTrunkMembers
             $port->is_aggregate = $isTrunk;
             $port->members_complete = $isTrunk ? $table->complete[$ifIndex] : null;
             $port->aggregate_interface_id = $trunk === null ? null : $ports->get($trunk)?->id;
+            if (! $isTrunk) {
+                $port->mlag_id = null;
+            } elseif ($table->mlagIds !== null) {
+                $port->mlag_id = $table->mlagIds[$ifIndex] ?? null;
+            }
+            if ($table->mlagPeerPorts !== null) {
+                $port->mlag_peer_port = in_array($ifIndex, $table->mlagPeerPorts, true);
+            }
             if ($isTrunk && $port->trunk_seen_up_at === null && $port->oper_status === 'up') {
                 $port->trunk_seen_up_at = now();
             }

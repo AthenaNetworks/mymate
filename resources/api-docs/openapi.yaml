@@ -3662,6 +3662,8 @@ components:
         members_complete: { type: boolean, nullable: true, description: "Trunks: whether its member ports include ones that are down. False = some may be missing. Null = not a trunk." }
         aggregate_interface_id: { type: integer, nullable: true, description: "The trunk this port is a member of." }
         trunk_seen_up_at: { type: string, format: date-time, nullable: true, description: "Trunks: when it was first seen up. Null = never, or not a trunk." }
+        mlag_id: { type: integer, nullable: true, description: "Trunks: the MLAG id it shares with its other half, on the other switch of the pair. Read from the RouterOS API only." }
+        mlag_peer_port: { type: boolean, description: "Whether this port leads to the other switch of an MLAG pair. Read from the RouterOS API only." }
 
     ThroughputSample:
       type: object

@@ -95,7 +95,8 @@ of commit subjects.
   Trunks that are down and have never been seen up (empty slots a UniFi switch always lists, bonds set
   up ahead of time) are folded into one "not in use" row; one moves to the list the first time it comes
   up, and stays there. An "Expand all" / "Collapse all" button opens or closes every trunk at once.
-  Two new migrations, on `interfaces`.
+  With a RouterOS login, a trunk's MLAG id and the port to the pair's other switch are read too.
+  Three new migrations, on `interfaces`.
 - The device form's "RouterOS API credential (for OSPF)" is now "(alongside SNMP)" and says what it's
   used for: OSPF, trunk members, the looking glass and syslog setup.
 
