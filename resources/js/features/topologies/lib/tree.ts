@@ -10,7 +10,7 @@ export interface TreeNode {
 }
 
 const TYPE_ORDER: Record<string, number> = { router: 0, switch: 1, ap: 2, server: 3 };
-const byPlace = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const byPlace = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /** More than this many alike devices side by side are folded into one. */
 const FOLD_AT = 4;

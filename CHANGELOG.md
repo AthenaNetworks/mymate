@@ -53,6 +53,8 @@ of commit subjects.
   management IP, to match it up with other platforms, and the tree shows each device's own. Device names and
   "Open device" are links: click one for the device's page, or Ctrl+click or middle-click for a new tab.
   Clicking the rest of a row opens the side panel. Coming Back finds the page as it was left, ticks included.
+- Topologies: Problems sorts by any column, and can show only some kinds of evidence, such as LLDP. The review
+  then takes only the ticked devices that are shown; the others stay ticked.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a
