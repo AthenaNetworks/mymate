@@ -1,86 +1,222 @@
-import { useState } from 'react';
-import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
-import { td, th } from '../../sites/lib/ui';
+import { useIsAdmin } from '../../auth/api/auth';
+import { primaryBtn, quietBtn, td, th } from '../../sites/lib/ui';
 import { SortTh, type Sort } from '../../sites/components/SortTh';
 import type { CheckedDevice } from '../api/topologies';
-import { extraLinks, extraText, foundText, recordedText, resultLabel } from '../lib/tree';
+import { deviceCount, strengthText } from '../lib/changes';
+import { useHistoryState } from '../lib/historyState';
+import { extraLinks, extraText, foundPlaces, recordedPlaces, resultLabel } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
+import { DeviceLink, DeviceName, Ip, Places, rowClick } from './DeviceLink';
 import { ResultPill } from './ResultPill';
 import { Segments } from './Segments';
+import type { Accept } from './useAccept';
 import { ViewOnMap } from './ViewOnMap';
 
 type Col = 'name' | 'result';
 type Show = 'fix' | 'unverified';
 
-/** The same findings as a flat list: what can be put right, and what can't be checked. */
-export function ProblemsTable({ devices, selected, onSelect, menu }: { devices: CheckedDevice[]; selected: number | null; onSelect: (id: number) => void; menu: DeviceMenuHandle }) {
-    const [show, setShow] = useState<Show>('fix');
-    const [sort, setSort] = useState<Sort<Col>>({ col: 'result', dir: 'asc' });
-    const fix = devices.filter((d) => d.result === 'wrong' || d.result === 'incomplete');
-    const unverified = devices.filter((d) => d.result === 'unverified');
+interface Rows {
+    selected: number | null;
+    onSelect: (id: number) => void;
+    menu: DeviceMenuHandle;
+}
 
-    const name = (a: CheckedDevice, b: CheckedDevice) => a.name.localeCompare(b.name, undefined, { numeric: true });
-    const extra = devices.filter((d) => extraLinks(d).length > 0).sort(name);
-    const fixable = new Set([...fix, ...extra]).size;
+interface Ticks {
+    has: (d: CheckedDevice) => boolean;
+    set: (devices: CheckedDevice[], on: boolean) => void;
+}
+
+const byName = (a: CheckedDevice, b: CheckedDevice) => a.name.localeCompare(b.name, undefined, { numeric: true });
+const canAccept = (d: CheckedDevice) => d.changes.length > 0 && d.token !== null;
+
+/** The same findings as a flat list: what can be put right, and what can't be checked. */
+export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: CheckedDevice[]; accept: Accept }) {
+    const isAdmin = useIsAdmin();
+    const [show, setShow] = useHistoryState<Show>('show', 'fix');
+    const [sort, setSort] = useHistoryState<Sort<Col>>('sort', { col: 'result', dir: 'asc' });
+    const vms = devices.filter((d) => d.needs_host !== null).sort(byName);
+    const fix = devices.filter((d) => d.needs_host === null && (d.result === 'wrong' || d.result === 'incomplete'));
+    const unverified = devices.filter((d) => d.needs_host === null && d.result === 'unverified');
+    const extra = devices.filter((d) => extraLinks(d).length > 0 && !fix.includes(d)).sort(byName);
+    const fixable = new Set([...fix, ...vms, ...extra]).size;
+
+    // Ticked to begin with where the evidence is strong; `flipped` are the ones changed by hand.
+    // Kept for coming Back from a device's page.
+    const [suggest, setSuggest] = useHistoryState('suggest', true);
+    const [flipped, setFlipped] = useHistoryState<ReadonlySet<number>>('flipped', new Set());
+    const isExtra = new Set(extra.map((d) => d.id));
+    const ticks: Ticks = {
+        has: (d) => canAccept(d) && (suggest && (isExtra.has(d.id) || d.found?.strong === true)) !== flipped.has(d.id),
+        set: (list, on) => setFlipped((s) => {
+            const next = new Set(s);
+            for (const d of list) if (canAccept(d) && ticks.has(d) !== on && !next.delete(d.id)) next.add(d.id);
+            return next;
+        }),
+    };
     const rank = (d: CheckedDevice) => (d.result === 'wrong' ? 0 : 1) + resultLabel(d);
-    const rows = [...(show === 'fix' ? fix : unverified)].sort((a, b) => {
-        const by = sort.col === 'name' ? name(a, b) : rank(a).localeCompare(rank(b));
-        return (sort.dir === 'asc' ? by : -by) || name(a, b);
+    const shown = [...(show === 'fix' ? fix : unverified)].sort((a, b) => {
+        const by = sort.col === 'name' ? byName(a, b) : rank(a).localeCompare(rank(b));
+        return (sort.dir === 'asc' ? by : -by) || byName(a, b);
     });
+    const picked = show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
     const onSort = (col: Col) => setSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' }));
+    const boxes = isAdmin && show === 'fix' ? ticks : null;
 
     return (
         <div className="flex flex-col gap-3">
-            <Segments
-                label="Show"
-                value={show}
-                onChange={setShow}
-                options={[{ value: 'fix', label: `Can be fixed ${fixable}` }, { value: 'unverified', label: `Can't verify ${unverified.length}` }]}
-            />
-            {rows.length === 0 && show === 'fix' && extra.length > 0 ? null : rows.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <Segments
+                    label="Show"
+                    value={show}
+                    onChange={setShow}
+                    options={[{ value: 'fix', label: `Can be fixed ${fixable}` }, { value: 'unverified', label: `Can't verify ${unverified.length}` }]}
+                />
+                {boxes && (fix.some(canAccept) || extra.some(canAccept)) && (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-xs text-white/60" aria-live="polite">{picked.length} selected.{suggest && ' Strong evidence is ticked for you.'}</span>
+                        {picked.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSuggest(false);
+                                    setFlipped(new Set());
+                                }}
+                                className={quietBtn}
+                            >
+                                Clear
+                            </button>
+                        )}
+                        <button type="button" disabled={picked.length === 0 || accept.busy} onClick={() => accept.review(picked)} className={primaryBtn}>
+                            Review {deviceCount(picked.length)}
+                        </button>
+                    </div>
+                )}
+            </div>
+            {shown.length === 0 && show === 'fix' && fixable > 0 ? null : shown.length === 0 ? (
                 <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]">
                     {show === 'fix' ? 'Nothing to fix: everything that could be checked matches.' : 'Everything here could be checked.'}
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-                    <table className="w-full min-w-[720px] table-fixed border-collapse">
+                    <table className="w-full min-w-[820px] table-fixed border-collapse">
                         <thead>
                             <tr className="border-b border-white/10">
-                                <SortTh col="name" width="w-[30%]" sort={sort} onSort={onSort}>Device</SortTh>
-                                <SortTh col="result" width="w-[190px]" sort={sort} onSort={onSort}>Result</SortTh>
-                                <th scope="col" className={`${th} w-[35%]`}>Recorded</th>
-                                <th scope="col" className={`${th} w-[35%]`}>{show === 'fix' ? 'Found' : 'Why'}</th>
+                                {boxes && <TickAll devices={shown} ticks={boxes} label="Select all devices" />}
+                                <SortTh col="name" width="w-[24%]" sort={sort} onSort={onSort}>Device</SortTh>
+                                <SortTh col="result" width="w-[185px]" sort={sort} onSort={onSort}>Result</SortTh>
+                                <th scope="col" className={`${th} w-[28%]`}>Recorded</th>
+                                <th scope="col" className={`${th} ${show === 'fix' ? 'w-[28%]' : 'w-[48%]'}`}>{show === 'fix' ? 'Found' : 'Why'}</th>
+                                {show === 'fix' && <th scope="col" className={`${th} w-[20%]`}>Evidence</th>}
                                 <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((d) => (
-                                <tr key={d.id} onContextMenu={rowMenu(menu, d)} className={`group border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
-                                    <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
-                                        <div className="flex min-w-0 items-center gap-2">
-                                            <DeviceTypeBadge type={d.device_type} className="h-5 w-8" />
-                                            <button type="button" onClick={() => onSelect(d.id)} title={d.name} className="min-w-0 truncate text-left font-semibold text-white hover:underline">
-                                                {d.name}
-                                            </button>
-                                        </div>
-                                    </th>
+                            {shown.map((d) => (
+                                <Row key={d.id} device={d} ticks={boxes} {...rows}>
                                     <td className={td}><ResultPill device={d} /></td>
-                                    <td className={`${td} break-words`}>{recordedText(d)}</td>
-                                    <td className={`${td} break-words`}>{show === 'fix' ? foundText(d) : d.reason}</td>
-                                    <RowMenuCell menu={menu} device={d} />
-                                </tr>
+                                    <td className={td}><Places places={recordedPlaces(d)} /></td>
+                                    <td className={`${td} break-words`}>{show === 'fix' ? <Places places={foundPlaces(d)} /> : d.reason}</td>
+                                    {show === 'fix' && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
+                                </Row>
                             ))}
                         </tbody>
                     </table>
                 </div>
             )}
-            {show === 'fix' && extra.length > 0 && <ExtraTable devices={extra} selected={selected} onSelect={onSelect} menu={menu} />}
+            {show === 'fix' && vms.length > 0 && <VmTable vms={vms} accept={isAdmin ? accept : null} />}
+            {show === 'fix' && extra.length > 0 && <ExtraTable devices={extra} ticks={boxes} {...rows} />}
         </div>
     );
 }
 
+function Row({ device: d, ticks, selected, onSelect, menu, children }: Rows & { device: CheckedDevice; ticks: Ticks | null; children: React.ReactNode }) {
+    return (
+        <tr onContextMenu={rowMenu(menu, d)} onClick={rowClick(() => onSelect(d.id))} className={`group cursor-pointer border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
+            {ticks && (
+                <td className="py-2 pl-3 align-top">
+                    {canAccept(d) && <input type="checkbox" checked={ticks.has(d)} onChange={(e) => ticks.set([d], e.target.checked)} aria-label={`Select ${d.name}`} className="mt-0.5 h-4 w-4 accent-emerald-500" />}
+                </td>
+            )}
+            <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
+                <DeviceName device={d} open={selected === d.id} onSelect={onSelect} />
+            </th>
+            {children}
+            <RowMenuCell menu={menu} device={d} />
+        </tr>
+    );
+}
+
+function TickAll({ devices, ticks, label }: { devices: CheckedDevice[]; ticks: Ticks; label: string }) {
+    const can = devices.filter(canAccept);
+    const n = can.filter(ticks.has).length;
+    return (
+        <th scope="col" className="w-9 py-2 pl-3 text-left">
+            {can.length > 0 && (
+                <input
+                    type="checkbox"
+                    ref={(el) => {
+                        if (el) el.indeterminate = n > 0 && n < can.length;
+                    }}
+                    checked={n === can.length}
+                    onChange={() => ticks.set(can, n < can.length)}
+                    aria-label={label}
+                    className="h-4 w-4 align-middle accent-emerald-500"
+                />
+            )}
+        </th>
+    );
+}
+
+/** Virtual machines without a host, by the port they were found on: one answer does for all of them. */
+function VmTable({ vms, accept }: { vms: CheckedDevice[]; accept: Accept | null }) {
+    const places = new Map<string, CheckedDevice[]>();
+    for (const d of vms) places.set(d.needs_host!.place, [...(places.get(d.needs_host!.place) ?? []), d]);
+    return (
+        <section className="mt-2 flex flex-col gap-3">
+            <div>
+                <h2 className="text-sm font-bold text-white">Virtual machines</h2>
+                <p className="text-sm text-white/70">The network shows the port they're behind, but not which host they run on.</p>
+            </div>
+            <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
+                <table className="w-full min-w-[640px] table-fixed border-collapse">
+                    <thead>
+                        <tr className="border-b border-white/10">
+                            <th scope="col" className={`${th} w-[32%]`}>Found on</th>
+                            <th scope="col" className={th}>Virtual machines</th>
+                            {accept && <th scope="col" className="w-[200px]"><span className="sr-only">Choose</span></th>}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {[...places].map(([place, list]) => (
+                            <tr key={place} className="border-b border-white/[0.05] last:border-0">
+                                <th scope="row" className={`${td} break-words text-left font-semibold text-white`}><Places places={foundPlaces(list[0])} /></th>
+                                <td className={`${td} break-words`} title={list.map((d) => `${d.name} ${d.mgmt_ip ?? ''}`.trim()).join(', ')}>
+                                    <div className="flex flex-wrap gap-x-5 gap-y-1">
+                                        {list.slice(0, 4).map((d) => (
+                                            <div key={d.id} className="flex min-w-0 flex-col items-start">
+                                                <DeviceLink id={d.id} className="max-w-full truncate hover:text-white hover:underline">{d.name}</DeviceLink>
+                                                <Ip ip={d.mgmt_ip} />
+                                            </div>
+                                        ))}
+                                        {list.length > 4 && <span className="text-white/60">and {list.length - 4} more</span>}
+                                    </div>
+                                </td>
+                                {accept && (
+                                    <td className="px-3 py-2 text-right align-top">
+                                        <button type="button" disabled={accept.busy} onClick={() => accept.chooseHost(list)} className={quietBtn}>Choose where {list.length === 1 ? 'it runs' : 'they run'}</button>
+                                    </td>
+                                )}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    );
+}
+
 /** Devices with a link that matches, and another to the same place that lacks its port. */
-function ExtraTable({ devices, selected, onSelect, menu }: { devices: CheckedDevice[]; selected: number | null; onSelect: (id: number) => void; menu: DeviceMenuHandle }) {
+function ExtraTable({ devices, ticks, ...rows }: Rows & { devices: CheckedDevice[]; ticks: Ticks | null }) {
     return (
         <section className="mt-2 flex flex-col gap-3">
             <div>
@@ -91,27 +227,21 @@ function ExtraTable({ devices, selected, onSelect, menu }: { devices: CheckedDev
                 <table className="w-full min-w-[720px] table-fixed border-collapse">
                     <thead>
                         <tr className="border-b border-white/10">
+                            {ticks && <TickAll devices={devices} ticks={ticks} label="Select all extra links" />}
                             <th scope="col" className={`${th} w-[30%]`}>Device</th>
                             <th scope="col" className={`${th} w-[27%]`}>Link that matches</th>
                             <th scope="col" className={`${th} w-[23%]`}>Extra</th>
-                            <th scope="col" className={`${th} w-[20%]`}>Delete it from</th>
-                                <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
+                            <th scope="col" className={`${th} w-[20%]`}>See it on</th>
+                            <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         {devices.map((d) => (
-                            <tr key={d.id} onContextMenu={rowMenu(menu, d)} className={`group border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
-                                <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
-                                    <div className="flex min-w-0 items-center gap-2">
-                                        <DeviceTypeBadge type={d.device_type} className="h-5 w-8" />
-                                        <button type="button" onClick={() => onSelect(d.id)} title={d.name} className="min-w-0 truncate text-left font-semibold text-white hover:underline">{d.name}</button>
-                                    </div>
-                                </th>
-                                <td className={`${td} break-words`}>{recordedText(d).split('; ')[0]}</td>
+                            <Row key={d.id} device={d} ticks={ticks} {...rows}>
+                                <td className={td}><Places places={recordedPlaces(d).slice(0, 1)} /></td>
                                 <td className={td}><span className="text-amber-300">{extraText(d)}</span></td>
-                                <td className={td}><ViewOnMap device={d} /></td>
-                                <RowMenuCell menu={menu} device={d} />
-                            </tr>
+                                <td className={td}>{ticks && d.maps.length === 0 ? <span className="text-white/55">Not on a map</span> : <ViewOnMap device={d} />}</td>
+                            </Row>
                         ))}
                     </tbody>
                 </table>

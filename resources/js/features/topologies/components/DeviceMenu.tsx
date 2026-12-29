@@ -234,11 +234,11 @@ export function useDeviceMenu({ devices, scope, trail, view, onDiagram }: {
     };
 }
 
-/** Right-click on a table row. Links and selected text keep the browser's own menu, for copying. */
+/** Right-click on a table row. Links (but the row's own device) and selected text keep the browser's own menu, for copying. */
 export function rowMenu(menu: DeviceMenuHandle, d: CheckedDevice) {
     return (e: MouseEvent<HTMLElement>) => {
         const picked = window.getSelection();
-        if ((e.target as HTMLElement).closest('a') || (picked && !picked.isCollapsed && picked.containsNode(e.target as globalThis.Node, true))) return;
+        if ((e.target as HTMLElement).closest(`a:not([data-device="${d.id}"] a)`) || (picked && !picked.isCollapsed && picked.containsNode(e.target as globalThis.Node, true))) return;
         e.preventDefault();
         menu.open(d, e.clientX, e.clientY);
     };

@@ -72,11 +72,20 @@ class CheckTopology
         });
     }
 
-    /** @return array<int, array{result: string, extra: int, read_at: ?string, parent: ?int, port: ?string}> every device's result, for the lists of sites and maps */
-    public function resultsByDevice(): array
+    /**
+     * Every device's result, for the lists of sites and maps.
+     *
+     * @param  ?list<int>  $near  only for these devices and the rest of their sites
+     * @return array<int, array{result: string, extra: int, read_at: ?string, parent: ?int, port: ?string}>
+     */
+    public function resultsByDevice(?array $near = null): array
     {
         $out = [];
+        $keys = $near === null ? null : array_flip(array_filter(array_map(fn (int $id) => $this->groups()->of($id), $near), fn (?string $k) => $k !== null));
         foreach ($this->members() as $key => $ids) {
+            if ($keys !== null && ! isset($keys[$key])) {
+                continue;
+            }
             $check = $this->group($key)->run();
             foreach ($check['devices'] as $r) {
                 $extra = count(array_filter(array_column($r['recorded']['links'], 'extra')));

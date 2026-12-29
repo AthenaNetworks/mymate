@@ -1,4 +1,4 @@
-import type { CheckedDevice, Leg, PortInfo, Problem } from '../api/topologies';
+import type { CheckedDevice, DeviceRef, Leg, PortInfo, Problem } from '../api/topologies';
 
 /** A device in the tree, or a run of alike devices folded into one row. */
 export interface TreeNode {
@@ -81,8 +81,18 @@ export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): stri
 /** "ether3" speaks for itself; "21" and "1/0/4" need the word. */
 export const portText = (port: string) => (/^\d/.test(port) ? `port ${port}` : port);
 
-const ends = (device: string, port: string | null, own: string | null, missing: boolean) =>
-    `${device}${port ? ` ${portText(port)}` : missing ? ' port ?' : ''}${own ? ` to ${port && /^\d/.test(port) ? own : portText(own)}` : ''}`;
+/** A place something is recorded or found at. `device` is null when it's gone, or there is no place. */
+export interface Place {
+    before: string;
+    device: DeviceRef | null;
+    after: string;
+}
+
+export const placeText = (p: Place) => `${p.before}${p.device?.name ?? ''}${p.after}`;
+const words = (text: string): Place[] => [{ before: text, device: null, after: '' }];
+
+const portsText = (port: string | null, own: string | null, missing: boolean) =>
+    `${port ? ` ${portText(port)}` : missing ? ' port ?' : ''}${own ? ` to ${port && /^\d/.test(port) ? own : portText(own)}` : ''}`;
 
 /** "2 of 2 up", for a trunk whose member ports are known. Nothing for one with a single port that's up. */
 export function trunkText(info: PortInfo | null | undefined): string | null {
@@ -94,22 +104,24 @@ export function trunkText(info: PortInfo | null | undefined): string | null {
 /** The legs of an MLAG trunk that are down. One that has never been up isn't in use, so it doesn't count. */
 export const downLegs = (d: CheckedDevice): Leg[] => d.found?.legs.filter((l) => l.in_use && l.status === 'down') ?? [];
 
-const legText = (l: Leg) => {
+const legState = (l: Leg) => {
     const state = !l.in_use && l.status !== 'up' ? 'not in use' : l.status === 'down' ? 'down' : trunkText(l.info);
-    return `${l.device.name} ${portText(l.port)}${state ? ` (${state})` : ''}`;
+    return state ? ` (${state})` : '';
 };
 
 /** What My Mate has recorded: the link, or one to each switch of an MLAG pair, else the parent. */
-export function recordedText(d: CheckedDevice): string {
+export function recordedPlaces(d: CheckedDevice): Place[] {
     const legs = d.found?.legs.map((l) => l.device.id) ?? [];
     const both = legs.map((id) => d.recorded.links.find((l) => l.device?.id === id && !l.extra)).filter((l) => l !== undefined);
     const l = d.recorded.links[0];
     const p = d.recorded.parent;
-    const parts: string[] = [];
-    for (const x of both.length > 1 ? both : l ? [l] : []) parts.push(ends(x.device?.name ?? 'a removed device', x.far_port, x.own_port, true));
-    if (p && (!l || (p.id !== l.device?.id && !(both.length > 1 && legs.includes(p.id))))) parts.push(`Parent: ${p.name}`);
-    return parts.join('; ') || 'No link or parent';
+    const places: Place[] = (both.length > 1 ? both : l ? [l] : [])
+        .map((x) => ({ before: x.device ? '' : 'a removed device', device: x.device, after: portsText(x.far_port, x.own_port, true) }));
+    if (p && (!l || (p.id !== l.device?.id && !(both.length > 1 && legs.includes(p.id))))) places.push({ before: 'Parent: ', device: p, after: '' });
+    return places.length > 0 ? places : words('No link or parent');
 }
+
+export const recordedText = (d: CheckedDevice) => recordedPlaces(d).map(placeText).join('; ');
 
 /** Links to the same device as the one that matches the network, but with no port: probably left over. */
 export const extraLinks = (d: CheckedDevice) => d.recorded.links.filter((l) => l.extra);
@@ -119,32 +131,18 @@ export function extraText(d: CheckedDevice): string {
     return `${n} extra ${n === 1 ? 'link' : 'links'}, no port`;
 }
 
-export function foundText(d: CheckedDevice): string {
-    if (d.result === 'top') return 'Top of this network';
-    if (!d.found) return 'Not found';
-    if (d.found.legs.length > 1) return `${d.found.legs.map(legText).join(' + ')}${d.found.own_port ? ` to ${portText(d.found.own_port)}` : ''}`;
+export function foundPlaces(d: CheckedDevice): Place[] {
+    if (d.result === 'top') return words('Top of this network');
+    if (!d.found) return words('Not found');
+    const { legs, own_port: own } = d.found;
+    if (legs.length > 1) {
+        return legs.map((l, i) => ({ before: '', device: l.device, after: ` ${portText(l.port)}${legState(l)}${own && i === legs.length - 1 ? ` to ${portText(own)}` : ''}` }));
+    }
     const up = trunkText(d.found.port_info) ?? trunkText(d.found.own_port_info);
-    return `${ends(d.found.device.name, d.found.port, d.found.own_port, false)}${up ? ` (${up})` : ''}`;
+    return [{ before: '', device: d.found.device, after: `${portsText(d.found.port, own, false)}${up ? ` (${up})` : ''}` }];
 }
 
-/** What would put a wrong or incomplete record right, one line each. */
-export function fixes(d: CheckedDevice): string[] {
-    if (!d.found || (d.result !== 'wrong' && d.result !== 'incomplete')) return [];
-    const at = `${d.found.device.name}${d.found.port ? ` ${portText(d.found.port)}` : ''}`;
-    const has = (p: Problem) => d.problems.includes(p);
-    const out: string[] = [];
-    if (has('host')) return ['Set the parent to the host it runs on.'];
-    if (has('link') && d.result === 'wrong') out.push(`Move the link to ${at}.`);
-    else if (has('link') || (has('unrecorded') && ['router', 'switch', 'ap', 'server'].includes(d.device_type))) out.push(`Add a link to ${at}.`);
-    if (has('port')) out.push(`Set the link's ports: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
-    if (has('member')) out.push(`Move the link from the member port to the trunk: ${ends(d.found.device.name, d.found.port, d.found.own_port, false)}.`);
-    if (has('leg')) {
-        const linked = new Set(d.recorded.links.map((l) => l.device?.id));
-        for (const l of d.found.legs) if (l.in_use && !linked.has(l.device.id)) out.push(`Add a link to ${l.device.name} ${portText(l.port)}, the other half of the MLAG trunk.`);
-    }
-    if (has('parent') || has('unrecorded')) out.push(`Set the parent to ${d.found.device.name}.`);
-    return out;
-}
+export const foundText = (d: CheckedDevice) => foundPlaces(d).map(placeText).join(' + ');
 
 /** How many devices are behind each one, all the way down. */
 export function countBehind(devices: CheckedDevice[]): Map<number, number> {

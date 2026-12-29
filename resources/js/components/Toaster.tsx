@@ -1,9 +1,10 @@
-import { ArrowUp, ArrowDown, Info, X } from '@phosphor-icons/react';
+import { ArrowUp, ArrowDown, Check, Info, X } from '@phosphor-icons/react';
 import { dismissToast, useToasts, type ToastTone } from '../lib/toast';
 
 const tones: Record<ToastTone, { icon: typeof Info; chip: string }> = {
     up: { icon: ArrowUp, chip: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/25' },
     down: { icon: ArrowDown, chip: 'bg-rose-500/15 text-rose-300 ring-rose-400/25' },
+    done: { icon: Check, chip: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/25' },
     info: { icon: Info, chip: 'bg-white/5 text-white/50 ring-white/10' },
 };
 
@@ -30,8 +31,21 @@ export function Toaster() {
                                 <p className="mt-0.5 text-xs leading-relaxed text-white/45 [overflow-wrap:anywhere]">{t.detail}</p>
                             )}
                         </div>
+                        {t.action && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    dismissToast(t.id);
+                                    t.action?.onClick();
+                                }}
+                                className="self-center rounded-full bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white/80 ring-1 ring-white/10 transition hover:text-white"
+                            >
+                                {t.action.label}
+                            </button>
+                        )}
                         <button
                             onClick={() => dismissToast(t.id)}
+                            aria-label="Dismiss"
                             className="rounded-md p-0.5 text-white/30 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/70"
                         >
                             <X weight="bold" className="h-3.5 w-3.5" />

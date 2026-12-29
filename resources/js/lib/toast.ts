@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-export type ToastTone = 'up' | 'down' | 'info';
-export type Toast = { id: number; title: string; detail?: string; tone: ToastTone; key?: string };
+export type ToastTone = 'up' | 'down' | 'info' | 'done';
+export type Toast = { id: number; title: string; detail?: string; tone: ToastTone; key?: string; action?: { label: string; onClick: () => void } };
 
 // Tiny dependency-free toast store (module singleton + useSyncExternalStore) so any
 // component can push a toast and a single <Toaster/> renders the stack.

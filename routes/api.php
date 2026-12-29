@@ -58,6 +58,7 @@ use App\Http\Controllers\Api\SyslogController;
 use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
+use App\Http\Controllers\Api\TopologyChangeController;
 use App\Http\Controllers\Api\SmokeshowController;
 use App\Http\Controllers\Api\TopologyController;
 use App\Http\Controllers\Api\TraceController;
@@ -549,6 +550,11 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // The Topologies page: recorded parents and links checked against what the network reports.
     Route::get('topologies', [TopologyController::class, 'index'])->name('topologies.index');
     Route::get('topologies/check', [TopologyController::class, 'show'])->name('topologies.check');
+    // Accepting what it found (admin-only, like every write), and undoing that.
+    Route::get('topologies/changes', [TopologyChangeController::class, 'index'])->name('topologies.changes.index');
+    Route::post('topologies/changes/preview', [TopologyChangeController::class, 'preview'])->name('topologies.changes.preview');
+    Route::post('topologies/changes', [TopologyChangeController::class, 'store'])->name('topologies.changes.store');
+    Route::post('topologies/changes/undo', [TopologyChangeController::class, 'undo'])->name('topologies.changes.undo');
     // The Smokeshow page: its menu, the devices of what's picked there in topology order, finding one,
     // and alike devices as one graph.
     Route::get('smokeshow/menu', [SmokeshowController::class, 'menu'])->name('smokeshow.menu');
