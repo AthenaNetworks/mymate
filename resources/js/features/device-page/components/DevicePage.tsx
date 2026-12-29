@@ -12,15 +12,17 @@ import { parseDeviceRoute, setQuery, showOnMap, useLocationHref } from '../lib/l
 import { OverviewTab } from './OverviewTab';
 import { GraphsTab } from './GraphsTab';
 import { PortsTab } from './PortsTab';
+import { UnitsTab } from './UnitsTab';
 import { PortPage } from './PortPage';
 import { EventsTab } from './EventsTab';
 import { SyslogList } from '../../syslog/components/SyslogList';
 import { DeviceSyslogSetup } from '../../syslog/components/DeviceSyslogSetup';
 import { ConfigTab } from './ConfigTab';
+import { NeighborsTab } from './NeighborsTab';
 import { actionBtn } from './ui';
 import type { DeviceStatus } from '../../../types';
 
-type Tab = 'overview' | 'graphs' | 'ports' | 'events' | 'syslog' | 'config';
+type Tab = 'overview' | 'graphs' | 'ports' | 'units' | 'neighbors' | 'events' | 'syslog' | 'config';
 
 const statusBadge: Record<DeviceStatus, { label: string; cls: string }> = {
     up: { label: 'Operational', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/25' },
@@ -30,7 +32,7 @@ const statusBadge: Record<DeviceStatus, { label: string; cls: string }> = {
 
 /**
  * The full device page (GitHub #28), LibreNMS style: /devices/{id} with Overview, Graphs,
- * Ports, Events and Config tabs, and /devices/{id}/ports/{ifId} for one port with its billing.
+ * Ports, Units (a firewall pair or chassis stack), Neighbors, Events and Config tabs, and /devices/{id}/ports/{ifId} for one port with its billing.
  * Which device, port, tab and graph range are all in the URL, so any view can be linked.
  */
 export function DevicePage() {
@@ -58,6 +60,9 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
         { id: 'overview', label: 'Overview' },
         { id: 'graphs', label: 'Graphs' },
         { id: 'ports', label: 'Ports' },
+        ...(device?.units_kind ? [{ id: 'units' as Tab, label: 'Units' }] : []),
+        // Neighbour data names devices beyond a restricted operator's maps, so the API refuses it.
+        ...(restricted ? [] : [{ id: 'neighbors' as Tab, label: 'Neighbors' }]),
         { id: 'events', label: 'Events' },
         // Syslog and Config aren't open to a restricted operator (the API refuses both).
         ...(restricted ? [] : [{ id: 'syslog' as Tab, label: 'Syslog' }, { id: 'config' as Tab, label: 'Config' }]),
@@ -169,6 +174,10 @@ function DevicePageBody({ deviceId, portId, params }: { deviceId: number; portId
                     <GraphsTab device={device} params={params} />
                 ) : tab === 'ports' ? (
                     <PortsTab device={device} params={params} />
+                ) : tab === 'units' ? (
+                    <UnitsTab device={device} />
+                ) : tab === 'neighbors' ? (
+                    <NeighborsTab device={device} />
                 ) : tab === 'events' ? (
                     <EventsTab device={device} />
                 ) : tab === 'syslog' ? (

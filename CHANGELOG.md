@@ -13,6 +13,150 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Units: a device that is several boxes behind one address now has a Units tab, for FortiGate HA pairs
+  and HP / Aruba VSF chassis polled over SNMP by the server. It shows each unit's role, state and
+  uptime, the last failover, every cable of both firewalls (the standby's too, SNMP v1 / v2c only),
+  and which trunks would go down with each chassis.
+- Unit alerts (new condition `device_units`): a unit that is down or missing, the active unit
+  changing, a standby that couldn't take over (out of sync, or a cable or trunk lost), and the link
+  between chassis losing ports. A failover alert closes once every unit has been fine for a set time (an hour
+  unless changed), or when the first unit is active again. Trunk and port alerts caused by the same
+  unit are listed in the unit alert rather than sent on their own.
+- Trunk alerts (new condition `trunk_ports`): an alert when a trunk (LACP group or bond) has fewer
+  member ports up than expected, and a critical one when it has none left. A cable between two
+  devices My Mate watches is one alert, not two, and it names both ends: the devices, the trunks and
+  every member link with its state, and in formatted messages the maps each is on. The device,
+  trunk and map names there are links. If one end is paused, down, in maintenance or outside the policy, the other reports
+  it. The far end comes from the neighbour history (LLDP / CDP), or the trunk's map link. Trunks that have
+  never been up don't alert. The policy form lists what would fire right away.
+- Expected ports: a trunk that is meant to run on fewer ports than it has can be told so on its port
+  page (or from the trunk alert form, or `PATCH /api/interfaces/{interface}`). It then shows as up
+  instead of degraded, its spare port as "not connected", and it only alerts below that number.
+- Tables in an alert template now read properly in plain-text emails, Teams and Discord.
+- Baselines: every night My Mate works out each device's usual latency, latency floor, loss and
+  jitter over the last week, and each WAN port's usual speed and daily traffic peak over the last
+  30 days (a port is WAN when its description starts with "wan", "wan1", "WAN3 ..." and so on).
+  Nothing uses them yet: they are the groundwork for alerts that fire when a connection is worse
+  than it usually is. Run `mymate:baselines:build` to build them now; settings are under
+  `mymate.baselines` (`MYMATE_BASELINES_*`).
+- Port speed history: every time a port comes up at a different speed (1000 to 100 Mb/s, say),
+  My Mate records the old speed, the new one and when, in `interface_speed_changes`. A port that
+  reads no speed while it's down isn't counted as a change, so flapping ports don't fill it up,
+  and 1000 → down → 100 is recorded as one change. Existing ports start with their current speed.
+- Try an alert policy out before it notifies anyone: set `shadow` in a policy's params and its
+  alerts are recorded as usual but never sent, announced, or shown with the real alerts. List them
+  with `GET /api/alert-events?shadow=only`. An alert keeps the mode it started in. Alerts can also
+  now carry the numbers behind them, what the problem looks like, and the upstream alert they're
+  grouped under, for the connection health alerts to come.
+- Connection health alerts (new condition `connection_health`): an internet connection that's
+  worse than it usually is. It watches internet devices and devices with a port described "WAN...",
+  against each one's nightly baseline, and reports latency up (the fastest pings of the last
+  10 minutes well over their usual spread), loss (3% or more over the last hour and at least 10× the
+  usual, 5% is critical), flapping (went down 3 times in 30 minutes, however briefly) and a WAN port that
+  negotiated slower than it was in the last 30 days. Each alert says what it saw, the usual figures,
+  the WAN port's traffic and a likely cause: provider, saturated, path change, flapping or port
+  speed. Down devices are left to device-down policies, except that flapping is still counted while a
+  device is down, so a link that keeps dropping alerts even when the policy waits before it fires.
+  An alert that has fired stays open while its device is down: it can only recover once the device
+  is back.
+  The thresholds are policy settings. A new policy starts as a trial run, and the Alerts page has a
+  Trial run checkbox for any policy and lists what policies on trial would have sent.
+- Connection health alerts are grouped by upstream: when a device's upstream (its parent, or the
+  internet device it's linked to) is unhealthy too, its alert is listed under the upstream's alert,
+  which names it, instead of being sent on its own. A device with an upstream waits 20 minutes
+  (a policy setting) before it alerts alone, so an upstream that crosses the line a little later
+  still takes it in. If the upstream recovers and the device doesn't, the device's alert is sent
+  then. A router that gets worse while one of its internet connections is down is reported as a
+  failover (a paused connection doesn't count as down). The alert lists on the Alerts page fold grouped alerts into their root ("+2 behind it").
+- Connection health alerts have graphs: the graph button on an alert in the Recent or Trial runs
+  list opens small latency, packet loss and WAN traffic graphs, from three hours before the alert to
+  an hour after it cleared (live while it's firing). The breach is shaded, and the device's usual
+  latency and loss, the limits it was judged against and the port speed are drawn as lines. An
+  internet device's traffic is taken from the router port at the other end of its link. "Device
+  graphs" opens the device page's Graphs tab on the same stretch of time. The alert events API now
+  also gives each alert's `device_id` and `breach_started_at`.
+- Site health alerts (new condition `site_health`): problems inside a site, behind its router. It
+  watches switches, access points, servers and the rest, and reports a device that restarted twice
+  or more in 24 hours (restarts during a firmware upgrade don't count; devices that restart with
+  the switch above them are listed under its alert), an uplink that negotiated slower than it was
+  in the last 30 days, and a slow segment: a device and the devices behind it (or two or more
+  devices on one switch) that have slowed more than the rest of their site. A device that is slow
+  on its own, or a site whose WAN is full, isn't alerted: it goes on the new "Slow to answer" list on
+  the Alerts page (`GET /api/site-health/slow`). A site is the devices' Site, else everything behind
+  one router, else their address block (`MYMATE_SITE_BLOCK`: auto, a prefix length, or off). The
+  thresholds are policy settings; a new policy starts as a trial run held 30 minutes. As with
+  connection health, an alert doesn't recover while its device is down. The alert
+  graphs show these alerts too (latency for a slow segment, traffic for an uplink).
+
+### Fixed
+- A failover of a FortiGate pair is no longer recorded as a reboot, and no longer puts a spike in the
+  traffic graphs: each unit has counters and an uptime of its own.
+- Editing an alert policy no longer loses settings the form doesn't show. Saving an optical power
+  policy, for example, reset it to Rx, below, -25 dBm.
+- Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
+  which trunk, and a device's Ports tab lists them under it, with how many are up. A trunk that has
+  lost a member shows as degraded, with its speed against what it should be, instead of plain "up".
+  Read over SNMP from ifStackTable or the LAG MIB. A MikroTik only names its trunk members over SNMP
+  while they're up, so add a RouterOS login (a user group with the `api` policy) to see all of them;
+  without one the trunk says "maybe more". Devices polled by a remote agent don't show trunks yet.
+  Trunks that are down and have never been seen up (empty slots a UniFi switch always lists, bonds set
+  up ahead of time) are folded into one "not in use" row; one moves to the list the first time it comes
+  up, and stays there. An "Expand all" / "Collapse all" button opens or closes every trunk at once.
+  Two new migrations, on `interfaces`.
+- The device form's "RouterOS API credential (for OSPF)" is now "(alongside SNMP)" and says what it's
+  used for: OSPF, trunk members, the looking glass and syslog setup.
+- A Neighbors tab on the device page lists every LLDP / CDP / MNDP neighbour the device reports,
+  including phones, printers and other things that aren't My Mate devices, with our port, their
+  name, address and port, the My Mate device at the far end and whether that cable is already a
+  link or a suggestion. Neighbours keep a first and last seen time, and "Include neighbors no longer
+  seen" shows ones that have gone or moved port, for `MYMATE_NEIGHBOR_HISTORY_DAYS` (30 by default).
+  The tab also lists the MACs each port has learned, with an IP and device where one is known, and
+  the device's ARP cache. It shows when the tables were last read and, when part of a read fails
+  (eg a RouterOS user without permission for the bridge host table), which part and why. Restricted
+  operators don't get the tab.
+- `php artisan mymate:neighbors:report` lists every device whose neighbours are read (SNMP or the
+  RouterOS API, by this server or an agent) with its ping and polling state, when it was last read
+  cleanly, its neighbour, MAC table and ARP counts, any error, and a state (`ok`, `stale`,
+  `failing`, `down`, `never`), then a summary with the errors grouped. `--state` and `--method`
+  filter it, `--json` prints JSON, and `--fail-on=failing` exits 1 for monitoring. `--device`
+  shows one device in full; add `--read-now` to read it on the spot and see each table's result,
+  and `--save` to record that read as the loop would.
+- Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
+  parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
+  or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
+  subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
+  original one-line email until you pick a format. Paused devices aren't listed or counted as
+  dependents, since they never alert.
+- Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
+  placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
+  own version per alert kind and separate alert and recovery messages, with a live preview against
+  sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
+  alert is sent, the built-in one is used so the alert still goes out.
+- Graphs in alert emails. A Rich email shows latency and packet loss around the alert, and the
+  traffic on the port or link it's about (for a device, the link to its upstream, or else the port
+  described as its "wan"), with the alert shaded. They're inside the email, so there's nothing to
+  load from My Mate. Templates place them with `{% graph "latency" %}` and `{% graph "bandwidth" %}`,
+  with an optional window; Plain emails get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
+  DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
+- Better Teams alerts. A Teams transport now has a **Format**: *Detail card* (the message template as
+  a card, with a red or green title, the graphs, and its links as buttons) or *Summary card* (the
+  title, when and where, and two buttons). Teams limits a message to 28 KB, so the graphs are small,
+  and one that doesn't fit becomes a button.
+- Better Discord alerts. A Discord transport has the same two formats: *Detail card*, with a red or
+  green bar, full-size graphs and link buttons, and *Summary card*. An optional **Mention** pings a
+  role or `@here` for new alerts; nothing else in an alert can ping anyone. Discord alerts are now
+  sent from the queue, wait when Discord says it's busy, and are retried if it can't be reached.
+- Formatted alert emails are sent from the queue and retried if the mail server can't be reached.
+- A time zone for the times in formatted alert messages (Alerts → Templates).
+
+### Changed
+- Teams and Discord transports without a format now lead with the subject formatted emails use, such as
+  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
+  alert's message below it when that says more. When devices behind it were held back, the subject
+  counts them: "⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed", then
+  "✅ [RESOLVED] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up".
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

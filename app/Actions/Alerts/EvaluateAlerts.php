@@ -22,6 +22,7 @@ use App\Support\MaintenanceGuard;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -52,6 +53,9 @@ class EvaluateAlerts
      * @var array<int>|null
      */
     private ?array $scopeExcept = null;
+
+    /** The ports a unit alert speaks for in this pass. */
+    private ?UnitCover $cover = null;
 
     public function __construct(private SendAlert $sender) {}
 
@@ -87,6 +91,16 @@ class EvaluateAlerts
                 $claimed[$cond][$id] = true;
             }
         }
+
+        $this->cover = UnitCover::build(
+            $policies,
+            function (AlertPolicy $policy, Builder $query, string $column) use ($scopes): void {
+                $this->scopeExcept = $scopes[$policy->id]['except'];
+                $this->scopeQuery($query, $column, $scopes[$policy->id]['ids']);
+            },
+            fn (AlertPolicy $policy, int $deviceId): bool => $scopes[$policy->id]['ids'] === null && isset($claimed[self::claimBucket($policy)][$deviceId]),
+            $guard,
+        );
 
         foreach ($policies as $policy) {
             $suppress = $scopes[$policy->id]['ids'] === null
@@ -131,7 +145,7 @@ class EvaluateAlerts
     {
         $this->stillDown = [];
         $this->scopeExcept = $scope['except'];
-        $active = $this->activeConditions($policy, $scope['ids']);
+        $active = $this->activeConditions($policy, $scope['ids'], $guard, $suppressDeviceIds);
         if ($suppressDeviceIds !== []) {
             $active = $this->dropClaimedDevices($active, $suppressDeviceIds);
         }
@@ -141,6 +155,9 @@ class EvaluateAlerts
         // the original behaviour.
         $durationMin = max(0, (int) ($policy->params['duration_minutes'] ?? 0));
         $notifyRecovery = (bool) ($policy->params['notify_recovery'] ?? true);
+        // A policy on trial records its events as shadow events: same lifecycle, never delivered,
+        // announced or listed with the real alerts. An event keeps the mode it started in.
+        $shadow = (bool) ($policy->params['shadow'] ?? false);
         if ($policy->condition === AlertCondition::SyslogMatch) {
             // A syslog rule has its own burst settings (min_count, quiet_minutes) instead of the
             // sustained gate, and a log line going quiet isn't news unless asked for.
@@ -151,10 +168,23 @@ class EvaluateAlerts
         // Open events: `pending` = breaching but not yet sustained; `firing` = notified and
         // still (or recently) active; `resolving` = condition cleared, waiting out the
         // recovery window before it's treated as a real recovery.
-        $open = AlertEvent::where('alert_policy_id', $policy->id)
+        $open = AlertEvent::withShadow()->where('alert_policy_id', $policy->id)
             ->whereIn('status', ['pending', 'firing', 'resolving'])->get()->keyBy('dedupe_key');
 
-        foreach ($active as $key => $message) {
+        // An alert grouped under a bigger one upstream (connection_health) is recorded and linked
+        // to it, but not sent on its own: the root alert speaks for it. Roots are handled first so
+        // their events exist by the time the alerts under them look for them.
+        $active = array_map(ActiveAlert::from(...), $active);
+        if ($policy->condition === AlertCondition::InterfaceDown) {
+            $active = $this->leaveToUnits($active, $open);
+        }
+        $roots = array_filter($active, fn (ActiveAlert $a) => $a->rootKey === null);
+        $active = $roots + array_diff_key($active, $roots);
+
+        foreach ($active as $key => $alert) {
+            $message = $alert->message;
+            $evidence = $alert->evidenceOrNull();
+            $cause = $alert->cause;
             // Maintenance window: freeze this device's alerts - don't fire or promote while
             // it's suppressed (its existing events, if any, stay as they are).
             if ($this->coveredByMaintenance($key, $guard)) {
@@ -162,47 +192,75 @@ class EvaluateAlerts
             }
 
             $event = $open->get($key);
+            $rootId = $alert->rootKey === null ? null : $open->get($alert->rootKey)?->id;
+            $grouped = $rootId !== null;
+            $hold = max($durationMin, $alert->holdMinutes);
 
             if ($event === null) {
                 // First sighting of this breach.
-                if ($durationMin === 0) {
+                if ($hold === 0) {
                     $fired = AlertEvent::create([
                         'alert_policy_id' => $policy->id,
                         'dedupe_key' => $key,
                         'status' => 'firing',
                         'message' => $message,
+                        'evidence' => $evidence,
+                        'cause' => $cause,
+                        'root_event_id' => $rootId,
+                        'shadow' => $shadow,
                         'breach_started_at' => now(),
                         'fired_at' => now(),
                     ]);
-                    $this->sender->send($policy, $fired);
+                    if (! $grouped) {
+                        $this->sender->send($policy, $fired);
+                    }
+                    $open->put($key, $fired);
                 } else {
                     // Start the clock - don't notify yet.
-                    AlertEvent::create([
+                    $open->put($key, AlertEvent::create([
                         'alert_policy_id' => $policy->id,
                         'dedupe_key' => $key,
                         'status' => 'pending',
                         'message' => $message,
+                        'evidence' => $evidence,
+                        'cause' => $cause,
+                        'root_event_id' => $rootId,
+                        'shadow' => $shadow,
                         'breach_started_at' => now(),
-                    ]);
+                    ]));
                 }
 
                 continue;
             }
 
+            // The alert upstream cleared (or never fired) while this one goes on: it's news now.
+            $detached = $event->root_event_id !== null && ! $grouped;
+            if ($event->root_event_id !== $rootId) {
+                $event->update(['root_event_id' => $rootId]);
+            }
+
             // Sustained long enough -> promote pending to firing + notify.
             if ($event->status === 'pending'
                 && $event->breach_started_at !== null
-                && $event->breach_started_at->copy()->addMinutes($durationMin)->isPast()) {
-                $event->update(['status' => 'firing', 'message' => $message, 'fired_at' => now()]);
-                $this->sender->send($policy, $event);
+                && $event->breach_started_at->copy()->addMinutes($hold)->isPast()) {
+                // The numbers as they are when it fires are the ones the notification states.
+                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'fired_at' => now()]);
+                if (! $grouped) {
+                    $this->sender->send($policy, $event);
+                }
             } elseif ($event->status === 'resolving') {
                 // Re-breached before the recovery window elapsed - it never really recovered.
                 // Revert to firing; no new down notification (dedupe - same ongoing outage)
                 // and no recovery notification (it didn't actually resolve).
-                $event->update(['status' => 'firing', 'message' => $message, 'recovery_started_at' => null]);
+                $event->update(['status' => 'firing', 'message' => $message, 'evidence' => $evidence, 'cause' => $cause, 'recovery_started_at' => null]);
+            } elseif ($event->status === 'firing' && $detached && ! $event->delivered) {
+                $event->update(['message' => $message, 'evidence' => $evidence, 'cause' => $cause]);
+                $this->sender->send($policy, $event);
             }
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
         }
+
+        $unreadable = $this->downAndUnjudged($policy, $open->diffKeys($active)->keys()->all(), $scope['ids'], $suppressDeviceIds);
 
         // Conditions that cleared. A `pending` event never fired, so it's just dropped -
         // no down message, no recovery message for a blip that was too short to count.
@@ -228,10 +286,19 @@ class EvaluateAlerts
 
                 continue;
             }
+            // Its device is down, so the check has nothing to go on: not a recovery. The recovery
+            // window starts once the device is back.
+            if (isset($unreadable[$key])) {
+                if ($event->status === 'resolving') {
+                    $event->update(['status' => 'firing', 'recovery_started_at' => null]);
+                }
+
+                continue;
+            }
             if ($event->status === 'firing') {
                 if ($durationMin === 0) {
                     $event->update(['status' => 'resolved', 'resolved_at' => now()]);
-                    if ($notifyRecovery) {
+                    if ($notifyRecovery && self::wasSentAlone($event)) {
                         $this->sender->sendRecovery($policy, $event);
                     }
                 } else {
@@ -245,7 +312,7 @@ class EvaluateAlerts
             if ($event->recovery_started_at !== null
                 && $event->recovery_started_at->copy()->addMinutes($durationMin)->isPast()) {
                 $event->update(['status' => 'resolved', 'resolved_at' => now()]);
-                if ($notifyRecovery) {
+                if ($notifyRecovery && self::wasSentAlone($event)) {
                     $this->sender->sendRecovery($policy, $event);
                 }
             }
@@ -254,10 +321,90 @@ class EvaluateAlerts
     }
 
     /**
-     * @param  array<int>|null  $scope  targeting: null = fleet-wide, else the in-scope device ids
-     * @return array<string, string> dedupe_key => human message
+     * Port alerts without the ports a unit alert speaks for. One that was already sent stays open.
+     *
+     * @param  array<string, ActiveAlert>  $active
+     * @param  Collection<string, AlertEvent>  $open
+     * @return array<string, ActiveAlert>
      */
-    private function activeConditions(AlertPolicy $policy, ?array $scope): array
+    private function leaveToUnits(array $active, Collection $open): array
+    {
+        foreach ($active as $key => $alert) {
+            if (preg_match('/:iface:(\d+)$/', $key, $m) !== 1 || ($open->has($key) && $open->get($key)->status !== 'pending')) {
+                continue;
+            }
+            if ($this->cover?->takes((int) $m[1])) {
+                unset($active[$key]);
+            } elseif ($this->cover?->watches((int) $m[1])) {
+                $active[$key] = $alert->with(['holdMinutes' => 1]);
+            }
+        }
+
+        return $active;
+    }
+
+    /**
+     * Of these cleared alerts, the ones that only cleared because their device is down. The health
+     * conditions don't judge a down device's latency, loss, port speeds or restarts, so silence from
+     * them means "can't tell", not "recovered". A paused device, or one the policy no longer covers,
+     * isn't held: nothing would ever close its alert.
+     *
+     * @param  list<string>  $keys  dedupe keys of the open events that aren't active any more
+     * @param  array<int>|null  $scope  the in-scope device ids, null = every device
+     * @param  array<int, bool>  $claimed  device ids a narrower policy owns
+     * @return array<string, true>
+     */
+    private function downAndUnjudged(AlertPolicy $policy, array $keys, ?array $scope, array $claimed): array
+    {
+        if (! in_array($policy->condition, [AlertCondition::ConnectionHealth, AlertCondition::SiteHealth, AlertCondition::TrunkPorts, AlertCondition::DeviceUnits], true)) {
+            return [];
+        }
+        $inScope = $scope === null ? null : array_flip($scope);
+        $deviceIds = [];
+        foreach ($keys as $key) {
+            if (preg_match('/^device:(\d+):/', $key, $m) !== 1) {
+                continue;
+            }
+            $id = (int) $m[1];
+            if (! isset($claimed[$id]) && ($inScope === null || isset($inScope[$id]))) {
+                $deviceIds[$key] = $id;
+            }
+        }
+        if ($deviceIds === []) {
+            return [];
+        }
+        $down = Device::query()->toBase()
+            ->whereIntegerInRaw('id', array_unique($deviceIds))
+            ->where('status', DeviceStatus::Down->value)
+            ->get(['id', 'monitored'])
+            ->filter(fn ($d) => Device::countsAsLive((bool) $d->monitored))
+            ->pluck('id')->flip();
+
+        return array_map(fn () => true, array_filter($deviceIds, fn (int $id) => $down->has($id)));
+    }
+
+    /**
+     * Whether an event was announced on its own, so its recovery should be too. One that only ever
+     * sat under an upstream alert was never sent, and its recovery isn't news either.
+     */
+    private static function wasSentAlone(AlertEvent $event): bool
+    {
+        // A trunk that lost a port, then its last one, and got them all back: one recovery, for the
+        // trunk being down.
+        if ($event->root_event_id !== null && preg_match('/:trunk$/', $event->dedupe_key) === 1
+            && AlertEvent::withShadow()->find($event->root_event_id)?->delivered) {
+            return false;
+        }
+
+        return $event->root_event_id === null || $event->delivered;
+    }
+
+    /**
+     * @param  array<int>|null  $scope  targeting: null = fleet-wide, else the in-scope device ids
+     * @param  array<int, bool>  $claimed  device ids a narrower policy owns
+     * @return array<string, string|ActiveAlert> dedupe_key => human message, or message + evidence + cause
+     */
+    private function activeConditions(AlertPolicy $policy, ?array $scope, MaintenanceGuard $guard, array $claimed): array
     {
         return match ($policy->condition) {
             // Dependency suppression is on by default - opt out per policy.
@@ -267,6 +414,17 @@ class EvaluateAlerts
                 ? $this->lowThroughputInterfaces((float) ($policy->params['threshold'] ?? 1), $scope, InterfaceFilter::fromParams($policy->params ?? []))
                 : $this->lowThroughput((float) ($policy->params['threshold'] ?? 1), $scope),
             AlertCondition::InterfaceDown => $this->interfacesDown($scope, InterfaceFilter::fromParams($policy->params ?? [])),
+            AlertCondition::TrunkPorts => app(TrunkAlerts::class)(
+                $policy,
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+                $claimed,
+                fn (int $deviceId): bool => $guard->covers($deviceId),
+                $this->cover,
+            ),
+            AlertCondition::DeviceUnits => app(UnitAlerts::class)(
+                $policy,
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+            ),
             AlertCondition::UpgradeFailed => $this->failedUpgrades($scope),
             // Discovery candidates aren't devices yet -> device-scope doesn't apply; always fleet-wide.
             AlertCondition::NewDiscovery => $this->newCandidates(),
@@ -284,6 +442,14 @@ class EvaluateAlerts
             AlertCondition::OpticalPower => $this->opticalPower($policy->params ?? [], $scope),
             AlertCondition::PollFailed => $this->failedPolls($scope),
             AlertCondition::SyslogMatch => $this->syslogMatches($policy, $scope),
+            AlertCondition::ConnectionHealth => app(ConnectionHealth::class)(
+                $policy->params ?? [],
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+            ),
+            AlertCondition::SiteHealth => app(SiteHealth::class)(
+                $policy->params ?? [],
+                fn (Builder $query, string $column) => $this->scopeQuery($query, $column, $scope),
+            ),
         };
     }
 
@@ -488,9 +654,9 @@ class EvaluateAlerts
      * entries (`device:{id}...`) are affected; link/discovery keys have no single owning device
      * and are left untouched.
      *
-     * @param  array<string, string>  $active
+     * @param  array<string, string|ActiveAlert>  $active
      * @param  array<int, bool>  $claimed
-     * @return array<string, string>
+     * @return array<string, string|ActiveAlert>
      */
     private function dropClaimedDevices(array $active, array $claimed): array
     {

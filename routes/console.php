@@ -23,6 +23,12 @@ Schedule::job(new ManageHistoryPartitionsJob)->daily()->name('history-partitions
 Schedule::command('mymate:history:rollup')->everyFiveMinutes()->name('history-rollup')
     ->withoutOverlapping(15)->runInBackground();
 
+// Baselines: each device's usual latency/loss and each WAN port's usual speed and traffic peak,
+// for the connection health alerts. Once a day is plenty, a baseline covers a week; the default
+// time is off-peak for a US fleet (config mymate.baselines.at, server time).
+Schedule::command('mymate:baselines:build')->dailyAt((string) config('mymate.baselines.at', '09:15'))
+    ->name('baselines')->withoutOverlapping(30)->runInBackground();
+
 // Device config backups: nightly, fan out one backup job per
 // backup-enabled device onto the isolated `backup` queue (the SSH capture runs in the
 // Rusted sidecar). Off-peak so a slow fleet-wide sweep doesn't compete with the day.

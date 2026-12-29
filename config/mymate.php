@@ -6,6 +6,15 @@ return [
     // to reroute without touching code. See App\Support\EngineLog + config/logging.php.
     'log_channel' => env('MYMATE_LOG_CHANNEL', 'mymate'),
 
+    // Graphs in alert emails.
+    'alert_graphs' => [
+        // Path to the resvg binary that turns them into PNG. Null = auto-detect (/usr/local/bin,
+        // /usr/bin). Without it, emails link to the graphs instead.
+        'resvg' => env('MYMATE_RESVG_PATH'),
+        // The most graphs drawn per minute. In a large outage the emails after that link to them.
+        'per_minute' => (int) env('MYMATE_ALERT_GRAPHS_PER_MINUTE', 60),
+    ],
+
     // Up/down loop (fping). interval in seconds; timeout in ms.
     'ping' => [
         // Path to the fping >=5.5 binary. Null = auto-detect (common sbin/bin locations, then
@@ -151,6 +160,25 @@ return [
         ],
     ],
 
+    // Devices that are several boxes behind one address (UnitReader): which makes can be, by
+    // sysObjectID, and where each one lists its units.
+    'units' => [
+        'object_ids' => [
+            '1.3.6.1.4.1.12356.101' => 'ha',          // FortiGate
+            '1.3.6.1.4.1.11.2.3.7' => 'chassis',      // HP / Aruba switches: one is under .11, a VSF stack under .8
+        ],
+        'fortigate' => [
+            'mode' => '.1.3.6.1.4.1.12356.101.13.1.1.0',   // fgHaSystemMode: 1 standalone, 2 active-active, 3 active-passive
+            'units' => '.1.3.6.1.4.1.12356.101.13.2.1.1',  // fgHaStatsEntry
+            'serial' => '.1.3.6.1.4.1.12356.100.1.1.1.0',  // fnSysSerial, of whichever unit answers
+        ],
+        'vsf' => [ // HP-VSF-VC-MIB
+            'topology' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.1.4.0',
+            'members' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.3.1',
+            'port_status' => '.1.3.6.1.4.1.11.2.14.11.5.1.116.1.5.1.1', // by ifIndex, 1 = up
+        ],
+    ],
+
     // SNMP throughput driver. Short timeout so a filtered port fails fast.
     'snmp' => [
         'timeout_us' => (int) env('MYMATE_SNMP_TIMEOUT_US', 1_000_000), // 1s
@@ -162,6 +190,10 @@ return [
         'oids' => [
             'if_descr' => '.1.3.6.1.2.1.2.2.1.2',
             'if_name' => '.1.3.6.1.2.1.31.1.1.1.1',
+            // Trunk members, read at discovery (App\Services\Trunks\TrunkReader).
+            'if_type' => '.1.3.6.1.2.1.2.2.1.3',
+            'if_stack_status' => '.1.3.6.1.2.1.31.1.2.1.3', // index higher.lower ifIndex
+            'lag_port_attached' => '.1.2.840.10006.300.43.1.2.1.1.13', // dot3adAggPortAttachedAggID
             'if_alias' => '.1.3.6.1.2.1.31.1.1.1.18', // operator-set port description (ifAlias)
             'if_high_speed' => '.1.3.6.1.2.1.31.1.1.1.15',
             'if_hc_in_octets' => '.1.3.6.1.2.1.31.1.1.1.6',
@@ -227,6 +259,10 @@ return [
         'mac_timeout' => (int) env('MYMATE_NEIGHBORS_MAC_TIMEOUT', 15), // seconds
         'mac_retries' => (int) env('MYMATE_NEIGHBORS_MAC_RETRIES', 1),
         'budget' => (int) env('MYMATE_NEIGHBORS_BUDGET', 45), // seconds
+        // Neighbour history: the device page's Neighbors tab keeps every LLDP / CDP / MNDP neighbour a
+        // device reports, with when it was first and last seen. One no longer reported is kept this many
+        // days, so a moved or unplugged cable stays visible for a while; 0 keeps them forever.
+        'history_days' => max(0, (int) env('MYMATE_NEIGHBOR_HISTORY_DAYS', 30)),
     ],
 
     // Site-to-site backhaul liveness (GitHub #94). A link's state is derived from its bound
@@ -577,6 +613,33 @@ return [
             // after an upgrade or downtime simply continues on the following runs.
             'budget' => (int) env('MYMATE_HISTORY_ROLLUP_BUDGET', 240),
         ],
+    ],
+
+    // Baselines: each device's and each WAN port's usual figures, rebuilt nightly by
+    // `mymate:baselines:build`. The connection health alerts compare live windows with them.
+    'baselines' => [
+        // Server time to rebuild at (HH:MM). Off-peak for the fleet; the run itself is ~20 s.
+        'at' => env('MYMATE_BASELINES_AT', '09:15'),
+        // Days of raw ping samples a device baseline covers. Needs to fit in history.retention_days.
+        'days' => (int) env('MYMATE_BASELINES_DAYS', 7),
+        // Answered ping sweeps a device needs in that window to get a baseline (1440 = a day of
+        // one-minute samples), so a device added yesterday isn't judged against an afternoon.
+        'min_samples' => (int) env('MYMATE_BASELINES_MIN_SAMPLES', 1440),
+        // Days of hourly traffic rollup a WAN port's daily peak covers, and the fewest days with
+        // traffic data it needs.
+        'peak_days' => (int) env('MYMATE_BASELINES_PEAK_DAYS', 30),
+        'min_peak_days' => (int) env('MYMATE_BASELINES_MIN_PEAK_DAYS', 3),
+        // A port is a WAN port when its description matches this (Postgres regex, case-insensitive):
+        // "wan", "WAN - isp1 - Spectrum", "wan2 - metronet", "WAN3 (DHCP)" all match; "wanted" doesn't.
+        'wan_pattern' => env('MYMATE_BASELINES_WAN_PATTERN', '^\s*wan[0-9]*([^[:alnum:]]|$)'),
+    ],
+
+    // Site health alerts (site_health): which devices count as one site. A device's Site comes
+    // first, then topology (everything behind one router), then this address block guess for
+    // devices topology doesn't place: auto (10.N.x.x for 10/8, a.b.c.x otherwise), a prefix
+    // length (16, 24 ...), or off.
+    'site_health' => [
+        'block' => env('MYMATE_SITE_BLOCK', 'auto'),
     ],
 
     // Syslog receiver (FR-41, see SYSLOG.md). The `mymate:syslog` daemon reads these at start.

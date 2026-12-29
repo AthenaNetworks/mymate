@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
-import type { AlertTransport, TransportType } from '../../../types';
+import type { AlertTransport, MessageFormat, MessageOptions, TransportType } from '../../../types';
 
 const transportsKey = ['alert-transports'] as const;
 
@@ -26,6 +26,9 @@ export interface AlertTransportInput {
     nocgenie_token?: string;
     nocgenie_url?: string;
     enabled?: boolean;
+    format?: MessageFormat | null;
+    alert_template_id?: number | null;
+    message_options?: MessageOptions | null;
 }
 
 export function useSaveAlertTransport() {

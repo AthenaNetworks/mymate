@@ -4,6 +4,7 @@ namespace App\Actions\Polling;
 
 use App\Events\DeviceRebooted;
 use App\Models\Device;
+use App\Models\DeviceFailover;
 use App\Services\Polling\DeviceMetrics;
 use App\Support\EngineLog;
 use App\Support\LiveBroadcast;
@@ -41,7 +42,7 @@ class RecordDeviceResources
         }
 
         if ($m->uptimeSeconds !== null) {
-            if (self::rebooted($device->uptime_seconds, $device->uptime_at, $m->uptimeSeconds, $now)) {
+            if (self::rebooted($device->uptime_seconds, $device->uptime_at, $m->uptimeSeconds, $now) && ! self::otherUnit($device)) {
                 self::recordReboot($device, $m->uptimeSeconds, $now);
             }
             $attrs['uptime_seconds'] = $m->uptimeSeconds;
@@ -78,6 +79,13 @@ class RecordDeviceResources
 
         // live too (map toast, device page timeline), whether or not the row made it
         LiveBroadcast::send(new DeviceRebooted($device, $booted->toIso8601String(), $device->uptime_seconds));
+    }
+
+    /** Whether another unit of a pair or stack took over since the last reading: the uptime is that one's. */
+    private static function otherUnit(Device $device): bool
+    {
+        return $device->units_kind !== null && $device->uptime_at !== null
+            && DeviceFailover::where('device_id', $device->id)->where('at', '>=', $device->uptime_at->copy()->subMinute())->exists();
     }
 
     /**

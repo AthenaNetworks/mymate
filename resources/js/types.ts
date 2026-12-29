@@ -98,7 +98,7 @@ export interface Device {
     geo_inherited: boolean;
     credential_id: number | null;
     ssh_credential_id: number | null; // dedicated SSH cred for backups (separate from poll cred)
-    routeros_credential_id: number | null; // optional RouterOS-API cred for OSPF reads on SNMP devices
+    routeros_credential_id: number | null; // optional RouterOS-API cred beside SNMP (OSPF, trunk members, looking glass, syslog setup)
     agent_id: number | null;
     // NOC-console metadata.
     device_type: DeviceType;
@@ -111,6 +111,7 @@ export interface Device {
     vendor: string | null;
     model: string | null;
     serial: string | null;
+    units_kind?: 'ha' | 'chassis' | null; // several boxes behind this one address
     cpu: string | null;
     ram_bytes: number | null;
     arch: string | null;
@@ -263,6 +264,13 @@ export interface NetworkInterface {
     errors_out?: number | null;
     discards_in?: number | null;
     discards_out?: number | null;
+    // Trunks (LACP groups, bonds): whether this is one, whether its member list can be trusted to
+    // include members that are down, and the trunk this port is in.
+    is_aggregate?: boolean;
+    members_complete?: boolean | null;
+    aggregate_interface_id?: number | null;
+    trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
+    expected_members?: number | null; // how many members should be up, null = all of them
 }
 
 export interface Link {
@@ -496,7 +504,11 @@ export type AlertConditionType =
     | 'agent_down'
     | 'optical_power'
     | 'poll_failed'
-    | 'syslog_match';
+    | 'syslog_match'
+    | 'connection_health'
+    | 'site_health'
+    | 'trunk_ports'
+    | 'device_units';
 
 // Service probes (GitHub #19): HTTP/TCP checks attached to a device.
 export type ProbeKind = 'http' | 'tcp';
@@ -629,6 +641,22 @@ export interface AlertScope {
     exclude?: ScopeRule;
 }
 
+/** What a trunk_ports policy would report right now (POST /alert-policies/trunk-preview). */
+export interface TrunkAlertPreview {
+    watched: number; // trunks in use that it covers
+    faults: {
+        interface_id: number;
+        name: string;
+        description: string | null;
+        device_id: number;
+        device_name: string;
+        up: number;
+        total: number;
+        expected: number;
+        level: 'warning' | 'critical';
+    }[];
+}
+
 /** What a scope covers right now (POST /scopes/preview). */
 export interface ScopePreview {
     all: boolean;
@@ -710,6 +738,26 @@ export interface AlertPolicyParams {
     min_count?: number;
     quiet_minutes?: number;
     notify_recovery?: boolean;
+    // Trial run: record the alerts as shadow events, deliver nothing.
+    shadow?: boolean;
+    // connection_health: how far above usual counts.
+    latency_margin_ms?: number;
+    latency_margin_pct?: number;
+    latency_ratio?: number;
+    loss_pct?: number;
+    loss_critical_pct?: number;
+    loss_ratio?: number;
+    flap_drops?: number;
+    upstream_grace_minutes?: number;
+    // device_units: what to tell about (all of it unless false), and how long every unit must be
+    // fine before a failover closes. 0 = when the first unit is active again.
+    units?: Partial<Record<'down' | 'change' | 'standby' | 'link', boolean>>;
+    failover_close_minutes?: number;
+    // site_health: restarts that count, and how much slower than the rest of the site.
+    restart_count?: number;
+    restart_hours?: number;
+    segment_margin_ms?: number;
+    segment_margin_pct?: number;
 }
 
 export interface AlertPolicy {
@@ -738,11 +786,47 @@ export interface ScopeCoverage {
 
 export type TransportType = 'email' | 'slack' | 'teams' | 'messenger' | 'webhook' | 'discord' | 'telegram' | 'pagerduty' | 'nocgenie';
 
+/** Email has short, plain and rich; Teams and Discord have card and summary. */
+export type MessageFormat = 'short' | 'plain' | 'rich' | 'card' | 'summary';
+
+export interface MessageOptions {
+    short_max_length?: number | null;
+    empty_subject?: boolean;
+    /** Discord: who a new alert pings, `here` or a role's id. */
+    mention?: string | null;
+}
+
 export interface AlertTransport {
     id: number;
     name: string;
     type: TransportType;
     enabled: boolean;
+    /** Email, Teams and Discord only; null sends the one-line message. */
+    format: MessageFormat | null;
+    /** null uses the built-in template. */
+    alert_template_id: number | null;
+    message_options: MessageOptions | null;
+}
+
+/** One message: a one-line subject and short line (plain text) and a Markdown body, all Liquid. */
+export interface AlertTemplatePart {
+    subject: string;
+    body: string;
+    short: string;
+}
+
+/** `general` is always there; a version keyed by an alert condition replaces it for that kind. */
+export interface AlertTemplateContent {
+    versions: Partial<Record<'general' | AlertConditionType, { alert: AlertTemplatePart; recovery: AlertTemplatePart }>>;
+}
+
+export interface AlertTemplate {
+    id: number;
+    name: string;
+    description: string | null;
+    content: AlertTemplateContent;
+    transports_count: number;
+    updated_at: string | null;
 }
 
 export interface AlertEvent {
@@ -751,8 +835,14 @@ export interface AlertEvent {
     policy_name: string | null;
     condition: string | null;
     status: 'firing' | 'resolved';
+    device_id: number | null; // the device the alert is about; null for agents and the like
     message: string;
+    cause: string | null; // e.g. provider, saturated, path_change, flapping, port_speed, failover
+    evidence: Record<string, unknown> | null; // the numbers behind the alert, for its graphs
+    root_event_id: number | null; // the upstream alert this one is grouped under
+    shadow: boolean; // recorded by a policy on trial, never delivered
     delivered: boolean;
+    breach_started_at: string | null;
     fired_at: string;
     resolved_at: string | null;
     acknowledged_at: string | null;

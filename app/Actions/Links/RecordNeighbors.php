@@ -3,6 +3,7 @@
 namespace App\Actions\Links;
 
 use App\Models\Device;
+use App\Models\DeviceUnit;
 use App\Models\Link;
 use App\Models\LinkSuggestion;
 use App\Models\NetworkInterface;
@@ -10,6 +11,7 @@ use App\Services\Neighbors\Neighbor;
 use App\Services\Neighbors\NeighborTables;
 use App\Support\EngineLog;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Turn one device's neighbour tables into link suggestions (GitHub #85). Never draws a link: a
@@ -28,6 +30,9 @@ use Illuminate\Support\Collection;
  *
  * A neighbour that isn't a My Mate device, or a cable an existing link already covers, is skipped.
  * Each LAG member is its own suggestion, since each is its own cable.
+ *
+ * Every neighbour, matched or not, is also kept as history for the device page's Neighbors tab
+ * (RecordNeighborSightings), along with when LLDP and CDP were last read in full.
  */
 class RecordNeighbors
 {
@@ -37,7 +42,7 @@ class RecordNeighbors
     /** @var array<int, Collection<int, NetworkInterface>> */
     private array $interfaces = [];
 
-    public function __construct(private RecordMacTables $macTables) {}
+    public function __construct(private RecordMacTables $macTables, private RecordNeighborSightings $sightings) {}
 
     /** @return int how many suggestions were added or refreshed */
     public function __invoke(Device $device, NeighborTables $tables): int
@@ -51,9 +56,22 @@ class RecordNeighbors
         $this->recordError($device, $tables->errorSummary());
 
         $n = 0;
+        $seen = [];
         foreach ($tables->parse() as $neighbor) {
-            $n += $this->record($device, $neighbor) ? 1 : 0;
+            $local = $this->localInterface($device->id, $neighbor);
+            $remote = $this->remoteDevice($neighbor);
+            if ($remote !== null && $remote->id === $device->id) {
+                $remote = null; // hearing itself (a loop, or two ports bridged) - not a neighbour
+            }
+            if ($remote !== null) {
+                $far = $this->port($this->interfacesOf($remote->id), $neighbor->remotePorts);
+                $n += $this->suggest($device->id, $local, $remote->id, $far, $neighbor->protocol) ? 1 : 0;
+            }
+            // One unit of a pair is known by its own name. That's remembered with the cable, but not
+            // suggested as a link: the pair's port is drawn once.
+            $seen[] = ['neighbor' => $neighbor, 'interface_id' => $local, 'remote_device_id' => $remote?->id ?? $this->unitOf($device, $neighbor)];
         }
+        ($this->sightings)($device, $seen, $tables);
 
         LinkSuggestion::where('status', 'new')->where('last_seen_at', '<', now()->subDays(self::STALE_DAYS))->delete();
 
@@ -76,19 +94,6 @@ class RecordNeighbors
             EngineLog::warning('neighbors: read incomplete', ['device_id' => $device->id, 'ip' => $device->mgmt_ip, 'error' => $why]);
         }
         $device->forceFill(['neighbor_error' => $why])->save();
-    }
-
-    private function record(Device $device, Neighbor $nb): bool
-    {
-        $remote = $this->remoteDevice($nb);
-        if ($remote === null || $remote->id === $device->id) {
-            return false;
-        }
-
-        $local = $this->localInterface($device->id, $nb);
-        $far = $this->port($this->interfacesOf($remote->id), $nb->remotePorts);
-
-        return $this->suggest($device->id, $local, $remote->id, $far, $nb->protocol);
     }
 
     /**
@@ -195,6 +200,21 @@ class RecordNeighbors
         return null;
     }
 
+    /** The device an HA unit belongs to, when the neighbour goes by one's name or serial. */
+    private function unitOf(Device $device, Neighbor $nb): ?int
+    {
+        $names = array_values(array_filter([$nb->remoteName, $nb->remoteChassis], fn (?string $n) => $n !== null && trim($n) !== ''));
+        if ($names === []) {
+            return null;
+        }
+        $names = array_map(fn (string $n) => strtolower(trim($n)), $names);
+        $ids = DeviceUnit::whereIn('device_id', Device::withoutGlobalScopes()->where('units_kind', 'ha')->where('id', '!=', $device->id)->select('id'))
+            ->where(fn ($q) => $q->whereIn(DB::raw('lower(name)'), $names)->orWhereIn(DB::raw('lower(serial)'), $names))
+            ->distinct()->limit(2)->pluck('device_id');
+
+        return $ids->count() === 1 ? $ids[0] : null;
+    }
+
     private function localInterface(int $deviceId, Neighbor $nb): ?int
     {
         $ifaces = $this->interfacesOf($deviceId);
@@ -214,7 +234,7 @@ class RecordNeighbors
      * @param  Collection<int, NetworkInterface>  $ifaces
      * @param  list<string>  $names
      */
-    private function port(Collection $ifaces, array $names): ?int
+    public static function port(Collection $ifaces, array $names): ?int
     {
         foreach ($names as $name) {
             $want = strtolower($name);

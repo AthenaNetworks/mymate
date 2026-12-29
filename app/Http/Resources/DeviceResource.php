@@ -58,6 +58,8 @@ class DeviceResource extends JsonResource
             'vendor' => $this->vendor,
             'model' => $this->model,
             'serial' => $this->serial,
+            // Several boxes behind this one address: 'ha' (a firewall pair) or 'chassis'. Null = one box.
+            'units_kind' => $this->units_kind,
             'cpu' => $this->cpu,
             'ram_bytes' => $this->ram_bytes,
             'arch' => $this->arch,

@@ -11,9 +11,11 @@ use App\Services\Polling\PortStats;
 use App\Services\Polling\PortStatsDriver;
 use App\Services\Polling\RateCalculator;
 use App\Services\Polling\ThroughputDriverFactory;
+use App\Services\Units\UnitReader;
 use App\Support\EngineLog;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Compute one device's throughput tick (pure-ish: SNMP read + math, no persistence
@@ -29,17 +31,24 @@ class PollDeviceInterfaces
     public function __construct(
         private ThroughputDriverFactory $drivers,
         private RateCalculator $rates,
+        private UnitReader $units,
     ) {}
 
     public function __invoke(Device $device): ?DevicePollResult
     {
         $driver = $this->drivers->for($device);
+        // An HA pair answers with whichever unit is active, and each has counters of its own.
+        $before = $device->units_kind === 'ha' ? $this->units->answering($device) : null;
         $readings = $driver->sample($device);
         if ($readings === []) {
             return null;
         }
 
         $interfaces = $device->interfaces()->get()->keyBy('if_index');
+        if ($device->units_kind === 'ha' && $this->otherUnit($device, $before)) {
+            // Another unit's counters say nothing next to the last ones: start over from these.
+            $interfaces->each(fn (NetworkInterface $i) => $i->forceFill(['last_in' => null, 'last_out' => null, 'last_ts' => null, 'port_counters' => null]));
+        }
         $now = now()->format('Y-m-d H:i:s');
         $rows = [];
         $frames = [];
@@ -140,6 +149,9 @@ class PollDeviceInterfaces
                 'bps_out' => $bpsOut === null ? null : (int) round($bpsOut),
                 // Per-port up/down from ifOperStatus; null when the driver didn't report it.
                 'oper_status' => $sample->operUp === null ? null : ($sample->operUp ? 'up' : 'down'),
+                // A trunk counts as in use from the first time it's seen up, and stays so.
+                'trunk_seen_up_at' => $iface->trunk_seen_up_at?->format('Y-m-d H:i:s')
+                    ?? ($iface->is_aggregate && $sample->operUp === true ? $now : null),
                 // Latest port rates (per second). Carried over unchanged on a tick that didn't
                 // read counters, so the upsert never blanks them between port-stats reads.
                 ...$port,
@@ -176,6 +188,23 @@ class PollDeviceInterfaces
             frames: $frames,
             history: $history,
         );
+    }
+
+    /** Whether these counters are, or may be, from another unit than the last ones. */
+    private function otherUnit(Device $device, ?string $before): bool
+    {
+        if ($before === null) {
+            return false; // it didn't say; nothing to go by
+        }
+        // Asked again after the read: a failover in between leaves the reading half and half, and
+        // no unit's to compare the next one with.
+        $unit = ($this->units->answering($device) ?? $before) === $before ? $before : '';
+        $known = $device->counters_unit;
+        if ($known !== $unit) {
+            DB::table('devices')->where('id', $device->id)->update(['counters_unit' => $unit]);
+        }
+
+        return $unit === '' || ($known !== null && $known !== $unit);
     }
 
     /**
