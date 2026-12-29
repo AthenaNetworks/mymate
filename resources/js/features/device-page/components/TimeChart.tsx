@@ -32,6 +32,14 @@ export interface ChartLine {
     stats?: SeriesStats | null;
 }
 
+/** A stretch of time shaded behind the lines (an alert's breach, say). */
+export interface ChartSpan {
+    id: string;
+    from: number; // epoch ms
+    to: number;
+    color: string;
+}
+
 export interface ChartRefLine {
     id: string;
     label: string;
@@ -47,6 +55,7 @@ interface Props {
     unit: string | null;
     domain: [number, number]; // epoch ms
     refs?: ChartRefLine[];
+    spans?: ChartSpan[];
     height?: number;
     compact?: boolean;
     loading?: boolean;
@@ -86,7 +95,7 @@ function extent(arrs: ((number | null)[] | null | undefined)[]): [number, number
 }
 
 export function TimeChart(props: Props) {
-    const { times, stepMs, lines, unit, domain, refs = [], height = 190, compact = false, loading = false, showEnvelope = true, onZoom, svgRef } = props;
+    const { times, stepMs, lines, unit, domain, refs = [], spans = [], height = 190, compact = false, loading = false, showEnvelope = true, onZoom, svgRef } = props;
     const [wrapRef, width] = useWidth();
     const [drag, setDrag] = useState<{ x0: number; x1: number } | null>(null);
     const clipId = `plot-${useId().replace(/:/g, '')}`;
@@ -220,6 +229,11 @@ export function TimeChart(props: Props) {
                         </clipPath>
                     </defs>
                     <g clipPath={`url(#${clipId})`}>
+                        {spans.map((s) => {
+                            const x0 = Math.max(pad.l, x(s.from));
+                            const x1 = Math.min(pad.l + plotW, x(s.to));
+                            return x1 > x0 ? <rect key={`span-${s.id}`} x={x0} y={pad.t} width={Math.max(1, x1 - x0)} height={plotH} style={{ fill: s.color }} /> : null;
+                        })}
                         {paths.map((p, i) =>
                             p.env ? <path key={`env-${p.id}`} d={p.env} style={{ fill: lines[i].color }} fillOpacity={0.1} stroke="none" /> : null,
                         )}

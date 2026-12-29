@@ -348,6 +348,110 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Interface" }
+  /interfaces/{interface}:
+    parameters:
+      - { name: interface, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Interfaces]
+      summary: Set how many of a trunk's ports should be up
+      description: >-
+        Admin only. For a trunk (LACP, bond) that is meant to run on fewer member ports than it has.
+        Trunk alerts and the Ports tab then treat that many as normal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_members]
+              properties:
+                expected_members: { type: integer, nullable: true, minimum: 1, description: "Null = all of them." }
+      responses:
+        "200":
+          description: The interface.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Interface" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /devices/{device}/neighbors:
+    parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
+    get:
+      tags: [Devices]
+      summary: A device's neighbours, MAC table and ARP cache
+      description: |
+        The device page's Neighbors tab. LLDP, CDP and MNDP neighbours come from the neighbour
+        history (every neighbour the device has reported, My Mate device or not); a row is `current`
+        when the latest read reported it. The MAC table (by port) and ARP cache are as of the latest
+        read. Not available to restricted operators (403).
+      parameters:
+        - name: history
+          in: query
+          required: false
+          description: Also return neighbours the latest read didn't report (kept for MYMATE_NEIGHBOR_HISTORY_DAYS).
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The device's neighbour data.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      device_id: { type: integer }
+                      supported: { type: boolean, description: "False when nothing can be read: no management IP, no credential, or ping-only." }
+                      read_at: { type: string, format: date-time, nullable: true, description: "When LLDP and CDP were last read in full; a neighbour last seen at or after this is current." }
+                      error: { type: string, nullable: true, description: "The device's neighbor_error: which tables (lldp, cdp, fdb, arp, or read) the last pass couldn't read, and why." }
+                      history: { type: boolean }
+                      history_days: { type: integer }
+                      neighbors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            protocol: { type: string, enum: [lldp, cdp, mndp] }
+                            interface: { type: object, nullable: true, description: "Our port, when matched: id, name, description." }
+                            local_port: { type: string, nullable: true, description: Our port as the device reported it. }
+                            remote_name: { type: string, nullable: true }
+                            remote_chassis_id: { type: string, nullable: true }
+                            remote_ports: { type: array, items: { type: string }, description: "The far port's names, best first." }
+                            remote_ip: { type: string, nullable: true }
+                            device: { type: object, nullable: true, description: "The My Mate device at the far end: id, name." }
+                            link: { type: string, nullable: true, enum: [linked, suggested, ignored], description: Whether this cable is a link or a link suggestion. }
+                            first_seen_at: { type: string, format: date-time }
+                            last_seen_at: { type: string, format: date-time }
+                            current: { type: boolean }
+                      mac_read_at: { type: string, format: date-time, nullable: true }
+                      truncated: { type: boolean, description: True when the MAC table was cut to its first 5000 entries. }
+                      ports:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            interface: { type: object, nullable: true }
+                            macs:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  mac: { type: string }
+                                  vlan: { type: integer, nullable: true }
+                                  ip: { type: string, nullable: true, description: From any device's ARP cache. }
+                                  device: { type: object, nullable: true }
+                      arp:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ip: { type: string }
+                            mac: { type: string }
+                            device: { type: object, nullable: true }
+        "403": { description: Restricted operators can't see neighbour data. }
   /devices/{device}/discover:
     parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
     post:
@@ -2070,6 +2174,40 @@ paths:
               schema:
                 type: object
                 properties: { data: { $ref: "#/components/schemas/AlertEvent" } }
+  /site-health/slow:
+    get:
+      tags: [Alerts]
+      summary: Devices slow to answer
+      description: >-
+        Devices the site_health condition found slower than the rest of their site but didn't alert on:
+        nothing around them was slow too (reason `alone`, most likely their own reply delay), or the site's
+        WAN was full (`wan_busy`). From the condition's last run, kept 15 minutes; empty when no site_health
+        policy is enabled. A restricted operator gets only their own devices.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      at: { type: string, format: date-time, nullable: true }
+                      devices:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device_id: { type: integer }
+                            name: { type: string, nullable: true }
+                            mgmt_ip: { type: string, nullable: true }
+                            site: { type: string }
+                            excess_ms: { type: number, description: "How much more it slowed than the rest of the site." }
+                            p10_ms: { type: number }
+                            usual_p10_ms: { type: number }
+                            reason: { type: string, enum: [alone, wan_busy] }
   /alert-transports:
     get:
       tags: [Alerts]
@@ -2125,12 +2263,120 @@ paths:
       description: Admin only.
       responses:
         "204": { description: Deleted. }
+  /alert-templates:
+    get:
+      tags: [Alerts]
+      summary: List message templates
+      description: The saved templates, plus the read-only built-in one formatted transports use until they pick another.
+      responses:
+        "200":
+          description: Templates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AlertTemplate" } }
+                  builtin:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      content: { $ref: "#/components/schemas/AlertTemplateContent" }
+    post:
+      tags: [Alerts]
+      summary: Create a message template
+      description: Admin only. A Liquid syntax error is a validation error on the field it is in (for example `content.versions.general.alert.body`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTemplateWrite" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/AlertTemplate" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /alert-templates/{alert_template}:
+    parameters: [ { name: alert_template, in: path, required: true, schema: { type: integer } } ]
+    put:
+      tags: [Alerts]
+      summary: Update a message template
+      description: Admin only. Fields left out are kept.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTemplateWrite" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/AlertTemplate" } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Alerts]
+      summary: Delete a message template
+      description: Admin only. Transports that used it go back to the built-in template.
+      responses:
+        "204": { description: Deleted. }
+  /alert-templates/preview:
+    post:
+      tags: [Alerts]
+      summary: Preview a message template
+      description: |
+        Admin only; nothing is saved. Renders `content` (the built-in template when left out) for
+        one alert kind, firing or resolved, against sample data or a real device's details, in one
+        message format. Also returns Liquid syntax errors and warnings (unknown variables or
+        filters), keyed by field path. Rate limited (120/min).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content: { $ref: "#/components/schemas/AlertTemplateContent" }
+                condition: { type: string, description: "An alert policy condition. Default device_down." }
+                recovery: { type: boolean, default: false }
+                format: { type: string, enum: [short, plain, rich, card, summary], default: rich }
+                transport: { type: string, enum: [teams, discord], default: teams, description: "Whose card or summary to show." }
+                device_id: { type: integer, nullable: true }
+                short_max_length: { type: integer, minimum: 40, maximum: 1000, nullable: true }
+      responses:
+        "200":
+          description: The rendered message.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      subject: { type: string }
+                      text: { type: string }
+                      html: { type: string, nullable: true, description: "Rich format, and a likeness of the card for card and summary. Graphs are data: images here, and inline attachments in the email." }
+                      bytes: { type: integer, nullable: true, description: "Teams card and summary: the size of the message as sent (Teams takes 28 KB)." }
+                      characters: { type: integer, nullable: true, description: "Discord card and summary: the characters Discord counts (it takes 6000)." }
+                      graphs_available: { type: boolean, description: "This server has resvg, so it can draw graphs. Without it, messages link to them." }
+                      short: { type: string }
+                      short_length: { type: integer, description: "Length of the short line before it is cut." }
+                      version: { type: string, description: "`general` or the alert kind whose version was used." }
+                      fallback: { type: boolean, description: "The template failed to render, so the built-in one was used." }
+                      errors: { type: object, additionalProperties: { type: string } }
+                      warnings: { type: object, additionalProperties: { type: string } }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /alert-transports/{transport}/test:
     parameters: [ { name: transport, in: path, required: true, schema: { type: integer } } ]
     post:
       tags: [Alerts]
       summary: Send a test alert
-      description: Admin only. Rate limited (6/min).
+      description: Admin only. Rate limited (6/min). An email, Teams or Discord transport with a message format sends the sample device-down alert through its template, subject prefixed `[TEST]`.
       responses:
         "200":
           description: Delivered.
@@ -2139,6 +2385,48 @@ paths:
               schema: { $ref: "#/components/schemas/Ok" }
         "422":
           description: Delivery failed.
+
+  /alert-policies/trunk-preview:
+    post:
+      tags: [Alerts]
+      summary: Preview what a trunk_ports policy would report now
+      description: Admin only. Nothing is saved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope: { $ref: "#/components/schemas/Scope" }
+                params: { type: object, description: "The policy's params; only `interfaces` is used." }
+      responses:
+        "200":
+          description: The trunks it watches and what is wrong with them now.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      watched: { type: integer, description: "Trunks in use that the policy covers." }
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            interface_id: { type: integer }
+                            name: { type: string }
+                            description: { type: string, nullable: true }
+                            device_id: { type: integer }
+                            device_name: { type: string }
+                            up: { type: integer }
+                            total: { type: integer }
+                            expected: { type: integer }
+                            level: { type: string, enum: [warning, critical] }
+        "422": { $ref: "#/components/responses/ValidationError" }
 
   # ------------------------------------------------------------ Maintenance
   /scopes/preview:
@@ -2663,6 +2951,35 @@ paths:
         "200":
           description: Effective settings.
         "422": { $ref: "#/components/responses/ValidationError" }
+  /settings/alert-messages:
+    get:
+      tags: [Settings]
+      summary: Get alert message settings
+      responses:
+        "200":
+          description: The time zone formatted alert messages write their times in.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, properties: { timezone: { type: string, example: Australia/Brisbane } } }
+    put:
+      tags: [Settings]
+      summary: Update alert message settings
+      description: Admin only. App-wide.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [timezone]
+              properties:
+                timezone: { type: string, description: "An IANA time zone name." }
+      responses:
+        "200": { description: Updated. }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /settings/mail:
     get:
       tags: [Settings]
@@ -3109,6 +3426,11 @@ components:
         util_out: { type: number, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        is_aggregate: { type: boolean, description: "Whether this is a trunk (LACP group, bond)." }
+        members_complete: { type: boolean, nullable: true, description: "Trunks: whether its member ports include ones that are down. False = some may be missing. Null = not a trunk." }
+        aggregate_interface_id: { type: integer, nullable: true, description: "The trunk this port is a member of." }
+        trunk_seen_up_at: { type: string, format: date-time, nullable: true, description: "Trunks: when it was first seen up. Null = never, or not a trunk." }
+        expected_members: { type: integer, nullable: true, description: "Trunks: how many member ports should be up. Null = all of them." }
 
     ThroughputSample:
       type: object
@@ -3606,7 +3928,7 @@ components:
         name: { type: string, maxLength: 255 }
         condition:
           type: string
-          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed]
+          enum: [device_down, high_util, low_throughput, interface_down, upgrade_failed, new_discovery, backup_failed, high_metric, probe_down, probe_slow, agent_down, optical_power, poll_failed, syslog_match, connection_health, site_health, trunk_ports]
         params:
           type: object
           properties:
@@ -3626,8 +3948,21 @@ components:
         policy_name: { type: string, nullable: true }
         condition: { type: string, nullable: true }
         status: { type: string }
+        device_id: { type: integer, nullable: true, description: "The device the alert is about; null for agent, probe and other non-device alerts." }
         message: { type: string, nullable: true }
+        cause:
+          type: string
+          nullable: true
+          description: "Likely cause, for conditions that name one: provider, saturated, path_change, flapping, port_speed, failover (connection_health); restarting, port_speed, segment (site_health)."
+        evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: "The figures behind the alert (connection health: the window and usual latency/loss, drops, WAN port traffic with its interface_id and device_id)."
+        root_event_id: { type: integer, nullable: true, description: "The upstream alert this one is grouped under." }
+        shadow: { type: boolean, description: "Recorded by a policy on trial; never delivered." }
         delivered: { type: boolean }
+        breach_started_at: { type: string, format: date-time, nullable: true }
         fired_at: { type: string, format: date-time, nullable: true }
         resolved_at: { type: string, format: date-time, nullable: true }
         acknowledged_at: { type: string, format: date-time, nullable: true }
@@ -3639,6 +3974,53 @@ components:
         name: { type: string }
         type: { type: string, enum: [email, slack, teams, messenger, webhook, discord, telegram, pagerduty, nocgenie] }
         enabled: { type: boolean }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "short, plain and rich for email; card and summary for Teams and Discord. Null sends the one-line message." }
+        alert_template_id: { type: integer, nullable: true, description: "Null uses the built-in template." }
+        message_options: { $ref: "#/components/schemas/MessageOptions" }
+    MessageOptions:
+      type: object
+      nullable: true
+      properties:
+        short_max_length: { type: integer, minimum: 40, maximum: 1000, description: "Short format: cut the line to this length (default 160)." }
+        empty_subject: { type: boolean, description: "Short format: send no subject (many email-to-SMS gateways put it in front of the text)." }
+        mention: { type: string, nullable: true, pattern: "^(here|[0-9]{15,22})$", description: "Discord: who a new alert pings, `here` or a role's id. Nobody when left out." }
+    AlertTemplateContent:
+      type: object
+      description: |
+        Liquid templates by alert kind. `versions.general` is required; a version keyed by an alert
+        policy condition (`device_down`, `high_util`, ...) is used in its place for that kind. Each
+        version has `alert` and `recovery`, each with `subject` and `short` (plain text, one line)
+        and `body` (Markdown). An empty `short` uses the subject.
+      properties:
+        versions:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              alert: { $ref: "#/components/schemas/AlertTemplatePart" }
+              recovery: { $ref: "#/components/schemas/AlertTemplatePart" }
+    AlertTemplatePart:
+      type: object
+      properties:
+        subject: { type: string, maxLength: 500 }
+        body: { type: string, maxLength: 20000 }
+        short: { type: string, maxLength: 1000 }
+    AlertTemplate:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        content: { $ref: "#/components/schemas/AlertTemplateContent" }
+        transports_count: { type: integer }
+        updated_at: { type: string, format: date-time, nullable: true }
+    AlertTemplateWrite:
+      type: object
+      required: [name, content]
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 500, nullable: true }
+        content: { $ref: "#/components/schemas/AlertTemplateContent" }
     AlertTransportWrite:
       type: object
       required: [name, type]
@@ -3657,7 +4039,7 @@ components:
             `sustained_minutes`. `alert.dedupe_key` is stable for the life of the
             condition; `message` can change while it fires, so pair on the key. `nocgenie` POSTs
             the same body to `<nocgenie_url>/api/v1/inbound` with the token in `X-NOCgenie-Token`,
-            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack, Teams, Messenger and Discord get only the text.
+            from a queued job that retries a 5xx, 429 or dropped connection for about 20 minutes. Slack and Messenger get only the text; Teams and Discord get a message of their own.
         enabled: { type: boolean }
         email: { type: string, format: email, description: "Required for type=email." }
         webhook_url: { type: string, format: uri, description: "Required for slack/teams/messenger/webhook/discord." }
@@ -3666,6 +4048,9 @@ components:
         pagerduty_key: { type: string, description: "Required for type=pagerduty." }
         nocgenie_token: { type: string, description: "Required for type=nocgenie. The token from NOCgenie's My Mate integration." }
         nocgenie_url: { type: string, format: uri, description: "type=nocgenie only: a self-hosted NOCgenie. Blank means https://app.nocgenie.com." }
+        format: { type: string, enum: [short, plain, rich, card, summary], nullable: true, description: "type=email: short, plain or rich. type=teams or discord: card or summary. Ignored for other types. Null sends the one-line message." }
+        alert_template_id: { type: integer, nullable: true }
+        message_options: { $ref: "#/components/schemas/MessageOptions" }
 
     MaintenanceWindow:
       type: object

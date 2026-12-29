@@ -1,4 +1,4 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 import type { InterfaceUtilFrame, InterfaceUtilUpdatedPayload, NetworkInterface } from '../../../types';
 
@@ -49,6 +49,22 @@ export function patchCachedInterfaces(qc: QueryClient, e: InterfaceUtilUpdatedPa
             return changed ? out : rows;
         });
     }
+}
+
+/** Set how many of each trunk's ports should be up (null = all of them). Admin-only on the server. */
+export function useSetExpectedMembers() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async (trunks: { deviceId: number; interfaceId: number; expected: number | null }[]) => {
+            for (const t of trunks) await apiClient.patch(`/interfaces/${t.interfaceId}`, { expected_members: t.expected });
+        },
+        // Even after a failure: the ones before it were saved.
+        onSettled: (_data, _error, trunks) =>
+            Promise.all([
+                ...[...new Set(trunks.map((t) => t.deviceId))].map((id) => qc.invalidateQueries({ queryKey: deviceInterfaceKeys(id) })),
+                qc.invalidateQueries({ queryKey: ['trunk-alert-preview'] }),
+            ]),
+    });
 }
 
 /** A device's interfaces for the link binder; disabled until a device is chosen. */

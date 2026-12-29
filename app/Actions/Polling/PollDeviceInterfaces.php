@@ -140,6 +140,9 @@ class PollDeviceInterfaces
                 'bps_out' => $bpsOut === null ? null : (int) round($bpsOut),
                 // Per-port up/down from ifOperStatus; null when the driver didn't report it.
                 'oper_status' => $sample->operUp === null ? null : ($sample->operUp ? 'up' : 'down'),
+                // A trunk counts as in use from the first time it's seen up, and stays so.
+                'trunk_seen_up_at' => $iface->trunk_seen_up_at?->format('Y-m-d H:i:s')
+                    ?? ($iface->is_aggregate && $sample->operUp === true ? $now : null),
                 // Latest port rates (per second). Carried over unchanged on a tick that didn't
                 // read counters, so the upsert never blanks them between port-stats reads.
                 ...$port,

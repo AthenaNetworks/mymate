@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\AgentController;
 use App\Http\Controllers\Api\AlertEventController;
 use App\Http\Controllers\Api\AlertPolicyController;
+use App\Http\Controllers\Api\AlertMessageSettingController;
+use App\Http\Controllers\Api\AlertTemplateController;
 use App\Http\Controllers\Api\AlertTransportController;
 use App\Http\Controllers\Api\ApiTokenController;
 use App\Http\Controllers\Api\AuthController;
@@ -17,6 +19,7 @@ use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\DeviceHealthController;
 use App\Http\Controllers\Api\DeviceHistoryController;
 use App\Http\Controllers\Api\DeviceIconController;
+use App\Http\Controllers\Api\DeviceNeighborController;
 use App\Http\Controllers\Api\DiscoverDeviceController;
 use App\Http\Controllers\Api\DiscoveryCandidateController;
 use App\Http\Controllers\Api\FactoryResetController;
@@ -47,6 +50,7 @@ use App\Http\Controllers\Api\ScopePreviewController;
 use App\Http\Controllers\Api\SensorController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SiteController;
+use App\Http\Controllers\Api\SiteHealthController;
 use App\Http\Controllers\Api\SiteLinkController;
 use App\Http\Controllers\Api\SsoSettingController;
 use App\Http\Controllers\Api\SubnetController;
@@ -55,6 +59,7 @@ use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
 use App\Http\Controllers\Api\TraceController;
+use App\Http\Controllers\Api\TrunkAlertPreviewController;
 use App\Http\Controllers\Api\UpdateCheckController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserGroupController;
@@ -210,6 +215,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // A device's interfaces (link binder picks each end from these).
     Route::get('devices/{device}/interfaces', [InterfaceController::class, 'index'])
         ->name('devices.interfaces');
+    // How many of a trunk's ports are meant to be up. A write, so admin-only.
+    Route::patch('interfaces/{interface}', [InterfaceController::class, 'update'])
+        ->name('interfaces.update');
     // On-demand interface (re)discovery - when a device shows no
     // interfaces, an operator can trigger discovery instead of waiting for the loop.
     Route::post('devices/{device}/discover', DiscoverDeviceController::class)
@@ -354,6 +362,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
+    // LLDP / CDP / MNDP neighbours (with history), MACs per port and ARP - the Neighbors tab. Not
+    // for restricted operators (RestrictedAccess): it names devices beyond their maps.
+    Route::get('devices/{device}/neighbors', [DeviceNeighborController::class, 'show'])->name('devices.neighbors');
 
     // Topology links (interface-to-interface). Update re-binds either end.
     Route::apiResource('links', LinkController::class)->only(['index', 'store', 'update', 'destroy']);
@@ -495,9 +506,20 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Alerting: policies, transports (test-send is rate-limited), event log.
     Route::apiResource('alert-policies', AlertPolicyController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::apiResource('alert-transports', AlertTransportController::class)->only(['index', 'store', 'update', 'destroy']);
+    // Message templates for formatted transports. The preview renders without saving, so it sits
+    // before the resource routes; a POST, so admin-only like the editor that uses it.
+    Route::post('alert-templates/preview', [AlertTemplateController::class, 'preview'])
+        ->middleware('throttle:120,1')->name('alert-templates.preview');
+    Route::apiResource('alert-templates', AlertTemplateController::class)->only(['index', 'store', 'update', 'destroy']);
+    // The time zone formatted alert messages write their times in (app-wide).
+    Route::get('settings/alert-messages', [AlertMessageSettingController::class, 'show'])->name('settings.alert-messages.show');
+    Route::put('settings/alert-messages', [AlertMessageSettingController::class, 'update'])->name('settings.alert-messages.update');
     // Maintenance windows: scheduled alert suppression for planned work.
     Route::apiResource('maintenance-windows', MaintenanceWindowController::class)
         ->only(['index', 'store', 'update', 'destroy']);
+    // The trunks a trunk_ports policy would report now. A POST, so admin-only; nothing is saved.
+    Route::post('alert-policies/trunk-preview', TrunkAlertPreviewController::class)
+        ->middleware('throttle:120,1')->name('alert-policies.trunk-preview');
     // How many devices a targeting scope covers (the scope editor's "Matches N devices"). A POST,
     // so admin-only like the editors that use it; nothing is saved.
     Route::post('scopes/preview', ScopePreviewController::class)
@@ -516,6 +538,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         ->middleware('throttle:6,1')->name('alert-transports.test');
     Route::get('alert-events', [AlertEventController::class, 'index'])->name('alert-events.index');
     Route::post('alert-events/{alertEvent}/ack', [AlertEventController::class, 'ack'])->name('alert-events.ack');
+    Route::get('site-health/slow', [SiteHealthController::class, 'slow'])->name('site-health.slow');
 
     // Sites: physical locations (towers, fiber cabinets, POPs) devices sit at. Devices
     // inherit their site's coordinates on the geo map, so a whole tower places at once.

@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use App\Actions\Polling\RecordSpeedChange;
 use Database\Factories\NetworkInterfaceFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class NetworkInterface extends Model
 {
@@ -20,6 +22,7 @@ class NetworkInterface extends Model
         'last_in', 'last_out', 'last_ts', 'last_counter32', 'util_in', 'util_out', 'bps_in', 'bps_out',
         'optical_rx_dbm', 'optical_tx_dbm', 'optical_at',
         'pkts_in', 'pkts_out', 'errors_in', 'errors_out', 'discards_in', 'discards_out', 'port_counters',
+        'is_aggregate', 'members_complete', 'aggregate_interface_id', 'trunk_seen_up_at', 'expected_members',
     ];
 
     protected $casts = [
@@ -45,10 +48,44 @@ class NetworkInterface extends Model
         'discards_out' => 'float',
         // raw counters from the last read, {"ts": unix, "c": {name: value}}
         'port_counters' => 'array',
+        // trunks (see App\Actions\Polling\RecordTrunkMembers)
+        'is_aggregate' => 'boolean',
+        'members_complete' => 'boolean',
+        'aggregate_interface_id' => 'integer',
+        'trunk_seen_up_at' => 'datetime',
+        'expected_members' => 'integer',
     ];
+
+    /**
+     * Port speed history: hooked on the model so discovery, agent results and imports are all
+     * covered. Only a save that touches speed_mbps costs a query.
+     */
+    protected static function booted(): void
+    {
+        static::created(function (NetworkInterface $interface): void {
+            app(RecordSpeedChange::class)($interface);
+        });
+        static::updated(function (NetworkInterface $interface): void {
+            if ($interface->wasChanged('speed_mbps')) {
+                app(RecordSpeedChange::class)($interface);
+            }
+        });
+    }
+
+    /** A trunk's member ports. */
+    public function members(): HasMany
+    {
+        return $this->hasMany(self::class, 'aggregate_interface_id');
+    }
 
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);
+    }
+
+    /** @return HasMany<InterfaceSpeedChange, $this> */
+    public function speedChanges(): HasMany
+    {
+        return $this->hasMany(InterfaceSpeedChange::class, 'interface_id');
     }
 }
