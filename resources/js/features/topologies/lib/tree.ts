@@ -69,7 +69,7 @@ export function nodeName(n: TreeNode): string {
 export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): string {
     if (d.result === 'wrong') {
         const names: Partial<Record<Problem, string>> = { link: 'Wrong link', parent: 'Wrong parent', port: 'Wrong port' };
-        return d.problems.includes('link') && d.problems.includes('parent') ? 'Wrong link and parent' : (names[d.problems[0]] ?? 'Wrong');
+        return d.problems.includes('link') && d.problems.includes('parent') ? 'Wrong parent and link' : (names[d.problems[0]] ?? 'Wrong');
     }
     if (d.result === 'incomplete') {
         const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host', no_parent: 'No parent' };

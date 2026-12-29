@@ -117,8 +117,8 @@ export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind:
                 <span className="font-mono text-xs text-white">{d.mgmt_ip ?? 'No IP'}</span>
             </div>
             <ResultPills device={d} />
-            <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Parent">{placesText([recordedParent(d)])}</Row>
+            <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Found">{foundText(d)}</Row>
             <Extra device={d} />
             {because && <Row name="Why">{because}</Row>}
@@ -208,8 +208,8 @@ export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDe
             <End name={d.name} port={f?.own_port ?? null} info={f?.own_port_info ?? null} toward={up.name} />
             <Line />
             <ResultPills device={d} />
-            <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Parent">{placesText([recordedParent(d)])}</Row>
+            <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Found">{foundText(d)}</Row>
             <Extra device={d} />
             {d.reason && <Row name="Why">{d.reason}</Row>}

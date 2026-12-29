@@ -4,7 +4,7 @@ import { useIsAdmin } from '../../auth/api/auth';
 import { card, primaryBtn, quietBtn } from '../../sites/lib/ui';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { CheckedDevice } from '../api/topologies';
-import { changeTodo } from '../lib/changes';
+import { changeTodo, parentFirst } from '../lib/changes';
 import { extraLinks, foundPlaces, portText, recordedLinks, recordedParent } from '../lib/tree';
 import { DeviceLink, Ip, Places } from './DeviceLink';
 import { ResultPill } from './ResultPill';
@@ -16,7 +16,7 @@ const heading = 'text-xs font-semibold uppercase tracking-wider text-white/55';
 /** One device: what's recorded, what was found, and the evidence for it. */
 export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedDevice; accept: Accept; onClose: () => void }) {
     const isAdmin = useIsAdmin();
-    const todo = d.needs_host ? ['Set the parent to the host it runs on'] : d.changes.map(changeTodo);
+    const todo = d.needs_host ? ['Set the parent to the host it runs on'] : parentFirst(d.changes).map(changeTodo);
     const shared = d.found?.by === 'shared' ? d.found.others : 0;
     const extra = extraLinks(d).length;
     const up = d.found?.device.name;
@@ -34,10 +34,10 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
             <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-sm">
                 <dt className="text-white/55">IP address</dt>
                 <dd><Ip ip={d.mgmt_ip} /></dd>
-                <dt className="text-white/55">Link</dt>
-                <dd className="break-words text-white/85"><Places places={recordedLinks(d)} /></dd>
                 <dt className="text-white/55">Parent</dt>
                 <dd className="break-words text-white/85"><Places places={[recordedParent(d)]} /></dd>
+                <dt className="text-white/55">Link</dt>
+                <dd className="break-words text-white/85"><Places places={recordedLinks(d)} /></dd>
                 <dt className="text-white/55">Found</dt>
                 <dd className="break-words text-white/85"><Places places={foundPlaces(d)} /></dd>
             </dl>
@@ -100,7 +100,7 @@ function AcceptForm({ device: d, accept }: { device: CheckedDevice; accept: Acce
     return (
         <fieldset className="flex flex-col items-start gap-2.5">
             <legend className={`${heading} mb-2`}>Accepting will</legend>
-            {d.changes.map((c) => (
+            {parentFirst(d.changes).map((c) => (
                 <label key={c.key} className="flex items-start gap-2.5 text-sm text-white/85">
                     <input type="checkbox" checked={!off.has(c.key)} onChange={() => toggle(c.key)} className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500" />
                     <span className="min-w-0 break-words">{changeTodo(c)}</span>

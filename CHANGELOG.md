@@ -18,8 +18,8 @@ of commit subjects.
   against what the network itself reports, from the MAC tables and LLDP neighbours My Mate already
   collects. Pick a site, a map, or everything below a device to see it as a tree, a diagram or a list of
   problems, with what's recorded beside what was found: verified, wrong, incomplete (a port, link
-  or parent missing) or can't be verified, each with the evidence behind it. The recorded link and the
-  recorded parent have a column each. A link doesn't stand in for a parent: a device with the right link
+  or parent missing) or can't be verified, each with the evidence behind it. The recorded parent and the
+  recorded link have a column each. A link doesn't stand in for a parent: a device with the right link
   and no parent is incomplete ("No parent"). Something is only called
   wrong once two reads in a row agree, and never because a device is down or behind a switch My Mate
   can't read. Checking changes nothing. New command `mymate:topology:check`, run

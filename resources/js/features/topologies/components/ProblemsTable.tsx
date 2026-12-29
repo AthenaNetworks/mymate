@@ -106,8 +106,8 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                                 {boxes && <TickAll devices={shown} ticks={boxes} label="Select all devices" />}
                                 <SortTh col="name" width="w-[22%]" sort={sort} onSort={onSort}>Device</SortTh>
                                 <SortTh col="result" width="w-[185px]" sort={sort} onSort={onSort}>Result</SortTh>
-                                <th scope="col" className={`${th} w-[22%]`}>Recorded link</th>
                                 <th scope="col" className={`${th} w-[17%]`}>Recorded parent</th>
+                                <th scope="col" className={`${th} w-[22%]`}>Recorded link</th>
                                 <th scope="col" className={`${th} ${show === 'fix' ? 'w-[23%]' : 'w-[39%]'}`}>{show === 'fix' ? 'Found' : 'Why'}</th>
                                 {evidence && <th scope="col" className={`${th} w-[16%]`}>Evidence</th>}
                                 <th scope="col" className="w-11"><span className="sr-only">Menu</span></th>
@@ -117,8 +117,8 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                             {shown.map((d) => (
                                 <Row key={d.id} device={d} ticks={boxes} {...rows}>
                                     <td className={td}><ResultPill device={d} /></td>
-                                    <td className={td}><Places places={recordedLinks(d)} /></td>
                                     <td className={td}><Places places={[recordedParent(d)]} /></td>
+                                    <td className={td}><Places places={recordedLinks(d)} /></td>
                                     <td className={`${td} break-words`}>{show === 'fix' ? <Places places={foundPlaces(d)} /> : d.reason}</td>
                                     {evidence && <td className={td}>{d.found && <span className={d.found.strong ? undefined : 'text-amber-300'}>{strengthText(d.found)}</span>}</td>}
                                 </Row>
