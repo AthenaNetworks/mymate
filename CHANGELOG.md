@@ -32,6 +32,9 @@ of commit subjects.
   A device with a link that matches and another to the same switch without a port, as an import can
   leave behind, is still verified but tagged "Extra link", with a button to a map to delete it.
   The lists of sites and maps count them in a column of their own, which can be sorted.
+  A trunk and its member ports count as one place: a link belongs on the trunk, and one recorded on a
+  member port is incomplete. Where My Mate can't see all of a trunk's members it says so instead of
+  calling a port wrong.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a

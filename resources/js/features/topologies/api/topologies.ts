@@ -6,8 +6,8 @@ import type { DeviceStatus, DeviceType } from '../../../types';
 // Read-only; the checks run on what discovery already collected.
 
 export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified';
-/** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. */
-export type Problem = 'parent' | 'link' | 'port' | 'host' | 'unrecorded';
+/** What's wrong or missing: the parent, the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. */
+export type Problem = 'parent' | 'link' | 'port' | 'member' | 'host' | 'unrecorded';
 
 export interface DeviceRef {
     id: number;

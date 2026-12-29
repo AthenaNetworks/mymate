@@ -245,7 +245,7 @@ class TopologyCheckTest extends TestCase
         $this->assertSame([false, false], array_column($this->check($ap)['recorded']['links'], 'extra'));
     }
 
-    public function test_a_wrong_port_is_told_from_a_trunk_member(): void
+    public function test_a_wrong_port_needs_a_sign_that_it_leads_elsewhere(): void
     {
         $bay = $this->bay('Bay 1', '19');
         $other = $this->device('Camera', 'unknown', ['parent_device_id' => $this->mdf->id]);
@@ -254,9 +254,151 @@ class TopologyCheckTest extends TestCase
         $this->twoReads();
         $this->assertSame(['wrong', ['port']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
 
-        // A port that's up without any MACs may be a member of the trunk they're listed on.
+        // Up without any MACs: it may be a second cable, so it's neither right nor wrong.
         $link->update(['b_interface_id' => $this->port($this->mdf, '21')]);
+        $this->assertSame('unverified', $this->check($bay)['result']);
+        $this->assertStringContainsString('21 is up but no MACs have been learned on it', $this->check($bay)['reason']);
+
+        $link->update(['b_interface_id' => $this->port($this->mdf, '22', 'down')]);
+        $this->assertSame(['wrong', ['port']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
+    }
+
+    /** @param  list<string>  $members */
+    private function trunk(Device $d, string $name, array $members, bool $complete = true, string $status = 'up'): int
+    {
+        $id = $this->port($d, $name, $status);
+        NetworkInterface::whereKey($id)->update(['is_aggregate' => true, 'members_complete' => $complete, 'trunk_seen_up_at' => $status === 'up' ? now() : null]);
+        foreach ($members as $m) {
+            NetworkInterface::whereKey($this->port($d, $m))->update(['aggregate_interface_id' => $id]);
+        }
+
+        return $id;
+    }
+
+    /** A bay switch on a two-cable trunk: Trk5 (1/B1 + 2/B1) on the MDF, bond1 (sfp1 + sfp2) on the bay. */
+    private function trunkedBay(bool $complete = true): Device
+    {
+        $this->trunk($this->mdf, 'Trk5', ['1/B1', '2/B1'], $complete);
+        $bay = $this->device('Bay 1', 'switch');
+        $this->trunk($bay, 'bond1', ['sfp1', 'sfp2'], $complete);
+        $this->learns($this->mdf, 'Trk5', $bay);
+        $this->learns($bay, 'bond1', self::GATEWAY);
+
+        return $bay;
+    }
+
+    public function test_a_link_on_the_wrong_trunk_is_wrong(): void
+    {
+        $bay = $this->trunkedBay();
+        $this->trunk($this->mdf, 'Trk7', ['1/B2', '2/B2']);
+        $this->learns($this->mdf, 'Trk7', $this->device('Bay 2', 'switch'));
+        $link = $this->link($bay, 'bond1', $this->mdf, 'Trk5');
+        $this->twoReads();
         $this->assertSame('verified', $this->check($bay)['result']);
+
+        foreach (['Trk7' => 'up', '9' => 'down', '1/B2' => 'up'] as $port => $status) {
+            $link->update(['b_interface_id' => $this->port($this->mdf, (string) $port, $status)]);
+            $this->assertSame(['wrong', ['port']], [$this->check($bay)['result'], $this->check($bay)['problems']], (string) $port);
+        }
+    }
+
+    public function test_a_link_on_a_member_port_belongs_on_the_trunk(): void
+    {
+        $bay = $this->trunkedBay();
+        $link = $this->link($bay, 'sfp1', $this->mdf, '1/B1');
+        $this->assertSame(['incomplete', ['member']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
+        $link->update(['a_interface_id' => $this->port($bay, 'bond1')]);
+        $this->assertSame(['incomplete', ['member']], [$this->check($bay)['result'], $this->check($bay)['problems']]);
+        $link->update(['b_interface_id' => $this->port($this->mdf, 'Trk5')]);
+        $this->assertSame('verified', $this->check($bay)['result']);
+    }
+
+    public function test_a_port_that_may_be_an_unlisted_member_is_not_called_wrong(): void
+    {
+        $bay = $this->trunkedBay(complete: false);
+        $link = $this->link($bay, 'bond1', $this->mdf, '3/B1');
+        NetworkInterface::whereKey($link->b_interface_id)->update(['oper_status' => 'down']);
+        $this->twoReads();
+        $this->assertSame('unverified', $this->check($bay)['result']);
+        $this->assertStringContainsString("doesn't know all of Trk5's member ports", $this->check($bay)['reason']);
+
+        // With MACs of its own it can't be a member.
+        $this->learns($this->mdf, '3/B1', '02:00:00:09:00:01');
+        $this->assertSame('wrong', $this->check($bay)['result']);
+    }
+
+    public function test_trunks_are_told_by_name_where_they_cannot_be_read(): void
+    {
+        $bay = $this->device('Bay 1', 'switch');
+        $this->learns($this->mdf, 'Trk5', $bay);
+        $this->learns($bay, '50', self::GATEWAY);
+        $link = $this->link($bay, '50', $this->mdf, '1/B1');
+        $this->twoReads();
+        $this->assertSame('unverified', $this->check($bay)['result']);
+
+        $this->learns($this->mdf, 'Trk7', $this->device('Bay 2', 'switch'));
+        $link->update(['b_interface_id' => $this->port($this->mdf, 'Trk7')]);
+        $this->assertSame('wrong', $this->check($bay)['result']);
+    }
+
+    public function test_lldp_on_the_members_places_a_switch_on_the_trunk(): void
+    {
+        $this->trunk($this->mdf, 'Trk5', ['1/B1', '2/B1']);
+        $this->learns($this->mdf, 'Trk5', '02:00:00:09:00:01'); // something behind the bay, not the bay itself
+        $bay = $this->device('Bay 1', 'switch');
+        $this->trunk($bay, 'bond1', ['sfp1', 'sfp2']);
+        $this->lldp($this->mdf, '1/B1', $bay, 'sfp1');
+        $this->lldp($this->mdf, '2/B1', $bay, 'sfp2');
+        $this->lldp($bay, 'sfp2', $this->mdf, '2/B1');
+
+        $found = $this->check($bay)['found'];
+        $this->assertSame([$this->mdf->id, 'Trk5', 'bond1'], [$found['device']['id'], $found['port'], $found['own_port']]);
+        $titles = array_column($this->check($bay)['evidence'], 'title');
+        $this->assertCount(2, preg_grep('/^LLDP connects it to MDF port [12]\/B1$/', $titles));
+    }
+
+    public function test_a_trunk_whose_far_end_is_not_known_is_still_one_cable(): void
+    {
+        $this->trunk($this->mdf, 'Trk5', ['1/B1', '2/B1']);
+        $host = $this->device('Host', 'server');
+        $this->lldp($this->mdf, '1/B1', $host, 'eth0');
+        $this->lldp($this->mdf, '2/B1', $host, 'eth1');
+        $this->port($host, 'eth0');
+        $this->port($host, 'eth1');
+
+        $found = $this->check($host)['found'];
+        $this->assertSame(['Trk5', null], [$found['port'], $found['own_port']]);
+    }
+
+    public function test_two_trunks_to_one_device_stay_two_cables(): void
+    {
+        // A firewall pair is one device here: each unit has its own trunk on the switch.
+        $this->trunk($this->mdf, 'Trk71', ['1/E1', '2/E1']);
+        $this->trunk($this->mdf, 'Trk72', ['1/F1', '2/F1']);
+        $pair = $this->device('Firewall pair', 'server');
+        $this->trunk($pair, 'agg1', ['x3', 'x4']);
+        foreach (['1/E1' => 'x3', '2/E1' => 'x4', '1/F1' => 'x3', '2/F1' => 'x4'] as $port => $own) {
+            $this->lldp($this->mdf, $port, $pair, $own);
+        }
+        $link = $this->link($pair, 'agg1', $this->mdf, 'Trk71');
+        $this->assertSame('verified', $this->check($pair)['result']);
+        $link->update(['b_interface_id' => $this->port($this->mdf, 'Trk72')]);
+        $this->assertSame('verified', $this->check($pair)['result']);
+    }
+
+    public function test_a_host_on_a_trunk_and_what_runs_on_it_share_the_port(): void
+    {
+        $this->trunk($this->mdf, 'Trk5', ['1/B1', '2/B1']);
+        $host = $this->device('Host', 'server');
+        $this->lldp($this->mdf, '1/B1', $host, 'eth0');
+        $guest = $this->device('Guest', 'unknown', ['parent_device_id' => $host->id]);
+        $this->learns($this->mdf, 'Trk5', $guest);
+        $this->twoReads();
+        $this->assertNotSame('wrong', $this->check($guest)['result']);
+
+        $vm = $this->device('VM', 'server', ['parent_device_id' => $host->id], '00:50:56:00:00:07');
+        $this->learns($this->mdf, 'Trk5', $vm);
+        $this->assertSame('verified', $this->check($vm)['result']);
     }
 
     public function test_behind_a_switch_that_cant_be_read_is_never_wrong(): void
