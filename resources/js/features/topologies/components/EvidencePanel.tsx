@@ -73,13 +73,14 @@ export function EvidencePanel({ device: d, accept, settle, onClose }: { device: 
                 </ul>
                 {d.found && d.found.reads > 1 && <p className="text-xs text-white/55">The last {d.found.reads} reads agree.</p>}
             </section>
-            <PanelMacs key={d.id} device={d} />
+            {/* Siblings need different keys, or React leaves the last device's behind. */}
+            <PanelMacs key={`macs-${d.id}`} device={d} />
             {shared > 0 && d.changes.length > 0 && (
                 <p className="rounded-xl bg-amber-500/[0.07] px-3.5 py-3 text-sm text-white/80 ring-1 ring-amber-400/25">
                     <span className="font-semibold text-white">{shared === 1 ? '1 other MAC is' : `${shared} other MACs are`} on this port.</span> There may be a switch between them that isn't in My Mate.
                 </p>
             )}
-            {isAdmin && d.changes.length > 0 ? <AcceptForm key={d.token} device={d} accept={accept} /> : todo.length > 0 && (
+            {isAdmin && d.changes.length > 0 ? <AcceptForm key={`accept-${d.token}`} device={d} accept={accept} /> : todo.length > 0 && (
                 <section className="flex flex-col gap-1.5">
                     <h3 className={heading}>What would put it right</h3>
                     <ul className="list-disc space-y-1 pl-4 text-sm text-white/85">
@@ -88,7 +89,7 @@ export function EvidencePanel({ device: d, accept, settle, onClose }: { device: 
                 </section>
             )}
             {isAdmin && d.needs_host && <button type="button" disabled={accept.busy} onClick={() => accept.chooseHost([d])} className={`${primaryBtn} w-fit`}>Choose where it runs</button>}
-            {isAdmin && ['wrong', 'incomplete', 'unverified'].includes(d.result) && <SettleOptions key={d.id} device={d} settle={settle} />}
+            {isAdmin && ['wrong', 'incomplete', 'unverified'].includes(d.result) && <SettleOptions key={`settle-${d.id}`} device={d} settle={settle} />}
             <div className="flex flex-wrap items-center gap-2">
                 {isAdmin && isSettled(d) && <button type="button" disabled={settle.busy} onClick={() => settle.reopen([d])} className={quietBtn}>Reopen</button>}
                 <DeviceLink id={d.id} className={quietBtn}>Open device</DeviceLink>
