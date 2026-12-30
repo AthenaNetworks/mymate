@@ -825,8 +825,10 @@ export function MapCanvas() {
         return out;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [parentKey, parentOf, outsideParents, parentsShown]);
-    // The selection outlives a change of map; a device that isn't on this one fades nothing here.
-    const focusedDeviceId = selectedDeviceId !== null && memberSet.has(selectedDeviceId) ? selectedDeviceId : null;
+    // Parent lines fade around the selected device only while the links do. A map opens with a device
+    // selected (its first one, or one from the last map) and its links at full strength.
+    const linksFocused = edges.some((e) => e.type === 'util' && ((e.data as UtilEdgeData).emphasized || (e.data as UtilEdgeData).dimmed));
+    const focusedDeviceId = linksFocused && selectedDeviceId !== null && memberSet.has(selectedDeviceId) ? selectedDeviceId : null;
     const shownEdges = useMemo(
         () => withLineToggles(edges, { links: linksShown, parents: parentsShown }, parentOf, focusedDeviceId),
         [edges, linksShown, parentsShown, parentOf, focusedDeviceId],
