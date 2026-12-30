@@ -1432,6 +1432,8 @@ export function MapCanvas() {
                                         <button onClick={() => { setMapLinksShown(!linksShown); setToolsMenu(false); }} aria-pressed={linksShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${linksShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
                                             <LinkSimple weight="bold" className="h-4 w-4" /> Links
                                         </button>
+                                    </div>
+                                    <div className="flex gap-1 px-1 pb-1.5">
                                         <button onClick={() => { setMapParentsShown(!parentsShown); setToolsMenu(false); }} aria-pressed={parentsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${parentsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
                                             <TreeStructure weight="bold" className="h-4 w-4" /> Parents
                                         </button>
@@ -1546,11 +1548,13 @@ export function MapCanvas() {
                         </button>
                     </div>
                     </div>
-                    {/* Links and parent lines, on or off independently. Portals keep their own button. */}
-                    <div className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
+                    {/* Links and parent lines: a pill each, since a shared one reads as pick one (like Curved / Straight). */}
+                    <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
                         <button onClick={() => setMapLinksShown(!linksShown)} title={linksShown ? 'Hide links' : 'Show links'} aria-label="Links" aria-pressed={linksShown} className={edgeBtn(linksShown)}>
                             <LinkSimple weight="bold" className="h-4 w-4" />
                         </button>
+                    </div>
+                    <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
                         <button onClick={() => setMapParentsShown(!parentsShown)} title={parentsShown ? 'Hide parents' : 'Show parents'} aria-label="Parents" aria-pressed={parentsShown} className={edgeBtn(parentsShown)}>
                             <TreeStructure weight="bold" className="h-4 w-4" />
                         </button>
