@@ -60,6 +60,7 @@ use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
 use App\Http\Controllers\Api\TopologyChangeController;
 use App\Http\Controllers\Api\TopologyController;
+use App\Http\Controllers\Api\TopologyMarkController;
 use App\Http\Controllers\Api\TraceController;
 use App\Http\Controllers\Api\UpdateCheckController;
 use App\Http\Controllers\Api\UserController;
@@ -555,6 +556,10 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::post('topologies/changes/preview', [TopologyChangeController::class, 'preview'])->name('topologies.changes.preview');
     Route::post('topologies/changes', [TopologyChangeController::class, 'store'])->name('topologies.changes.store');
     Route::post('topologies/changes/undo', [TopologyChangeController::class, 'undo'])->name('topologies.changes.undo');
+    // Settling by hand what it can't: confirmed, intended or dismissed.
+    Route::post('topologies/marks/preview', [TopologyMarkController::class, 'preview'])->name('topologies.marks.preview');
+    Route::post('topologies/marks', [TopologyMarkController::class, 'store'])->name('topologies.marks.store');
+    Route::post('topologies/marks/reopen', [TopologyMarkController::class, 'reopen'])->name('topologies.marks.reopen');
     // Sites to create from the groupings SiteGroups makes (admin-only, reads too).
     Route::get('site-suggestions', [SiteSuggestionController::class, 'index'])->name('site-suggestions.index');
     Route::post('site-suggestions/apply', [SiteSuggestionController::class, 'apply'])->name('site-suggestions.apply');

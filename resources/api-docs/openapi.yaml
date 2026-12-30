@@ -2374,6 +2374,73 @@ paths:
                       skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
         "403": { description: Not an admin. }
         "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks:
+    post:
+      tags: [Sites]
+      summary: Settle devices by hand
+      description: >-
+        Admin only. For what the check can't settle: confirmed (what's recorded is right, though the network
+        can't show it; for "can't verify"), intended (the record is meant to differ from the network; for wrong
+        and incomplete) or dismissed (not worth a look for now; for all three). A settled device leaves those
+        lists until the record changes or the network shows something new. Confirming a device that has a link
+        but no parent sets the parent from the link, and one given a place gets its parent, and its link if
+        asked, set to that. Those changes are listed under changes, and can be undone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologySettle" }
+      responses:
+        "200":
+          description: What was settled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      settled: { type: array, items: { type: integer }, description: "The devices settled" }
+                      changed: { type: array, items: { type: integer }, description: "The changes saved with them, to undo them with" }
+                      disputed: { type: array, items: { type: integer }, description: "Devices put where they were said to be that the network now shows somewhere else" }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks/preview:
+    post:
+      tags: [Sites]
+      summary: What settling would change
+      description: Admin only. Takes the same body as settling, and saves nothing. The answer is as for previewing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologySettle" }
+      responses:
+        "200": { description: "The changes to parents and links, and whose down alerts the new parents hold back." }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks/reopen:
+    post:
+      tags: [Sites]
+      summary: Reopen settled devices
+      description: Admin only. The check judges them again. Parents and links stay as they are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [devices], properties: { devices: { type: array, minItems: 1, maxItems: 1000, items: { type: integer } } } }
+      responses:
+        "200":
+          description: The devices that were settled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: object, properties: { reopened: { type: array, items: { type: integer } } } } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /site-suggestions:
     get:
       tags: [Sites]
@@ -4291,6 +4358,7 @@ components:
         wrong: { type: integer }
         incomplete: { type: integer }
         unverified: { type: integer }
+        settled: { type: integer, description: "Settled by hand: confirmed, intended or dismissed" }
     TopologyDeviceRef:
       type: object
       properties:
@@ -4325,7 +4393,7 @@ components:
         paused: { type: boolean }
         mgmt_ip: { type: string, nullable: true }
         macs: { type: array, items: { type: string }, description: "Its own MACs, the ones seen on the port it was found on first. Empty when none is known" }
-        result: { type: string, enum: [top, verified, wrong, incomplete, unverified] }
+        result: { type: string, enum: [top, verified, wrong, incomplete, unverified, confirmed, intended, dismissed], description: "The last three were settled by hand" }
         problems: { type: array, items: { type: string, enum: [parent, no_parent, link, port, member, leg, host, unrecorded] }, description: "parent: the recorded one is wrong. no_parent: there's a link but no parent" }
         reason: { type: string, nullable: true, description: "Why it can't be verified" }
         recorded:
@@ -4378,6 +4446,26 @@ components:
             place: { type: string, description: "The same for every one found in the same place" }
             hosts: { type: array, items: { $ref: "#/components/schemas/TopologyDeviceRef" }, description: "What it may run on, the likeliest first" }
         token: { type: string, nullable: true, description: "Send it back when accepting. Null when there's nothing to accept." }
+        state: { type: string, description: "Send it back when settling the device by hand" }
+        mark:
+          type: object
+          nullable: true
+          description: What was settled by hand. Null for a verified device, or once the record it was about has changed.
+          properties:
+            kind: { type: string, enum: [confirmed, intended, dismissed] }
+            stands: { type: boolean, description: "False when the network or the record says something new since, so it's back among the problems" }
+            note: { type: string, nullable: true }
+            place:
+              type: object
+              nullable: true
+              description: Where it was said to be, when confirming it with a place.
+              properties:
+                device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                port: { type: string, nullable: true }
+                own_port: { type: string, nullable: true }
+            found: { type: string, nullable: true, description: "Where the network showed it then" }
+            user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+            at: { type: string, format: date-time }
         maps:
           type: array
           description: The maps it's on. Only filled in for a device with an extra link.
@@ -4440,6 +4528,32 @@ components:
               token: { type: string, description: "From the check" }
               keys: { type: array, items: { type: string }, description: "Which of its changes; all of them when left out" }
               host: { type: integer, nullable: true, description: "What a virtual machine runs on. Only this is set then." }
+    TopologySettle:
+      type: object
+      required: [kind, items]
+      properties:
+        kind: { type: string, enum: [confirmed, intended, dismissed] }
+        note: { type: string, nullable: true, maxLength: 200 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            required: [device, state]
+            properties:
+              device: { type: integer }
+              state: { type: string, description: "From the check" }
+              place:
+                type: object
+                nullable: true
+                description: Where it is, when that isn't what's recorded. Only when confirming.
+                required: [on]
+                properties:
+                  on: { type: integer, description: "The device it's plugged into or runs on, which becomes its parent" }
+                  port: { type: integer, nullable: true, description: "The interface there" }
+                  own_port: { type: integer, nullable: true, description: "Its own interface" }
+                  link: { type: boolean, default: false, description: "Add a link too, or correct the one it has" }
     TopologySkipped:
       type: object
       properties:

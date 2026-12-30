@@ -5,9 +5,12 @@ import { deviceKeys } from '../../devices/api/getDevices';
 import { linkKeys } from '../../topology/api/getLinks';
 
 // The Topologies page: recorded parents and links checked against MAC tables and LLDP reports.
-// The checks run on what discovery already collected. Admins can accept what was found, and undo that.
+// The checks run on what discovery already collected. Admins can accept what was found and undo that, or
+// settle by hand what the network can't.
 
-export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified';
+/** Settled by hand: right though the network can't show it, meant to differ from it, or put aside. */
+export type Settled = 'confirmed' | 'intended' | 'dismissed';
+export type CheckResult = 'top' | 'verified' | 'wrong' | 'incomplete' | 'unverified' | Settled;
 /** What's wrong or missing: the parent (`no_parent`: there's a link, but no parent), the link, a port, a virtual machine's host, or all of it. `member`: the link is on a trunk's member port. `leg`: it has a link to only one switch of an MLAG pair. */
 export type Problem = 'parent' | 'no_parent' | 'link' | 'port' | 'member' | 'leg' | 'host' | 'unrecorded';
 
@@ -72,6 +75,19 @@ export interface Change {
     after: ChangeEnd | null;
 }
 
+/** What an admin settled by hand. `stands`: false when there has been news since, so it's back among the problems. */
+export interface Mark {
+    kind: Settled;
+    note: string | null;
+    /** Where it was said to be, when it was confirmed with a place. */
+    place: { device: DeviceRef; port: string | null; own_port: string | null } | null;
+    /** Where the network showed it then. */
+    found: string | null;
+    user: Who;
+    at: string;
+    stands: boolean;
+}
+
 export interface CheckedDevice {
     id: number;
     name: string;
@@ -101,6 +117,9 @@ export interface CheckedDevice {
     needs_host: { place: string; hosts: DeviceRef[] } | null;
     /** Stands for what `changes` was worked out from. Sent back when accepting; null with nothing to accept. */
     token: string | null;
+    mark: Mark | null;
+    /** Stands for what was looked at. Sent back when settling it by hand. */
+    state: string;
     /** The maps it's on; only for a device with an extra link. */
     maps: { id: number; name: string }[];
     facts: Facts;
@@ -117,7 +136,7 @@ export interface PortMac {
     made_up: boolean;
 }
 
-export type Counts = Record<CheckResult, number>;
+export type Counts = Record<Exclude<CheckResult, Settled> | 'settled', number>;
 
 export interface TopologyCheck {
     name: string;
@@ -190,7 +209,7 @@ export interface Preview {
     alerts: { parent: DeviceRef; devices: { id: number; name: string; behind: number; other_way: string | null }[] }[];
 }
 
-type Who = { id: number; name: string } | null;
+export type Who = { id: number; name: string } | null;
 
 export interface ChangeBatch {
     batch: string;
@@ -253,6 +272,43 @@ export function useUndoChanges() {
     const refresh = useRefresh();
     return useMutation({
         mutationFn: async (changes: number[]) => (await apiClient.post<{ data: { undone: number[]; skipped: Skipped[] } }>('/topologies/changes/undo', { changes })).data.data,
+        onSettled: () => void refresh(),
+    });
+}
+
+/** A device to settle by hand. `place`: where it is, when that isn't what's recorded. */
+export interface SettleItem {
+    device: number;
+    state: string;
+    place?: { on: number; port: number | null; own_port: number | null; link: boolean };
+}
+
+/** What settling would change in the records: a parent from the link, or the place it's said to be in. Nothing is saved. */
+export function useSettlePreview(kind: Settled, items: SettleItem[]) {
+    return useQuery({
+        queryKey: ['topology-preview', 'settle', kind, items],
+        enabled: items.length > 0,
+        placeholderData: keepPreviousData,
+        staleTime: 0,
+        gcTime: 0,
+        retry: false,
+        queryFn: async (): Promise<Preview> => (await apiClient.post<{ data: Preview }>('/topologies/marks/preview', { kind, items })).data.data,
+    });
+}
+
+export function useSettle() {
+    const refresh = useRefresh();
+    return useMutation({
+        mutationFn: async (body: { kind: Settled; items: SettleItem[]; note: string }) =>
+            (await apiClient.post<{ data: { settled: number[]; changed: number[]; disputed: number[]; skipped: Skipped[] } }>('/topologies/marks', body)).data.data,
+        onSettled: () => void refresh(),
+    });
+}
+
+export function useReopen() {
+    const refresh = useRefresh();
+    return useMutation({
+        mutationFn: async (devices: number[]) => (await apiClient.post<{ data: { reopened: number[] } }>('/topologies/marks/reopen', { devices })).data.data.reopened,
         onSettled: () => void refresh(),
     });
 }

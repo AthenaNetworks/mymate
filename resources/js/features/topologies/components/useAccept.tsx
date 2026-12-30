@@ -6,7 +6,7 @@ import { ModalShell } from '../../../components/Dialog';
 import { validationMessage } from '../../../lib/apiClient';
 import { pushToast } from '../../../lib/toast';
 import { primaryBtn, quietBtn } from '../../sites/lib/ui';
-import { useAcceptChanges, useChangePreview, useUndoChanges, type AcceptItem, type CheckedDevice, type Skipped } from '../api/topologies';
+import { useAcceptChanges, useChangePreview, useUndoChanges, type AcceptItem, type CheckedDevice, type Preview, type Skipped } from '../api/topologies';
 import { alertText, changeSummary, deviceCount } from '../lib/changes';
 import { foundText } from '../lib/tree';
 import { ChangeLines } from './ChangeLines';
@@ -80,7 +80,7 @@ export function useAccept(devices: CheckedDevice[], onShow: (id: number) => void
     };
 }
 
-const box = 'rounded-xl bg-white/[0.02] px-3.5 py-3 ring-1 ring-white/[0.07]';
+export const box = 'rounded-xl bg-white/[0.02] px-3.5 py-3 ring-1 ring-white/[0.07]';
 
 /** What would change for each device. It's worked out again by the server, on the records as they are now. */
 function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDevice[]; busy: boolean; onApply: (items: AcceptItem[]) => void; onClose: () => void }) {
@@ -120,12 +120,7 @@ function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDev
                             ))}
                         </ul>
                         {skipped.length > 0 && <SkippedList skipped={skipped} label="Will be skipped" />}
-                        {data.alerts.length > 0 && (
-                            <section className="flex flex-col gap-1 rounded-xl bg-amber-500/[0.07] px-3.5 py-3 text-sm text-white/80 ring-1 ring-amber-400/25">
-                                <h3 className="font-semibold text-white">This changes who alerts</h3>
-                                {data.alerts.map((a) => <p key={a.parent.id}>{alertText(a)}</p>)}
-                            </section>
-                        )}
+                        <AlertsNote alerts={data.alerts} />
                         <p className="text-xs text-white/55">Corrected links keep their place and look on maps. You can undo this from Changes.</p>
                     </>
                 )}
@@ -141,7 +136,7 @@ function ReviewDialog({ devices, busy, onApply, onClose }: { devices: CheckedDev
     );
 }
 
-function SkippedList({ skipped, label, onShow }: { skipped: Skipped[]; label: string; onShow?: (id: number) => void }) {
+export function SkippedList({ skipped, label, onShow }: { skipped: Skipped[]; label: string; onShow?: (id: number) => void }) {
     return (
         <ul className="flex flex-col gap-2">
             {skipped.map((s) => (
@@ -158,10 +153,21 @@ function SkippedList({ skipped, label, onShow }: { skipped: Skipped[]; label: st
     );
 }
 
-/** Only when something was skipped; otherwise a message in the corner is enough. */
-function ResultDialog({ changed, skipped, onUndo, onShow, onClose }: { changed: number[]; skipped: Skipped[]; onUndo: () => void; onShow: (id: number) => void; onClose: () => void }) {
+/** Whose down alerts the new parents hold back. */
+export function AlertsNote({ alerts }: { alerts: Preview['alerts'] }) {
+    if (alerts.length === 0) return null;
     return (
-        <ModalShell title={changed.length > 0 ? `${deviceCount(changed.length)} changed, ${skipped.length} skipped` : 'Nothing was changed'} onClose={onClose} width="max-w-lg">
+        <section className="flex flex-col gap-1 rounded-xl bg-amber-500/[0.07] px-3.5 py-3 text-sm text-white/80 ring-1 ring-amber-400/25">
+            <h3 className="font-semibold text-white">This changes who alerts</h3>
+            {alerts.map((a) => <p key={a.parent.id}>{alertText(a)}</p>)}
+        </section>
+    );
+}
+
+/** Only when something was skipped; otherwise a message in the corner is enough. */
+export function ResultDialog({ changed, skipped, done = 'changed', onUndo, onShow, onClose }: { changed: number[]; skipped: Skipped[]; done?: string; onUndo: () => void; onShow: (id: number) => void; onClose: () => void }) {
+    return (
+        <ModalShell title={changed.length > 0 ? `${deviceCount(changed.length)} ${done}, ${skipped.length} skipped` : 'Nothing was changed'} onClose={onClose} width="max-w-lg">
             <div className="flex flex-col gap-3">
                 <SkippedList skipped={skipped} label="Skipped" onShow={onShow} />
                 {changed.length > 0 && <p className="text-sm text-white/75">The rest is saved, and the page has been checked again.</p>}
@@ -174,7 +180,7 @@ function ResultDialog({ changed, skipped, onUndo, onShow, onClose }: { changed: 
     );
 }
 
-const groupLabel = 'mb-1.5 text-xs font-semibold uppercase tracking-wider text-white/55';
+export const groupLabel = 'mb-1.5 text-xs font-semibold uppercase tracking-wider text-white/55';
 
 /** The network shows which port virtual machines are behind, not what they run on, so that's picked by hand. */
 function HostDialog({ vms, devices, busy, onApply, onClose }: { vms: CheckedDevice[]; devices: CheckedDevice[]; busy: boolean; onApply: (items: AcceptItem[]) => void; onClose: () => void }) {

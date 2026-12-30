@@ -75,7 +75,7 @@ export function resultLabel(d: Pick<CheckedDevice, 'result' | 'problems'>): stri
         const names: Partial<Record<Problem, string>> = { unrecorded: 'Not recorded', port: 'Port missing', member: 'On a member port', leg: 'Second leg missing', link: 'No link', host: 'No host', no_parent: 'No parent' };
         return names[d.problems[0]] ?? 'Incomplete';
     }
-    return { top: 'Top', verified: 'Verified', unverified: "Can't verify" }[d.result];
+    return { top: 'Top', verified: 'Verified', unverified: "Can't verify", confirmed: 'Confirmed', intended: 'Intended', dismissed: 'Dismissed' }[d.result];
 }
 
 /** "ether3" speaks for itself; "21" and "1/0/4" need the word. */
