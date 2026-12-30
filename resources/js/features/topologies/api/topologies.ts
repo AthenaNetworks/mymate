@@ -90,6 +90,8 @@ export interface CheckedDevice {
     };
     /** Where the network shows it. `sure` is false when it only fits what's recorded. */
     found: { device: DeviceRef; port: string | null; own_port: string | null; port_info: PortInfo | null; own_port_info: PortInfo | null; legs: Leg[]; sure: boolean; reads: number; by: Strength; strong: boolean; others: number } | null;
+    /** Other MACs on the port it was found on, without those behind the device itself. */
+    port_macs: number;
     virtual: boolean;
     /** What accepting would change. */
     changes: Change[];
@@ -102,6 +104,15 @@ export interface CheckedDevice {
     facts: Facts;
     evidence: { title: string; detail: string | null; at: string | null }[];
     tree_parent_id: number | null;
+}
+
+/** Something else on a port: one of our devices with its MACs there, or a MAC and the addresses seen with it. */
+export interface PortMac {
+    device: DeviceRef | null;
+    macs: string[];
+    ips: string[];
+    /** Chosen by the device itself, not assigned by a maker. */
+    made_up: boolean;
 }
 
 export type Counts = Record<CheckResult, number>;
@@ -144,6 +155,16 @@ export function useTopologyCheck(scope: Scope, trail: string) {
         queryKey: ['topologies', 'check', scope.kind, scope.id, trail],
         refetchInterval: 60_000, // the devices' status and readings
         queryFn: async (): Promise<TopologyCheck> => (await apiClient.get<{ data: TopologyCheck }>('/topologies/check', { params: { [scope.kind]: scope.id, trail: trail || undefined } })).data.data,
+    });
+}
+
+/** Whose the other MACs on a device's port are. Only asked for where they're shown. */
+export function usePortMacs(d: CheckedDevice | null, enabled = true) {
+    return useQuery({
+        queryKey: ['topologies', 'port-macs', d?.id, d?.port_macs, d?.found?.device.id, d?.found?.port],
+        enabled: enabled && d !== null && d.port_macs > 0,
+        staleTime: 60_000,
+        queryFn: async (): Promise<{ count: number; behind: number; rows: PortMac[] } | null> => (await apiClient.get<{ data: { count: number; behind: number; rows: PortMac[] } | null }>(`/topologies/devices/${d!.id}/port-macs`)).data.data,
     });
 }
 

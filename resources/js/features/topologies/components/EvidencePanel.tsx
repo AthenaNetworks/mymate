@@ -7,6 +7,7 @@ import type { CheckedDevice } from '../api/topologies';
 import { changeTodo, parentFirst } from '../lib/changes';
 import { extraLinks, foundPlaces, portText, recordedLinks, recordedParent } from '../lib/tree';
 import { DeviceLink, Ip, Places } from './DeviceLink';
+import { PanelMacs } from './PortMacs';
 import { ResultPill } from './ResultPill';
 import type { Accept } from './useAccept';
 import { ViewOnMap } from './ViewOnMap';
@@ -67,6 +68,7 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
                 </ul>
                 {d.found && d.found.reads > 1 && <p className="text-xs text-white/55">The last {d.found.reads} reads agree.</p>}
             </section>
+            <PanelMacs key={d.id} device={d} />
             {shared > 0 && d.changes.length > 0 && (
                 <p className="rounded-xl bg-amber-500/[0.07] px-3.5 py-3 text-sm text-white/80 ring-1 ring-amber-400/25">
                     <span className="font-semibold text-white">{shared === 1 ? '1 other MAC is' : `${shared} other MACs are`} on this port.</span> There may be a switch between them that isn't in My Mate.

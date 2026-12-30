@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { StatusDot } from '../../../components/StatusDot';
@@ -6,8 +6,9 @@ import { formatMbps, formatRate } from '../../../lib/formatRate';
 import { pausedSince } from '../../../lib/paused';
 import { relativeTime } from '../../../lib/relativeTime';
 import { fmtDuration } from '../../device-page/lib/format';
-import type { CheckedDevice, PortInfo } from '../api/topologies';
+import { usePortMacs, type CheckedDevice, type PortInfo } from '../api/topologies';
 import { extraLinks, extraText, foundText, nodeName, placesText, portText, recordedLinks, recordedParent, trunkText, type TreeNode } from '../lib/tree';
+import { CardMacs } from './PortMacs';
 import { ResultPill, ResultPills } from './ResultPill';
 
 const GAP = 10;
@@ -48,6 +49,18 @@ function Card({ at, limit, wide = false, children }: Place & { wide?: boolean; c
         </div>,
         document.body,
     );
+}
+
+/** The rest of a port's devices, once the pointer has stayed a moment: sweeping across a diagram asks for nothing. */
+function useCardMacs(d: CheckedDevice | null) {
+    const id = d?.id ?? null;
+    const [settled, setSettled] = useState<number | null>(null);
+    useEffect(() => {
+        const t = window.setTimeout(() => setSettled(id), 200);
+        return () => window.clearTimeout(t);
+    }, [id]);
+    const { data, isError } = usePortMacs(d, settled === id);
+    return d !== null && d.port_macs > 0 ? <><Line /><CardMacs device={d} rows={data?.rows} failed={isError} /></> : null;
 }
 
 function Row({ name, children }: { name: string; children: ReactNode }) {
@@ -100,6 +113,7 @@ function Name({ type, name }: { type: CheckedDevice['device_type']; name: string
 
 /** Everything worth knowing about the device under the pointer, readable at any zoom. */
 export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind: number } & Place) {
+    const macs = useCardMacs(node.group ? null : node.device);
     if (node.group) return <RunCard node={node} {...place} />;
     const d = node.device;
     const f = d.facts;
@@ -109,7 +123,7 @@ export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind:
     const up = f.uptime_seconds !== null ? f.uptime_seconds + (f.uptime_at ? Math.max(0, (Date.now() - Date.parse(f.uptime_at)) / 1000) : 0) : null;
     const model = [f.vendor, f.model].filter(Boolean).join(' ');
     return (
-        <Card {...place}>
+        <Card {...place} wide={macs !== null}>
             <Name type={d.device_type} name={d.name} />
             <div className="flex flex-wrap items-center gap-x-2">
                 <StatusDot status={d.status} paused={d.paused} pausedAt={f.paused_at} />
@@ -122,6 +136,7 @@ export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind:
             <Row name="Found">{foundText(d)}</Row>
             <Extra device={d} />
             {because && <Row name="Why">{because}</Row>}
+            {macs}
             <Line />
             {live && f.rtt_ms !== null && <Row name="Latency">{known(`${f.rtt_ms < 10 ? f.rtt_ms.toFixed(1) : Math.round(f.rtt_ms)} ms`, f.loss_pct !== null && `${Math.round(f.loss_pct)}% loss`)}</Row>}
             {health && <Row name="Health">{health}</Row>}
@@ -190,6 +205,7 @@ function End({ name, port, info, toward }: { name: string; port: string | null; 
 
 /** The line to a device: both ends, their ports, and why it's drawn there. */
 export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDevice } & Place) {
+    const macs = useCardMacs(node.group || node.device.found?.device.id !== up.id ? null : node.device);
     if (node.group) return <RunCard node={node} {...place} />;
     const d = node.device;
     // The device may be drawn under a switch the evidence doesn't name: then the ports aren't this line's.
@@ -220,6 +236,7 @@ export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDe
                 </Row>
             ))}
             {d.found && d.found.reads > 1 && <Row name="">The last {d.found.reads} reads agree.</Row>}
+            {macs}
         </Card>
     );
 }

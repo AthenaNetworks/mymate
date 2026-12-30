@@ -94,6 +94,12 @@ class TopologyController extends Controller
         return response()->json(['data' => ['name' => $name, 'trail' => $trail] + $check->forDevices($ids->map(fn ($id) => (int) $id)->all())]);
     }
 
+    /** Whose the other MACs are on the port a device was found on. */
+    public function portMacs(int $device, CheckTopology $check): JsonResponse
+    {
+        return response()->json(['data' => $check->portMacs(Device::query()->findOrFail($device)->id)]);
+    }
+
     /**
      * The trail's steps with their names. One that has been deleted is left out.
      *
