@@ -611,9 +611,33 @@ class TopologyCheckTest extends TestCase
         $this->assertContains("Its parent, Cluster, has a virtual machine's MAC too", array_column($r['evidence'], 'title'));
         $this->assertSame($cluster->id, $r['tree_parent_id']);
         $this->assertStringContainsString('the same MAC address as Manager A,', $this->check($cluster)['reason']);
-        $this->assertStringContainsString('the same MAC address as Cluster,', $this->check($manager)['reason']);
+        // The MAC is the manager's own, so that's placed; the cluster only borrows it.
+        $this->assertSame(['verified', null], [$this->check($manager)['result'], $this->check($manager)['reason']]);
         // The next one on the port can be put on the same cluster.
         $this->assertEqualsCanonicalizing(['Host A', 'Cluster'], array_column($this->check($new)['needs_host']['hosts'], 'name'));
+    }
+
+    public function test_a_cluster_address_that_has_moved_leaves_its_managers_in_place(): void
+    {
+        $managers = [];
+        foreach (['A' => '15', 'B' => '16'] as $x => $port) {
+            $host = $this->device("Host {$x}", 'server', ['parent_device_id' => $this->mdf->id]);
+            $managers[$x] = $this->device("Manager {$x}", 'server', ['parent_device_id' => $host->id], '50:6b:8d:00:00:0'.($x === 'A' ? 1 : 2));
+            $this->learns($this->mdf, $port, $host, $managers[$x]);
+        }
+        $cluster = $this->device('Cluster', 'server', [], '50:6b:8d:00:00:01');
+        DB::table('arp_entries')->insert(['device_id' => $this->mdf->id, 'ip' => $cluster->mgmt_ip, 'mac' => '50:6b:8d:00:00:02', 'seen_at' => now()]);
+        $this->twoReads();
+        // Nothing says which is the cluster yet.
+        $this->assertStringContainsString('the same MAC address as Cluster,', $this->check($managers['A'])['reason']);
+
+        $this->device('File server', 'server', ['parent_device_id' => $cluster->id], '50:6b:8d:00:00:09');
+        $this->assertSame(['verified', 'verified'], [$this->check($managers['A'])['result'], $this->check($managers['B'])['result']]);
+        $this->assertStringContainsString('the same MAC address as Manager A and Manager B,', $this->check($cluster)['reason']);
+
+        // Both have virtual machines on them, so it's anyone's guess again.
+        $this->device('Web server', 'server', ['parent_device_id' => $managers['A']->id], '50:6b:8d:00:00:0a');
+        $this->assertSame(['unverified', 'verified'], [$this->check($managers['A'])['result'], $this->check($managers['B'])['result']]);
     }
 
     public function test_a_device_recorded_twice_says_so(): void
