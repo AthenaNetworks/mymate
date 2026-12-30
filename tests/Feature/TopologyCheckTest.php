@@ -594,6 +594,131 @@ class TopologyCheckTest extends TestCase
         $this->assertSame('unverified', $this->check($vm)['result']);
     }
 
+    public function test_a_cluster_is_accepted_as_the_parent_of_its_virtual_machines(): void
+    {
+        $host = $this->device('Host A', 'server', ['parent_device_id' => $this->mdf->id]);
+        // The cluster's address is answered by the management machine on one of its hosts.
+        $manager = $this->device('Manager A', 'server', ['parent_device_id' => $host->id], '50:6b:8d:00:00:01');
+        $cluster = $this->device('Cluster', 'server', [], '50:6b:8d:00:00:01');
+        $vm = $this->device('File server', 'server', ['parent_device_id' => $cluster->id], '50:6b:8d:00:00:02');
+        $new = $this->device('Web server', 'server', [], '50:6b:8d:00:00:03');
+        $this->learns($this->mdf, '15', $host, $vm, $new, '50:6b:8d:00:00:01');
+        $this->twoReads();
+
+        $r = $this->check($vm);
+        $this->assertSame(['unverified', null, null], [$r['result'], $r['needs_host'], $r['token']]);
+        $this->assertStringContainsString("doesn't know which port Cluster is on", $r['reason']);
+        $this->assertContains("Its parent, Cluster, has a virtual machine's MAC too", array_column($r['evidence'], 'title'));
+        $this->assertSame($cluster->id, $r['tree_parent_id']);
+        $this->assertStringContainsString('the same MAC address as Manager A,', $this->check($cluster)['reason']);
+        $this->assertStringContainsString('the same MAC address as Cluster,', $this->check($manager)['reason']);
+        // The next one on the port can be put on the same cluster.
+        $this->assertEqualsCanonicalizing(['Host A', 'Cluster'], array_column($this->check($new)['needs_host']['hosts'], 'name'));
+    }
+
+    public function test_a_device_recorded_twice_says_so(): void
+    {
+        $one = $this->device('Office router LAN', 'server', [], '02:00:00:00:07:01');
+        $two = $this->device('Office router WAN', 'server', [], '02:00:00:00:07:01');
+        $this->learns($this->mdf, '15', $one);
+        $this->assertSame("It has the same MAC address as Office router WAN, so My Mate can't tell them apart. They may be one device with several addresses.", $this->check($one)['reason']);
+        $this->assertStringContainsString('Office router LAN', $this->check($two)['reason']);
+    }
+
+    public function test_a_virtual_machine_is_not_offered_as_its_own_host(): void
+    {
+        $cluster = $this->device('Cluster', 'server', [], '50:6b:8d:00:00:01');
+        $vm = $this->device('File server', 'server', ['parent_device_id' => $cluster->id], '50:6b:8d:00:00:02');
+        $this->learns($this->mdf, '15', $cluster, $vm);
+        $this->twoReads();
+        $this->assertSame('verified', $this->check($vm)['result']);
+        $this->assertSame([], $this->check($cluster)['needs_host']['hosts']);
+    }
+
+    public function test_a_host_of_unknown_type_is_accepted_and_network_gear_is_not(): void
+    {
+        $host = $this->device('Host', 'unknown', ['parent_device_id' => $this->mdf->id]);
+        $vm = $this->device('File server', 'server', ['parent_device_id' => $host->id], '00:15:5d:00:00:01');
+        $this->learns($this->mdf, '15', $host, $vm);
+        $this->twoReads();
+        $r = $this->check($vm);
+        $this->assertSame(['verified', null], [$r['result'], $r['needs_host']]);
+
+        foreach (['router', 'switch', 'ap', 'internet'] as $type) {
+            $host->update(['device_type' => $type]);
+            $r = $this->check($vm);
+            $this->assertSame('unverified', $r['result'], $type);
+            $this->assertNotNull($r['needs_host'], $type);
+        }
+    }
+
+    public function test_a_virtual_machine_away_from_its_host_can_not_be_checked(): void
+    {
+        $host = $this->device('Host', 'server', ['parent_device_id' => $this->mdf->id]);
+        $vm = $this->device('File server', 'server', ['parent_device_id' => $host->id], '00:15:5d:00:00:01');
+        $this->learns($this->mdf, '15', $host);
+        $this->learns($this->mdf, '16', $vm);
+        $this->twoReads();
+        $r = $this->check($vm);
+        $this->assertSame(['unverified', null], [$r['result'], $r['needs_host']]);
+        $this->assertStringContainsString('Host was found on a different port', $r['reason']);
+    }
+
+    public function test_a_container_on_a_router_runs_on_the_router(): void
+    {
+        $plain = $this->device('Container 1', 'unknown', ['parent_device_id' => $this->router->id]);
+        $this->learns($this->router, 'veth1-one', $plain);
+        $this->link($plain, null, $this->router, 'veth1-one');
+        // One with a virtual machine's MAC is judged as one.
+        $vm = $this->device('Container 2', 'server', [], '00:50:56:00:00:20');
+        $this->learns($this->router, 'veth2-two', $vm);
+        $other = $this->device('File server', 'server', ['parent_device_id' => $this->router->id], '00:50:56:00:00:21');
+        $this->learns($this->router, 'ether3', $other);
+        $this->twoReads();
+
+        $this->assertSame([false, 'verified'], [$this->check($plain)['virtual'], $this->check($plain)['result']]);
+        $r = $this->check($vm);
+        $this->assertSame([true, 'incomplete', ['host'], ['Router']], [$r['virtual'], $r['result'], $r['problems'], array_column($r['needs_host']['hosts'], 'name')]);
+        $vm->update(['parent_device_id' => $this->router->id]);
+        $r = $this->check($vm);
+        $this->assertSame(['verified', null, $this->router->id], [$r['result'], $r['needs_host'], $r['tree_parent_id']]);
+        $this->assertNotNull($this->check($other)['needs_host']); // on an ordinary port the router isn't its host
+    }
+
+    public function test_a_virtual_machine_running_router_software_is_not_a_router(): void
+    {
+        $host = $this->device('Host', 'server', ['parent_device_id' => $this->mdf->id]);
+        // Not polled, so its ports aren't known, and the host's virtual switch passes its LLDP on.
+        $dhcp = $this->device('DHCP server', 'router', ['parent_device_id' => $this->mdf->id, 'poll_method' => 'none'], '00:0c:29:00:00:01');
+        $this->lldp($this->mdf, '12', $dhcp, 'ether1');
+        $this->learns($this->mdf, '12', $host, $dhcp);
+        $this->twoReads();
+
+        $r = $this->check($dhcp);
+        $this->assertSame([true, 'unverified', ['Host']], [$r['virtual'], $r['result'], array_column($r['needs_host']['hosts'], 'name')]);
+        $this->assertStringContainsString('A virtual switch can pass LLDP on', $r['evidence'][0]['detail']);
+        $dhcp->update(['parent_device_id' => $host->id]);
+        $this->assertSame('verified', $this->check($dhcp)['result']);
+        $this->assertSame('verified', $this->check($this->mdf)['result']);
+    }
+
+    public function test_a_virtual_router_that_is_a_gateway_stays_a_router(): void
+    {
+        $fw = $this->device('Virtual firewall', 'router', ['parent_device_id' => $this->mdf->id], '00:0c:29:00:00:01');
+        DB::table('arp_entries')->insert(['device_id' => $this->router->id, 'ip' => '10.51.0.1', 'mac' => '00:0c:29:00:00:01', 'seen_at' => now()]);
+        $this->learns($this->mdf, '12', $fw);
+        $this->twoReads();
+        $this->assertFalse($this->check($fw)['virtual']);
+    }
+
+    public function test_the_only_router_can_be_a_virtual_machine(): void
+    {
+        $this->router->update(['device_type' => 'server']);
+        $chr = $this->device('Cloud router', 'router', [], '00:0c:29:00:00:01');
+        $this->twoReads();
+        $this->assertSame([false, 'top'], [$this->check($chr)['virtual'], $this->check($chr)['result']]);
+    }
+
     public function test_a_router_with_one_port_is_a_host(): void
     {
         $dns = $this->device('DNS', 'router', ['parent_device_id' => $this->router->id]);
