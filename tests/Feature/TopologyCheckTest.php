@@ -862,6 +862,18 @@ class TopologyCheckTest extends TestCase
         $this->getJson('/api/topologies/devices/999999/port-macs')->assertNotFound();
     }
 
+    public function test_a_device_comes_with_its_own_macs(): void
+    {
+        $server = $this->device('Server', 'server', [], '02:00:00:00:07:09');
+        $server->forceFill(['lldp_chassis_id' => '02:00:00:00:07:01'])->save(); // never seen on a port
+        $this->learns($this->mdf, '14', '02:00:00:00:07:09', '00:00:5e:00:53:01');
+        $this->assertSame(['02:00:00:00:07:09', '02:00:00:00:07:01'], $this->check($server)['macs']);
+
+        $silent = $this->device('Silent', 'unknown');
+        DB::table('arp_entries')->where('ip', $silent->mgmt_ip)->delete();
+        $this->assertSame([], $this->check($silent)['macs']);
+    }
+
     public function test_what_a_switch_has_behind_it_is_not_listed_as_sharing_its_port(): void
     {
         $camera = $this->device('Camera', 'unknown');

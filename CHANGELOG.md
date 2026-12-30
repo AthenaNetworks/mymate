@@ -61,9 +61,10 @@ of commit subjects.
   machines that run router software are recognized without being polled, and a device that shares its MAC with
   another, as a cluster's address does, says so. The machine that answers for a cluster's address is still
   placed, once other virtual machines are recorded on the cluster.
+- Topologies: the diagram's cards and the side panel show a device's own MAC.
 - Topologies: a port with more than one MAC says whose the others are. The diagram's cards name the first
   five, and the side panel lists them all, with names, IPs and MACs, split into devices in My Mate and the
-  rest. Copy one or all of them, ready to paste into a spreadsheet.
+  rest. Copy one MAC, or the whole list ready to paste into a spreadsheet.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a

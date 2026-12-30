@@ -7,7 +7,7 @@ import type { CheckedDevice } from '../api/topologies';
 import { changeTodo, parentFirst } from '../lib/changes';
 import { extraLinks, foundPlaces, portText, recordedLinks, recordedParent } from '../lib/tree';
 import { DeviceLink, Ip, Places } from './DeviceLink';
-import { PanelMacs } from './PortMacs';
+import { OwnMacs, PanelMacs } from './PortMacs';
 import { ResultPill } from './ResultPill';
 import type { Accept } from './useAccept';
 import { ViewOnMap } from './ViewOnMap';
@@ -35,6 +35,8 @@ export function EvidencePanel({ device: d, accept, onClose }: { device: CheckedD
             <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 text-sm">
                 <dt className="text-white/55">IP address</dt>
                 <dd><Ip ip={d.mgmt_ip} /></dd>
+                <dt className="text-white/55">{d.macs.length > 1 ? 'MACs' : 'MAC'}</dt>
+                <dd><OwnMacs macs={d.macs} /></dd>
                 <dt className="text-white/55">Parent</dt>
                 <dd className="break-words text-white/85"><Places places={[recordedParent(d)]} /></dd>
                 <dt className="text-white/55">Link</dt>

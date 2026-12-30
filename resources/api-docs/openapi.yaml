@@ -4399,6 +4399,7 @@ components:
         status: { type: string }
         paused: { type: boolean }
         mgmt_ip: { type: string, nullable: true }
+        macs: { type: array, items: { type: string }, description: "Its own MACs, the ones seen on the port it was found on first. Empty when none is known" }
         result: { type: string, enum: [top, verified, wrong, incomplete, unverified] }
         problems: { type: array, items: { type: string, enum: [parent, no_parent, link, port, member, leg, host, unrecorded] }, description: "parent: the recorded one is wrong. no_parent: there's a link but no parent" }
         reason: { type: string, nullable: true, description: "Why it can't be verified" }
