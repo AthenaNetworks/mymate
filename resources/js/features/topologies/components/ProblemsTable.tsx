@@ -5,10 +5,12 @@ import type { CheckedDevice, Strength } from '../api/topologies';
 import { deviceCount, strengthText } from '../lib/changes';
 import { useHistoryState } from '../lib/historyState';
 import { sortProblems, type Col } from '../lib/problems';
+import { inRow, isDevice, macHit } from '../lib/search';
 import { extraLinks, extraText, foundPlaces, recordedLinks, recordedParent } from '../lib/tree';
 import { RowMenuCell, rowMenu, type DeviceMenuHandle } from './DeviceMenu';
 import { DeviceLink, DeviceName, Ip, Places, rowClick } from './DeviceLink';
 import { EvidenceFilter } from './EvidenceFilter';
+import { Hits } from './Hits';
 import { ResultPill } from './ResultPill';
 import { Segments } from './Segments';
 import type { Accept } from './useAccept';
@@ -17,6 +19,8 @@ import { ViewOnMap } from './ViewOnMap';
 type Show = 'fix' | 'unverified';
 
 interface Rows {
+    /** What's searched for, cleaned. */
+    search: string;
     selected: number | null;
     onSelect: (id: number) => void;
     menu: DeviceMenuHandle;
@@ -31,23 +35,29 @@ const byName = (a: CheckedDevice, b: CheckedDevice) => a.name.localeCompare(b.na
 const canAccept = (d: CheckedDevice) => d.changes.length > 0 && d.token !== null;
 
 /** The same findings as a flat list: what can be put right, and what can't be checked. */
-export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: CheckedDevice[]; accept: Accept }) {
+export function ProblemsTable({ devices, accept, onTree, ...rows }: Rows & { devices: CheckedDevice[]; accept: Accept; onTree: () => void }) {
+    const { search } = rows;
     const isAdmin = useIsAdmin();
     const [show, setShow] = useHistoryState<Show>('show', 'fix');
     const [sort, setSort] = useHistoryState<Sort<Col>>('sort', { col: 'result', dir: 'asc' });
     const [kinds, setKinds] = useHistoryState<ReadonlySet<Strength>>('evidence', new Set());
-    const filtered = show === 'fix' && kinds.size > 0;
-    const vms = devices.filter((d) => d.needs_host !== null).sort(byName);
-    const fix = devices.filter((d) => d.needs_host === null && (d.result === 'wrong' || d.result === 'incomplete'));
-    const unverified = devices.filter((d) => d.needs_host === null && d.result === 'unverified');
-    const extra = devices.filter((d) => extraLinks(d).length > 0 && !fix.includes(d)).sort(byName);
+    const byKind = show === 'fix' && kinds.size > 0;
+    const filtered = byKind || search !== '';
+    const allVms = devices.filter((d) => d.needs_host !== null).sort(byName);
+    const allFix = devices.filter((d) => d.needs_host === null && (d.result === 'wrong' || d.result === 'incomplete'));
+    const allUnverified = devices.filter((d) => d.needs_host === null && d.result === 'unverified');
+    const allExtra = devices.filter((d) => extraLinks(d).length > 0 && !allFix.includes(d)).sort(byName);
+    const found = (list: CheckedDevice[]) => (search ? list.filter((d) => inRow(d, search, true)) : list);
+    const [vms, fix, unverified, extra] = [found(allVms), found(allFix), found(allUnverified), found(allExtra)];
     const fixable = new Set([...fix, ...vms, ...extra]).size;
+    const allFixable = new Set([...allFix, ...allVms, ...allExtra]).size;
+    const count = (n: number, all: number) => (search ? `${n} of ${all}` : `${n}`);
 
     // Ticked to begin with where the evidence is strong; `flipped` are the ones changed by hand.
     // Kept for coming Back from a device's page.
     const [suggest, setSuggest] = useHistoryState('suggest', true);
     const [flipped, setFlipped] = useHistoryState<ReadonlySet<number>>('flipped', new Set());
-    const isExtra = new Set(extra.map((d) => d.id));
+    const isExtra = new Set(allExtra.map((d) => d.id));
     const ticks: Ticks = {
         has: (d) => canAccept(d) && (suggest && (isExtra.has(d.id) || d.found?.strong === true)) !== flipped.has(d.id),
         set: (list, on) => setFlipped((s) => {
@@ -58,10 +68,10 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
     };
     // The last column isn't the same in the two lists, so sorting by it doesn't carry over.
     const sorted: Sort<Col> = sort.col === (show === 'fix' ? 'why' : 'evidence') ? { col: 'result', dir: 'asc' } : sort;
-    const shown = sortProblems(show !== 'fix' ? unverified : filtered ? fix.filter((d) => d.found !== null && kinds.has(d.found.by)) : fix, sorted);
-    // Only what's on the page is reviewed: ticks the filter hides are kept for later.
-    const ticked = show === 'fix' ? [...fix, ...extra].filter(ticks.has) : [];
-    const picked = filtered ? shown.filter(ticks.has) : show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
+    const shown = sortProblems(show !== 'fix' ? unverified : byKind ? fix.filter((d) => d.found !== null && kinds.has(d.found.by)) : fix, sorted);
+    // Only what's on the page is reviewed: ticks the filter or the search hides are kept for later.
+    const ticked = show === 'fix' ? [...allFix, ...allExtra].filter(ticks.has) : [];
+    const picked = byKind ? shown.filter(ticks.has) : show === 'fix' ? [...shown, ...extra].filter(ticks.has) : [];
     const hidden = ticked.length - picked.length;
     const onSort = (col: Col) => setSort({ col, dir: sorted.col === col && sorted.dir === 'asc' ? 'desc' : 'asc' });
     const boxes = isAdmin && show === 'fix' ? ticks : null;
@@ -76,13 +86,13 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                         label="Show"
                         value={show}
                         onChange={setShow}
-                        options={[{ value: 'fix', label: `Can be fixed ${fixable}` }, { value: 'unverified', label: `Can't verify ${unverified.length}` }]}
+                        options={[{ value: 'fix', label: `Can be fixed ${count(fixable, allFixable)}` }, { value: 'unverified', label: `Can't verify ${count(unverified.length, allUnverified.length)}` }]}
                     />
-                    {show === 'fix' && (fix.length > 0 || filtered) && <EvidenceFilter devices={fix} value={kinds} onChange={setKinds} />}
+                    {show === 'fix' && (fix.length > 0 || byKind) && <EvidenceFilter devices={fix} value={kinds} onChange={setKinds} />}
                 </div>
-                {boxes && (fix.some(canAccept) || extra.some(canAccept)) && (
+                {boxes && (allFix.some(canAccept) || allExtra.some(canAccept)) && (
                     <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="text-xs text-white/60" aria-live="polite">{picked.length} selected.{hidden > 0 ? ` ${hidden} more ticked, hidden by the filter.` : suggest && ' Strong evidence is ticked for you.'}</span>
+                        <span className="text-xs text-white/60" aria-live="polite">{picked.length} selected.{hidden > 0 ? ` ${hidden} more ticked, hidden by the ${byKind && search ? 'search and filter' : search ? 'search' : 'filter'}.` : suggest && ' Strong evidence is ticked for you.'}</span>
                         {picked.length > 0 && (
                             <button
                                 type="button"
@@ -102,9 +112,11 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                     </div>
                 )}
             </div>
-            {shown.length === 0 && show === 'fix' && fixable > 0 && !filtered ? null : shown.length === 0 ? (
+            {shown.length === 0 && show === 'fix' && fixable > 0 && !byKind ? null : shown.length === 0 && search ? (
+                <NoMatch search={search} devices={devices} byKind={byKind && fixable > 0} show={show} other={show === 'fix' ? unverified.length : fixable} onOther={() => setShow(show === 'fix' ? 'unverified' : 'fix')} onTree={onTree} />
+            ) : shown.length === 0 ? (
                 <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]">
-                    {filtered && fixable > 0 ? 'Nothing left with this evidence.' : show === 'fix' ? 'Nothing to fix: everything that could be checked matches.' : 'Everything here could be checked.'}
+                    {byKind && fixable > 0 ? 'Nothing left with this evidence.' : show === 'fix' ? 'Nothing to fix: everything that could be checked matches.' : 'Everything here could be checked.'}
                 </p>
             ) : (
                 <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
@@ -135,13 +147,27 @@ export function ProblemsTable({ devices, accept, ...rows }: Rows & { devices: Ch
                     </table>
                 </div>
             )}
-            {show === 'fix' && !filtered && vms.length > 0 && <VmTable vms={vms} accept={isAdmin ? accept : null} />}
-            {show === 'fix' && !filtered && extra.length > 0 && <ExtraTable devices={extra} ticks={boxes} {...rows} />}
+            {show === 'fix' && !byKind && vms.length > 0 && <VmTable vms={vms} accept={isAdmin ? accept : null} />}
+            {show === 'fix' && !byKind && extra.length > 0 && <ExtraTable devices={extra} ticks={boxes} {...rows} />}
         </div>
     );
 }
 
-function Row({ device: d, ticks, selected, onSelect, menu, children }: Rows & { device: CheckedDevice; ticks: Ticks | null; children: React.ReactNode }) {
+/** Nothing in this list matches the search: where it is instead. */
+function NoMatch({ search, devices, byKind, show, other, onOther, onTree }: { search: string; devices: CheckedDevice[]; byKind: boolean; show: Show; other: number; onOther: () => void; onTree: () => void }) {
+    const here = devices.filter((d) => isDevice(d, search));
+    const button = (label: string, onClick: () => void) => <button type="button" onClick={onClick} className="rounded font-semibold text-emerald-300 hover:text-emerald-200">{label}</button>;
+    return (
+        <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]" aria-live="polite">
+            {byKind ? <>Nothing with this evidence matches “{search}”.</>
+                : other > 0 ? <>Nothing {show === 'fix' ? 'that can be fixed' : "that can't be verified"} matches “{search}”. {button(`${other} ${other === 1 ? 'match' : 'matches'} under ${show === 'fix' ? "Can't verify" : 'Can be fixed'}`, onOther)}</>
+                    : here.length === 0 ? <>No problems match “{search}”.</>
+                        : <>No problems match “{search}”. {here.length === 1 ? `${here[0].name} is here, with nothing to fix.` : `${here.length} devices do, with nothing to fix.`} {button(`Show ${here.length === 1 ? 'it' : 'them'} in the tree`, onTree)}</>}
+        </p>
+    );
+}
+
+function Row({ device: d, ticks, search, selected, onSelect, menu, children }: Rows & { device: CheckedDevice; ticks: Ticks | null; children: React.ReactNode }) {
     return (
         <tr onContextMenu={rowMenu(menu, d)} onClick={rowClick(() => onSelect(d.id))} className={`group cursor-pointer border-b border-white/[0.05] last:border-0 ${selected === d.id || menu.openFor === d.id ? 'bg-white/[0.05]' : 'hover:bg-white/[0.02]'}`}>
             {ticks && (
@@ -150,7 +176,7 @@ function Row({ device: d, ticks, selected, onSelect, menu, children }: Rows & { 
                 </td>
             )}
             <th scope="row" className="px-3 py-2 text-left align-top text-sm font-normal">
-                <DeviceName device={d} open={selected === d.id} onSelect={onSelect} />
+                <DeviceName device={d} open={selected === d.id} onSelect={onSelect} mac={macHit(d, search)} />
             </th>
             {children}
             <RowMenuCell menu={menu} device={d} />
@@ -206,7 +232,7 @@ function VmTable({ vms, accept }: { vms: CheckedDevice[]; accept: Accept | null 
                                     <div className="flex flex-wrap gap-x-5 gap-y-1">
                                         {list.slice(0, 4).map((d) => (
                                             <div key={d.id} className="flex min-w-0 flex-col items-start">
-                                                <DeviceLink id={d.id} className="max-w-full truncate hover:text-white hover:underline">{d.name}</DeviceLink>
+                                                <DeviceLink id={d.id} className="max-w-full truncate hover:text-white hover:underline"><Hits text={d.name} /></DeviceLink>
                                                 <Ip ip={d.mgmt_ip} />
                                             </div>
                                         ))}

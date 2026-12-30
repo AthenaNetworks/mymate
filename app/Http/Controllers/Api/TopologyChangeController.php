@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\TopologyChange;
 use App\Models\User;
+use App\Services\Topology\ChangeSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,8 @@ class TopologyChangeController extends Controller
             'site' => ['required_without_all:map,device', 'integer', 'exists:sites,id'],
             'map' => ['required_without_all:site,device', 'integer', 'exists:maps,id'],
             'device' => ['required_without_all:site,map', 'integer', 'exists:devices,id'],
+            // A name, address, MAC or port, or who changed it. Looks through all batches, not only the newest.
+            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
         ]);
         $ids = match (true) {
             isset($in['device']) => array_column($check->below((int) $in['device'])['devices'], 'id'),
@@ -35,9 +38,13 @@ class TopologyChangeController extends Controller
             default => Device::query()->where('site_id', $in['site'])->pluck('id')->all(),
         };
 
-        $batches = TopologyChange::query()->whereIn('device_id', $ids)->groupBy('batch')->orderByRaw('max(id) desc')->limit(self::BATCHES + 1)->pluck('batch');
+        $search = trim((string) ($in['search'] ?? ''));
+        $sizes = TopologyChange::query()->whereIn('device_id', $ids)->groupBy('batch')->orderByRaw('max(id) desc')->selectRaw('batch, count(*) as n')->pluck('n', 'batch');
+        $matches = $search !== '' ? (new ChangeSearch($search))->matches($ids, $check) : null;
+        $batches = $matches === null ? $sizes->keys() : $sizes->keys()->intersect($matches->pluck('batch'))->values();
         $rows = TopologyChange::query()->with(['device:id,name,alias,device_type,mgmt_ip', 'user:id,name', 'undoneBy:id,name'])
-            ->whereIn('batch', $batches->take(self::BATCHES))->whereIn('device_id', $ids)->orderBy('id')->get();
+            ->whereIn('batch', $batches->take(self::BATCHES))->whereIn('device_id', $ids)
+            ->when($matches !== null, fn ($q) => $q->whereIn('id', $matches->pluck('id')))->orderBy('id')->get();
         $blocked = $change->blocked($rows);
         $who = fn (?User $u) => $u !== null ? ['id' => $u->id, 'name' => $u->name] : null;
         $byBatch = $rows->groupBy('batch');
@@ -57,6 +64,7 @@ class TopologyChangeController extends Controller
                 'batch' => $b,
                 'user' => $who($byBatch[$b]->first()->user),
                 'at' => $byBatch[$b]->first()->created_at->toIso8601String(),
+                'device_count' => $sizes[$b],
                 'devices' => $byBatch[$b]->map(fn (TopologyChange $c) => [
                     'id' => $c->id,
                     'device' => ChangeTopology::ref($c->device),
@@ -65,7 +73,7 @@ class TopologyChangeController extends Controller
                     'blocked' => $blocked[$c->id] ?? null,
                 ])->values(),
             ])->values(),
-            'meta' => ['more' => $batches->count() > self::BATCHES],
+            'meta' => ['more' => $batches->count() > self::BATCHES, 'batches' => $sizes->count(), 'matched' => $matches === null ? null : ['devices' => $matches->count(), 'batches' => $batches->count()]],
         ]);
     }
 
