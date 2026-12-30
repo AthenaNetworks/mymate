@@ -825,9 +825,11 @@ export function MapCanvas() {
         return out;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [parentKey, parentOf, outsideParents, parentsShown]);
+    // The selection outlives a change of map; a device that isn't on this one fades nothing here.
+    const focusedDeviceId = selectedDeviceId !== null && memberSet.has(selectedDeviceId) ? selectedDeviceId : null;
     const shownEdges = useMemo(
-        () => withLineToggles(edges, { links: linksShown, parents: parentsShown }, parentOf, selectedDeviceId),
-        [edges, linksShown, parentsShown, parentOf, selectedDeviceId],
+        () => withLineToggles(edges, { links: linksShown, parents: parentsShown }, parentOf, focusedDeviceId),
+        [edges, linksShown, parentsShown, parentOf, focusedDeviceId],
     );
 
     // Re-frame the viewport when the active map changes (once its devices have loaded).
