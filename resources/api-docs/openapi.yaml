@@ -2185,6 +2185,43 @@ paths:
                       read_to: { type: string, format: date-time, nullable: true, description: "The newest MAC table used" }
         "403": { description: A restricted operator. }
         "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/devices/{device}/port-macs:
+    get:
+      tags: [Sites]
+      summary: List the other MACs on a device's port
+      description: >-
+        Not open to restricted operators. The other MACs on the port the network shows a device on, and
+        whose they are. For an MLAG trunk, those on both switches.
+      parameters:
+        - { name: device, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Devices in My Mate first, then MACs with a known address, then the rest. Null when the network doesn't show where the device is.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    nullable: true
+                    properties:
+                      device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], description: "The switch or router the port is on" }
+                      port: { type: string, nullable: true }
+                      count: { type: integer, description: "Other MACs on the port, without those behind the device itself" }
+                      behind: { type: integer, description: "How many more are there because they're behind the device itself" }
+                      at: { type: string, format: date-time, nullable: true, description: "When the MAC table was read" }
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], nullable: true, description: "Null when it isn't one of the site's devices in My Mate" }
+                            macs: { type: array, items: { type: string } }
+                            ips: { type: array, items: { type: string }, description: "Its addresses in the ARP tables, for one that isn't a device" }
+                            made_up: { type: boolean, description: "The MAC was chosen by the device itself, as phones do, not assigned by a maker" }
+        "403": { description: A restricted operator. }
+        "404": { description: No such device. }
   /topologies/changes:
     get:
       tags: [Sites]
@@ -4322,6 +4359,7 @@ components:
             by: { type: string, enum: [lldp, mlag, only_mac, shared, once, unsure], description: "How it was found. shared: there are other MACs on the port; once: only one read so far" }
             strong: { type: boolean, description: "lldp, mlag or only_mac" }
             others: { type: integer, description: "Other MACs on the port" }
+        port_macs: { type: integer, description: "Other MACs on the port it was found on, without those behind the device itself" }
         virtual: { type: boolean }
         changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" }, description: "What accepting would change" }
         needs_host:

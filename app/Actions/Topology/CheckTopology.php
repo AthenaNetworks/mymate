@@ -73,6 +73,23 @@ class CheckTopology
     }
 
     /**
+     * The other MACs on the port a device was found on, or null when it wasn't found.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function portMacs(int $id): ?array
+    {
+        if (($key = $this->groups()->of($id)) === null) {
+            return null;
+        }
+        $check = $this->group($key);
+        $check->run();
+        $out = $check->portMacs($id);
+
+        return $out === null ? null : ['at' => $out['at'] !== null ? Carbon::parse($out['at'])->toIso8601String() : null] + $out;
+    }
+
+    /**
      * Every device's result, for the lists of sites and maps.
      *
      * @param  ?list<int>  $near  only for these devices and the rest of their sites

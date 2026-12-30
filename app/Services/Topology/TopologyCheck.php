@@ -202,6 +202,71 @@ final class TopologyCheck
         return $out;
     }
 
+    /**
+     * The other MACs on the port a device was found on, and whose they are: devices first, then the ones
+     * with an address, then the bare ones. A device with several there is listed once. What the device
+     * has behind itself is only counted. Call after run().
+     *
+     * @return ?array{device: array<string, mixed>, port: ?string, count: int, behind: int, at: ?string, rows: list<array{device: ?array<string, mixed>, macs: list<string>, ips: list<string>, made_up: bool}>}
+     */
+    public function portMacs(int $id): ?array
+    {
+        $f = $this->found[$id] ?? null;
+        if ($f === null) {
+            return null;
+        }
+        ['macs' => $macs, 'behind' => $behind] = $this->sharing($id);
+        $ips = [];
+        foreach ($this->arp as $a) {
+            $ips[strtolower($a->mac)][$a->ip] = true;
+        }
+        $devices = $others = [];
+        foreach ($macs as $mac) {
+            // One that several devices claim is listed with each: it's the address of all of them.
+            $who = array_keys(array_filter($this->members(), fn (int $x) => isset($this->macs[$x][$mac]) || isset($this->routerMacs[$x][$mac]), ARRAY_FILTER_USE_KEY));
+            foreach ($who as $x) {
+                $devices[$x][] = $mac;
+            }
+            if ($who === []) {
+                $at = array_keys($ips[$mac] ?? []);
+                usort($at, strnatcmp(...));
+                $others[] = ['device' => null, 'macs' => [$mac], 'ips' => $at, 'made_up' => (hexdec($mac[1]) & 2) !== 0 && ! self::isVmMac($mac)];
+            }
+        }
+        $rows = array_map(fn (int $x) => ['device' => $this->ref($x), 'macs' => $devices[$x], 'ips' => [], 'made_up' => false], array_keys($devices));
+        usort($rows, fn (array $a, array $b) => strnatcasecmp($a['device']['name'], $b['device']['name']));
+        usort($others, fn (array $a, array $b) => [$a['ips'] === []] <=> [$b['ips'] === []] ?: strnatcmp($a['ips'][0] ?? $a['macs'][0], $b['ips'][0] ?? $b['macs'][0]));
+
+        return [
+            'device' => $this->ref($f['device']),
+            'port' => $this->portName($f['port']) ?? $f['port_name'],
+            'count' => count($macs),
+            'behind' => $behind,
+            'at' => $this->tableAt[$f['device']] ?? null,
+            'rows' => [...$rows, ...$others],
+        ];
+    }
+
+    /**
+     * The other MACs where a device was found, on both halves of an MLAG trunk, and how many more there
+     * are only because they're behind the device itself.
+     *
+     * @return array{macs: list<string>, behind: int}
+     */
+    private function sharing(int $id): array
+    {
+        $there = [];
+        foreach ($this->legs($this->found[$id] ?? null) as $on => $port) {
+            $there += $port !== null ? ($this->table[$on][$port] ?? []) : [];
+        }
+        $there = array_diff_key($there, $this->macs[$id] ?? [], $this->routerMacs[$id] ?? []);
+        $own = ($this->uplink[$id] ?? null) !== null ? array_diff_key($this->table[$id] ?? [], [$this->uplink[$id] => true]) : [];
+        $macs = array_keys(array_diff_key($there, ...array_values($own)));
+        sort($macs);
+
+        return ['macs' => $macs, 'behind' => count($there) - count($macs)];
+    }
+
     /** @param  array<string, mixed>  $found */
     private static function signature(array $found): string
     {
@@ -1051,6 +1116,7 @@ final class TopologyCheck
                 'strong' => in_array($by, self::STRONG, true),
                 'others' => $f['others'],
             ],
+            'port_macs' => count($this->sharing($id)['macs']),
             'virtual' => $vm,
             'changes' => $changes = $this->changes($id, $result, $problems, $links, $extra),
             'needs_host' => $host = $this->needsHost($id, $parent),

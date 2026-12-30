@@ -833,6 +833,68 @@ class TopologyCheckTest extends TestCase
         $this->getJson("{$url}user.1")->assertUnprocessable();
     }
 
+    public function test_the_other_macs_on_a_port_are_named(): void
+    {
+        $printer = $this->device('Printer', 'unknown');
+        $two = $this->device('Station 10', 'server');
+        $one = $this->device('Station 9', 'server');
+        $two->forceFill(['lldp_chassis_id' => '02:00:00:00:09:02'])->save(); // a second MAC of its own
+        $this->learns($this->mdf, '14', $printer, $two, $one, '02:00:00:00:09:02', '00:00:5e:00:53:01', '00:00:5e:00:53:02', '00:00:5e:00:53:03', '06:00:00:00:00:04');
+        foreach (['10.50.0.100' => '01', '10.50.0.99' => '02', '10.50.1.7' => '02'] as $ip => $mac) {
+            DB::table('arp_entries')->insert(['device_id' => $this->router->id, 'ip' => $ip, 'mac' => "00:00:5e:00:53:{$mac}", 'seen_at' => now()]);
+        }
+        $this->assertSame(7, $this->check($printer)['port_macs']);
+        $this->actingAs(User::factory()->create());
+
+        $r = $this->getJson("/api/topologies/devices/{$printer->id}/port-macs")->assertOk()->json('data');
+        $this->assertSame(['MDF', '14', 7, 0, now()->toIso8601String()], [$r['device']['name'], $r['port'], $r['count'], $r['behind'], $r['at']]);
+        $this->assertSame([
+            ['Station 9', 1, [], false],
+            ['Station 10', 2, [], false],
+            [null, 1, ['10.50.0.99', '10.50.1.7'], false],
+            [null, 1, ['10.50.0.100'], false],
+            [null, 1, [], false],
+            [null, 1, [], true],
+        ], array_map(fn (array $x) => [$x['device']['name'] ?? null, count($x['macs']), $x['ips'], $x['made_up']], $r['rows']));
+
+        // The router was never found on a port.
+        $this->getJson("/api/topologies/devices/{$this->router->id}/port-macs")->assertOk()->assertJsonPath('data', null);
+        $this->getJson('/api/topologies/devices/999999/port-macs')->assertNotFound();
+    }
+
+    public function test_what_a_switch_has_behind_it_is_not_listed_as_sharing_its_port(): void
+    {
+        $camera = $this->device('Camera', 'unknown');
+        $phone = $this->device('Phone', 'unknown');
+        $bay = $this->bay('Bay 1', '19', $camera, $phone);
+        $this->learns($bay, '7', $camera);
+
+        $this->assertSame(1, $this->check($bay)['port_macs']);
+        $r = app(CheckTopology::class)->portMacs($bay->id);
+        $this->assertSame([1, 1, ['Phone']], [$r['count'], $r['behind'], array_column(array_column($r['rows'], 'device'), 'name')]);
+        $this->assertSame(0, $this->check($this->mdf)['port_macs']);
+    }
+
+    public function test_a_mac_that_two_devices_claim_is_listed_with_both(): void
+    {
+        $printer = $this->device('Printer', 'unknown');
+        $this->device('Office LAN', 'server', [], '02:00:00:00:07:01');
+        $this->device('Office WAN', 'server', [], '02:00:00:00:07:01');
+        $this->learns($this->mdf, '14', $printer, '02:00:00:00:07:01');
+        $r = app(CheckTopology::class)->portMacs($printer->id);
+        $this->assertSame([1, ['Office LAN', 'Office WAN']], [$r['count'], array_column(array_column($r['rows'], 'device'), 'name')]);
+    }
+
+    public function test_the_macs_on_both_halves_of_an_mlag_trunk_are_listed(): void
+    {
+        [$a, $b] = $this->pair();
+        $server = $this->device('Server', 'server', ['parent_device_id' => $a->id]);
+        $this->learns($a, 'bond1', $server, '00:00:5e:00:53:01');
+        $this->learns($b, 'bond1', $server, '00:00:5e:00:53:02');
+        $r = app(CheckTopology::class)->portMacs($server->id);
+        $this->assertSame([['00:00:5e:00:53:01'], ['00:00:5e:00:53:02']], array_column($r['rows'], 'macs'));
+    }
+
     public function test_a_restricted_operator_is_refused(): void
     {
         $user = User::factory()->create();
@@ -840,5 +902,6 @@ class TopologyCheckTest extends TestCase
         $this->actingAs($user);
         $this->getJson('/api/topologies')->assertForbidden();
         $this->getJson("/api/topologies/check?site={$this->site->id}")->assertForbidden();
+        $this->getJson("/api/topologies/devices/{$this->mdf->id}/port-macs")->assertForbidden();
     }
 }
