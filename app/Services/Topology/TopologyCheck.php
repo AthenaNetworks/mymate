@@ -57,6 +57,9 @@ final class TopologyCheck
     /** Named like a trunk, for devices whose trunks My Mate can't read (behind a remote agent, say). */
     private const TRUNK_NAME = '/^(trk|lag|bond|po\d|port-?channel|ae\d|team|lacp|agg)/i';
 
+    /** The port a container is on. Its type over SNMP doesn't say: RouterOS gives VPNs and loopback the same one. */
+    private const CONTAINER_PORT = '/^veth/i';
+
     /** A bridge spans the whole device, so a link recorded on it says nothing about the port. */
     private const BRIDGE_NAME = '/^bridge/i';
 
@@ -261,17 +264,28 @@ final class TopologyCheck
 
     /**
      * The group's routers. A "router" with a single socket is a virtual machine running a router's
-     * software (a DNS responder, a spare), not the way out, as long as there's a real one.
+     * software (a DNS responder, a spare), not the way out, as long as there's a real one. So is one
+     * whose ports aren't known and that has a virtual machine's MAC, unless it's somebody's gateway.
      */
     private function findRouters(): void
     {
-        $single = [];
+        $single = $vmIps = $gateways = [];
+        foreach ($this->arp as $a) {
+            $mac = strtolower($a->mac);
+            if (self::isVmMac($mac)) {
+                $vmIps[$a->ip] = $mac;
+                if (str_ends_with($a->ip, '.1')) {
+                    $gateways[$mac] = true;
+                }
+            }
+        }
         foreach ($this->members() as $id => $d) {
             if ($d->type !== 'router') {
                 continue;
             }
             $sockets = array_filter($this->portsOf[$id] ?? [], fn (object $p) => ! $this->isPlaceholder($p) && preg_match(self::VIRTUAL_PORT, (string) $p->name) !== 1);
-            if (count($sockets) === 1) {
+            $mac = $vmIps[$d->ip] ?? null;
+            if (count($sockets) === 1 || ($sockets === [] && $mac !== null && ! isset($gateways[$mac]))) {
                 $single[$id] = true;
             } else {
                 $this->routers[$id] = true;
@@ -1177,14 +1191,21 @@ final class TopologyCheck
     private function judgeVm(int $id, ?int $parent): array
     {
         $f = $this->found[$id];
-        $samePort = fn (int $x) => ($o = $this->found[$x] ?? null) !== null && $this->samePlace($o, $f);
-        if ($parent !== null && $this->type($parent) === 'server' && ! $this->isSwitch($parent)) {
-            return $samePort($parent)
-                ? [self::VERIFIED, [], null]
-                : [self::UNVERIFIED, [], "It's a virtual machine. {$this->devices[$parent]->name} isn't on the port it was seen on, which is normal when a cluster moves it, so this can't be checked."];
+        if ($parent !== null && $this->canRun($parent, $id)) {
+            $host = $this->devices[$parent]->name;
+            $at = $this->found[$parent] ?? null;
+
+            return match (true) {
+                $this->containerOn($id) === $parent, $at !== null && $this->samePlace($at, $f) => [self::VERIFIED, [], null],
+                $at === null => [self::UNVERIFIED, [], "It's a virtual machine, and My Mate doesn't know which port {$host} is on, so this can't be checked."],
+                default => [self::UNVERIFIED, [], "It's a virtual machine, and {$host} was found on a different port. That's normal if it can move between hosts, or if its host has a separate port for virtual machines, so this can't be checked."],
+            };
         }
         if ($parent !== null) {
             return [self::UNVERIFIED, [], "It's a virtual machine, so its parent should be the host or cluster it runs on, not {$this->devices[$parent]->name}."];
+        }
+        if (($on = $this->containerOn($id)) !== null) {
+            return [self::INCOMPLETE, ['host'], "It's on a container port of {$this->devices[$on]->name}, which is probably what runs it."];
         }
         $hosts = $this->hostsBeside($id);
         if (count($hosts) === 1) {
@@ -1192,6 +1213,25 @@ final class TopologyCheck
         }
 
         return [self::UNVERIFIED, [], "It's a virtual machine with no host or cluster recorded, and My Mate can't tell which one runs it."];
+    }
+
+    /**
+     * Whether a recorded parent can be what a virtual machine runs on. Whoever recorded it knows better
+     * than its type or MAC does (a cluster's address has a virtual machine's MAC), so anything goes but
+     * network gear, and that too when the virtual machine is on one of its container ports.
+     */
+    private function canRun(int $host, int $id): bool
+    {
+        return isset($this->devices[$host]) && $host !== $id && ($this->containerOn($id) === $host
+            || (! in_array($this->type($host), ['router', 'switch', 'ap', 'internet'], true) && ! $this->isSwitch($host)));
+    }
+
+    /** The device a container runs on: the one that has it on a container port of its own. */
+    private function containerOn(int $id): ?int
+    {
+        $f = $this->found[$id] ?? null;
+
+        return $f !== null && $f['port'] !== null && preg_match(self::CONTAINER_PORT, (string) $this->portName($f['port'])) === 1 ? $f['device'] : null;
     }
 
     /** @return list<int> the servers on the same port as a virtual machine: any of them could run it */
@@ -1212,14 +1252,15 @@ final class TopologyCheck
     private function needsHost(int $id, ?int $parent): ?array
     {
         $f = $this->found[$id];
-        $isHost = fn (?int $x) => $x !== null && $this->type($x) === 'server' && ! $this->isSwitch($x) && ! $this->isVm($x);
-        if ($f === null || ! $this->isVm($id) || $isHost($parent)) {
+        if ($f === null || ! $this->isVm($id) || ($parent !== null && $this->canRun($parent, $id))) {
             return null;
         }
         $place = $this->placeKey($f);
-        $hosts = array_fill_keys($this->hostsBeside($id), 0);
+        $on = $this->containerOn($id);
+        $hosts = array_fill_keys($on !== null ? [$on] : $this->hostsBeside($id), 0);
         foreach ($this->members() as $x => $d) {
-            if ($x !== $id && $isHost($d->parent_id) && $this->found[$x] !== null && $this->placeKey($this->found[$x]) === $place && $this->isVm($x)) {
+            if ($x !== $id && $d->parent_id !== null && $d->parent_id !== $id && $this->found[$x] !== null && $this->placeKey($this->found[$x]) === $place
+                && $this->isVm($x) && $this->canRun($d->parent_id, $x)) {
                 $hosts[$d->parent_id] = ($hosts[$d->parent_id] ?? 0) + 1;
             }
         }
@@ -1369,13 +1410,13 @@ final class TopologyCheck
         if (isset($this->routers[$id]) || $this->type($id) === 'ap' || $this->isSwitch($id)) {
             return false;
         }
-        foreach (array_keys($this->macs[$id] ?? []) as $mac) {
-            if (in_array(substr($mac, 0, 8), self::VM_PREFIXES, true)) {
-                return true;
-            }
-        }
 
-        return false;
+        return array_any(array_keys($this->macs[$id] ?? []), self::isVmMac(...));
+    }
+
+    private static function isVmMac(string $mac): bool
+    {
+        return in_array(substr($mac, 0, 8), self::VM_PREFIXES, true);
     }
 
     /**
@@ -1550,6 +1591,15 @@ final class TopologyCheck
             return "Its MAC address isn't known: nothing My Mate can read has its address in an ARP table.";
         }
 
+        $mine = array_keys($this->macs[$id]);
+        if (array_all($mine, fn (string $mac) => $this->owner[$mac] === 0)) {
+            $same = array_filter($this->members(), fn (int $x) => $x !== $id && array_intersect_key($this->macs[$x] ?? [], $this->macs[$id]) !== [], ARRAY_FILTER_USE_KEY);
+            $names = implode(' and ', array_slice(array_map(fn (object $x) => $x->name, array_values($same)), 0, 3));
+
+            return "It has the same MAC address as {$names}, so My Mate can't tell them apart. "
+                .($this->isVm($id) ? "That's normal for a cluster's address, which one of its machines answers for." : 'They may be one device with several addresses.');
+        }
+
         return 'No switch My Mate can read has its MAC on a port that leads away from the router.';
     }
 
@@ -1571,7 +1621,8 @@ final class TopologyCheck
                 ]));
                 $out[] = [
                     'title' => "LLDP connects it to {$this->devices[$up]->name}".($port !== null ? " port {$port}" : ''),
-                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').($trunks !== '' ? "{$trunks}. " : '').'LLDP only crosses one cable.',
+                    'detail' => ($own !== null ? "Its own end is {$own}. " : '').($trunks !== '' ? "{$trunks}. " : '')
+                        .($this->isVm($id) ? 'A virtual switch can pass LLDP on, so this shows the port, not what it runs on.' : 'LLDP only crosses one cable.'),
                     'at' => $n['at'],
                 ];
             }
@@ -1600,6 +1651,13 @@ final class TopologyCheck
         }
         if (($this->uplink[$id] ?? null) !== null) {
             $out[] = ['title' => "Its way to the router is port {$this->portName($this->uplink[$id])}", 'detail' => null, 'at' => $this->tableAt[$id]];
+        }
+        if ($parent !== null && $this->isVm($id) && $this->isVm($parent) && $this->canRun($parent, $id)) {
+            $out[] = [
+                'title' => "Its parent, {$this->devices[$parent]->name}, has a virtual machine's MAC too",
+                'detail' => "That's right for a cluster's address. If it's an ordinary virtual machine, the parent should be the host instead.",
+                'at' => null,
+            ];
         }
         // What the network says about the place that's recorded instead.
         foreach ($links as $l) {
@@ -1667,7 +1725,7 @@ final class TopologyCheck
             foreach ($this->upLinks($id) as $l) {
                 $recorded ??= $this->isMember($l->far) ? $l->far : null;
             }
-            $host = $this->isVm($id) && $recorded !== null && $this->type($recorded) === 'server' && ! $this->isSwitch($recorded);
+            $host = $this->isVm($id) && $recorded !== null && $this->canRun($recorded, $id);
             if ($up[$id] === null || ($recorded !== null && ($host || ! $this->ruledOut($id, $recorded)))) {
                 $up[$id] = $recorded ?? $up[$id];
             }
