@@ -91,6 +91,44 @@ class MapApiTest extends TestCase
             ->assertJsonPath('data.inter_map_links.0.portal_x', null); // not yet positioned
     }
 
+    public function test_show_names_the_parents_that_are_not_on_the_map(): void
+    {
+        $this->actingAsUser();
+        $here = Map::factory()->create(['name' => 'Here']);
+        $other = Map::factory()->create(['name' => 'Other']);
+        $core = Device::factory()->create(['name' => 'core']);
+        $unplaced = Device::factory()->create(['name' => 'unplaced']);
+        $sw = Device::factory()->create(['parent_device_id' => $core->id]);
+        $sw2 = Device::factory()->create(['parent_device_id' => $core->id]);
+        $ap = Device::factory()->create(['parent_device_id' => $sw->id]); // parent on this map
+        $cam = Device::factory()->create(['parent_device_id' => $unplaced->id]);
+        foreach ([$sw, $sw2, $ap, $cam] as $d) {
+            DeviceMapPosition::create(['device_id' => $d->id, 'map_id' => $here->id, 'x' => 0, 'y' => 0]);
+        }
+        DeviceMapPosition::create(['device_id' => $core->id, 'map_id' => $other->id, 'x' => 0, 'y' => 0]);
+
+        $rows = collect($this->getJson("/api/maps/{$here->id}")->assertOk()->json('data.outside_parents'))->keyBy('device_id');
+
+        $this->assertCount(2, $rows); // core once for its two children; sw is on the map
+        $this->assertSame(['device_id' => $core->id, 'name' => 'core', 'map_id' => $other->id, 'map_name' => 'Other'], $rows[$core->id]);
+        $this->assertSame(['device_id' => $unplaced->id, 'name' => 'unplaced', 'map_id' => null, 'map_name' => null], $rows[$unplaced->id]);
+    }
+
+    public function test_a_restricted_operator_is_not_told_a_parent_they_cannot_see(): void
+    {
+        $here = Map::factory()->create(['name' => 'Here']);
+        $other = Map::factory()->create(['name' => 'Other']);
+        $core = Device::factory()->create(['name' => 'core']);
+        $sw = Device::factory()->create(['parent_device_id' => $core->id]);
+        DeviceMapPosition::create(['device_id' => $sw->id, 'map_id' => $here->id, 'x' => 0, 'y' => 0]);
+        DeviceMapPosition::create(['device_id' => $core->id, 'map_id' => $other->id, 'x' => 0, 'y' => 0]);
+        $user = User::factory()->create(['is_admin' => false, 'restricted' => true]);
+        $user->maps()->attach($here->id);
+
+        $this->actingAs($user)->getJson("/api/maps/{$here->id}")->assertOk()
+            ->assertJsonPath('data.outside_parents', [['device_id' => $core->id, 'name' => null, 'map_id' => null, 'map_name' => null]]);
+    }
+
     public function test_link_to_a_device_on_no_map_produces_no_portal(): void
     {
         $this->actingAsUser();

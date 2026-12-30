@@ -133,6 +133,39 @@ class MapDetail
     }
 
     /**
+     * Parents of this map's devices that aren't on it, with the map to find each on: the canvas
+     * marks those devices, as there's no card to draw a parent line to. Not part of build(), so a
+     * public wallboard is never told the names of devices on other maps.
+     *
+     * Names go through the visibility scopes and the map is one the user can open, so a restricted
+     * operator gets null for what they can't see.
+     *
+     * @return list<array{device_id:int, name:?string, map_id:?int, map_name:?string}>
+     */
+    public static function outsideParents(Map $map): array
+    {
+        $memberIds = $map->positions()->pluck('device_id');
+        $parentIds = Device::whereIn('id', $memberIds)->whereNotNull('parent_device_id')
+            ->distinct()->pluck('parent_device_id')->diff($memberIds)->values();
+        if ($parentIds->isEmpty()) {
+            return [];
+        }
+
+        $names = Device::whereIn('id', $parentIds)->pluck('name', 'id');
+        $placements = DeviceMapPosition::whereIn('device_id', $names->keys())->orderBy('map_id')->get(['device_id', 'map_id']);
+        $mapNames = Map::whereIn('id', $placements->pluck('map_id')->unique())->pluck('name', 'id');
+        // The lowest map that can be opened, as for portals, so the target is stable.
+        $mapOf = $placements->filter(fn ($p) => $mapNames->has($p->map_id))->unique('device_id')->pluck('map_id', 'device_id');
+
+        return $parentIds->map(fn ($id) => [
+            'device_id' => (int) $id,
+            'name' => $names->get($id),
+            'map_id' => $mapOf->get($id),
+            'map_name' => $mapNames->get($mapOf->get($id)),
+        ])->all();
+    }
+
+    /**
      * Real device links that cross between the child maps placed on this canvas (GitHub #9),
      * aggregated to one entry per child pair with a count.
      *

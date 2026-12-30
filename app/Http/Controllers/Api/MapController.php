@@ -70,7 +70,7 @@ class MapController extends Controller
     /** One map's device placements + inter-map links (for the canvas). */
     public function show(Map $map): JsonResponse
     {
-        return response()->json(['data' => MapDetail::build($map)]);
+        return response()->json(['data' => MapDetail::build($map) + ['outside_parents' => MapDetail::outsideParents($map)]]);
     }
 
     /**

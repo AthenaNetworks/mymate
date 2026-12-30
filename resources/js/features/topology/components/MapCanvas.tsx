@@ -15,7 +15,7 @@ import {
     type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowCounterClockwise, ArrowsOutCardinal, CaretDown, CircleDashed, ClipboardText, Columns, Copy, CopySimple, Cube, DoorOpen, DotsNine, DotsThreeVertical, EyeSlash, Globe, Graph, GridFour, ImageSquare, Info, LineSegment, LinkBreak, LinkSimple, MagnetStraight, Note, PencilSimple, Plus, PushPin, Rows, Sparkle, TrashSimple, TreeStructure, WaveSine } from '@phosphor-icons/react';
 import { DeviceDialog, cloneDefaults, type DeviceDialogDefaults } from '../../devices/components/DeviceDialog';
 import { useContrast, useTheme } from '../../../lib/theme';
 import { DeviceNode } from '../nodes/DeviceNode';
@@ -28,6 +28,7 @@ import { useCreateMapImage, useDeleteMapImage, useUpdateMapImage } from '../../m
 import { UtilEdge, type UtilEdgeData } from '../edges/UtilEdge';
 import { MapLinkEdge } from '../edges/MapLinkEdge';
 import { ChildLinkEdge } from '../edges/ChildLinkEdge';
+import { ParentEdge } from '../edges/ParentEdge';
 import { LinkBinderDialog, type PendingLink } from './LinkBinderDialog';
 import { LinkTooltip, endOf, type LinkHover, type LinkLive } from './LinkTooltip';
 import { LinkHistoryDialog } from './LinkHistoryDialog';
@@ -43,6 +44,7 @@ import { MapPortalMenu, type PortalMenuState } from './MapPortalMenu';
 import { CanvasMenu } from './CanvasMenu';
 import { shortcut, useNoteClipboard } from '../hooks/useNoteClipboard';
 import { SetParentDialog } from './SetParentDialog';
+import { ConnectMenu } from './ConnectMenu';
 import { DeleteDeviceDialog } from './DeleteDeviceDialog';
 import { MapControls } from './MapControls';
 import { MapBackground } from './MapBackground';
@@ -66,8 +68,9 @@ import { flashPlacedDevice } from '../lib/mapToolsSession';
 import { gridPositions, nearestSnapPoint, sortCards, type GridCard } from '../lib/gridArrange';
 import { useCaptureLayoutSnapshot, useUndoLayout, useLayoutSnapshotCount } from '../api/layoutSnapshots';
 import { bundleParallel, computeData, linkUtil, metaOf, type EdgeMeta, type UtilMap } from '../lib/edgeData';
+import { OffMapParents, childOfParentEdge, isParentEdge, parentsOnMap, withLineToggles, type OffMapParent } from '../lib/parentLines';
 import { PORTALS_TOGGLE_ALLOWED, setPortalsShown, usePortalsShown } from '../lib/portalVisibility';
-import { selectDevice, setActiveMap, setEdgeAttach, setEdgeStyle, setInspectorOpen, setLayoutKind, setMapGrid, useActiveMapId, useEdgeAttach, useEdgeStyle, useLayoutKind, useMapGrid, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
+import { selectDevice, setActiveMap, setEdgeAttach, setEdgeStyle, setInspectorOpen, setLayoutKind, setMapGrid, setMapLinksShown, setMapParentsShown, useActiveMapId, useEdgeAttach, useEdgeStyle, useLayoutKind, useMapGrid, useMapLinksShown, useMapParentsShown, useMapGridColor, useMapGridSize, useSelectedDeviceId } from '../../../lib/shellStore';
 import { pushToast } from '../../../lib/toast';
 import { clearMapFocus, useMapFocusRequest } from '../../../lib/mapFocus';
 import { ATTRIBUTE_LABEL, attributeChanges, clearDeviceAttributeClip, copyDeviceAttribute, useDeviceAttributeClip, type DeviceAttributeClip } from '../../../lib/deviceAttributeClipboard';
@@ -87,7 +90,7 @@ function sameFace(a: FaceSensorReading[], b: FaceSensorReading[]): boolean {
 
 // Defined at module level so React Flow doesn\'t re-render the whole graph each render.
 const nodeTypes = { device: DeviceNode, portal: MapPortalNode, childmap: ChildMapNode, note: MapNoteNode, image: MapImageNode };
-const edgeTypes = { util: UtilEdge, mapLink: MapLinkEdge, childLink: ChildLinkEdge };
+const edgeTypes = { util: UtilEdge, mapLink: MapLinkEdge, childLink: ChildLinkEdge, parent: ParentEdge };
 
 // Child-map nodes are keyed with this prefix so they never collide with device ids.
 const CHILD_PREFIX = 'childmap:';
@@ -171,6 +174,8 @@ export function MapCanvas() {
     const { data: faceSensors } = useFaceSensors(); // custom SNMP readings shown on device cards (#40)
     const edgeStyle = useEdgeStyle(); // curved (default) / straight link geometry
     const edgeAttach = useEdgeAttach(); // 'auto' floats links to the facing side; 'fixed' keeps pinned sides
+    const linksShown = useMapLinksShown(); // toolbar toggle
+    const parentsShown = useMapParentsShown(); // toolbar toggle: parent lines
     const portalsShown = usePortalsShown(); // inter-map portals drawn (env default, toolbar toggle)
     const layoutKind = useLayoutKind(); // last-applied auto-layout algorithm
     const selectedDeviceId = useSelectedDeviceId(); // focus its links, fade the rest
@@ -279,6 +284,18 @@ export function MapCanvas() {
     // Right-click device management (GitHub #45): the node menu, and the two dialogs it opens.
     const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null);
     const [portalMenu, setPortalMenu] = useState<PortalMenuState | null>(null); // right-click an inter-map portal
+    // A drag between two devices while parent lines are shown asks what it meant (ConnectMenu). React
+    // Flow gives onConnect the two ends but not the pointer, and calls onConnectEnd, which has it, next.
+    const connected = useRef<PendingLink | null>(null);
+    const [connectMenu, setConnectMenu] = useState<(PendingLink & { x: number; y: number }) | null>(null);
+    const askWhatConnects = useCallback((e: MouseEvent | TouchEvent) => {
+        const c = connected.current;
+        connected.current = null;
+        if (!c) return;
+        const at = 'changedTouches' in e ? e.changedTouches[0] : e;
+        setConnectMenu({ ...c, x: at?.clientX ?? 0, y: at?.clientY ?? 0 });
+    }, []);
+    const [parentMenu, setParentMenu] = useState<{ childId: number; x: number; y: number } | null>(null); // right-click a parent line
     const resetPortal = useResetPortalPosition();
     const [parentForId, setParentForId] = useState<number | null>(null); // parent picker
     const [deleteDeviceId, setDeleteDeviceId] = useState<number | null>(null); // delete confirmation
@@ -790,6 +807,33 @@ export function MapCanvas() {
         );
     }, [selectedDeviceId, setEdges]);
 
+    // The Links and Parents toggles, applied to the edges on their way to React Flow. The parent maps
+    // are keyed on what they show, so a routine device refetch doesn't rebuild lines or redraw cards.
+    const parentKey = mapDevices.map((d) => `${d.id}>${d.parent_device_id ?? ''}>${d.parent_name ?? ''}`).join('|');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const parentOf = useMemo(() => parentsOnMap(mapDevices), [parentKey]);
+    const outsideParents = mapDetail?.outside_parents;
+    const offMapParents = useMemo(() => {
+        if (!parentsShown) return null;
+        const known = new Map((outsideParents ?? []).map((p) => [p.device_id, p]));
+        const out = new Map<number, OffMapParent>();
+        for (const d of mapDevices) {
+            if (d.parent_device_id === null || parentOf.has(d.id)) continue;
+            const p = known.get(d.parent_device_id);
+            out.set(d.id, { name: d.parent_name ?? p?.name ?? null, mapId: p?.map_id ?? null, mapName: p?.map_name ?? null });
+        }
+        return out;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [parentKey, parentOf, outsideParents, parentsShown]);
+    // Parent lines fade around the selected device only while the links do. A map opens with a device
+    // selected (its first one, or one from the last map) and its links at full strength.
+    const linksFocused = edges.some((e) => e.type === 'util' && ((e.data as UtilEdgeData).emphasized || (e.data as UtilEdgeData).dimmed));
+    const focusedDeviceId = linksFocused && selectedDeviceId !== null && memberSet.has(selectedDeviceId) ? selectedDeviceId : null;
+    const shownEdges = useMemo(
+        () => withLineToggles(edges, { links: linksShown, parents: parentsShown }, parentOf, focusedDeviceId),
+        [edges, linksShown, parentsShown, parentOf, focusedDeviceId],
+    );
+
     // Re-frame the viewport when the active map changes (once its devices have loaded).
     // Without this, switching maps keeps the previous map\'s pan/zoom and the new graph can
     // land off-screen / zoomed in. Keyed on `mapDevices` (which updates in the same render
@@ -986,6 +1030,8 @@ export function MapCanvas() {
     }, [gridPlace, cancelGridPlace]);
     useEffect(() => {
         cancelGridPlace();
+        setConnectMenu(null);
+        setParentMenu(null);
         setPortalMenu(null); // a portal menu belongs to the map it was opened on
     }, [activeMapId, cancelGridPlace]);
     useEffect(() => {
@@ -1061,9 +1107,10 @@ export function MapCanvas() {
                 }
                 onMouseLeave={gridPlace ? () => setGridHover(null) : undefined}
             >
+            <OffMapParents.Provider value={offMapParents}>
             <ReactFlow
                 nodes={nodes}
-                edges={edges}
+                edges={shownEdges}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
                 // Hide the "React Flow" attribution watermark (permitted by the MIT-licensed lib).
@@ -1106,13 +1153,17 @@ export function MapCanvas() {
                             mapId: activeMapId,
                             a_map_id: childMapId(c.source), b_map_id: childMapId(c.target),
                             a_handle: c.sourceHandle ?? null, b_handle: c.targetHandle ?? null,
-                        });
+                        }, { onSuccess: () => setMapLinksShown(true) }); // hidden links would hide the new one
                     } else if (bothDevice) {
                         // Remember the exact handles dragged so the link attaches where the operator
                         // started/stopped, not the auto-floating side.
-                        setPending({ aDeviceId: Number(c.source), bDeviceId: Number(c.target), aHandle: c.sourceHandle ?? null, bHandle: c.targetHandle ?? null });
+                        const link: PendingLink = { aDeviceId: Number(c.source), bDeviceId: Number(c.target), aHandle: c.sourceHandle ?? null, bHandle: c.targetHandle ?? null };
+                        if (parentsShown) connected.current = link; // link or parent? asked in onConnectEnd
+                        else setPending(link);
                     }
                 }}
+                onConnectEnd={askWhatConnects}
+                onClickConnectEnd={askWhatConnects}
                 onReconnect={(oldEdge, conn) => {
                     // Drag a link's end onto a different side of a card to pin it there. Only a
                     // side change on the SAME two ends is a "move"; dropping onto another card is
@@ -1155,6 +1206,15 @@ export function MapCanvas() {
                     }
                     if (edge.type === 'util') setHistoryLinkId(Number(edge.id));
                     else if (edge.type === 'mapLink') setEditMapLinkId(Number(String(edge.id).replace('maplink:', '')));
+                }}
+                // Right-click a parent line: change or clear it.
+                onEdgeContextMenu={(e, edge) => {
+                    if (gridPlace) return;
+                    if (isParentEdge(edge)) {
+                        e.preventDefault();
+                        if (canDrag) setParentMenu({ childId: childOfParentEdge(edge.id), x: e.clientX, y: e.clientY });
+                        return;
+                    }
                 }}
                 onNodeClick={(e, node) => {
                     if (gridPlace) {
@@ -1328,6 +1388,7 @@ export function MapCanvas() {
                     }
                 />
             </ReactFlow>
+            </OffMapParents.Provider>
             </div>
 
             {/* Toolbar - one flex row so the two clusters wrap onto a second line instead of
@@ -1367,6 +1428,16 @@ export function MapCanvas() {
                                         </button>
                                         <button onClick={() => { setEdgeAttach('fixed'); setToolsMenu(false); }} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${edgeAttach === 'fixed' ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
                                             <PushPin weight="bold" className="h-4 w-4" /> Pinned
+                                        </button>
+                                    </div>
+                                    <div className="flex gap-1 px-1 pb-1.5">
+                                        <button onClick={() => { setMapLinksShown(!linksShown); setToolsMenu(false); }} aria-pressed={linksShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${linksShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
+                                            <LinkSimple weight="bold" className="h-4 w-4" /> Links
+                                        </button>
+                                    </div>
+                                    <div className="flex gap-1 px-1 pb-1.5">
+                                        <button onClick={() => { setMapParentsShown(!parentsShown); setToolsMenu(false); }} aria-pressed={parentsShown} className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs ${parentsShown ? 'bg-white/10 text-emerald-300' : 'text-white/70 hover:bg-white/5'}`}>
+                                            <TreeStructure weight="bold" className="h-4 w-4" /> Parents
                                         </button>
                                     </div>
                                     {PORTALS_TOGGLE_ALLOWED && (
@@ -1478,6 +1549,17 @@ export function MapCanvas() {
                             <PushPin weight="bold" className="h-4 w-4" />
                         </button>
                     </div>
+                    </div>
+                    {/* Links and parent lines: a pill each, since a shared one reads as pick one (like Curved / Straight). */}
+                    <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
+                        <button onClick={() => setMapLinksShown(!linksShown)} title={linksShown ? 'Hide links' : 'Show links'} aria-label="Links" aria-pressed={linksShown} className={edgeBtn(linksShown)}>
+                            <LinkSimple weight="bold" className="h-4 w-4" />
+                        </button>
+                    </div>
+                    <div className="flex items-center rounded-full bg-white/5 p-0.5 ring-1 ring-white/10 backdrop-blur-xl">
+                        <button onClick={() => setMapParentsShown(!parentsShown)} title={parentsShown ? 'Hide parents' : 'Show parents'} aria-label="Parents" aria-pressed={parentsShown} className={edgeBtn(parentsShown)}>
+                            <TreeStructure weight="bold" className="h-4 w-4" />
+                        </button>
                     </div>
                     {/* Inter-map portals on/off, one door button like the dot grid (lit while shown). The starting
                         state is MYMATE_MAP_PORTALS_DEFAULT; MYMATE_MAP_PORTALS_TOGGLE=false removes this control. */}
@@ -1682,6 +1764,64 @@ export function MapCanvas() {
                     </div>
                 </div>
             )}
+
+            {/* Dropped a line from one device on another with parent lines shown: a link, or a parent? */}
+            {connectMenu !== null &&
+                (() => {
+                    const a = mapDevices.find((d) => d.id === connectMenu.aDeviceId);
+                    const b = mapDevices.find((d) => d.id === connectMenu.bDeviceId);
+                    if (!a || !b || !canDrag) return null;
+                    const { x, y, ...link } = connectMenu;
+                    return (
+                        <ConnectMenu
+                            a={a}
+                            b={b}
+                            devices={mapDevices}
+                            x={x}
+                            y={y}
+                            onLink={() => setPending(link)}
+                            onSetParent={(child, parent) =>
+                                updateDevice.mutate(
+                                    { id: child.id, parent_device_id: parent.id },
+                                    {
+                                        onSuccess: () => pushToast({ title: `${parent.name} is now the parent of ${child.name}`, tone: 'info' }),
+                                        onError: (err) => pushToast({ title: 'Couldn\'t set the parent', detail: bulkErrorMessages(err).join(' '), tone: 'down' }),
+                                    },
+                                )
+                            }
+                            onClose={() => setConnectMenu(null)}
+                        />
+                    );
+                })()}
+
+            {/* Right-click a parent line: change or clear that parent. */}
+            {parentMenu !== null &&
+                (() => {
+                    const child = mapDevices.find((d) => d.id === parentMenu.childId);
+                    if (!child || child.parent_device_id === null || !canDrag) return null;
+                    return (
+                        <CanvasMenu
+                            x={parentMenu.x}
+                            y={parentMenu.y}
+                            heading={child.name}
+                            subheading={`Under ${child.parent_name ?? 'another device'}`}
+                            onClose={() => setParentMenu(null)}
+                            items={[
+                                { key: 'change', label: 'Change parent...', icon: <TreeStructure weight="light" className="h-4 w-4 text-emerald-300" />, onSelect: () => setParentForId(child.id) },
+                                {
+                                    key: 'clear',
+                                    label: 'Clear parent',
+                                    icon: <LinkBreak weight="light" className="h-4 w-4 text-amber-300" />,
+                                    onSelect: () =>
+                                        updateDevice.mutate(
+                                            { id: child.id, parent_device_id: null },
+                                            { onError: () => pushToast({ title: 'Couldn\'t clear the parent', tone: 'down' }) },
+                                        ),
+                                },
+                            ]}
+                        />
+                    );
+                })()}
 
             {pending && devices && <LinkBinderDialog pending={pending} devices={devices} onClose={() => setPending(null)} />}
 

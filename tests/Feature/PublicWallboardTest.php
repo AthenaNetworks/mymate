@@ -71,6 +71,17 @@ class PublicWallboardTest extends TestCase
         $this->assertStringNotContainsString('10.9.9.9', $res->getContent());
     }
 
+    public function test_wallboard_is_not_told_about_parents_on_other_maps(): void
+    {
+        [$map, $device] = $this->mapWithDevice();
+        $device->update(['parent_device_id' => Device::factory()->create(['name' => 'secret-core'])->id]);
+        $token = MapShare::create(['map_id' => $map->id, 'token' => MapShare::newToken(), 'enabled' => true])->token;
+
+        $res = $this->getJson("/api/public/wall/{$token}/map")->assertOk();
+        $this->assertArrayNotHasKey('outside_parents', $res->json('data'));
+        $this->assertStringNotContainsString('secret-core', $res->getContent());
+    }
+
     public function test_wallboard_omits_links_to_devices_on_no_map(): void
     {
         [$map, $device] = $this->mapWithDevice();

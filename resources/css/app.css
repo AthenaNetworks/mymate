@@ -27,6 +27,8 @@
     /* --link-unknown: neutral slate for links carrying throughput but no known speed -
        util% can't be computed, so the edge must NOT ramp green->red (spec). */
     --link-unknown: #64748b;
+    /* --map-parent: parent lines on the map. Off the load ramp and apart from the indigo portals. */
+    --map-parent: #22d3ee;
     color-scheme: dark;
 
     /* Graph axes (custom graphs). An "R G B" triple consumed as rgb(var(--graph-axis) / <a>)
@@ -51,6 +53,7 @@
     --color-surface-deep: #ffffff;
     --link-down: #9ca3af;
     --link-unknown: #94a3b8;
+    --map-parent: #0e7490;
     color-scheme: light;
 
     /* Dark ink for the axes + total line so they read on the white surface (the old white was

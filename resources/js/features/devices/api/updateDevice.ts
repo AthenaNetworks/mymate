@@ -34,9 +34,10 @@ export function useUpdateDevice() {
             const { data } = await apiClient.patch<{ data: Device }>(`/devices/${id}`, body);
             return data.data;
         },
-        onSuccess: () => {
+        onSuccess: (_device, input) => {
             qc.invalidateQueries({ queryKey: deviceKeys.all });
             qc.invalidateQueries({ queryKey: ['geo', 'devices'] }); // a moved pin / new site
+            if (input.parent_device_id !== undefined) qc.invalidateQueries({ queryKey: ['maps'] }); // a map names the parents that aren't on it
         },
     });
 }

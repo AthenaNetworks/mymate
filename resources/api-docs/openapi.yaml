@@ -3386,6 +3386,18 @@ components:
             type: object
             properties: { device_id: { type: integer }, x: { type: number }, y: { type: number } }
         inter_map_links: { type: array, items: { type: object } }
+        outside_parents:
+          type: array
+          description: >-
+            Parents of this map's devices that aren't on it, and a map each is on. Names and maps
+            the user can't see are null.
+          items:
+            type: object
+            properties:
+              device_id: { type: integer }
+              name: { type: string, nullable: true }
+              map_id: { type: integer, nullable: true }
+              map_name: { type: string, nullable: true }
         child_maps: { type: array, items: { type: object } }
         child_device_links: { type: array, items: { type: object } }
         map_links: { type: array, items: { $ref: "#/components/schemas/MapLink" } }

@@ -5,6 +5,7 @@ export type CanvasMenuItem =
     | {
           key: string;
           label: string;
+          detail?: string; // a quieter second line
           icon: ReactNode;
           onSelect: () => void;
           shortcut?: string; // shown on the right, e.g. "Ctrl+C"
@@ -27,6 +28,7 @@ export function CanvasMenu({
     heading,
     subheading,
     footnote,
+    wide,
     items,
     onClose,
 }: {
@@ -35,6 +37,7 @@ export function CanvasMenu({
     heading?: string;
     subheading?: string; // a quieter line under the heading
     footnote?: string; // a quiet line under the items
+    wide?: boolean; // for sentences: a wider menu whose labels wrap instead of being cut
     items: CanvasMenuItem[];
     onClose: () => void;
 }) {
@@ -68,7 +71,7 @@ export function CanvasMenu({
                 ref={ref}
                 role="menu"
                 style={{ left: pos.x, top: pos.y }}
-                className="animate-rise fixed z-50 w-52 rounded-2xl bg-surface/95 p-1.5 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl"
+                className={`animate-rise fixed z-50 ${wide ? 'w-72' : 'w-52'} rounded-2xl bg-surface/95 p-1.5 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl`}
             >
                 {heading && <p className={`truncate px-2.5 pt-1 text-xs font-semibold text-white/90 ${subheading ? '' : 'pb-1.5'}`}>{heading}</p>}
                 {subheading && <p className="truncate px-2.5 pb-1.5 text-[10px] text-white/35">{subheading}</p>}
@@ -89,7 +92,10 @@ export function CanvasMenu({
                             className={`${base} ${item.danger ? 'text-rose-300/90 hover:bg-rose-500/10' : 'text-white/75 hover:bg-white/10'}`}
                         >
                             <span className="grid h-4 w-4 shrink-0 place-items-center">{item.icon}</span>
-                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            <span className="min-w-0 flex-1">
+                                <span className={`block ${wide ? 'break-words' : 'truncate'}`}>{item.label}</span>
+                                {item.detail && <span className="block text-[11px] text-white/45">{item.detail}</span>}
+                            </span>
                             {item.shortcut && <span className="text-[10px] text-white/35">{item.shortcut}</span>}
                         </button>
                     ),
