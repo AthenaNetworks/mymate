@@ -79,6 +79,8 @@ export interface CheckedDevice {
     status: DeviceStatus;
     paused: boolean;
     mgmt_ip: string | null;
+    /** Its own, the ones seen on the port it was found on first. */
+    macs: string[];
     result: CheckResult;
     problems: Problem[];
     /** Why it can't be verified, in words. */

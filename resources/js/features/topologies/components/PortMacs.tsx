@@ -87,6 +87,19 @@ export function PanelMacs({ device: d }: { device: CheckedDevice }) {
     );
 }
 
+/** A device's own MACs, each with a copy button. */
+export function OwnMacs({ macs }: { macs: string[] }) {
+    if (macs.length === 0) return <span className="text-white/55">Not known</span>;
+    return macs.map((m) => (
+        <span key={m} className="flex items-center gap-1 font-mono text-xs text-white/85">
+            {m}
+            <button type="button" aria-label={`Copy ${m}`} title="Copy the MAC" onClick={() => void copy(m, m, m)} className="-my-1 rounded-lg p-1.5 text-white/55 hover:bg-white/[0.06] hover:text-white">
+                <Copy className="h-3.5 w-3.5" />
+            </button>
+        </span>
+    ));
+}
+
 function MacRow({ row: r }: { row: PortMac }) {
     const ips = r.device ? [r.device.mgmt_ip ?? 'No IP'] : r.ips.length > 0 ? r.ips : ['No address known'];
     const macs = r.macs.join('\n');

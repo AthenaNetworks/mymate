@@ -247,6 +247,19 @@ final class TopologyCheck
         ];
     }
 
+    /** @return list<string> a device's own MACs, the ones seen on the port it was found on first */
+    private function ownMacs(int $id): array
+    {
+        $macs = array_map(strval(...), array_keys($this->macs[$id] ?? []));
+        $here = [];
+        foreach ($this->legs($this->found[$id] ?? null) as $on => $port) {
+            $here += $port !== null ? ($this->table[$on][$port] ?? []) : [];
+        }
+        usort($macs, fn (string $a, string $b) => [! isset($here[$a]), $a] <=> [! isset($here[$b]), $b]);
+
+        return $macs;
+    }
+
     /**
      * The other MACs where a device was found, on both halves of an MLAG trunk, and how many more there
      * are only because they're behind the device itself.
@@ -1090,6 +1103,7 @@ final class TopologyCheck
             'status' => $d->status,
             'paused' => $d->paused,
             'mgmt_ip' => $d->ip,
+            'macs' => $this->ownMacs($id),
             'result' => $result,
             'problems' => $problems,
             'reason' => $reason,

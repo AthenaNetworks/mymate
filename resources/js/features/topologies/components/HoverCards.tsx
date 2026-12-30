@@ -72,6 +72,11 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
     );
 }
 
+function OwnMac({ device: d }: { device: CheckedDevice }) {
+    if (d.macs.length === 0) return null;
+    return <Row name={d.macs.length > 1 ? 'MACs' : 'MAC'}><span className="font-mono text-xs">{d.macs.map((m) => <span key={m} className="block">{m}</span>)}</span></Row>;
+}
+
 function Extra({ device: d }: { device: CheckedDevice }) {
     if (extraLinks(d).length === 0) return null;
     return (
@@ -131,6 +136,7 @@ export function DeviceCard({ node, behind, ...place }: { node: TreeNode; behind:
                 <span className="font-mono text-xs text-white">{d.mgmt_ip ?? 'No IP'}</span>
             </div>
             <ResultPills device={d} />
+            <OwnMac device={d} />
             <Row name="Parent">{placesText([recordedParent(d)])}</Row>
             <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Found">{foundText(d)}</Row>
@@ -224,6 +230,7 @@ export function LineCard({ node, up, ...place }: { node: TreeNode; up: CheckedDe
             <End name={d.name} port={f?.own_port ?? null} info={f?.own_port_info ?? null} toward={up.name} />
             <Line />
             <ResultPills device={d} />
+            <OwnMac device={d} />
             <Row name="Parent">{placesText([recordedParent(d)])}</Row>
             <Row name="Link">{placesText(recordedLinks(d))}</Row>
             <Row name="Found">{foundText(d)}</Row>
