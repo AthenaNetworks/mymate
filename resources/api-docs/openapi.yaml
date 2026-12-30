@@ -2229,11 +2229,12 @@ paths:
       description: >-
         Not open to restricted operators. The links and parents changed by accepting what the check found,
         for the devices at a site, on a map, or below a device, the newest 50 batches first. Give one of
-        site, map or device.
+        site, map or device. With search, only the changes that match, from all batches.
       parameters:
         - { name: site, in: query, schema: { type: integer } }
         - { name: map, in: query, schema: { type: integer } }
         - { name: device, in: query, schema: { type: integer } }
+        - { name: search, in: query, schema: { type: string, maxLength: 100 }, description: "A name, IP, MAC or port, old or new, or who changed it" }
       responses:
         "200":
           description: Batches, each with the devices changed together.
@@ -2250,6 +2251,7 @@ paths:
                         batch: { type: string, format: uuid }
                         user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
                         at: { type: string, format: date-time }
+                        device_count: { type: integer, description: "How many of these devices the batch changed, whether or not they match the search" }
                         devices:
                           type: array
                           items:
@@ -2265,7 +2267,12 @@ paths:
                                   at: { type: string, format: date-time }
                                   user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
                               blocked: { type: string, nullable: true, description: "Why it can't be undone" }
-                  meta: { type: object, properties: { more: { type: boolean, description: "There are older batches" } } }
+                  meta:
+                    type: object
+                    properties:
+                      more: { type: boolean, description: "There are older batches" }
+                      batches: { type: integer, description: "All batches, whether or not they match" }
+                      matched: { type: object, nullable: true, description: "Only with search", properties: { devices: { type: integer }, batches: { type: integer } } }
         "403": { description: A restricted operator. }
         "422": { $ref: "#/components/responses/ValidationError" }
     post:

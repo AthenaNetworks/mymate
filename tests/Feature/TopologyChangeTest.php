@@ -14,6 +14,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Feature\Concerns\BuildsWarehouse;
 use Tests\TestCase;
 
@@ -414,6 +415,39 @@ class TopologyChangeTest extends TestCase
         $this->assertSame($this->admin->id, $this->getJson("/api/topologies/changes?site={$this->site->id}")->json('data.0.devices.0.undone.user.id'));
         $bay3->delete();
         $this->assertSame([['Printer']], $names("site={$this->site->id}"));
+    }
+
+    public function test_changes_are_searched_by_what_is_shown_of_them(): void
+    {
+        [$bay3, $bay2] = $this->movedBay();
+        $printer = $this->device('Printer', 'unknown', [], '02:00:00:00:07:0a');
+        $this->learns($this->mdf, '30', $printer);
+        $this->twoReads();
+        $this->accept($this->item($bay3), $this->item($printer));
+        $sam = User::factory()->admin()->create(['name' => 'Sam Rivers']);
+        foreach (range(1, 60) as $i) { // more batches than the list shows
+            $camera ??= $this->device('Lobby Camera', 'unknown');
+            $to = ['id' => $this->mdf->id, 'name' => 'MDF', 'device_type' => 'switch'];
+            TopologyChange::create(['batch' => Str::uuid(), 'device_id' => $camera->id, 'user_id' => $sam->id, 'undone_at' => now(), 'changes' => [['key' => 'parent', 'kind' => 'parent', 'link_id' => null, 'before' => null, 'after' => ['device' => $to], 'was' => null, 'now' => null]]]);
+        }
+
+        $this->asAdmin();
+        $get = fn (string $q) => $this->getJson('/api/topologies/changes?'.http_build_query(['site' => $this->site->id, 'search' => $q]))->assertOk()->json();
+        $names = fn (string $q) => array_values(array_unique(array_column(array_column(array_merge(...array_column($get($q)['data'], 'devices')), 'device'), 'name')));
+        foreach ([
+            'bay 3' => ['Bay 3'], 'BAY 2 port 49' => ['Bay 3'], 'mdf port 26' => ['Bay 3'], $bay2->mgmt_ip => ['Bay 3'], $printer->mgmt_ip => ['Printer'],
+            '07:0a' => ['Printer'], '0200.0000.070a' => ['Printer'], '00000070' => ['Printer'], 'sam riv' => ['Lobby Camera'], 'no such' => [], 'link_set' => [], '%' => [],
+        ] as $q => $expected) {
+            $this->assertSame($expected, $names((string) $q), (string) $q);
+        }
+
+        // The oldest batch is found although the list alone stops before it, and says what it leaves out.
+        $r = $get('printer');
+        $this->assertSame([2, 1], [$r['data'][0]['device_count'], count($r['data'][0]['devices'])]);
+        $this->assertSame(['more' => false, 'batches' => 61, 'matched' => ['devices' => 1, 'batches' => 1]], $r['meta']);
+        $this->assertSame(['more' => true, 'batches' => 61, 'matched' => ['devices' => 60, 'batches' => 60]], $get('lobby')['meta']);
+        $this->assertSame(['more' => true, 'batches' => 61, 'matched' => null], $get(' ')['meta']);
+        $this->getJson("/api/topologies/changes?site={$this->site->id}&search=".str_repeat('a', 101))->assertUnprocessable();
     }
 
     public function test_every_device_named_comes_with_its_address(): void

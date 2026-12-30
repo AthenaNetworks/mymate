@@ -7,12 +7,15 @@ import { quietBtn } from '../../sites/lib/ui';
 import { useTopologyCheck, type CheckedDevice, type Scope, type TopologyCheck } from '../api/topologies';
 import { keepInHistory, keptInHistory, useHistoryState } from '../lib/historyState';
 import { scopeUrl, trailText, type Step } from '../lib/scope';
+import { cleaned } from '../lib/search';
 import { extraLinks } from '../lib/tree';
 import { ChangesList } from './ChangesList';
 import { useDeviceMenu } from './DeviceMenu';
 import { EvidencePanel } from './EvidencePanel';
+import { SearchText } from './Hits';
 import { ProblemsTable } from './ProblemsTable';
 import { CountPills } from './ResultPill';
+import { SearchBox } from './SearchBox';
 import { Segments } from './Segments';
 import { TopologyDiagram } from './TopologyDiagram';
 import { TreeTable } from './TreeTable';
@@ -28,6 +31,9 @@ const isTab = (v: string | null): v is Tab => v === 'diagram' || v === 'problems
 export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: string | null; trail: Step[] }) {
     const { data, isLoading, isError, isFetching, refetch } = useTopologyCheck(scope, trailText(trail));
     const [selected, setSelected] = useHistoryState<number | null>('selected', null);
+    // One search for the tree, the problems and the changes. The diagram has its own.
+    const [text, setText] = useHistoryState('search', '');
+    const search = cleaned(text);
     const tab: Tab = isTab(view) ? view : 'tree';
     const device = data?.devices.find((d) => d.id === selected);
     const problems = data ? data.devices.filter((d) => !['top', 'verified'].includes(d.result) || extraLinks(d).length > 0).length : 0;
@@ -62,7 +68,8 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
             onClickCapture={(e) => {
                 if (!(e.target as HTMLElement).closest('a')) return;
                 keepInHistory('scroll', page.current?.scrollTop ?? 0);
-                keepInHistory('selected', selected); // changing tabs clears it
+                keepInHistory('selected', selected); // changing tabs clears these
+                keepInHistory('search', text);
             }}
             className="h-full overflow-y-auto p-6 lg:p-8"
         >
@@ -85,16 +92,19 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
                     <>
                         <CountPills counts={data.counts} extra={extra} />
                         <Limits limits={data.limits} />
-                        <div>
-                        <Segments
-                            label="View"
-                            value={tab}
-                            onChange={(v) => {
-                                setFocus(null);
-                                setQuery({ view: v === 'tree' ? null : v });
-                            }}
-                            options={[{ value: 'tree', label: 'Tree' }, { value: 'diagram', label: 'Diagram' }, { value: 'problems', label: `Problems ${problems}` }, { value: 'changes', label: 'Changes' }]}
-                        />
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <Segments
+                                label="View"
+                                value={tab}
+                                onChange={(v) => {
+                                    setFocus(null);
+                                    setQuery({ view: v === 'tree' ? null : v });
+                                }}
+                                options={[{ value: 'tree', label: 'Tree' }, { value: 'diagram', label: 'Diagram' }, { value: 'problems', label: `Problems ${problems}` }, { value: 'changes', label: 'Changes' }]}
+                            />
+                            {data.devices.length > 0 && (
+                                <SearchBox value={text} onChange={setText} placeholder={tab === 'changes' ? 'Name, IP, MAC, port or who' : 'Name, IP, MAC or port'} off={tab === 'diagram' ? 'Use the search on the diagram (/)' : undefined} />
+                            )}
                         </div>
                         {data.devices.length === 0 ? (
                             <p className="text-sm text-white/70">There are no devices here to check.</p>
@@ -104,11 +114,11 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
                                     {fill ? (
                                         <TopologyDiagram devices={data.devices} selected={selected} onSelect={setSelected} scope={scope} trail={trail} focus={focus} />
                                     ) : tab === 'changes' ? (
-                                        <ChangesList scope={scope} selected={selected} onSelect={toggle} />
+                                        <ChangesList scope={scope} search={search} devices={data.devices} selected={selected} onSelect={toggle} />
                                     ) : tab === 'problems' ? (
-                                        <ProblemsTable devices={data.devices} selected={selected} onSelect={toggle} menu={menu} accept={accept} />
+                                        <SearchText.Provider value={search}><ProblemsTable devices={data.devices} search={search} selected={selected} onSelect={toggle} menu={menu} accept={accept} onTree={() => setQuery({ view: null })} /></SearchText.Provider>
                                     ) : (
-                                        <TreeTable devices={data.devices} selected={selected} onSelect={toggle} menu={menu} />
+                                        <SearchText.Provider value={search}><TreeTable devices={data.devices} search={search} selected={selected} onSelect={toggle} menu={menu} /></SearchText.Provider>
                                     )}
                                 </div>
                                 {device && <EvidencePanel device={device} accept={accept} onClose={() => setSelected(null)} />}

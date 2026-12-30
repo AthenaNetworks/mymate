@@ -196,6 +196,8 @@ export interface ChangeBatch {
     batch: string;
     user: Who;
     at: string;
+    /** Of the devices here, whether or not they match the search. */
+    device_count: number;
     devices: {
         id: number;
         device: DeviceRef;
@@ -219,10 +221,17 @@ export function useChangePreview(items: AcceptItem[]) {
     });
 }
 
-export function useTopologyChanges(scope: Scope) {
+export interface Changes {
+    data: ChangeBatch[];
+    meta: { more: boolean; batches: number; matched: { devices: number; batches: number } | null };
+}
+
+/** `search` looks through every batch; without it the newest are listed. The last answer stays while the next one loads. */
+export function useTopologyChanges(scope: Scope, search: string) {
     return useQuery({
-        queryKey: ['topologies', 'changes', scope.kind, scope.id],
-        queryFn: async () => (await apiClient.get<{ data: ChangeBatch[]; meta: { more: boolean } }>('/topologies/changes', { params: { [scope.kind]: scope.id } })).data,
+        queryKey: ['topologies', 'changes', scope.kind, scope.id, search],
+        placeholderData: keepPreviousData,
+        queryFn: async (): Promise<Changes & { search: string }> => ({ ...(await apiClient.get<Changes>('/topologies/changes', { params: { [scope.kind]: scope.id, search: search || undefined } })).data, search }),
     });
 }
 

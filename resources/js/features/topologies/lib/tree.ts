@@ -18,9 +18,9 @@ const FOLD_AT = 4;
 /**
  * The checked devices as a tree. Devices with nothing under them that share a parent, a type and a
  * result are folded into one node ("7 access points"), unless `open` names that node. One with an
- * extra link or an MLAG leg down stays out, so that shows.
+ * extra link or an MLAG leg down stays out, so that shows. `fold` is off while searching.
  */
-export function buildTree(devices: CheckedDevice[], open: ReadonlySet<string> | null): TreeNode[] {
+export function buildTree(devices: CheckedDevice[], open: ReadonlySet<string> | null, fold = true): TreeNode[] {
     const here = new Set(devices.map((d) => d.id));
     const childrenOf = new Map<number | null, CheckedDevice[]>();
     for (const d of devices) {
@@ -36,7 +36,7 @@ export function buildTree(devices: CheckedDevice[], open: ReadonlySet<string> | 
                 byPlace.compare(a.found?.port ?? '~', b.found?.port ?? '~') ||
                 byPlace.compare(a.name, b.name),
         );
-        const alike = (d: CheckedDevice) => (childrenOf.has(d.id) || extraLinks(d).length > 0 || downLegs(d).length > 0 ? null : `${up ?? 'top'}:${d.device_type}:${d.result}:${d.problems.join()}`);
+        const alike = (d: CheckedDevice) => (!fold || childrenOf.has(d.id) || extraLinks(d).length > 0 || downLegs(d).length > 0 ? null : `${up ?? 'top'}:${d.device_type}:${d.result}:${d.problems.join()}`);
         const runs = new Map<string, CheckedDevice[]>();
         for (const d of kids) {
             const k = alike(d);
