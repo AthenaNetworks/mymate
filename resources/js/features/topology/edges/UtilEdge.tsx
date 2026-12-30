@@ -9,6 +9,7 @@ import {
 import { ArrowRight, X } from '@phosphor-icons/react';
 import { linkColor, linkWidth } from '../lib/linkColor';
 import { getFloatingParams } from '../lib/floatingEdge';
+import { ARROW_LENGTH, arrowPath, outward, towards } from '../lib/parentArrow';
 import { mediaDash } from '../lib/mediaType';
 import { formatMbps } from '../../../lib/formatRate';
 import { useContrast } from '../../../lib/theme';
@@ -31,6 +32,7 @@ export type UtilEdgeData = {
     onHover?: (at: { x: number; y: number } | null) => void; // pointer over the label (screen px) - the map's link tooltip
     emphasized?: boolean; // touches the selected device - bring it forward
     dimmed?: boolean; // a device is selected but this link isn't its - push it back
+    parentEnd?: 'source' | 'target'; // the link joins a device and its parent, which is this end (Parents toggle)
     parallelIndex?: number; // this link's lane among links between the same two cards (GitHub #9)
     parallelCount?: number;
 };
@@ -127,6 +129,18 @@ export function UtilEdge({
     // line (GitHub #9). The middle lane (odd counts) keeps the normal path.
     const lane = (d.parallelCount ?? 0) > 1 ? (d.parallelIndex ?? 0) - ((d.parallelCount ?? 1) - 1) / 2 : 0;
     let path: string, labelX: number, labelY: number;
+    // A link to a device's parent carries an arrow at the parent's end: work out which way it opens
+    // (along the line as it arrives there) and end the wire where the arrowhead starts.
+    let arrow: string | null = null;
+    const makeRoomForArrow = (straightTo: { x: number; y: number } | null) => {
+        if (!d.parentEnd) return;
+        const atSource = d.parentEnd === 'source';
+        const tip = atSource ? { x: sx, y: sy } : { x: tx, y: ty };
+        const back = straightTo ? towards(tip, straightTo) : outward(atSource ? sPos : tPos);
+        arrow = arrowPath(tip, back, 9);
+        if (atSource) { sx += back.x * ARROW_LENGTH; sy += back.y * ARROW_LENGTH; }
+        else { tx += back.x * ARROW_LENGTH; ty += back.y * ARROW_LENGTH; }
+    };
     if (lane !== 0) {
         // Bow out along the normal of the pair, oriented by node id so an A->B and a B->A link
         // between the same cards still fan to opposite sides.
@@ -137,6 +151,7 @@ export function UtilEdge({
         // A quadratic curve only reaches half way to its control point, hence the 2x.
         const cx = (sx + tx) / 2 + nx * lane * PARALLEL_SPACING * 2;
         const cy = (sy + ty) / 2 + ny * lane * PARALLEL_SPACING * 2;
+        makeRoomForArrow({ x: cx, y: cy });
         path = `M ${sx},${sy} Q ${cx},${cy} ${tx},${ty}`;
         // Stagger the labels along the curves too: side by side they'd still overlap where the
         // link runs steeply and the labels are wider than the gap between lanes.
@@ -146,6 +161,7 @@ export function UtilEdge({
         labelX = (1 - t) ** 2 * sx + 2 * (1 - t) * t * cx + t ** 2 * tx;
         labelY = (1 - t) ** 2 * sy + 2 * (1 - t) * t * cy + t ** 2 * ty;
     } else {
+        makeRoomForArrow(edgeStyle === 'straight' ? (d.parentEnd === 'source' ? { x: tx, y: ty } : { x: sx, y: sy }) : null);
         [path, labelX, labelY] =
             edgeStyle === 'straight'
                 ? getStraightPath({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty })
@@ -166,6 +182,14 @@ export function UtilEdge({
 
     return (
         <>
+            {/* Also the parent: an outline in the parent colour, so the wire inside keeps its load colour. */}
+            {arrow && (
+                <g style={{ pointerEvents: 'none', opacity: dimmed ? 0.2 : 0.95, transition: 'opacity 400ms var(--ease-fluid)' }}>
+                    <path d={path} fill="none" stroke="var(--map-parent)" strokeWidth={width + 6} />
+                    <path d={path} fill="none" stroke="var(--xy-background-color)" strokeWidth={width + 2} />
+                    <path d={arrow} fill="var(--map-parent)" />
+                </g>
+            )}
             {/* The wire: one solid, substantial line coloured by load - this carries the body.
                 Down = a dimmer, static dashed line so it never reads as a "busy" link. */}
             <BaseEdge
@@ -174,7 +198,7 @@ export function UtilEdge({
                 style={{
                     stroke: color,
                     strokeWidth: width,
-                    strokeLinecap: 'round',
+                    strokeLinecap: arrow ? 'butt' : 'round',
                     opacity,
                     cursor: 'pointer', // click an edge to open its utilisation history
                     // Down = dotted; otherwise the medium's dash (wireless dashes) so the type
@@ -194,7 +218,7 @@ export function UtilEdge({
                     fill="none"
                     stroke="rgba(255,255,255,0.80)"
                     strokeWidth={Math.max(1.5, width * 0.42)}
-                    strokeLinecap="round"
+                    strokeLinecap={arrow ? 'butt' : 'round'}
                     strokeDasharray="4 8"
                     style={{
                         pointerEvents: 'none',

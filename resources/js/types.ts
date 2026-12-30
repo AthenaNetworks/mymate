@@ -458,6 +458,8 @@ export interface MapDetail {
     leaflet_enabled: boolean;
     positions: MapPosition[];
     inter_map_links: InterMapLink[];
+    // Parents of this map's devices that aren't on it. Not on the public wallboard payload.
+    outside_parents?: { device_id: number; name: string | null; map_id: number | null; map_name: string | null }[];
     child_maps: ChildMapNode[];
     child_device_links: ChildDeviceLink[];
     map_links: MapLink[];

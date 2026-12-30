@@ -13,6 +13,19 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Show or hide links and parents on the map page. Two new buttons on the map toolbar (and in the
+  tools menu on narrow screens) switch the links and the parent lines on and off separately, and
+  each browser remembers its choice. Links start shown and parents hidden; portals keep their own
+  button. A parent line is dashed and points at the parent. With both on, a link between a device
+  and its parent is outlined and gets the arrow instead, and keeps its load colour, so links and
+  parents that don't match stand out. A device whose parent isn't on the map gets an up-arrow that
+  names it and goes to its map. Hidden links can't be selected or deleted by accident, and adding a
+  link shows them again.
+- Set a parent by dragging. While parents are shown, dropping a line from one device on another asks
+  whether to add a link or make one the parent of the other, and says which parent it would replace.
+  Right-click a parent line to change or clear it (admins).
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

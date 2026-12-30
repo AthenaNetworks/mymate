@@ -3,6 +3,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { DeviceStatus, DeviceType, FaceSensorReading, TileMetric } from '../../../types';
 import { StatusDot } from '../../../components/StatusDot';
 import { DeviceGlyph } from './DeviceGlyph';
+import { OffMapParentChip } from './OffMapParentChip';
 import { linkColor } from '../lib/linkColor';
 import { useDeviceTileMetric, setDeviceTileMetric } from '../../../lib/shellStore';
 import { useDevicePlacedFlash } from '../lib/mapToolsSession';
@@ -176,6 +177,7 @@ export const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeP
             )}
             <div className="mm-node-core min-w-[12.5rem] rounded-[calc(1.25rem-0.25rem)] bg-surface px-3 py-2.5 ring-1 ring-white/10 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
                 <SideHandles />
+                <OffMapParentChip deviceId={Number(id)} />
 
                 <div className="flex items-center gap-2.5">
                     <span

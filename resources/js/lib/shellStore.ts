@@ -57,6 +57,8 @@ type ShellState = {
     ospfCostColor: string; // OSPF cost badge colour (hex)
     layoutKind: LayoutKind; // last-chosen auto-layout algorithm
     mapGrid: boolean; // draw the dot grid on the map
+    mapLinksShown: boolean; // draw the links on the map
+    mapParentsShown: boolean; // draw the parent lines on the map
     mapGridSize: number; // dot spacing AND snap grid, in flow px
     mapGridColorDark: string; // dot colour on the dark theme (hex)
     mapGridColorLight: string; // dot colour on the light theme (hex)
@@ -175,6 +177,8 @@ type Persisted = Pick<
     | 'ospfCostColor'
     | 'layoutKind'
     | 'mapGrid'
+    | 'mapLinksShown'
+    | 'mapParentsShown'
     | 'mapGridSize'
     | 'mapGridColorDark'
     | 'mapGridColorLight'
@@ -221,6 +225,8 @@ let state: ShellState = {
     ospfCostColor: saved.ospfCostColor ?? '#a5b4fc', // indigo-300
     layoutKind: saved.layoutKind ?? 'smart',
     mapGrid: saved.mapGrid ?? false,
+    mapLinksShown: saved.mapLinksShown ?? true,
+    mapParentsShown: saved.mapParentsShown ?? false,
     mapGridSize: clampGridSize(saved.mapGridSize ?? MAP_GRID_DEFAULT_SIZE),
     mapGridColorDark: saved.mapGridColorDark ?? MAP_GRID_DEFAULT_COLOR.dark,
     mapGridColorLight: saved.mapGridColorLight ?? MAP_GRID_DEFAULT_COLOR.light,
@@ -241,13 +247,13 @@ function persist(): void {
     try {
         const {
             selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+            mapGrid, mapLinksShown, mapParentsShown, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
         } = state;
         window.localStorage.setItem(
             STORAGE_KEY,
             JSON.stringify({
                 selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+                mapGrid, mapLinksShown, mapParentsShown, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
             }),
         );
     } catch {
@@ -492,6 +498,28 @@ export function setMapGrid(on: boolean): void {
 
 export function useMapGrid(): boolean {
     return useSyncExternalStore(subscribe, () => state.mapGrid);
+}
+
+// Links and parent lines on the map: two independent toolbar toggles, persisted per browser like the
+// dot grid. Links start shown, parent lines hidden.
+export function setMapLinksShown(on: boolean): void {
+    if (state.mapLinksShown === on) return;
+    state = { ...state, mapLinksShown: on };
+    emit();
+}
+
+export function useMapLinksShown(): boolean {
+    return useSyncExternalStore(subscribe, () => state.mapLinksShown);
+}
+
+export function setMapParentsShown(on: boolean): void {
+    if (state.mapParentsShown === on) return;
+    state = { ...state, mapParentsShown: on };
+    emit();
+}
+
+export function useMapParentsShown(): boolean {
+    return useSyncExternalStore(subscribe, () => state.mapParentsShown);
 }
 
 // Inter-map portals: this browser's own show/hide choice from the map toolbar, persisted like the

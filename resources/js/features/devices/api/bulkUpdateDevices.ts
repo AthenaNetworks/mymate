@@ -31,9 +31,10 @@ export function useBulkUpdateDevices() {
             const { data } = await apiClient.patch<{ data: { updated: number } }>('/devices/bulk', { device_ids: ids, changes });
             return data.data.updated;
         },
-        onSuccess: () => {
+        onSuccess: (_count, { changes }) => {
             qc.invalidateQueries({ queryKey: deviceKeys.all });
             qc.invalidateQueries({ queryKey: ['geo', 'devices'] }); // moved pins
+            if (changes.parent_device_id !== undefined) qc.invalidateQueries({ queryKey: ['maps'] }); // a map names the parents that aren't on it
         },
     });
 }
