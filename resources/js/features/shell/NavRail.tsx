@@ -1,4 +1,4 @@
-import { MapTrifold, GlobeHemisphereWest, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
+import { MapTrifold, GlobeHemisphereWest, Buildings, TreeStructure, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
 import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollapsed, type View } from '../../lib/shellStore';
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
@@ -7,6 +7,8 @@ import { useCurrentUser } from '../auth/api/auth';
 const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'map', label: 'Map', icon: MapTrifold },
     { id: 'geo', label: 'Geo map', icon: GlobeHemisphereWest },
+    { id: 'sites', label: 'Sites', icon: Buildings },
+    { id: 'topologies', label: 'Topologies', icon: TreeStructure },
     { id: 'dashboard', label: 'Dashboard', icon: SquaresFour },
     { id: 'devices', label: 'Devices', icon: ListDashes },
     { id: 'discovery', label: 'Discovery', icon: MagnifyingGlass },
@@ -34,8 +36,8 @@ function NavContent({ outageCount, alertCount, collapsible = false }: { outageCo
     const { data: me } = useCurrentUser();
     // Outages is hidden from a restricted operator who hasn't been given it (directly or by a group).
     // Syslog isn't open to a restricted operator at all (messages from unassigned senders can't be
-    // scoped to their maps).
-    const items = ITEMS.filter((it) => (it.id !== 'outages' || me?.can_view_outages !== false) && (it.id !== 'syslog' || me?.restricted !== true));
+    // scoped to their maps), and neither is Topologies: a check names devices from the whole site.
+    const items = ITEMS.filter((it) => (it.id !== 'outages' || me?.can_view_outages !== false) && ((it.id !== 'syslog' && it.id !== 'topologies') || me?.restricted !== true));
     // This install's version, from the update-check endpoint (VERSION file / MYMATE_VERSION).
     const { data: update } = useUpdateCheck();
     const version = update?.current ? (update.current === 'dev' ? 'dev' : `v${update.current}`) : '';

@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Models\Credential;
 use App\Models\DiscoveryCandidate;
 use App\Models\Map;
+use App\Models\Site;
 use App\Models\Subnet;
 use App\Support\MapPlacement;
 use Illuminate\Http\Request;
@@ -42,6 +43,9 @@ class DiscoveryCandidateResource extends JsonResource
                 'placement' => $this->subnet($request)?->placement ?? MapPlacement::DEFAULT,
                 'placement_fill' => $this->subnet($request)?->placement_fill ?? MapPlacement::DEFAULT_FILL,
             ],
+            // ...and the site it's put at, from the most specific range with one (Subnet::siteFor):
+            // {id, name}, or null for none (and for CMR pairing).
+            'target_site' => $this->targetSite($request),
             'first_seen' => $this->first_seen,
             'last_seen' => $this->last_seen,
         ];
@@ -85,14 +89,39 @@ class DiscoveryCandidateResource extends JsonResource
         return $map ? ['id' => $map->id, 'name' => $map->name] : null;
     }
 
+    /** @return array{id:int, name:string}|null */
+    private function targetSite(Request $request): ?array
+    {
+        if ($this->isCmr()) {
+            return null;
+        }
+        $siteId = Subnet::siteFor($this->ip, $this->agent_id, $this->subnets($request));
+        if ($siteId === null) {
+            return null;
+        }
+        if (! $request->attributes->has('mm.site_names')) {
+            $request->attributes->set('mm.site_names', Site::query()->pluck('name', 'id'));
+        }
+        $name = $request->attributes->get('mm.site_names')[$siteId] ?? null;
+
+        return $name === null ? null : ['id' => $siteId, 'name' => $name];
+    }
+
     /** The subnet whose settings apply to this candidate (see Subnet::bestFor), or null. */
     private function subnet(Request $request): ?Subnet
     {
-        // Subnets loaded once per request (kept on the request, not a static, so a long-lived
-        // worker never serves a stale copy).
-        $subnets = $request->attributes->get('mm.subnets') ?? tap(Subnet::with('map:id,name')->get(), fn ($s) => $request->attributes->set('mm.subnets', $s));
+        return Subnet::bestFor($this->ip, $this->agent_id, $this->subnets($request));
+    }
 
-        return Subnet::bestFor($this->ip, $this->agent_id, $subnets);
+    /**
+     * Every subnet, loaded once per request (kept on the request, not a static, so a long-lived
+     * worker never serves a stale copy).
+     *
+     * @return Collection<int, Subnet>
+     */
+    private function subnets(Request $request): Collection
+    {
+        return $request->attributes->get('mm.subnets') ?? tap(Subnet::with('map:id,name')->get(), fn ($s) => $request->attributes->set('mm.subnets', $s));
     }
 
     /** Credentials keyed by id, loaded once per request (the pool is small). */

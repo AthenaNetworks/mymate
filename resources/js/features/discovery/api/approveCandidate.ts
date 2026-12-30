@@ -9,6 +9,8 @@ export interface ApprovePlacement {
     map_id?: number;
     placement?: SubnetPlacement;
     placement_fill?: SubnetFill;
+    /** A site picked in the dialog (null = no site); left out = the scan range's site. */
+    site_id?: number | null;
 }
 
 /** Approve a candidate -> the API creates the device and starts polling it. */

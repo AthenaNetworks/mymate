@@ -202,8 +202,9 @@ class SnmpThroughputDriver implements PortStatsDriver, ThroughputDriver
         $chunk = max(1, (int) config('mymate.snmp.get_chunk', 40));
         foreach (array_chunk($wanted, $chunk) as $batch) {
             foreach ($this->snmp->get($host, $community, array_map(static fn (string $o): string => '.'.$o, $batch)) as $oid => $value) {
-                if (is_numeric($value)) {
-                    $values[ltrim((string) $oid, '.')] = (int) $value;
+                $count = self::counterValue($value);
+                if ($count !== null) {
+                    $values[ltrim((string) $oid, '.')] = $count;
                 }
             }
         }
@@ -219,8 +220,9 @@ class SnmpThroughputDriver implements PortStatsDriver, ThroughputDriver
                         $parts[$col] = $values[$key];
                     }
                 }
-                if (isset($parts[$cols[0]])) {
-                    $port[$name] = array_sum($parts);
+                // a sum past PHP_INT_MAX turns into a float, which no real packet count reaches
+                if (isset($parts[$cols[0]]) && is_int($sum = array_sum($parts))) {
+                    $port[$name] = $sum;
                 }
             }
             if ($port !== []) {
@@ -229,6 +231,30 @@ class SnmpThroughputDriver implements PortStatsDriver, ThroughputDriver
         }
 
         return $out;
+    }
+
+    /**
+     * An SNMP counter as an int, or null when it isn't one we can use. A value past PHP_INT_MAX
+     * (2^63 - 1) is left out rather than cast: `(int)` would clamp it to PHP_INT_MAX, and no real
+     * packet, error or discard count gets near that, so it's a device reporting junk (an
+     * all-ones Counter64, say). Adding a clamped value to the other columns overflowed to a float,
+     * and the whole device poll then failed on RateCalculator's int parameter (seen on UniFi U7-LR).
+     */
+    public static function counterValue(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value >= 0 ? $value : null;
+        }
+        if (! is_string($value) || ! ctype_digit($value = trim($value))) {
+            return null;
+        }
+        $digits = ltrim($value, '0');
+        $max = (string) PHP_INT_MAX;
+        if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+            return null;
+        }
+
+        return (int) $value;
     }
 
     /**

@@ -25,6 +25,8 @@ import { AlertsView } from '../alerts/components/AlertsView';
 import { UpgradesView } from '../upgrades/components/UpgradesView';
 import { BackupsView } from '../backups/components/BackupsView';
 import { ImportView } from '../import/components/ImportView';
+import { SitesView } from '../sites/components/SitesView';
+import { TopologiesView } from '../topologies/components/TopologiesView';
 import { useMapRoute } from '../maps/lib/useMapRoute';
 
 /**
@@ -72,7 +74,7 @@ export function AppShell() {
     // A bookmarked /outages (or the grant taken away meanwhile) lands on the map instead.
     useEffect(() => {
         if (view === 'outages' && me && !canViewOutages) setView('map');
-        if (view === 'syslog' && me?.restricted) setView('map');
+        if ((view === 'syslog' || view === 'topologies') && me?.restricted) setView('map');
     }, [view, me, canViewOutages]);
 
     const exitWallboard = () => {
@@ -97,6 +99,8 @@ export function AppShell() {
             {view === 'backups' && <BackupsView />}
             {view === 'settings' && <SettingsView />}
             {view === 'import' && <ImportView />}
+            {view === 'sites' && <SitesView />}
+            {view === 'topologies' && me && !me.restricted && <TopologiesView />}
         </main>
     );
 

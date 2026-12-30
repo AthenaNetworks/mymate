@@ -46,6 +46,11 @@ services:
       # compose network's range) it connects from, so the app takes the client address from it
       # (deploy/ssl/README.md). Not needed when clients reach the published port directly.
       # MYMATE_TRUSTED_PROXIES: "127.0.0.1,::1,172.18.0.0/16"
+      # Larger fleets: more poll batches and workers to run them (defaults 16 shards, 20 poll and 4
+      # discovery workers). Settings > Engine > Polling load shows when they need raising.
+      # MYMATE_POLL_SHARDS: "32"
+      # MYMATE_POLL_PROCESSES: "30"
+      # MYMATE_DISCOVER_PROCESSES: "4"
     ports:
       # HTTPS on 9443 by default (self-signed cert). Change the host port with MYMATE_HTTPS_PORT.
       - "${MYMATE_HTTPS_PORT:-9443}:443"

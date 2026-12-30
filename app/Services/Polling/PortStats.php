@@ -51,7 +51,9 @@ final class PortStats
                 $key = self::NARROW[$name];
                 $bits = 32;
             }
-            $rates[$name] = isset($counters[$key])
+            // is_int: a driver that hands over something else (an overflowed sum is a float) gets no
+            // rate for that counter, rather than a TypeError that fails the whole device poll
+            $rates[$name] = isset($counters[$key]) && is_int($counters[$key])
                 ? $calc->counterRate(isset($last[$key]) ? (int) $last[$key] : null, $counters[$key], $dt, $bits)
                 : null;
         }

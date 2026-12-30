@@ -76,6 +76,9 @@ export interface Device {
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
     monitored: boolean; // false = polling paused (no throughput/metrics collected)
+    /** Drawn as paused: polling is off, so `status` is the last reading, frozen. Older servers leave it out. */
+    paused?: boolean;
+    paused_at?: string | null; // when it was paused; null if live or paused before this was recorded
     status: DeviceStatus;
     last_change: string | null;
     map_x: number;
@@ -90,7 +93,7 @@ export interface Device {
     // Site placement: assigning a site places the device at it without copying coordinates.
     site_id: number | null;
     site_name: string | null;
-    site_source: 'manual' | 'import' | 'nearest' | null;
+    site_source: 'manual' | 'suggested' | 'import' | 'nearest' | 'discovery' | null;
     // Effective coords for the geo map (GitHub #21): own, else the site's, else inherited from
     // the uplink parent.
     geo_latitude: number | null;
@@ -98,7 +101,7 @@ export interface Device {
     geo_inherited: boolean;
     credential_id: number | null;
     ssh_credential_id: number | null; // dedicated SSH cred for backups (separate from poll cred)
-    routeros_credential_id: number | null; // optional RouterOS-API cred for OSPF reads on SNMP devices
+    routeros_credential_id: number | null; // optional RouterOS-API cred beside SNMP (OSPF, trunk members, looking glass, syslog setup)
     agent_id: number | null;
     // NOC-console metadata.
     device_type: DeviceType;
@@ -263,6 +266,14 @@ export interface NetworkInterface {
     errors_out?: number | null;
     discards_in?: number | null;
     discards_out?: number | null;
+    // Trunks (LACP groups, bonds): whether this is one, whether its member list can be trusted to
+    // include members that are down, and the trunk this port is in.
+    is_aggregate?: boolean;
+    members_complete?: boolean | null;
+    aggregate_interface_id?: number | null;
+    trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
+    mlag_id?: number | null; // MLAG: shared with the trunk's other half, on the pair's other switch
+    mlag_peer_port?: boolean; // MLAG: this port leads to the pair's other switch
 }
 
 export interface Link {
@@ -966,6 +977,7 @@ export interface Subnet {
     scan_found: number | null;
     agent_id: number | null; // scanned by a remote agent when set, else centrally
     map_id: number | null; // devices added from this range go on this map; null = the default map
+    site_id: number | null; // ...and are put at this site; null = none
     placement: SubnetPlacement; // which edge of that map they're lined up along
     placement_fill: SubnetFill; // fill gaps in that edge's column/row, or start a new one
 }
@@ -981,6 +993,7 @@ export interface DiscoveryCandidate {
     agent: { id: number; name: string | null } | null; // agent whose sweep found it; null = central
     target_map?: { id: number; name: string } | null; // where Add puts it (its subnet's map, else the default)
     target_placement?: { placement: SubnetPlacement; placement_fill: SubnetFill } | null; // the Add dialog's starting choice
+    target_site?: { id: number; name: string } | null; // the site Add puts it at (its most specific range with one), else none
     status: DiscoveryStatus;
     sysname: string | null;
     detected_method: PollMethod | null;

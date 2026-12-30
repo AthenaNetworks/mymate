@@ -69,7 +69,7 @@ export function MapSearch({ devices, onSelect }: { devices: Device[]; onSelect: 
                         i === highlight ? 'bg-white/10 text-white' : 'text-white/75'
                     }`}
                 >
-                    <StatusDot status={d.status} />
+                    <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                     <span className="min-w-0 flex-1 truncate">{displayName(d)}</span>
                     <span className="shrink-0 font-mono text-[10px] text-white/35">{d.mgmt_ip}</span>
                 </button>

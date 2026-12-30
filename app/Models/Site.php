@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Enums\SiteKind;
 use Database\Factories\SiteFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -24,7 +23,6 @@ class Site extends Model
     ];
 
     protected $casts = [
-        'kind' => SiteKind::class,
         'latitude' => 'float',
         'longitude' => 'float',
     ];

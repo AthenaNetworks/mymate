@@ -89,7 +89,10 @@ class PollInterfaces
                 }
                 $sampleRows[] = [
                     'interface_id' => $f['interface_id'],
-                    'ts' => $now,
+                    // when this device was read, not when the batch started: a batch walks its
+                    // devices one after another and may have waited in the queue, so the batch
+                    // time put uneven gaps between a device's samples
+                    'ts' => $result->polledAt ?? $now,
                     'bps_in' => $f['bps_in'],
                     'bps_out' => $f['bps_out'],
                     'util_in' => $f['util_in'],
@@ -105,7 +108,7 @@ class PollInterfaces
             NetworkInterface::upsert(
                 $rows,
                 ['device_id', 'if_index'],
-                ['last_in', 'last_out', 'last_ts', 'last_counter32', 'util_in', 'util_out', 'bps_in', 'bps_out', 'oper_status', ...PortStats::RATES, 'port_counters', 'updated_at'],
+                ['last_in', 'last_out', 'last_ts', 'last_counter32', 'util_in', 'util_out', 'bps_in', 'bps_out', 'oper_status', 'trunk_seen_up_at', ...PortStats::RATES, 'port_counters', 'updated_at'],
             );
         }
 

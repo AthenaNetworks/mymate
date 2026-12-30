@@ -138,7 +138,7 @@ export function MapNodeMenu({
                 className="animate-rise fixed z-50 w-56 rounded-2xl bg-surface/95 p-1.5 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9)] ring-1 ring-white/10 backdrop-blur-xl"
             >
                 <div className="flex items-center gap-2 px-2.5 pb-1.5 pt-1">
-                    <StatusDot status={device.status} />
+                    <StatusDot status={device.status} paused={device.paused} pausedAt={device.paused_at} />
                     <span className="min-w-0 flex-1 truncate text-xs font-semibold text-white/90">{device.name}</span>
                 </div>
                 <p className="truncate px-2.5 pb-1.5 text-[10px] text-white/35">

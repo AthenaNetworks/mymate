@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\DeviceHealthController;
 use App\Http\Controllers\Api\DeviceHistoryController;
 use App\Http\Controllers\Api\DeviceIconController;
+use App\Http\Controllers\Api\DeviceNeighborController;
 use App\Http\Controllers\Api\DiscoverDeviceController;
 use App\Http\Controllers\Api\DiscoveryCandidateController;
 use App\Http\Controllers\Api\FactoryResetController;
@@ -39,6 +40,7 @@ use App\Http\Controllers\Api\MapPlaybackController;
 use App\Http\Controllers\Api\MapShareController;
 use App\Http\Controllers\Api\OutageController;
 use App\Http\Controllers\Api\PasskeyController;
+use App\Http\Controllers\Api\PollingLoadController;
 use App\Http\Controllers\Api\ProbeController;
 use App\Http\Controllers\Api\PublicWallController;
 use App\Http\Controllers\Api\RouterosUpgradeController;
@@ -47,6 +49,8 @@ use App\Http\Controllers\Api\ScopePreviewController;
 use App\Http\Controllers\Api\SensorController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SiteController;
+use App\Http\Controllers\Api\SiteKindController;
+use App\Http\Controllers\Api\SiteSuggestionController;
 use App\Http\Controllers\Api\SiteLinkController;
 use App\Http\Controllers\Api\SsoSettingController;
 use App\Http\Controllers\Api\SubnetController;
@@ -54,11 +58,15 @@ use App\Http\Controllers\Api\SyslogController;
 use App\Http\Controllers\Api\SystemStatusController;
 use App\Http\Controllers\Api\Tools\LookingGlassController;
 use App\Http\Controllers\Api\Tools\ToolsController;
+use App\Http\Controllers\Api\TopologyChangeController;
+use App\Http\Controllers\Api\TopologyController;
+use App\Http\Controllers\Api\TopologyMarkController;
 use App\Http\Controllers\Api\TraceController;
 use App\Http\Controllers\Api\UpdateCheckController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserGroupController;
 use App\Http\Controllers\Api\WallEmbedSettingController;
+use App\Http\Controllers\Api\PausedDeviceSettingController;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsurePasskeyVerified;
 use App\Http\Middleware\RestrictedAccess;
@@ -123,10 +131,15 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         // Origins allowed to embed the public wallboard in an iframe (GitHub #15).
         Route::get('settings/wall-embed', [WallEmbedSettingController::class, 'show'])->name('settings.wall-embed.show');
         Route::put('settings/wall-embed', [WallEmbedSettingController::class, 'update'])->name('settings.wall-embed.update');
+        // Whether paused devices show on the Geo page and on shared wallboards.
+        Route::get('settings/paused-devices', [PausedDeviceSettingController::class, 'show'])->name('settings.paused-devices.show');
+        Route::put('settings/paused-devices', [PausedDeviceSettingController::class, 'update'])->name('settings.paused-devices.update');
         // Single sign-on (OpenID Connect / Entra ID). The client secret is write-only.
         Route::get('settings/sso', [SsoSettingController::class, 'show'])->name('settings.sso.show');
         Route::put('settings/sso', [SsoSettingController::class, 'update'])->name('settings.sso.update');
         Route::post('settings/sso/test', [SsoSettingController::class, 'test'])->middleware('throttle:10,1')->name('settings.sso.test');
+        // How busy the poll workers and shards are (read-only, Settings > Engine).
+        Route::get('settings/polling-load', PollingLoadController::class)->middleware('throttle:60,1')->name('settings.polling-load');
     });
 
     // Is a newer release out? Cached; ?fresh=1 forces a re-check (rate-limited).
@@ -354,6 +367,9 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
+    // LLDP / CDP / MNDP neighbours (with history), MACs per port and ARP - the Neighbors tab. Not
+    // for restricted operators (RestrictedAccess): it names devices beyond their maps.
+    Route::get('devices/{device}/neighbors', [DeviceNeighborController::class, 'show'])->name('devices.neighbors');
 
     // Topology links (interface-to-interface). Update re-binds either end.
     Route::apiResource('links', LinkController::class)->only(['index', 'store', 'update', 'destroy']);
@@ -519,13 +535,44 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
 
     // Sites: physical locations (towers, fiber cabinets, POPs) devices sit at. Devices
     // inherit their site's coordinates on the geo map, so a whole tower places at once.
+    // Devices at no site, for the Sites page's third tab. Before the resource, so "unsited"
+    // isn't read as a site id.
+    Route::get('sites/unsited', [SiteController::class, 'unsited'])->name('sites.unsited');
     Route::apiResource('sites', SiteController::class)
         ->only(['index', 'show', 'store', 'update', 'destroy']);
+    // The Sites page: several sites' kind at once, a site's devices, adding/removing them by
+    // hand, and finding ones to add.
+    Route::post('sites/kind', [SiteController::class, 'setKind'])->name('sites.kind');
+    Route::get('sites/{site}/devices', [SiteController::class, 'devices'])->name('sites.devices');
+    Route::post('sites/{site}/devices', [SiteController::class, 'addDevices'])->name('sites.devices.add');
+    Route::post('sites/{site}/devices/remove', [SiteController::class, 'removeDevices'])->name('sites.devices.remove');
+    Route::get('sites/{site}/candidates', [SiteController::class, 'candidates'])->name('sites.candidates');
+    // The Topologies page: recorded parents and links checked against what the network reports.
+    Route::get('topologies', [TopologyController::class, 'index'])->name('topologies.index');
+    Route::get('topologies/check', [TopologyController::class, 'show'])->name('topologies.check');
+    Route::get('topologies/devices/{device}/port-macs', [TopologyController::class, 'portMacs'])->whereNumber('device')->name('topologies.port-macs');
+    // Accepting what it found (admin-only, like every write), and undoing that.
+    Route::get('topologies/changes', [TopologyChangeController::class, 'index'])->name('topologies.changes.index');
+    Route::post('topologies/changes/preview', [TopologyChangeController::class, 'preview'])->name('topologies.changes.preview');
+    Route::post('topologies/changes', [TopologyChangeController::class, 'store'])->name('topologies.changes.store');
+    Route::post('topologies/changes/undo', [TopologyChangeController::class, 'undo'])->name('topologies.changes.undo');
+    // Settling by hand what it can't: confirmed, intended or dismissed.
+    Route::post('topologies/marks/preview', [TopologyMarkController::class, 'preview'])->name('topologies.marks.preview');
+    Route::post('topologies/marks', [TopologyMarkController::class, 'store'])->name('topologies.marks.store');
+    Route::post('topologies/marks/reopen', [TopologyMarkController::class, 'reopen'])->name('topologies.marks.reopen');
+    // Sites to create from the groupings SiteGroups makes (admin-only, reads too).
+    Route::get('site-suggestions', [SiteSuggestionController::class, 'index'])->name('site-suggestions.index');
+    Route::post('site-suggestions/apply', [SiteSuggestionController::class, 'apply'])->name('site-suggestions.apply');
+    // Site kinds, defined by admins in Settings.
+    Route::post('site-kinds/order', [SiteKindController::class, 'order'])->name('site-kinds.order');
+    Route::apiResource('site-kinds', SiteKindController::class)->only(['index', 'store', 'update', 'destroy']);
 
     // Auto-discovery: authorized scan ranges + the candidate review queue.
     Route::apiResource('subnets', SubnetController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::post('subnets/{subnet}/scan', [SubnetController::class, 'scan'])
         ->middleware('throttle:10,1')->name('subnets.scan');
+    Route::get('subnets/{subnet}/site-devices', [SubnetController::class, 'siteDevices'])->name('subnets.site-devices');
+    Route::post('subnets/{subnet}/site-devices', [SubnetController::class, 'applySite'])->name('subnets.site-devices.apply');
     Route::get('discovery-candidates', [DiscoveryCandidateController::class, 'index'])
         ->name('discovery-candidates.index');
     Route::post('discovery-candidates/{candidate}/approve', [DiscoveryCandidateController::class, 'approve'])

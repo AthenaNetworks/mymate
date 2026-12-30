@@ -241,13 +241,32 @@ return [
         ],
 
         // Throughput: one sharded batch job per shard per tick - the scalable pool.
-        // Scale by raising maxProcesses (and `mymate.poll.shards`) with the fleet.
+        // Scale by raising MYMATE_POLL_PROCESSES (and MYMATE_POLL_SHARDS) with the fleet. Settings >
+        // Engine shows how busy it is.
         'supervisor-poll' => [
             'connection' => 'redis',
             'queue' => ['poll'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'size',
-            'maxProcesses' => 3,
+            'maxProcesses' => (int) env('MYMATE_POLL_PROCESSES', 3),
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 60,
+            'nice' => 0,
+        ],
+
+        // Interface re-discovery and the neighbour / MAC table read that follows it, one job each per
+        // device. Their own pool, so they never delay the 30s polls: on the poll queue the fleet's
+        // discovery (all of it at once, every discover interval) held every poll back for a minute or
+        // two. Neighbour reads set their own longer job timeout (ReadNeighborsJob::timeoutSeconds).
+        'supervisor-discover' => [
+            'connection' => 'redis',
+            'queue' => ['discover'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'size',
+            'maxProcesses' => (int) env('MYMATE_DISCOVER_PROCESSES', 1),
             'maxTime' => 0,
             'maxJobs' => 0,
             'memory' => 128,
@@ -360,7 +379,8 @@ return [
         'production' => [
             'supervisor-ping' => ['maxProcesses' => (int) env('MYMATE_PING_PROCESSES', 2)],
             // Raise with the fleet: ~ shards you want running concurrently.
-            'supervisor-poll' => ['maxProcesses' => 20, 'balanceMaxShift' => 5, 'balanceCooldown' => 3],
+            'supervisor-poll' => ['maxProcesses' => (int) env('MYMATE_POLL_PROCESSES', 20), 'balanceMaxShift' => 5, 'balanceCooldown' => 3],
+            'supervisor-discover' => ['maxProcesses' => (int) env('MYMATE_DISCOVER_PROCESSES', 4)],
             'supervisor-scan' => ['maxProcesses' => 4],
             'supervisor-upgrade' => ['maxProcesses' => 4],
             'supervisor-backup' => ['maxProcesses' => 3],
@@ -372,7 +392,8 @@ return [
 
         'local' => [
             'supervisor-ping' => ['maxProcesses' => 1],
-            'supervisor-poll' => ['maxProcesses' => 3],
+            'supervisor-poll' => ['maxProcesses' => (int) env('MYMATE_POLL_PROCESSES', 3)],
+            'supervisor-discover' => ['maxProcesses' => (int) env('MYMATE_DISCOVER_PROCESSES', 1)],
             'supervisor-scan' => ['maxProcesses' => 1],
             'supervisor-upgrade' => ['maxProcesses' => 1],
             'supervisor-backup' => ['maxProcesses' => 1],

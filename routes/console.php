@@ -40,6 +40,10 @@ Schedule::command('mymate:cmr:sync')->everyMinute()->name('cmr-sync')->withoutOv
 // which discovery refreshes every ~10 minutes. Cheap: a few indexed queries over those tables.
 Schedule::command('mymate:links:suggest-hosts')->everyTenMinutes()->name('host-link-suggestions')->withoutOverlapping(10);
 
+// Topology check: compares recorded parents and links with the same tables, and counts the reads that
+// agree. Changes no parent or link. Offset from the job above so they don't run together.
+Schedule::command('mymate:topology:check')->cron('5-59/10 * * * *')->name('topology-check')->withoutOverlapping(10)->runInBackground();
+
 // Sweep cached RouterOS upgrade packages past the retention window (default 90 days).
 Schedule::command('mymate:routeros:prune-packages')->daily()->name('routeros-package-prune')->withoutOverlapping();
 

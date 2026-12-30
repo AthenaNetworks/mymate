@@ -13,6 +13,176 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Topologies (new menu entry, and a button on each site's page): checks recorded parents and links
+  against what the network itself reports, from the MAC tables and LLDP neighbours My Mate already
+  collects. Pick a site, a map, or everything below a device to see it as a tree, a diagram or a list of
+  problems, with what's recorded beside what was found: verified, wrong, incomplete (a port, link
+  or parent missing) or can't be verified, each with the evidence behind it. The recorded parent and the
+  recorded link have a column each. A link doesn't stand in for a parent: a device with the right link
+  and no parent is incomplete ("No parent"). Something is only called
+  wrong once two reads in a row agree, and never because a device is down or behind a switch My Mate
+  can't read. Checking changes nothing. New command `mymate:topology:check`, run
+  every 10 minutes by the scheduler, and a new migration: `topology_reads`.
+  The diagram works like the maps (wheel, drag, double-click and pinch, a minimap, the same keys, `/`
+  to find a device) and shows each device's management IP. Pointing at a device or a line shows a card
+  with the details, readable at any zoom. Right-click a device to open it or its map in a new tab,
+  reach it with Winbox, SSH, HTTP, HTTPS or Trace, or show only it and what's behind it, with a trail
+  back to where you were. The tree and the problems list have the same menu, from a right-click or a
+  button on the row, and can show a device on the diagram. A map's address can now name a device to
+  select: `/maps/{id}?device={id}`.
+  A device with a link that matches and another to the same switch without a port, as an import can
+  leave behind, is still verified but tagged "Extra link", with a button to a map to delete it.
+  The lists of sites and maps count them in a column of their own, which can be sorted.
+  A trunk and its member ports count as one place: a link belongs on the trunk, and one recorded on a
+  member port is incomplete. A device on an MLAG pair is on both switches: either can be its parent,
+  and it should have a link to each. The pair is read from RouterOS, or worked out from LLDP and MAC
+  tables where there's no login (which never makes anything wrong). Trunks show how many of their ports are up,
+  and an MLAG leg that's down is tagged. Where My Mate can't see all of a trunk's members it says so instead of
+  calling a port wrong.
+- Topologies: accept what the check found. Tick devices under Problems (the ones with strong evidence, LLDP
+  or the only MAC on a port, are ticked for you), review every link and parent that would change, and save them
+  together, or accept one device from the panel beside it. Accepting a link also fills in a blank parent,
+  so the two always agree. A corrected link keeps its place and look on
+  maps. Virtual machines found on one port get their host or cluster in one go, and extra links without a
+  port are removed. The review says whose down alerts the new parents hold back. A device that changed
+  while you were looking is skipped, not guessed at. Everything accepted is listed under a new Changes
+  tab and can be undone, per device or all together, until something else changes the same link or parent.
+  Admins only. New migration: `topology_changes`.
+- Topologies: every device named under Problems, in the side panel, the review and Changes comes with its
+  management IP, to match it up with other platforms, and the tree shows each device's own. Device names and
+  "Open device" are links: click one for the device's page, or Ctrl+click or middle-click for a new tab.
+  Clicking the rest of a row opens the side panel. Coming Back finds the page as it was left, ticks included.
+- Topologies: Problems sorts by any column, and can show only some kinds of evidence, such as LLDP. The review
+  then takes only the ticked devices that are shown; the others stay ticked.
+- Topologies: a virtual machine's recorded parent is taken as what it runs on unless it's a router, switch,
+  access point or Internet node, so a cluster's address or a host of unknown type no longer leaves it asking
+  for a host. A router or switch counts too when it has the device on a container port (`veth...`). Virtual
+  machines that run router software are recognized without being polled, and a device that shares its MAC with
+  another, as a cluster's address does, says so. The machine that answers for a cluster's address is still
+  placed, once other virtual machines are recorded on the cluster.
+- Topologies: a search beside the tabs, for the tree, the problems and the changes. Find a device by name, IP
+  or MAC, or everything on a switch or port, with the matches marked. Under Changes it looks through all of
+  them, old and new values and who made them. Press `/` to go to it and Esc to clear it. The diagram keeps its own.
+- Topologies: settle by hand what the check can't. Confirm a record the network can't show, one device or many
+  at once, or say where a device is, which sets its parent (and a link, if you want one) and can be undone
+  under Changes. Mark a wrong or incomplete record as intended when it's meant to differ, or dismiss a device
+  for now, with a note if you like. They move to a new Settled list under Problems, with who did it and a
+  Reopen button, and are counted apart. One comes back when the network shows it somewhere else (two reads in
+  a row) or its record changes. Devices that are down or paused are folded away under "Can't verify", and
+  no longer add to the number on the Problems tab. Admins only. New migration: `topology_marks`.
+- Topologies: the diagram's cards and the side panel show a device's own MAC.
+- Topologies: a port with more than one MAC says whose the others are. The diagram's cards name the first
+  five, and the side panel lists them all, with names, IPs and MACs, split into devices in My Mate and the
+  rest. Copy one MAC, or the whole list ready to paste into a spreadsheet.
+- Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
+  up or down it shows is only the last one seen; until now everywhere but the Devices list drew
+  it as if it were live, so a router paused while down stayed red for good. It now gets a
+  struck-through grey dot wherever a status dot appears, and on maps a dimmed card with no red
+  ring, reading "PAUSED · since 4 Nov · last seen down" in place of its load bar. Hovering the
+  dot says when it was paused and what it last showed; the device panel and page say Paused.
+  My Mate starts recording when a device is paused with this release, so devices paused earlier
+  show no date.
+- The Sites pages show paused devices as paused: a site's device list says Paused with the
+  struck-through dot, and a paused device no longer counts towards a site's down count (on the
+  Sites list, a site's page and the suggested sites). The Sites list shows "+1 paused" beside it.
+- Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
+  before) and on shared wallboards (on, as before, now drawn as paused).
+- Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,
+  which until now only a CSV import could do. Each site has its own page with its details, what
+  it's used for (the geo map, discovery ranges) and its devices, and devices can be added by search,
+  everything behind a device, or an address range. Devices added or taken off by hand are never
+  moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
+  the list and change their kind at once.
+- The Sites list can be sorted by any of its columns: click a heading, and again to reverse it.
+  Devices and Down start with the most.
+- A site's device list can be searched by name or address and sorted by any of its columns, and
+  admins can tick several devices there to move them to another site, make a new site from them, or
+  take them off the site.
+- Discovery ranges can put devices at a site: choose a site on a scan range (beside its map) and
+  devices added from that range's results are put there. The most specific range with a site
+  wins, so a tower's /24 inside a region's /16 goes to the tower. The Add dialog can pick another
+  site, or none. A range's editor also counts the devices already in it that are at no site and
+  puts them there in one click; devices at another site, or taken off one by hand, stay put. The
+  Sites list and each site's page show the ranges that feed it. A later CSV import can still move
+  a device placed this way. New migration: `subnets.site_id`.
+- Devices without a site: a new tab on the Sites page lists every device at no site, with the
+  router it's behind (or else the address range it's in) and the maps it's on, sortable by any column.
+  Tick devices, or a whole group at once, and put them at a site or make a new site from them. A
+  device whose group is mostly at a site already can be moved there in one click. Devices taken
+  off a site by hand are hidden unless you ask for them.
+- Suggested sites: the Sites page offers groupings My Mate finds on its own (the devices
+  behind each router, then the address range they share) as sites to create, named from the
+  router. Several can be merged into one site, and devices that lean towards an existing site are
+  offered to it. Nothing changes until you create them.
+- Site kinds are now defined in Settings > Sites: add, rename, reorder and remove them (Other, and
+  any kind a site still is, can't be removed). They start as Tower, Cabinet, POP, Office, Data
+  center and Other; existing sites keep their kind. The CSV import accepts a kind's name or key.
+- **Polling load** in Settings > Engine (read-only): the poll and discovery workers running against
+  their limit, jobs waiting and the estimated wait; the shards and how many devices each holds;
+  and, for interface and device-metric polls, recent batch times against the poll interval and how
+  many batches were skipped in the last hour because their shard was still busy. It recommends
+  values for `MYMATE_POLL_SHARDS`, `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` when they
+  need raising, worked out from the last 15 minutes' polling and the database connections free.
+- `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
+  discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
+- Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
+  which trunk, and a device's Ports tab lists them under it, with how many are up. A trunk that has
+  lost a member shows as degraded, with its speed against what it should be, instead of plain "up".
+  Read over SNMP from ifStackTable or the LAG MIB. A MikroTik only names its trunk members over SNMP
+  while they're up, so add a RouterOS login (a user group with the `api` policy) to see all of them;
+  without one the trunk says "maybe more". Devices polled by a remote agent don't show trunks yet.
+  Trunks that are down and have never been seen up (empty slots a UniFi switch always lists, bonds set
+  up ahead of time) are folded into one "not in use" row; one moves to the list the first time it comes
+  up, and stays there. An "Expand all" / "Collapse all" button opens or closes every trunk at once.
+  With a RouterOS login, a trunk's MLAG id and the port to the pair's other switch are read too.
+  Three new migrations, on `interfaces`.
+- The device form's "RouterOS API credential (for OSPF)" is now "(alongside SNMP)" and says what it's
+  used for: OSPF, trunk members, the looking glass and syslog setup.
+
+### Changed
+- Interface re-discovery is spread across the discover interval instead of running for every
+  device at once, and it runs, with the neighbour and MAC table reads that follow it, on its own
+  `discover` queue and workers. Before, every 10 minutes the whole fleet's discovery held the poll
+  queue up for a minute or two, and every device missed its polls: the regular gaps in short-range
+  graphs. **Restart Horizon after upgrading** so the new discovery workers start; until then
+  discovery jobs wait in their queue.
+- Port, device metric, CPU, storage and sensor samples are stamped with when each device was read,
+  not when its batch started, so a device's samples are evenly spaced and a gap on a graph is a
+  poll that really was missed.
+- Devices that are slow to list their MAC addresses (over 5 seconds for the bridge table and ARP
+  cache, e.g. larger UniFi switches) have those tables read once an hour instead of at every
+  discovery, so their SNMP agent is free to answer polls. LLDP and CDP neighbours are still read
+  every time, and "Discover now" always reads everything. `MYMATE_NEIGHBORS_SLOW_SECONDS` and
+  `MYMATE_NEIGHBORS_SLOW_INTERVAL` change the limits. Link suggestions accept MAC entries up to 90
+  minutes old by default, up from an hour, to allow for it. Devices behind a remote agent are
+  read as before.
+
+### Fixed
+- A device that reports a packet counter too large to be real no longer fails every poll with a
+  `TypeError` and goes without port data (seen on UniFi U7-LR access points). The bad counter is
+  ignored and the rest of the device polls normally.
+- UniFi switches: MAC addresses on some VLANs were missing from the switch's MAC table, so link
+  suggestions couldn't place the devices behind them. These switches leave whole VLANs out when
+  their per-VLAN table is read; My Mate now reads their plain table, which is complete but doesn't
+  say which VLAN a MAC is on. Devices behind a remote agent get this once the agent is upgraded.
+- A Neighbors tab on the device page lists every LLDP / CDP / MNDP neighbour the device reports,
+  including phones, printers and other things that aren't My Mate devices, with our port, their
+  name, address and port, the My Mate device at the far end and whether that cable is already a
+  link or a suggestion. Neighbours keep a first and last seen time, and "Include neighbors no longer
+  seen" shows ones that have gone or moved port, for `MYMATE_NEIGHBOR_HISTORY_DAYS` (30 by default).
+  The tab also lists the MACs each port has learned, with an IP and device where one is known, and
+  the device's ARP cache. It shows when the tables were last read and, when part of a read fails
+  (eg a RouterOS user without permission for the bridge host table), which part and why. Restricted
+  operators don't get the tab.
+- `php artisan mymate:neighbors:report` lists every device whose neighbours are read (SNMP or the
+  RouterOS API, by this server or an agent) with its ping and polling state, when it was last read
+  cleanly, its neighbour, MAC table and ARP counts, any error, and a state (`ok`, `stale`,
+  `failing`, `down`, `never`), then a summary with the errors grouped. `--state` and `--method`
+  filter it, `--json` prints JSON, and `--fail-on=failing` exits 1 for monitoring. `--device`
+  shows one device in full; add `--read-now` to read it on the spot and see each table's result,
+  and `--save` to record that read as the loop would.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

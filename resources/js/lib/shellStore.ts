@@ -7,7 +7,7 @@ import { isWall } from './wall';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
+export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import' | 'sites' | 'topologies';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -93,6 +93,8 @@ const VIEW_TO_PATH: Record<View, string> = {
     backups: '/backups',
     settings: '/settings',
     import: '/import',
+    sites: '/sites', // also /sites/suggested, /sites/unsited and /sites/{id}, see SITES_PAGE
+    topologies: '/topologies', // also /topologies/site/{id}, /map/{id} and /device/{id}, see TOPOLOGY_PAGE
 };
 
 // The full device page (/devices/{id}, /devices/{id}/ports/{ifId}) carries ids in its path,
@@ -104,6 +106,11 @@ const DEVICE_PAGE = /^\/devices\/\d+(\/ports\/\d+)?$/;
 // old links still open it.
 const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 
+// The Sites page's sub-pages: the suggestions, devices without a site, and one site's page.
+const SITES_PAGE = /^\/sites\/(suggested|unsited|\d+)$/;
+// The Topologies page checking one site, one map, or everything below a device.
+const TOPOLOGY_PAGE = /^\/topologies\/(site|map|device)\/\d+$/;
+
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
 }
@@ -112,6 +119,8 @@ function pathToView(pathname: string): View {
     const p = normalisePath(pathname);
     if (DEVICE_PAGE.test(p)) return 'device';
     if (MAP_PAGE.test(p)) return 'map';
+    if (SITES_PAGE.test(p)) return 'sites';
+    if (TOPOLOGY_PAGE.test(p)) return 'topologies';
     return (Object.keys(VIEW_TO_PATH) as View[]).find((v) => VIEW_TO_PATH[v] === p) ?? 'map';
 }
 
@@ -145,6 +154,13 @@ export function mapPath(id: number | null, name?: string): string {
 const initialView: View = typeof window !== 'undefined' ? pathToView(window.location.pathname) : 'map';
 // A map named in the URL wins over the one remembered in this browser.
 const initialMapId: number | null = typeof window !== 'undefined' ? mapIdFromPath(window.location.pathname) : null;
+
+/** A device a /maps/{id}?device={id} link asked to have selected, taken by lib/mapFocus. The query is dropped once read. */
+export const initialMapDevice: { mapId: number; deviceId: number } | null = (() => {
+    if (initialMapId === null) return null;
+    const id = new URLSearchParams(window.location.search).get('device') ?? '';
+    return /^\d+$/.test(id) ? { mapId: initialMapId, deviceId: Number(id) } : null;
+})();
 
 // The last map a URL asked for (a bookmark, a pasted link, Back/Forward) that hasn't been checked
 // against the map list yet. useMapRoute reports it if it's gone or not visible to this user - as
@@ -627,7 +643,11 @@ if (typeof window !== 'undefined') {
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : state.view === 'sites'
+              ? window.location.pathname // keeps /sites/suggested and /sites/{id}
+              : state.view === 'topologies'
+                ? window.location.pathname + window.location.search // which site, map or device, and ?view=
+              : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }
