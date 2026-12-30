@@ -15,21 +15,23 @@ import { ExtraIcon, ResultPill } from './ResultPill';
 
 /** The line to a device's place: how sure that place is, and whether it's what's recorded. */
 function lineLook(d: CheckedDevice): { cls: string; dash?: string } {
-    if (d.result === 'wrong') return { cls: 'stroke-emerald-400' };
+    // One that's meant to differ is still drawn where it was found.
+    if (d.result === 'wrong' || d.result === 'intended') return { cls: 'stroke-emerald-400' };
+    if (d.result === 'confirmed') return { cls: 'stroke-white/35' };
     if (d.result === 'incomplete') return { cls: 'stroke-amber-400' };
-    return d.result === 'unverified' ? { cls: 'stroke-white/35', dash: '5 5' } : { cls: 'stroke-white/35' };
+    return d.result === 'unverified' || d.result === 'dismissed' ? { cls: 'stroke-white/35', dash: '5 5' } : { cls: 'stroke-white/35' };
 }
 
 const KEY: { cls: string; dash?: string; text: string }[] = [
-    { cls: 'stroke-white/35', text: 'Verified' },
+    { cls: 'stroke-white/35', text: 'Verified, or confirmed by hand' },
     { cls: 'stroke-emerald-400', text: 'Found, but recorded elsewhere' },
     { cls: 'stroke-amber-400', text: 'Incomplete' },
     { cls: 'stroke-rose-400', dash: '5 5', text: 'Where the selected device is recorded, but not found' },
-    { cls: 'stroke-white/35', dash: '5 5', text: "Can't verify" },
+    { cls: 'stroke-white/35', dash: '5 5', text: "Can't verify, or dismissed" },
 ];
 const LEG: (typeof KEY)[number] = { cls: 'stroke-sky-400', text: "The selected device's second MLAG leg" };
 
-const MINI: Record<CheckResult, string> = { top: '#64748b', verified: '#34d399', wrong: '#fb7185', incomplete: '#fbbf24', unverified: '#64748b' };
+const MINI: Record<CheckResult, string> = { top: '#64748b', verified: '#34d399', wrong: '#fb7185', incomplete: '#fbbf24', unverified: '#64748b', confirmed: '#38bdf8', intended: '#38bdf8', dismissed: '#64748b' };
 
 const FIT = { padding: 0.08, maxZoom: 1 };
 /** How far one arrow press pans, in screen pixels: as on the maps. */
@@ -313,7 +315,7 @@ function ZoomPill() {
 const Lines = memo(function Lines({ boxes, byKey, selected, hovered }: { boxes: Box[]; byKey: Map<string, Box>; selected: number | null; hovered: string | null }) {
     // Several lines share the way out of a parent; the plain ones go under the coloured ones.
     const byColour = useMemo(() => {
-        const rank = (b: Box) => (['wrong', 'incomplete'].includes(b.node.device.result) ? 1 : 0);
+        const rank = (b: Box) => (['wrong', 'incomplete', 'intended'].includes(b.node.device.result) ? 1 : 0);
         return [...boxes].sort((a, b) => rank(a) - rank(b));
     }, [boxes]);
     // A column's shared line is plain: only each device's own short line says how it fared.
@@ -322,7 +324,7 @@ const Lines = memo(function Lines({ boxes, byKey, selected, hovered }: { boxes: 
     // Where the selected device's wrong record says it is. One at a time: they cross everything.
     const to = selected !== null ? byKey.get(String(selected)) : undefined;
     const d = to?.node.device;
-    const said = d?.result !== 'wrong' ? undefined : d.problems.includes('link') ? d.recorded.links[0]?.device?.id : d.problems.includes('parent') ? d.recorded.parent?.id : undefined;
+    const said = d?.result !== 'wrong' && d?.result !== 'intended' ? undefined : d.problems.includes('link') ? d.recorded.links[0]?.device?.id : d.problems.includes('parent') ? d.recorded.parent?.id : undefined;
     const from = said !== undefined ? byKey.get(String(said)) : undefined;
     // And the other switch of the MLAG pair it's on, which the tree has no room for.
     const leg = d?.found?.legs.find((l) => l.in_use && l.device.id !== to?.up?.node.device.id);

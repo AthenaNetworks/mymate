@@ -64,6 +64,13 @@ of commit subjects.
 - Topologies: a search beside the tabs, for the tree, the problems and the changes. Find a device by name, IP
   or MAC, or everything on a switch or port, with the matches marked. Under Changes it looks through all of
   them, old and new values and who made them. Press `/` to go to it and Esc to clear it. The diagram keeps its own.
+- Topologies: settle by hand what the check can't. Confirm a record the network can't show, one device or many
+  at once, or say where a device is, which sets its parent (and a link, if you want one) and can be undone
+  under Changes. Mark a wrong or incomplete record as intended when it's meant to differ, or dismiss a device
+  for now, with a note if you like. They move to a new Settled list under Problems, with who did it and a
+  Reopen button, and are counted apart. One comes back when the network shows it somewhere else (two reads in
+  a row) or its record changes. Devices that are down or paused are folded away under "Can't verify", and
+  no longer add to the number on the Problems tab. Admins only. New migration: `topology_marks`.
 - Topologies: the diagram's cards and the side panel show a device's own MAC.
 - Topologies: a port with more than one MAC says whose the others are. The diagram's cards name the first
   five, and the side panel lists them all, with names, IPs and MACs, split into devices in My Mate and the

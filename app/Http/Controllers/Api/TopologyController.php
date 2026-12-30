@@ -42,12 +42,12 @@ class TopologyController extends Controller
         $idsOf = $pairs->groupBy('list_id');
 
         $rows = $names->map(function (string $name, int $id) use ($idsOf, $results) {
-            $counts = array_fill_keys([TopologyCheck::TOP, TopologyCheck::VERIFIED, TopologyCheck::WRONG, TopologyCheck::INCOMPLETE, TopologyCheck::UNVERIFIED], 0);
+            $found = [];
             $extra = 0;
             $readAt = null;
             foreach ($idsOf[$id] ?? [] as $p) {
                 if (($r = $results[$p->device_id] ?? null) !== null) {
-                    $counts[$r['result']]++;
+                    $found[] = $r['result'];
                     $extra += $r['extra'];
                     $readAt = max($readAt, $r['read_at']);
                 }
@@ -57,7 +57,7 @@ class TopologyController extends Controller
                 'id' => $id,
                 'name' => $name,
                 'device_count' => count($idsOf[$id] ?? []),
-                'counts' => $counts,
+                'counts' => TopologyCheck::tally($found),
                 'extra_links' => $extra,
                 'read_at' => $readAt !== null ? Carbon::parse($readAt)->toIso8601String() : null,
             ];

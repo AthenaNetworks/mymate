@@ -6,6 +6,7 @@ import { useDebounced } from '../../devices/api/getDevices';
 import { quietBtn, td } from '../../sites/lib/ui';
 import { useTopologyChanges, type ChangeBatch, type CheckedDevice, type Scope } from '../api/topologies';
 import { deviceCount } from '../lib/changes';
+import { whoText } from '../lib/settled';
 import { useHistoryState } from '../lib/historyState';
 import { macHit } from '../lib/search';
 import { ChangeLines } from './ChangeLines';
@@ -33,7 +34,7 @@ export function ChangesList({ scope, search: typed, devices, selected, onSelect 
     const { search, meta } = data;
     if (search && data.data.length === 0 && meta.batches > 0) return <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]" aria-live="polite">Nothing changed here matches “{search}”.</p>;
     if (data.data.length === 0) {
-        return <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]">Nothing has been changed from this page yet. What you accept under Problems is listed here, and can be undone.</p>;
+        return <p className="rounded-2xl bg-white/[0.02] p-5 text-sm text-white/70 ring-1 ring-white/[0.06]">Nothing has been changed from this page yet. What you accept under Problems, or say about where a device is, is listed here and can be undone.</p>;
     }
     const macs = search ? new Map(devices.map((d) => [d.id, macHit(d, search)])) : null;
     return (
@@ -57,7 +58,7 @@ export function ChangesList({ scope, search: typed, devices, selected, onSelect 
 function Batch({ batch: b, macs, open, onToggle, selected, onSelect, onUndo, undoing }: { batch: ChangeBatch; macs: ReadonlyMap<number, string | null> | null; open: boolean; onToggle: () => void; selected: number | null; onSelect: (id: number) => void; onUndo: (ids: number[]) => void; undoing: boolean }) {
     const { data: me } = useCurrentUser();
     const isAdmin = useIsAdmin();
-    const who = (u: ChangeBatch['user'], start = false) => (u === null ? (start ? 'A removed user' : 'a removed user') : u.id === me?.id ? (start ? 'You' : 'you') : u.name);
+    const who = (u: ChangeBatch['user'], start = false) => (start || (u !== null && u.id !== me?.id) ? whoText(u, me?.id) : u === null ? 'a removed user' : 'you');
     const can = b.devices.filter((d) => d.undone === null && d.blocked === null);
     const last = b.devices.every((d) => d.undone !== null) ? b.devices[b.devices.length - 1].undone : null;
     const undoneText = (u: NonNullable<ChangeBatch['devices'][number]['undone']>) => `Undone by ${who(u.user)}, ${relativeTime(u.at)}`;

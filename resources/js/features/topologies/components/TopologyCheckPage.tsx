@@ -8,6 +8,7 @@ import { useTopologyCheck, type CheckedDevice, type Scope, type TopologyCheck } 
 import { keepInHistory, keptInHistory, useHistoryState } from '../lib/historyState';
 import { scopeUrl, trailText, type Step } from '../lib/scope';
 import { cleaned } from '../lib/search';
+import { isProblem } from '../lib/settled';
 import { extraLinks } from '../lib/tree';
 import { ChangesList } from './ChangesList';
 import { useDeviceMenu } from './DeviceMenu';
@@ -20,6 +21,7 @@ import { Segments } from './Segments';
 import { TopologyDiagram } from './TopologyDiagram';
 import { TreeTable } from './TreeTable';
 import { useAccept } from './useAccept';
+import { useSettling } from './useSettling';
 
 const NONE: CheckedDevice[] = [];
 
@@ -36,9 +38,10 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
     const search = cleaned(text);
     const tab: Tab = isTab(view) ? view : 'tree';
     const device = data?.devices.find((d) => d.id === selected);
-    const problems = data ? data.devices.filter((d) => !['top', 'verified'].includes(d.result) || extraLinks(d).length > 0).length : 0;
+    const problems = data ? data.devices.filter(isProblem).length : 0;
     const extra = data?.devices.reduce((n, d) => n + extraLinks(d).length, 0) ?? 0;
     const { accept, element: acceptDialogs } = useAccept(data?.devices ?? NONE, setSelected);
+    const { settle, element: settleDialogs } = useSettling(setSelected);
     const toggle = useCallback((id: number) => setSelected((s) => (s === id ? null : id)), [setSelected]);
     // Back from a device's page finds the same place in a long list.
     const page = useRef<HTMLDivElement>(null);
@@ -116,16 +119,17 @@ export function TopologyCheckPage({ scope, view, trail }: { scope: Scope; view: 
                                     ) : tab === 'changes' ? (
                                         <ChangesList scope={scope} search={search} devices={data.devices} selected={selected} onSelect={toggle} />
                                     ) : tab === 'problems' ? (
-                                        <SearchText.Provider value={search}><ProblemsTable devices={data.devices} search={search} selected={selected} onSelect={toggle} menu={menu} accept={accept} onTree={() => setQuery({ view: null })} /></SearchText.Provider>
+                                        <SearchText.Provider value={search}><ProblemsTable devices={data.devices} search={search} selected={selected} onSelect={toggle} menu={menu} accept={accept} settle={settle} onTree={() => setQuery({ view: null })} /></SearchText.Provider>
                                     ) : (
                                         <SearchText.Provider value={search}><TreeTable devices={data.devices} search={search} selected={selected} onSelect={toggle} menu={menu} /></SearchText.Provider>
                                     )}
                                 </div>
-                                {device && <EvidencePanel device={device} accept={accept} onClose={() => setSelected(null)} />}
+                                {device && <EvidencePanel device={device} accept={accept} settle={settle} onClose={() => setSelected(null)} />}
                             </div>
                         )}
                         {menu.element}
                         {acceptDialogs}
+                        {settleDialogs}
                     </>
                 )}
             </div>

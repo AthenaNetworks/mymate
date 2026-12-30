@@ -1,4 +1,4 @@
-import { Check, Minus, TreeStructure, WarningCircle, X, type Icon } from '@phosphor-icons/react';
+import { Check, EyeSlash, Flag, Minus, TreeStructure, UserCheck, WarningCircle, X, type Icon } from '@phosphor-icons/react';
 import type { CheckedDevice, CheckResult, Counts } from '../api/topologies';
 import { downLegs, extraLinks, resultLabel } from '../lib/tree';
 
@@ -8,6 +8,9 @@ const LOOK: Record<CheckResult, { icon: Icon; tint: string }> = {
     wrong: { icon: X, tint: 'bg-rose-500/15 text-rose-300' },
     incomplete: { icon: WarningCircle, tint: 'bg-amber-500/15 text-amber-300' },
     unverified: { icon: Minus, tint: 'bg-white/[0.06] text-white/70' },
+    confirmed: { icon: UserCheck, tint: 'bg-sky-500/15 text-sky-300' },
+    intended: { icon: Flag, tint: 'bg-sky-500/15 text-sky-300' },
+    dismissed: { icon: EyeSlash, tint: 'bg-white/[0.06] text-white/70' },
 };
 
 function Pill({ result, children }: { result: CheckResult; children: React.ReactNode }) {
@@ -65,6 +68,7 @@ export function CountPills({ counts, extra }: { counts: Counts; extra: number })
             <Pill result="wrong">{counts.wrong} wrong</Pill>
             <Pill result="incomplete">{counts.incomplete} incomplete</Pill>
             <Pill result="unverified">{counts.unverified} can't verify</Pill>
+            {counts.settled > 0 && <Pill result="confirmed">{counts.settled} settled by hand</Pill>}
             {extra > 0 && (
                 <>
                     <span className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />

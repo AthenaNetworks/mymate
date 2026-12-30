@@ -42,6 +42,15 @@ final class TopologyCheck
 
     public const UNVERIFIED = 'unverified';
 
+    /** Settled by hand: right though the network can't show it, meant to differ from it, or put aside. */
+    public const CONFIRMED = 'confirmed';
+
+    public const INTENDED = 'intended';
+
+    public const DISMISSED = 'dismissed';
+
+    public const SETTLED = [self::CONFIRMED, self::INTENDED, self::DISMISSED];
+
     /** What a finding rests on, for the ones good enough to accept without a second look. */
     public const STRONG = ['lldp', 'mlag', 'only_mac'];
 
@@ -123,6 +132,12 @@ final class TopologyCheck
     /** @var array<int, list<object>> trunk => its member ports */
     private array $membersOf = [];
 
+    /** @var array<int, array{record: array<string, mixed>, found: ?array{key: string, text: string}, result: string}> what a mark made now would rest on */
+    private array $snapshots = [];
+
+    /** @var list<int> devices whose mark no longer fits what's recorded */
+    private array $lapsed = [];
+
     /**
      * @param  array<int, object>  $devices  id => {id, name, type, status, paused, polled, ip, parent_id, chassis, group, error}.
      *                                       Devices of other groups that a parent or link names are here too.
@@ -133,6 +148,7 @@ final class TopologyCheck
      * @param  iterable<object>  $links  {id, a_device_id, a_interface_id, b_device_id, b_interface_id}
      * @param  iterable<object>  $neighbors  current LLDP reports {device_id, interface_id, remote_device_id, remote_ports, seen_at}
      * @param  array<int, object>  $reads  device => {signature, reads}
+     * @param  array<int, object>  $marks  device => {kind, note, place, snapshot, user, at}, what was settled by hand
      */
     public function __construct(
         private array $devices,
@@ -143,6 +159,7 @@ final class TopologyCheck
         private iterable $links,
         private iterable $neighbors,
         private array $reads = [],
+        private array $marks = [],
     ) {}
 
     /** @return array{devices: list<array<string, mixed>>, limits: list<array<string, mixed>>, counts: array<string, int>, read_from: ?string, read_to: ?string} */
@@ -165,11 +182,8 @@ final class TopologyCheck
         }
 
         $rows = [];
-        $counts = array_fill_keys([self::TOP, self::VERIFIED, self::WRONG, self::INCOMPLETE, self::UNVERIFIED], 0);
         foreach ($this->members() as $id => $d) {
-            $row = $this->judge($id);
-            $counts[$row['result']]++;
-            $rows[$id] = $row;
+            $rows[$id] = $this->judge($id);
         }
         foreach ($this->treeParents() as $id => $parent) {
             $rows[$id]['tree_parent_id'] = $parent;
@@ -178,10 +192,46 @@ final class TopologyCheck
         return [
             'devices' => array_values($rows),
             'limits' => $this->limits(),
-            'counts' => $counts,
+            'counts' => self::tally(array_column($rows, 'result')),
             'read_from' => $this->tableAt === [] ? null : min($this->tableAt),
             'read_to' => $this->tableAt === [] ? null : max($this->tableAt),
         ];
+    }
+
+    /**
+     * How many devices got each result. The ones settled by hand count as one, whatever was decided.
+     *
+     * @param  iterable<string>  $results
+     * @return array<string, int>
+     */
+    public static function tally(iterable $results): array
+    {
+        $counts = array_fill_keys([self::TOP, self::VERIFIED, self::WRONG, self::INCOMPLETE, self::UNVERIFIED, 'settled'], 0);
+        foreach ($results as $r) {
+            $counts[in_array($r, self::SETTLED, true) ? 'settled' : $r]++;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * What's recorded and found for a device, for a mark to be held against later. Call after run().
+     *
+     * @return ?array{record: array<string, mixed>, found: ?array{key: string, text: string}, result: string}
+     */
+    public function snapshot(int $id): ?array
+    {
+        return $this->snapshots[$id] ?? null;
+    }
+
+    /**
+     * The devices whose mark is about something that is no longer recorded. Call after run().
+     *
+     * @return list<int>
+     */
+    public function lapsed(): array
+    {
+        return $this->lapsed;
     }
 
     /**
@@ -361,7 +411,7 @@ final class TopologyCheck
             if ($d->type !== 'router') {
                 continue;
             }
-            $sockets = array_filter($this->portsOf[$id] ?? [], fn (object $p) => ! $this->isPlaceholder($p) && preg_match(self::VIRTUAL_PORT, (string) $p->name) !== 1);
+            $sockets = array_filter($this->portsOf[$id] ?? [], fn (object $p) => ! self::isPlaceholder($p) && preg_match(self::VIRTUAL_PORT, (string) $p->name) !== 1);
             $mac = $vmIps[$d->ip] ?? null;
             if (count($sockets) === 1 || ($sockets === [] && $mac !== null && ! isset($gateways[$mac]))) {
                 $single[$id] = true;
@@ -1096,6 +1146,22 @@ final class TopologyCheck
             $reason = 'It looks to be somewhere else than recorded, but that has only been read once. My Mate checks again before calling it wrong.';
         }
 
+        $ends = fn (bool $isExtra) => array_values(array_map(fn (object $l) => self::linkEnds($l), array_filter($links, fn (object $l) => isset($extra[$l->id]) === $isExtra)));
+        $this->snapshots[$id] = $now = [
+            'record' => ['parent' => $parent, 'links' => $ends(false), 'extra' => $ends(true)],
+            'found' => $f !== null ? ['key' => $this->placeKey($f), 'text' => $this->placeName($f)] : null,
+            'result' => $result,
+        ];
+        $mark = $this->mark($id, $now, (int) $reads);
+        $changes = $this->changes($id, $result, $problems, $links, $extra);
+        $host = $this->needsHost($id, $parent);
+        if ($mark !== null && $mark['stands']) {
+            // Settled, so there's nothing to put right but links left over beside a good one.
+            $result = $mark['kind'];
+            $changes = array_values(array_filter($changes, fn (array $c) => $c['kind'] === 'link_remove' && isset($extra[$c['link_id']])));
+            $host = null;
+        }
+
         return [
             'id' => $id,
             'name' => $d->name,
@@ -1132,8 +1198,8 @@ final class TopologyCheck
             ],
             'port_macs' => count($this->sharing($id)['macs']),
             'virtual' => $vm,
-            'changes' => $changes = $this->changes($id, $result, $problems, $links, $extra),
-            'needs_host' => $host = $this->needsHost($id, $parent),
+            'changes' => $changes,
+            'needs_host' => $host,
             // What the changes were worked out from. Accepting sends it back, so nothing is saved
             // that isn't what was looked at.
             'token' => $changes === [] && $host === null ? null : sha1((string) json_encode([
@@ -1141,8 +1207,65 @@ final class TopologyCheck
                 array_map(fn (array $c) => [$c['key'], self::ids($c['before']), self::ids($c['after'])], $changes),
                 $host['place'] ?? null,
             ])),
+            'mark' => $mark,
+            // The same for settling it by hand, which every device can be sent back with.
+            'state' => sha1((string) json_encode([$now, $mark])),
             'evidence' => $this->evidence($id, $parent, $links),
             'tree_parent_id' => null,
+        ];
+    }
+
+    /** @return list<?int> what a link is to a device: the far end, and the port at each */
+    private static function linkEnds(object $l): array
+    {
+        return array_map(fn ($x) => $x !== null ? (int) $x : null, [$l->far, $l->far_port, $l->own_port]);
+    }
+
+    /**
+     * What was decided by hand about a device, and whether that still settles it. Only for what isn't
+     * verified. One that confirmed a record, or meant it to differ, goes with that record.
+     *
+     *  - Confirmed answers "can't verify". Once the network shows something, that counts.
+     *  - Intended is about the place it was found in then: anywhere else, twice in a row, is news.
+     *  - Dismissed comes back for that too, for a finding where there was none, and for a changed record.
+     *
+     * @param  array{record: array<string, mixed>, found: ?array{key: string, text: string}, result: string}  $now
+     * @return ?array{kind: string, note: ?string, place: ?array<string, mixed>, found: ?string, user: ?array<string, mixed>, at: string, stands: bool}
+     */
+    private function mark(int $id, array $now, int $reads): ?array
+    {
+        $m = $this->marks[$id] ?? null;
+        if ($m === null) {
+            return null;
+        }
+        $then = $m->snapshot;
+        $has = array_map(self::linkEnds(...), $this->linksOf[$id] ?? []);
+        $gone = array_any($then['record']['links'], fn (array $l) => ! in_array($l, $has, true));
+        $added = $m->kind !== self::CONFIRMED && array_any($now['record']['links'], fn (array $l) => ! in_array($l, [...$then['record']['links'], ...$then['record']['extra']], true));
+        $changed = $then['record']['parent'] !== $now['record']['parent'] || $gone || $added;
+        if ($changed && $m->kind !== self::DISMISSED) {
+            $this->lapsed[] = $id;
+
+            return null;
+        }
+        $result = $now['result'];
+        if ($result === self::TOP || $result === self::VERIFIED) {
+            return null;
+        }
+        $moved = $now['found'] !== null && $reads >= self::READS_NEEDED && $now['found']['key'] !== ($then['found']['key'] ?? null);
+
+        return [
+            'kind' => $m->kind,
+            'note' => $m->note,
+            'place' => $m->place,
+            'found' => $then['found']['text'] ?? null,
+            'user' => $m->user,
+            'at' => $m->at,
+            'stands' => match ($m->kind) {
+                self::CONFIRMED => $result === self::UNVERIFIED,
+                self::INTENDED => ! $moved,
+                default => ! $changed && ! $moved && ($result === self::UNVERIFIED || $result === $then['result']),
+            },
         ];
     }
 
@@ -1253,7 +1376,7 @@ final class TopologyCheck
     {
         $p = $port !== null ? ($this->ports[$port] ?? null) : null;
 
-        return $p === null || $this->isPlaceholder($p) ? null : [
+        return $p === null || self::isPlaceholder($p) ? null : [
             'description' => $p->description ?: null,
             'status' => $p->oper_status,
             'speed_mbps' => $p->speed_mbps ?? null,
@@ -1616,7 +1739,7 @@ final class TopologyCheck
                 continue; // nothing to compare with
             }
             $port = $recorded !== null ? ($this->ports[$recorded] ?? null) : null;
-            if ($port === null || $this->isPlaceholder($port)) {
+            if ($port === null || self::isPlaceholder($port)) {
                 $states['missing'] = null;
             } elseif ($this->whole($recorded) !== $found) {
                 [$state, $why] = $this->otherPort($port, $found, $f['by']);
@@ -1669,7 +1792,8 @@ final class TopologyCheck
         return ['unsure', "The link is recorded on {$name} and it was found on {$foundName}. {$name} is up but no MACs have been learned on it, so it may be a second cable."];
     }
 
-    private function isPlaceholder(object $port): bool
+    /** A port that only stands in for one: made by an import or for a link, not read from the device. */
+    public static function isPlaceholder(object $port): bool
     {
         return (int) $port->if_index >= self::STUB_IF_BASE || str_starts_with((string) $port->name, '-> ') || preg_match('/^if-\d+$/', (string) $port->name) === 1;
     }
@@ -1768,7 +1892,7 @@ final class TopologyCheck
         // What the network says about the place that's recorded instead.
         foreach ($links as $l) {
             $p = $l->far_port !== null ? ($this->ports[(int) $l->far_port] ?? null) : null;
-            if (array_key_exists($l->far, $legs) || $p === null || $this->isPlaceholder($p) || ! isset($this->table[$l->far]) || isset($this->table[$l->far][$this->whole((int) $p->id)])) {
+            if (array_key_exists($l->far, $legs) || $p === null || self::isPlaceholder($p) || ! isset($this->table[$l->far]) || isset($this->table[$l->far][$this->whole((int) $p->id)])) {
                 continue;
             }
             $out[] = [
@@ -1874,6 +1998,6 @@ final class TopologyCheck
     {
         $p = $id !== null ? ($this->ports[(int) $id] ?? null) : null;
 
-        return $p === null || $this->isPlaceholder($p) ? null : (string) $p->name;
+        return $p === null || self::isPlaceholder($p) ? null : (string) $p->name;
     }
 }

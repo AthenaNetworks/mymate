@@ -37,7 +37,7 @@ class ChangeTopology
     /** So two operators can't accept or undo at the same moment. Any number does, if nothing else uses it. */
     private const LOCK = 7_402_661;
 
-    private const CHANGED = 'What is recorded or found has changed since you looked. Check it again.';
+    public const CHANGED = 'What is recorded or found has changed since you looked. Check it again.';
 
     /** A link's ends: what has to be as it was left for a change to be undone. */
     private const ENDS = ['a_device_id', 'a_interface_id', 'b_device_id', 'b_interface_id'];
@@ -58,8 +58,19 @@ class ChangeTopology
      */
     public function preview(array $items): array
     {
-        [$rows, $skipped, $parents] = $this->prepare($items);
+        return $this->describe(...$this->prepare($items));
+    }
 
+    /**
+     * What saving these would do: each device's changes, and whose alerts they hold back.
+     *
+     * @param  array<int, array<string, mixed>>  $rows  as withoutLoops() gives them
+     * @param  list<array<string, mixed>>  $skipped
+     * @param  array<int, ?int>  $parents
+     * @return array{devices: list<array<string, mixed>>, skipped: list<array<string, mixed>>, alerts: list<array<string, mixed>>}
+     */
+    public function describe(array $rows, array $skipped, array $parents): array
+    {
         return [
             'devices' => array_map(fn (array $r) => ['id' => $r['id'], 'name' => $r['name'], 'device_type' => $r['device_type'], 'mgmt_ip' => $r['mgmt_ip'], 'changes' => $r['changes']], array_values($rows)),
             'skipped' => $skipped,
@@ -73,28 +84,57 @@ class ChangeTopology
      */
     public function accept(array $items, User $user): array
     {
-        $batch = (string) Str::uuid();
-        [$saved, $skipped] = DB::transaction(function () use ($items, $user, $batch) {
-            DB::select('select pg_advisory_xact_lock(?)', [self::LOCK]);
+        [$saved, $skipped] = $this->locked(function () use ($items, $user) {
             [$rows, $skipped] = $this->prepare($items);
-            $saved = [];
-            foreach ($rows as $r) {
-                try {
-                    $saved[$r['id']] = DB::transaction(fn () => TopologyChange::create([
-                        'batch' => $batch, 'device_id' => $r['id'], 'user_id' => $user->id,
-                        'changes' => array_map(fn (array $c) => $this->save($r['id'], $c), $r['changes']),
-                    ]))->id;
-                } catch (TopologyChangeRefused $e) {
-                    $skipped[] = self::skip($r, $e->getMessage());
-                }
-            }
-            $this->refuseLoops(array_keys($saved));
+            [$saved, $refused] = $this->write($rows, $user);
 
-            return [$saved, $skipped];
+            return [$saved, [...$skipped, ...$refused]];
         });
         $this->refreshLists(array_keys($saved));
 
         return ['changed' => array_values($saved), 'skipped' => $skipped];
+    }
+
+    /**
+     * Run something in a transaction that no other accept, undo or settling can run beside.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $do
+     * @return T
+     */
+    public function locked(callable $do): mixed
+    {
+        return DB::transaction(function () use ($do) {
+            DB::select('select pg_advisory_xact_lock(?)', [self::LOCK]);
+
+            return $do();
+        });
+    }
+
+    /**
+     * Save each device's changes as one batch. Only inside locked().
+     *
+     * @param  array<int, array<string, mixed>>  $rows  as withoutLoops() gives them
+     * @return array{0: array<int, int>, 1: list<array<string, mixed>>} device => its saved change, and the ones refused
+     */
+    public function write(array $rows, User $user): array
+    {
+        $batch = (string) Str::uuid();
+        $saved = $refused = [];
+        foreach ($rows as $r) {
+            try {
+                $saved[$r['id']] = DB::transaction(fn () => TopologyChange::create([
+                    'batch' => $batch, 'device_id' => $r['id'], 'user_id' => $user->id,
+                    'changes' => array_map(fn (array $c) => $this->save($r['id'], $c), $r['changes']),
+                ]))->id;
+            } catch (TopologyChangeRefused $e) {
+                $refused[] = self::skip($r, $e->getMessage());
+            }
+        }
+        $this->refuseLoops(array_keys($saved));
+
+        return [$saved, $refused];
     }
 
     /**
@@ -105,8 +145,7 @@ class ChangeTopology
      */
     public function undo(array $ids, User $user): array
     {
-        [$undone, $skipped, $devices] = DB::transaction(function () use ($ids, $user) {
-            DB::select('select pg_advisory_xact_lock(?)', [self::LOCK]);
+        [$undone, $skipped, $devices] = $this->locked(function () use ($ids, $user) {
             // The newest first, so several changes to one device come off in order.
             $rows = TopologyChange::query()->with('device')->whereIn('id', $ids)->whereNull('undone_at')->orderByDesc('id')->get();
             [$undone, $skipped, $devices] = [[], [], []];
@@ -221,7 +260,7 @@ class ChangeTopology
      * @param  list<array<string, mixed>>  $skipped
      * @return array{0: array<int, array<string, mixed>>, 1: list<array<string, mixed>>, 2: array<int, ?int>}
      */
-    private function withoutLoops(array $rows, array $skipped): array
+    public function withoutLoops(array $rows, array $skipped): array
     {
         $now = $parents = $this->parents();
         $set = [];
@@ -300,7 +339,7 @@ class ChangeTopology
      * @param  array<string, mixed>  $device
      * @return array{device: array{id: int, name: string, device_type: string, mgmt_ip: ?string}, reason: string}
      */
-    private static function skip(array $device, string $reason): array
+    public static function skip(array $device, string $reason): array
     {
         return ['device' => ['id' => $device['id'], 'name' => $device['name'], 'device_type' => $device['device_type'], 'mgmt_ip' => $device['mgmt_ip']], 'reason' => $reason];
     }
@@ -479,7 +518,7 @@ class ChangeTopology
      *
      * @param  list<int>  $ids
      */
-    private function refreshLists(array $ids): void
+    public function refreshLists(array $ids): void
     {
         $was = Cache::get(TopologyController::CACHE_KEY);
         if ($ids !== [] && is_array($was)) {

@@ -27,7 +27,7 @@ export function TopologiesView() {
     return <TopologyList by={url.searchParams.get('by') === 'maps' ? 'maps' : 'sites'} />;
 }
 
-type Col = 'name' | 'device_count' | 'verified' | 'wrong' | 'incomplete' | 'unverified' | 'extra_links';
+type Col = 'name' | 'device_count' | 'verified' | 'wrong' | 'incomplete' | 'unverified' | 'settled' | 'extra_links';
 
 function TopologyList({ by }: { by: 'sites' | 'maps' }) {
     const { data, isLoading, isError } = useTopologies(by);
@@ -72,18 +72,19 @@ function TopologyList({ by }: { by: 'sites' | 'maps' }) {
                     <p className="text-sm text-white/70">{text.trim() ? `No ${one} matches.` : by === 'sites' ? 'No sites yet. Create them on the Sites page, or check a map instead.' : 'No maps yet.'}</p>
                 ) : (
                     <div className="overflow-x-auto rounded-2xl bg-white/[0.02] ring-1 ring-white/[0.06]">
-                        <table className="w-full min-w-[960px] table-fixed border-collapse">
+                        <table className="w-full min-w-[1040px] table-fixed border-collapse">
                             <thead>
                                 <tr className="border-b border-white/10">
-                                    <SortTh col="name" width="w-[21%]" sort={sort} onSort={onSort}>{by === 'maps' ? 'Map' : 'Site'}</SortTh>
+                                    <SortTh col="name" width="w-[19%]" sort={sort} onSort={onSort}>{by === 'maps' ? 'Map' : 'Site'}</SortTh>
                                     <SortTh col="device_count" width="w-[8%]" right sort={sort} onSort={onSort}>Devices</SortTh>
-                                    <th scope="col" className={`${th} w-[14%]`}><span className="sr-only">Share of each result</span></th>
-                                    <SortTh col="verified" width="w-[9%]" right sort={sort} onSort={onSort}>Verified</SortTh>
-                                    <SortTh col="wrong" width="w-[9%]" right sort={sort} onSort={onSort}>Wrong</SortTh>
-                                    <SortTh col="incomplete" width="w-[11%]" right sort={sort} onSort={onSort}>Incomplete</SortTh>
-                                    <SortTh col="unverified" width="w-[11%]" right sort={sort} onSort={onSort}>Can't verify</SortTh>
-                                    <SortTh col="extra_links" width="w-[11%]" right sort={sort} onSort={onSort}>Extra links</SortTh>
-                                    <th scope="col" className={`${th} w-[10%]`}>Last read</th>
+                                    <th scope="col" className={`${th} w-[12%]`}><span className="sr-only">Share of each result</span></th>
+                                    <SortTh col="verified" width="w-[8%]" right sort={sort} onSort={onSort}>Verified</SortTh>
+                                    <SortTh col="wrong" width="w-[8%]" right sort={sort} onSort={onSort}>Wrong</SortTh>
+                                    <SortTh col="incomplete" width="w-[10%]" right sort={sort} onSort={onSort}>Incomplete</SortTh>
+                                    <SortTh col="unverified" width="w-[10%]" right sort={sort} onSort={onSort}>Can't verify</SortTh>
+                                    <SortTh col="settled" width="w-[8%]" right sort={sort} onSort={onSort}>Settled</SortTh>
+                                    <SortTh col="extra_links" width="w-[9%]" right sort={sort} onSort={onSort}>Extra links</SortTh>
+                                    <th scope="col" className={`${th} w-[8%]`}>Last read</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -100,6 +101,7 @@ function TopologyList({ by }: { by: 'sites' | 'maps' }) {
                                         <td className={`${td} text-right tabular-nums`}><span className={r.counts.wrong ? 'font-semibold text-rose-300' : ''}>{r.counts.wrong}</span></td>
                                         <td className={`${td} text-right tabular-nums`}><span className={r.counts.incomplete ? 'font-semibold text-amber-300' : ''}>{r.counts.incomplete}</span></td>
                                         <td className={`${td} text-right tabular-nums`}>{r.counts.unverified}</td>
+                                        <td className={`${td} text-right tabular-nums`}>{r.counts.settled}</td>
                                         <td className={`${td} text-right tabular-nums`}>
                                             {r.extra_links === 0 ? 0 : (
                                                 <button
@@ -131,6 +133,7 @@ function Bar({ counts }: { counts: Counts }) {
         [counts.verified, 'bg-emerald-500'],
         [counts.wrong, 'bg-rose-500'],
         [counts.incomplete, 'bg-amber-400'],
+        [counts.settled, 'bg-sky-400'],
         [counts.unverified, 'bg-white/25'],
     ];
     return (

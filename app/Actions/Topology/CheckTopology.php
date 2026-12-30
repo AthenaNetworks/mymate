@@ -4,6 +4,7 @@ namespace App\Actions\Topology;
 
 use App\Enums\PollMethod;
 use App\Models\Device;
+use App\Models\TopologyMark;
 use App\Services\Topology\TopologyCheck;
 use App\Support\SiteGroups;
 use App\Support\Upstreams;
@@ -90,6 +91,31 @@ class CheckTopology
     }
 
     /**
+     * What's recorded and found for these devices, for the marks made on them.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array{record: array<string, mixed>, found: ?array{key: string, text: string}, result: string}>
+     */
+    public function snapshots(array $ids): array
+    {
+        $out = $byGroup = [];
+        foreach ($ids as $id) {
+            if (($key = $this->groups()->of($id)) !== null) {
+                $byGroup[$key][] = $id;
+            }
+        }
+        foreach ($byGroup as $key => $list) {
+            $check = $this->group((string) $key);
+            $check->run();
+            foreach ($list as $id) {
+                $out[$id] = $check->snapshot($id);
+            }
+        }
+
+        return array_filter($out);
+    }
+
+    /**
      * Every device's result, for the lists of sites and maps.
      *
      * @param  ?list<int>  $near  only for these devices and the rest of their sites
@@ -126,11 +152,13 @@ class CheckTopology
      */
     public function record(): array
     {
+        $start = now();
         $before = DB::table('topology_reads')->get()->keyBy('device_id');
-        $rows = [];
+        $rows = $lapsed = [];
         foreach (array_keys($this->members()) as $key) {
             $check = $this->group($key);
             $check->run();
+            array_push($lapsed, ...$check->lapsed());
             foreach ($check->signatures() as $id => $s) {
                 $was = $before[$id] ?? null;
                 $same = $was !== null && $was->signature === $s['signature'];
@@ -150,6 +178,9 @@ class CheckTopology
         foreach (array_chunk($rows, 1000) as $chunk) {
             DB::table('topology_reads')->upsert($chunk, ['device_id'], ['signature', 'reads', 'first_seen_at', 'last_seen_at']);
         }
+
+        // Marks about something no longer recorded; not one made while this ran, on newer records than these.
+        TopologyMark::query()->whereIn('device_id', $lapsed)->where('marked_at', '<', $start)->delete();
 
         return $this->resultsByDevice();
     }
@@ -196,16 +227,14 @@ class CheckTopology
         }
 
         $iso = fn (?string $t) => $t !== null ? Carbon::parse($t)->toIso8601String() : null;
-        $counts = array_fill_keys([TopologyCheck::TOP, TopologyCheck::VERIFIED, TopologyCheck::WRONG, TopologyCheck::INCOMPLETE, TopologyCheck::UNVERIFIED], 0);
         foreach ($rows as &$r) {
-            $counts[$r['result']]++;
             $r['facts'] = $this->facts($r['id'], $iso);
             $r['evidence'] = array_map(fn (array $e) => [...$e, 'at' => $iso($e['at'])], $r['evidence']);
         }
         unset($r);
         $rows = $this->withMaps($rows);
 
-        return ['devices' => $rows, 'limits' => $limits, 'counts' => $counts, 'read_from' => $iso($from), 'read_to' => $iso($to)];
+        return ['devices' => $rows, 'limits' => $limits, 'counts' => TopologyCheck::tally(array_column($rows, 'result')), 'read_from' => $iso($from), 'read_to' => $iso($to)];
     }
 
     /**
@@ -290,7 +319,22 @@ class CheckTopology
                 ->orderBy('n.id')
                 ->get(['n.device_id', 'n.interface_id', 'n.remote_device_id', 'n.remote_ports', 'n.last_seen_at as seen_at']),
             reads: DB::table('topology_reads')->whereIn('device_id', $ids)->get(['device_id', 'signature', 'reads'])->keyBy('device_id')->all(),
+            marks: $this->marks($ids),
         );
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array<int, object>
+     */
+    private function marks(array $ids): array
+    {
+        return TopologyMark::query()->whereIn('device_id', $ids)->leftJoin('users as u', 'u.id', '=', 'topology_marks.user_id')
+            ->get(['topology_marks.*', 'u.name as user_name'])
+            ->mapWithKeys(fn (TopologyMark $m) => [$m->device_id => (object) [
+                'kind' => $m->kind, 'note' => $m->note, 'place' => $m->place, 'snapshot' => $m->snapshot,
+                'user' => $m->user_id !== null ? ['id' => $m->user_id, 'name' => $m->user_name] : null, 'at' => $m->marked_at->toIso8601String(),
+            ]])->all();
     }
 
     private function device(int $id, string $group): object
