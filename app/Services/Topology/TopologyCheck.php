@@ -319,6 +319,7 @@ final class TopologyCheck
                 $claim($id, $mac);
             }
         }
+        $this->settleClusters();
 
         // A router has a MAC per port, and only one of them is its management address's. The
         // gateway addresses in its network, and MACs numbered next to its own, are taken as its
@@ -355,6 +356,31 @@ final class TopologyCheck
                         $this->nearRouter[$mac] = true;
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * A cluster's address is answered by one of its machines, with that machine's own MAC, so the MAC is
+     * the machine's. The cluster is the one with other virtual machines recorded on it. When that
+     * doesn't leave exactly one owner, the MAC stays nobody's.
+     */
+    private function settleClusters(): void
+    {
+        $runs = []; // device => the virtual machines recorded on it
+        foreach ($this->members() as $id => $d) {
+            if ($d->parent_id !== null && $d->parent_id !== $id && $this->isVm($id)) {
+                $runs[$d->parent_id][] = $id;
+            }
+        }
+        foreach ($this->owner as $mac => $who) {
+            if ($who !== 0 || ! self::isVmMac((string) $mac)) {
+                continue;
+            }
+            $claims = array_keys(array_filter($this->members(), fn (int $x) => isset($this->macs[$x][$mac]), ARRAY_FILTER_USE_KEY));
+            $own = array_values(array_filter($claims, fn (int $x) => array_diff($runs[$x] ?? [], $claims) === []));
+            if (count($own) === 1) {
+                $this->owner[$mac] = $own[0];
             }
         }
     }
@@ -1592,7 +1618,7 @@ final class TopologyCheck
         }
 
         $mine = array_keys($this->macs[$id]);
-        if (array_all($mine, fn (string $mac) => $this->owner[$mac] === 0)) {
+        if (array_all($mine, fn (string $mac) => $this->owner[$mac] !== $id)) {
             $same = array_filter($this->members(), fn (int $x) => $x !== $id && array_intersect_key($this->macs[$x] ?? [], $this->macs[$id]) !== [], ARRAY_FILTER_USE_KEY);
             $names = implode(' and ', array_slice(array_map(fn (object $x) => $x->name, array_values($same)), 0, 3));
 

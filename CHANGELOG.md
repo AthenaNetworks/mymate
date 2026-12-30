@@ -59,7 +59,8 @@ of commit subjects.
   access point or Internet node, so a cluster's address or a host of unknown type no longer leaves it asking
   for a host. A router or switch counts too when it has the device on a container port (`veth...`). Virtual
   machines that run router software are recognized without being polled, and a device that shares its MAC with
-  another, as a cluster's address does, says so.
+  another, as a cluster's address does, says so. The machine that answers for a cluster's address is still
+  placed, once other virtual machines are recorded on the cluster.
 - Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
   up or down it shows is only the last one seen; until now everywhere but the Devices list drew
   it as if it were live, so a router paused while down stayed red for good. It now gets a
