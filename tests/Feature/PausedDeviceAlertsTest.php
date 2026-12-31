@@ -129,6 +129,26 @@ class PausedDeviceAlertsTest extends TestCase
         $this->assertSame('⏸ Router (10.0.0.1) is paused. Its open alert is closed: Device Router (10.0.0.1) is down.', $this->sent()[1]['text']);
     }
 
+    public function test_the_email_subject_says_what_was_paused(): void
+    {
+        $policy = AlertPolicy::factory()->create(['condition' => AlertCondition::DeviceDown, 'params' => []]);
+        $policy->transports()->attach(AlertTransport::factory()->email()->create());
+        $subjects = fn (): array => app('mailer')->getSymfonyTransport()->messages()->map(fn ($m) => $m->getOriginalMessage()->getSubject())->all();
+
+        $this->down('Router', ['mgmt_ip' => '10.0.0.1']);
+        $this->evaluate();
+        Device::query()->update(['monitored' => false]);
+        $this->evaluate();
+        $this->assertSame(['My Mate alert', '⏸ Router (10.0.0.1) is paused, 1 alert closed'], $subjects());
+
+        $this->down('AP 1');
+        $this->down('AP 2');
+        $this->evaluate();
+        Device::query()->update(['monitored' => false]);
+        $this->evaluate();
+        $this->assertSame('⏸ 2 devices are paused, 2 alerts closed', $subjects()[4]);
+    }
+
     public function test_an_alert_that_never_fired_is_dropped_quietly(): void
     {
         $this->policy(['duration_minutes' => 5]);

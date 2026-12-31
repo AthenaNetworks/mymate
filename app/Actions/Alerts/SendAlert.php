@@ -14,6 +14,7 @@ use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -107,13 +108,16 @@ class SendAlert
     public function sendPaused(AlertPolicy $policy, array $events, array $devices): void
     {
         $message = self::pausedText($events, $devices);
+        $alerts = count($events);
+        $subject = '⏸ '.(count($devices) === 1 ? "{$devices[0]} is" : count($devices).' devices are')
+            ." paused, {$alerts} ".($alerts === 1 ? 'alert' : 'alerts').' closed';
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
             $perAlert = in_array($transport->type, [TransportType::Webhook, TransportType::Nocgenie], true);
             foreach ($perAlert ? $events : [null] as $event) {
                 try {
                     if ($event === null) {
-                        $this->deliver($transport, $message);
+                        $this->deliver($transport, $message, subject: $subject);
 
                         continue;
                     }
@@ -274,15 +278,15 @@ class SendAlert
      *
      * @param  array<string, mixed>|null  $context
      */
-    public function deliver(AlertTransport $transport, string $message, ?array $context = null): void
+    public function deliver(AlertTransport $transport, string $message, ?array $context = null, string $subject = 'My Mate alert'): void
     {
         $config = $transport->config;
 
         match ($transport->type) {
             // Use the operator's SMTP server when configured; else the
             // default mailer (env). apply() returns the mailer name or null (= default).
-            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config): void {
-                $m->to($config['email'])->subject('My Mate alert');
+            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config, $subject): void {
+                $m->to($config['email'])->subject(Str::squish($subject));
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
             // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).

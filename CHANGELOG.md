@@ -17,7 +17,8 @@ of commit subjects.
 - Paused devices no longer raise alerts. Pausing a device keeps its last status, so one paused while
   down went on alerting, and hid real outages behind it. Now a paused device never alerts, its
   service probes included (they stop with it), and never holds back the devices behind it. Pausing
-  closes the device's open alerts with one message for all the devices paused together; webhooks and
+  closes the device's open alerts with one message for all the devices paused together, and an email's
+  subject says what was paused; webhooks and
   NOCgenie still get a recovery for each alert. A device resumed after being paused while down reads
   unknown until its first ping, so it doesn't alert on the old status; its service probes start
   fresh too.
