@@ -40,6 +40,9 @@ RUSTED_BIN="${RUSTED_BIN:-$REPO_ROOT/deploy/rusted/vendor/rusted}"
 # Optional CMR controller binary (cmr-ctrl), same deal: bundled to /usr/local/bin/cmr-ctrl and
 # provisioned by postinst. Fetch it with deploy/cmr/fetch-cmr.sh (ARCH must match).
 CMR_BIN="${CMR_BIN:-$REPO_ROOT/deploy/cmr/vendor/cmr-ctrl}"
+# Optional resvg binary, for the graphs in alert emails (without it they link to the graphs).
+# Fetch it with deploy/resvg/fetch-resvg.sh (ARCH must match).
+RESVG_BIN="${RESVG_BIN:-$REPO_ROOT/deploy/resvg/vendor/resvg}"
 REVERB_KEY="${REVERB_KEY:-mymate}"
 PHP_VERSION="${PHP_VERSION:-8.4}"
 
@@ -153,6 +156,13 @@ if [ -f "$CMR_BIN" ]; then
     say "Bundled the CMR controller"
 else
     warn "cmr-ctrl binary not found ($CMR_BIN) - the CMR controller will need manual setup. Fetch it with deploy/cmr/fetch-cmr.sh."
+fi
+# resvg (optional) - draws the graphs in alert emails.
+if [ -f "$RESVG_BIN" ]; then
+    install -Dm755 "$RESVG_BIN"                   "$STAGE/usr/local/bin/resvg"
+    say "Bundled resvg"
+else
+    warn "resvg binary not found ($RESVG_BIN) - alert emails will link to graphs instead of showing them. Fetch it with deploy/resvg/fetch-resvg.sh."
 fi
 install -Dm644 "$FILES_DIR/nginx-mymate.conf"     "$STAGE/etc/nginx/sites-available/mymate"
 # Pristine copy mymate-ssl reads to revert to plain HTTP (methods 1 & 2, and LXC reset) -
