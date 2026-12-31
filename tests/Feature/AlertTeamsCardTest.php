@@ -129,12 +129,12 @@ class AlertTeamsCardTest extends TestCase
         $this->assertSame('attention', $card['body'][0]['style']);
         $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $card['body'][0]['items'][0]['text']);
         $facts = array_column(self::ofType($card, 'FactSet')[0]['facts'], 'value', 'title');
-        $this->assertSame('Core down', $facts['Policy']);
+        $this->assertSame('Core down', $facts['Alert Policy']);
         $image = self::ofType($card, 'Image')[0];
         $this->assertSame('data:image/png;base64,'.base64_encode("\x89PNG small"), $image['url']);
         $this->assertStringContainsString('Latency to core-sw-01', $image['altText']);
         $this->assertStringContainsString("/devices/{$this->device->id}?tab=graphs", $image['selectAction']['url']);
-        $this->assertSame(['Open device', 'Events', 'Alerts'], array_column($card['actions'], 'title'));
+        $this->assertSame(['Open device', 'Events'], array_column($card['actions'], 'title'));
         $this->assertSame("https://mm.example.test/devices/{$this->device->id}", $card['actions'][0]['url']);
         $this->assertStringNotContainsString('Open device](', json_encode($card['body']));
         $this->assertTrue($this->event->fresh()->delivered);

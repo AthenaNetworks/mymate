@@ -119,7 +119,9 @@ class AlertMessageFormatTest extends TestCase
         $this->assertStringContainsString('core-sw-01 (10.20.0.2) is down.', $html);
         $this->assertStringContainsString('href="https://mm.example.test/devices/'.$this->device->id.'"', $html);
         $this->assertStringContainsString('North Yard', $html);
-        $this->assertStringContainsString('gw-01', $html);
+        $this->assertMatchesRegularExpression('#<a[^>]+href="https://mm\.example\.test/devices/'.$this->device->parent_device_id.'"[^>]*>gw-01 \(10\.20\.0\.1\)</a>, up#', $html);
+        $this->assertStringContainsString('Alert Policy: Core down', $html);
+        $this->assertSame(1, substr_count($html, 'https://mm.example.test/alerts')); // only the one at the bottom
         $this->assertStringContainsString('3 dependent devices suppressed', $html);
         $this->assertStringContainsString('#dc2626', $html); // the red bar of a firing alert
 
@@ -333,7 +335,7 @@ class AlertMessageFormatTest extends TestCase
         $mail = $this->fire();
 
         $this->assertSame('⚠️ [DOWN] Agent north stopped reporting.', $mail->getSubject());
-        $this->assertStringContainsString('Policy: Core down', (string) $mail->getTextBody());
+        $this->assertStringContainsString('Alert Policy: Core down', (string) $mail->getTextBody());
     }
 
     /** The built-in subject and text message for an alert and then its recovery, 14 minutes later. */

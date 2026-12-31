@@ -137,10 +137,10 @@ class AlertDiscordTest extends TestCase
         $this->assertSame("https://mm.example.test/devices/{$this->device->id}", $embed['url']);
         $this->assertSame(0xDC2626, $embed['color']);
         $this->assertStringContainsString('**Device core-sw-01 (10.20.0.2) is down.**', $embed['description']);
-        $this->assertSame('Core down', array_column($embed['fields'], 'value', 'name')['Policy']);
+        $this->assertSame('Core down', array_column($embed['fields'], 'value', 'name')['Alert Policy']);
         $this->assertSame('attachment://graph-1.png', $embed['image']['url']);
         $buttons = $body['components'][0]['components'];
-        $this->assertSame(['Open device', 'Events', 'Alerts', 'Latency graph'], array_column($buttons, 'label'));
+        $this->assertSame(['Open device', 'Events', 'Latency graph'], array_column($buttons, 'label'));
         $this->assertSame([5], array_values(array_unique(array_column($buttons, 'style'))));
         $this->assertSame(['parse' => []], $body['allowed_mentions']);
         $this->assertArrayNotHasKey('content', $body);

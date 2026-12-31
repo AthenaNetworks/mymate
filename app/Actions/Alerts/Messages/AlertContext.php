@@ -94,7 +94,7 @@ class AlertContext
             : [
                 'id' => 0, 'name' => 'core-sw-01', 'ip' => '10.20.0.2', 'type' => 'switch', 'vendor' => 'MikroTik', 'model' => 'CRS326',
                 'site' => 'North Yard', 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
-                'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up'], 'agent' => 'agent-north',
+                'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up', 'url' => $this->url('/devices/0')], 'agent' => 'agent-north',
                 'url' => $this->url('/devices/0'), 'events_url' => $this->url('/devices/0?tab=events'),
                 'maps' => [['name' => 'North Yard', 'url' => $this->url('/maps/1-north-yard')]],
             ];
@@ -303,6 +303,7 @@ class AlertContext
                 'name' => (string) $device->parent->name,
                 'ip' => $device->parent->mgmt_ip,
                 'status' => $device->parent->status instanceof \BackedEnum ? $device->parent->status->value : $device->parent->status,
+                'url' => $this->url("/devices/{$device->parent->id}"),
             ] : null,
             'agent' => $device->agent?->name,
             'url' => $this->url("/devices/{$device->id}"),

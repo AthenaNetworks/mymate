@@ -37,7 +37,7 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 {% if device -%}
 - Site: {{ device.site | default: "none" }}
 {% if device.parent -%}
-- Parent: {{ device.parent.name }} ({{ device.parent.ip }}), {{ device.parent.status }}
+- Parent: [{{ device.parent.name }} ({{ device.parent.ip }})]({{ device.parent.url }}), {{ device.parent.status }}
 {% endif -%}
 {% if device.agent -%}
 - Agent: {{ device.agent }}
@@ -48,14 +48,14 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 {% if interface -%}
 - Interface: {{ interface.name }}
 {% endif -%}
-- Policy: {{ policy.name }}
+- Alert Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+[Open device]({{ device.url }}) · [Events]({{ device.events_url }})
 {% if device.maps.size > 0 %}
 **On maps:** {% for m in device.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}
 {% endif %}
 {% else -%}
-Policy: {{ policy.name }}
+Alert Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
 {% endif %}
@@ -83,11 +83,11 @@ LIQUID;
 
 {% if device -%}
 - Site: {{ device.site | default: "none" }}
-- Policy: {{ policy.name }}
+- Alert Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+[Open device]({{ device.url }}) · [Events]({{ device.events_url }})
 {% else -%}
-Policy: {{ policy.name }}
+Alert Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
 {% endif %}
