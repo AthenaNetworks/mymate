@@ -89,7 +89,7 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
             { name: 'device.events_url', hint: 'Its Events tab' },
             {
                 name: 'device.maps',
-                insert: '{% for m in device.maps %}\n- [{{ m.name }}]({{ m.url }}) - [Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }})\n{% endfor %}',
+                insert: '{% for m in device.maps %}\n- [{{ m.name }}]({{ m.url }}) ([Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }}))\n{% endfor %}',
                 hint: 'The maps it is on: name, url, availability_url and smokeshow_url',
             },
             { name: 'interface.name', hint: 'The port, for interface alerts' },

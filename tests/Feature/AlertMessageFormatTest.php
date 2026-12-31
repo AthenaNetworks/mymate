@@ -454,8 +454,8 @@ class AlertMessageFormatTest extends TestCase
         ] as $url => $label) {
             $this->assertMatchesRegularExpression('#<a[^>]+href="'.preg_quote($url, '#').'"[^>]*>'.preg_quote($label, '#').'</a>#', $html);
         }
-        // A line for each map, in the recovery too.
-        $maps = '/On maps:\nNorth Yard: \S+ - Availability: \S+, Smokeshow: \S+\nWAN \[core\]: /';
+        // A bullet for each map, in the recovery too.
+        $maps = '/On maps:\n\n- North Yard: \S+ \(Availability: \S+, Smokeshow: \S+\)\n- WAN \[core\]: \S+ \(Availability: \S+, Smokeshow: \S+\)\n\n/';
         $this->assertMatchesRegularExpression($maps, (string) $mail->getTextBody());
 
         $this->event->update(['status' => 'resolved', 'recovery_started_at' => now(), 'resolved_at' => now()]);
@@ -470,11 +470,12 @@ class AlertMessageFormatTest extends TestCase
         $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, false);
         $markdown = app(TemplateRenderer::class)->render(null, 'device_down', false, $context)->markdown;
         $app = 'https://mm.example.test';
-        $map = "[North Yard]({$app}/maps/1-north-yard) - [Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1)";
+        $map = "- [North Yard]({$app}/maps/1-north-yard) ([Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1))";
 
-        foreach ([[CardMarkdown::class, "\n\n"], [DiscordMarkdown::class, "\n"]] as [$class, $break]) {
+        foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
             [$body, $buttons] = $class::convert($markdown);
-            $this->assertContains("**On maps:**{$break}{$map}", array_column($body, 'text'));
+            $this->assertContains('**On maps:**', array_column($body, 'text'));
+            $this->assertContains($map, array_column($body, 'text'));
             $facts = array_column(collect($body)->firstWhere('type', 'FactSet')['facts'], 'value', 'title');
             $this->assertSame("[North Yard]({$app}/sites/0) ([Open site Smokeshow]({$app}/smokeshow?view=site:0))", $facts['Site']);
             $this->assertSame("[gw-01 (10.20.0.1)]({$app}/devices/0), up", $facts['Parent']);
