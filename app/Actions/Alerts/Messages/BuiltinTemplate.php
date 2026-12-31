@@ -81,7 +81,9 @@ And {{ dependents_count | minus: 25 }} more.
 LIQUID;
 
     private const RECOVERY_BODY = <<<'LIQUID'
-**Resolved: {{ alert.message }}**
+**{{ alert.resolved_message }}**
+
+The original alert was: {{ alert.message }}
 
 {% if alert.duration %}{% if alert.kind == "device_down" %}Down{% else %}From{% endif %} {{ alert.started_at | date: "%H:%M" }} to {{ alert.resolved_at | date: "%H:%M %Z" }} ({{ alert.duration }}).{% else %}Resolved at {{ alert.resolved_at | date: "%H:%M %Z" }}.{% endif %}
 

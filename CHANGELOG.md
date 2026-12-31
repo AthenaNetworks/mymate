@@ -23,6 +23,11 @@ of commit subjects.
 - Links in alert messages to the site's page, every device at the site in Smokeshow, and each map's
   availability report and Smokeshow. Templates have them as `device.site_url`,
   `device.site_smokeshow_url`, and `availability_url` and `smokeshow_url` on each of `device.maps`.
+- A recovery starts with how things are now, then names the alert that is over: "core-sw-01
+  (10.20.0.2) is back up. The original alert was: …" instead of "Resolved: … is down". If the
+  problem is still there or its device is down, it reads "This alert is closed." instead.
+  Templates have the first line as `alert.resolved_message`. Webhook, PagerDuty and NOCgenie
+  messages keep their wording, since programs may match on it.
 - Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
   placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
   own version per alert kind and separate alert and recovery messages, with a live preview against

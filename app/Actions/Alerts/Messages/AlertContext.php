@@ -3,10 +3,13 @@
 namespace App\Actions\Alerts\Messages;
 
 use App\Enums\AlertCondition;
+use App\Enums\DeviceStatus;
+use App\Models\Agent;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\Device;
 use App\Models\Link;
+use App\Models\NetworkInterface;
 use App\Models\Probe;
 use App\Support\AlertMessageSettings;
 use Carbon\Carbon;
@@ -23,6 +26,9 @@ use Illuminate\Support\Facades\DB;
  */
 class AlertContext
 {
+    /** The top of a recovery when the alert ended without the problem being seen to end. */
+    public const CLOSED = 'This alert is closed.';
+
     /** The most dependents listed; the counts still cover them all. */
     public const DEPENDENTS_LIMIT = 100;
 
@@ -48,6 +54,7 @@ class AlertContext
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
                 'message' => (string) $event->message,
+                'resolved_message' => null, // below, in a recovery
                 'subject' => '', // below, once the port is known
                 'started_at' => $this->time($started, $tz),
                 'fired_at' => $this->time($event->fired_at, $tz),
@@ -64,6 +71,10 @@ class AlertContext
         $context['interface'] = $device !== null ? $this->interface($device, $event->dedupe_key) : null;
 
         $context['link'] = $this->link($event->dedupe_key);
+
+        if ($recovery) {
+            $context['alert']['resolved_message'] = $this->resolution($condition, $event, $device, $context['interface']['name'] ?? null);
+        }
 
         $context['alert']['subject'] = $device !== null
             ? trim(self::nameAndIp($device->name, $device->mgmt_ip).' '.$this->part($event, $context['interface']['name'] ?? null, $recovery))
@@ -113,6 +124,7 @@ class AlertContext
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
                 'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
+                'resolved_message' => $recovery ? self::resolvedLine($condition, self::nameAndIp($name, $devices['ip'] ?? null), self::samplePart($condition, true)) : null,
                 'subject' => trim(self::nameAndIp($name, $devices['ip'] ?? null).' '.self::samplePart($condition, $recovery)),
                 'started_at' => $started,
                 'fired_at' => $started->copy()->addMinutes(3),
@@ -246,16 +258,84 @@ class AlertContext
      */
     private static function withoutDevice(string $message, bool $recovery): string
     {
-        if (! $recovery) {
-            return $message;
-        }
-        foreach (['/ on link (.+?)\.?$/', '/^Agent "(.+)" is offline\./', '/^New device discovered: (.+?)\.?$/', '/^Device (.+) is down\.$/'] as $about) {
+        return $recovery ? (self::about($message) ?? rtrim($message, '.')) : $message;
+    }
+
+    /** The link, agent, new device or deleted device a message names, or null. */
+    private static function about(string $message): ?string
+    {
+        foreach (['/ on link (.+?)\.?$/', '/^Agent "(.+)" is offline\./', '/^New device discovered: (.+?)\.?$/', '/^Device (.+) is down\.$/', '/ on unmatched sender (\S+): /'] as $about) {
             if (preg_match($about, $message, $m) === 1) {
                 return $m[1];
             }
         }
 
-        return rtrim($message, '.');
+        return null;
+    }
+
+    /**
+     * How things are now that an alert is over, for the top of a recovery. An alert also closes when
+     * its device leaves the policy, or its port or probe is deleted: then nothing is said to be back.
+     */
+    private function resolution(?AlertCondition $condition, AlertEvent $event, ?Device $device, ?string $interface): string
+    {
+        $who = $device !== null ? self::nameAndIp($device->name, $device->mgmt_ip) : self::about((string) $event->message);
+        if ($who === null || $condition === null || $this->stillWrong($condition, $event, $device)) {
+            return self::CLOSED;
+        }
+
+        return self::resolvedLine($condition, $who, $this->part($event, $interface, true), $device !== null) ?? self::CLOSED;
+    }
+
+    /** Whether the problem is still there, or can't be known to be over. */
+    private function stillWrong(AlertCondition $condition, AlertEvent $event, ?Device $device): bool
+    {
+        $id = fn (string $what): int => preg_match("/(?:^|:){$what}:(\\d+)/", $event->dedupe_key, $m) === 1 ? (int) $m[1] : 0;
+
+        return match ($condition) {
+            AlertCondition::InterfaceDown => $device?->status === DeviceStatus::Down
+                || NetworkInterface::whereKey($id('iface'))->value('oper_status') === 'down',
+            // A probe can work on a device that doesn't answer ping.
+            AlertCondition::ProbeDown, AlertCondition::ProbeSlow => Probe::find($id('probe'))?->status === DeviceStatus::Down,
+            AlertCondition::AgentDown => Agent::find($id('agent'))?->isDown() === true,
+            AlertCondition::BackupFailed, AlertCondition::UpgradeFailed, AlertCondition::SyslogMatch => false,
+            // Most alerts also end when their device goes down: there are no readings to say it's better.
+            default => $device?->status === DeviceStatus::Down,
+        };
+    }
+
+    /**
+     * "core-sw-01 (10.20.0.2) is back up." Null when the port or probe it was about is gone.
+     *
+     * @param  string  $part  what {@see part()} says
+     */
+    private static function resolvedLine(AlertCondition $condition, string $who, string $part, bool $onDevice = true): ?string
+    {
+        $needsPart = match ($condition) {
+            AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::ProbeDown, AlertCondition::ProbeSlow, AlertCondition::HighMetric => true,
+            AlertCondition::LowThroughput => $onDevice,
+            default => false,
+        };
+        if ($needsPart && $part === '') {
+            return null;
+        }
+
+        return match ($condition) {
+            AlertCondition::DeviceDown => "{$who} is back up.",
+            AlertCondition::HighUtil => "Utilisation on {$who} is back below the limit.",
+            AlertCondition::LowThroughput => 'Traffic on '.($onDevice ? "{$part} of {$who}" : $who).' is back above the minimum.',
+            AlertCondition::InterfaceDown => "{$part} on {$who} is back up.",
+            AlertCondition::UpgradeFailed => "The upgrade on {$who} is no longer marked as failed.",
+            AlertCondition::NewDiscovery => "{$who} is no longer waiting for review.",
+            AlertCondition::BackupFailed => "The config backup on {$who} is no longer failing.",
+            AlertCondition::HighMetric => ucfirst($part)." on {$who} is back below the limit.",
+            AlertCondition::ProbeDown => "{$part} on {$who} is working again.",
+            AlertCondition::ProbeSlow => "{$part} on {$who} is back to a normal speed.",
+            AlertCondition::AgentDown => "Agent {$who} is back online.",
+            AlertCondition::OpticalPower => 'Optical '.(string) preg_replace('/^(.+) (Rx|Tx)$/', '$2 power on $1', $part)." of {$who} is back within the limit.",
+            AlertCondition::PollFailed => "Polling is working again on {$who}.",
+            AlertCondition::SyslogMatch => "No more matching syslog messages from {$who}.",
+        };
     }
 
     /** @return array<string, mixed> */

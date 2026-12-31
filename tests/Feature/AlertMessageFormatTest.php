@@ -29,6 +29,7 @@ use App\Support\AlertMessageSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
@@ -173,11 +174,13 @@ class AlertMessageFormatTest extends TestCase
     public function test_recovery_uses_the_recovery_template_and_the_real_outage_length(): void
     {
         $this->transport('rich');
+        $this->device->update(['status' => DeviceStatus::Up]);
         $this->event->update(['status' => 'resolved', 'recovery_started_at' => now()->subMinutes(2), 'resolved_at' => now()]);
 
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
         $mail = $this->sent()[0];
 
+        $this->assertStringStartsWith("core-sw-01 (10.20.0.2) is back up.\n\nThe original alert was: {$this->event->message}", ltrim((string) $mail->getTextBody()));
         $this->assertSame('✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up', $mail->getSubject());
         $this->assertStringContainsString('#16a34a', (string) $mail->getHtmlBody());
         $this->assertStringContainsString('Down 14:02 to 14:14 UTC (12 min).', (string) $mail->getTextBody());
@@ -365,6 +368,83 @@ class AlertMessageFormatTest extends TestCase
         // A device's own recovery needs no kind in a text message.
         $this->assertSame('RESOLVED core-sw-01 (10.20.0.2) after 14 min',
             $this->wording(AlertCondition::DeviceDown, "device:{$this->device->id}", 'core-sw-01 (10.20.0.2) is down.')[3]);
+    }
+
+    public function test_a_recovery_says_how_things_are_now(): void
+    {
+        $id = $this->device->id;
+        $this->device->update(['status' => DeviceStatus::Up]);
+        $port = NetworkInterface::factory()->create(['device_id' => $id, 'name' => 'ether2', 'oper_status' => 'up']);
+        $probe = Probe::factory()->create(['device_id' => $id, 'name' => 'Web check', 'status' => DeviceStatus::Up]);
+        $who = 'core-sw-01 (10.20.0.2)';
+        $agent = Agent::factory()->create(['name' => 'north', 'last_seen_at' => now()]);
+
+        foreach ([
+            [AlertCondition::DeviceDown, '', 'x', "{$who} is back up."],
+            [AlertCondition::HighMetric, ':metric:cpu', "High CPU 95% on {$who}.", "CPU on {$who} is back below the limit."],
+            [AlertCondition::PollFailed, ':poll', 'x', "Polling is working again on {$who}."],
+            [AlertCondition::BackupFailed, ':backup', 'x', "The config backup on {$who} is no longer failing."],
+            [AlertCondition::UpgradeFailed, ':upgrade:1', 'x', "The upgrade on {$who} is no longer marked as failed."],
+            [AlertCondition::ProbeDown, ":probe:{$probe->id}", 'x', "Web check on {$who} is working again."],
+            [AlertCondition::ProbeSlow, ":probe:{$probe->id}:slow", 'x', "Web check on {$who} is back to a normal speed."],
+            [AlertCondition::InterfaceDown, ":iface:{$port->id}", 'x', "ether2 on {$who} is back up."],
+            [AlertCondition::OpticalPower, ":iface:{$port->id}:optical:rx", 'x', "Optical Rx power on ether2 of {$who} is back within the limit."],
+            [AlertCondition::LowThroughput, ":iface:{$port->id}:low", 'x', "Traffic on ether2 of {$who} is back above the minimum."],
+            [AlertCondition::SyslogMatch, ':syslog', 'x', "No more matching syslog messages from {$who}."],
+            // The port or probe is gone: nothing can be said to be back.
+            [AlertCondition::InterfaceDown, ':iface:999999', 'x', 'This alert is closed.'],
+            [AlertCondition::ProbeDown, ':probe:999999', 'x', 'This alert is closed.'],
+        ] as [$condition, $key, $message, $says]) {
+            $this->assertSame($says, $this->resolvedMessage($condition, "device:{$id}{$key}", $message));
+        }
+        foreach ([
+            [AlertCondition::HighUtil, 'link:1', 'High utilisation 95% on link a <-> b.', 'Utilisation on a <-> b is back below the limit.'],
+            [AlertCondition::LowThroughput, 'link:1', 'Low throughput 1 Mbps on link a <-> b.', 'Traffic on a <-> b is back above the minimum.'],
+            [AlertCondition::AgentDown, "agent:{$agent->id}", 'Agent "north" is offline. 0 devices behind it can\'t be polled.', 'Agent north is back online.'],
+            [AlertCondition::NewDiscovery, 'candidate:1', 'New device discovered: ap-07 (10.0.0.9).', 'ap-07 (10.0.0.9) is no longer waiting for review.'],
+        ] as [$condition, $key, $message, $says]) {
+            $this->assertSame($says, $this->resolvedMessage($condition, $key, $message));
+        }
+
+        // Still wrong: the alert ended for another reason, such as its device leaving the policy.
+        $this->device->update(['status' => DeviceStatus::Down]);
+        $port->update(['oper_status' => 'down']);
+        $agent->update(['last_seen_at' => now()->subDay()]);
+        $probe->forceFill(['status' => DeviceStatus::Down])->save();
+        foreach ([
+            [AlertCondition::DeviceDown, "device:{$id}"], [AlertCondition::InterfaceDown, "device:{$id}:iface:{$port->id}"],
+            [AlertCondition::PollFailed, "device:{$id}:poll"], [AlertCondition::HighMetric, "device:{$id}:metric:cpu"],
+            [AlertCondition::ProbeDown, "device:{$id}:probe:{$probe->id}"], [AlertCondition::AgentDown, "agent:{$agent->id}"],
+        ] as [$condition, $key]) {
+            $this->assertSame('This alert is closed.', $this->resolvedMessage($condition, $key, 'Agent "north" is offline.'));
+        }
+    }
+
+    private function resolvedMessage(AlertCondition $condition, string $key, string $message): ?string
+    {
+        $this->policy->update(['condition' => $condition]);
+        $this->event->update(['dedupe_key' => $key, 'message' => $message, 'recovery_started_at' => now(), 'resolved_at' => now()]);
+        $this->assertNull(app(AlertContext::class)->forEvent($this->policy->fresh(), $this->event->fresh(), false)['alert']['resolved_message']);
+
+        return app(AlertContext::class)->forEvent($this->policy->fresh(), $this->event->fresh(), true)['alert']['resolved_message'];
+    }
+
+    public function test_an_unformatted_recovery_says_so_too_but_programs_keep_the_old_text(): void
+    {
+        Http::fake();
+        $this->device->update(['status' => DeviceStatus::Up]);
+        $ids = [];
+        foreach (['slack', 'webhook'] as $type) {
+            $ids[] = AlertTransport::create(['name' => $type, 'type' => $type, 'enabled' => true, 'config' => ['webhook_url' => "https://93.184.216.34/{$type}"]])->id;
+        }
+        $this->policy->transports()->sync($ids);
+        $this->event->update(['status' => 'resolved', 'recovery_started_at' => now()->subMinutes(2), 'resolved_at' => now()]);
+        app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
+        $text = collect(Http::recorded())->mapWithKeys(fn ($r) => [basename($r[0]->url()) => $r[0]['text']]);
+
+        $was = $this->event->fresh()->message;
+        $this->assertSame("✅ core-sw-01 (10.20.0.2) is back up (down 12 min). The original alert was: {$was}", $text['slack']);
+        $this->assertSame("✅ Resolved after 12 min: {$was}", $text['webhook']);
     }
 
     public function test_the_state_and_labels_are_variables(): void

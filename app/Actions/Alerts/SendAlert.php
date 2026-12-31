@@ -2,11 +2,14 @@
 
 namespace App\Actions\Alerts;
 
+use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\AlertMessages;
+use App\Actions\Alerts\Messages\AlertSummary;
 use App\Actions\Alerts\Messages\DiscordMessage;
 use App\Actions\Alerts\Messages\DiscordPost;
 use App\Actions\Alerts\Messages\EmailContent;
 use App\Actions\Alerts\Messages\TeamsCard;
+use App\Enums\AlertCondition;
 use App\Enums\TransportType;
 use App\Jobs\DeliverAlertEmailJob;
 use App\Jobs\DeliverNocgenieAlertJob;
@@ -111,7 +114,8 @@ class SendAlert
                 if ($transport->type === TransportType::Teams) {
                     $this->post($transport->config, $this->messages->simpleTeams($policy, $event, true, $event->message));
                 } else {
-                    $this->deliver($transport, $message, $context);
+                    $people = ! in_array($transport->type, [TransportType::Webhook, TransportType::Pagerduty], true);
+                    $this->deliver($transport, $people ? $this->readableRecovery($policy, $event) : $message, $context);
                 }
             } catch (\Throwable $e) {
                 EngineLog::error('alert: recovery transport failed', [
@@ -158,6 +162,25 @@ class SendAlert
         }
 
         return '✅ Resolved: '.$event->message;
+    }
+
+    /**
+     * The same for people: how things are now, then the alert that is over. Programs (a webhook,
+     * NOCgenie, PagerDuty) keep {@see recoveryText()}, which they may match on.
+     */
+    private function readableRecovery(AlertPolicy $policy, AlertEvent $event): string
+    {
+        try {
+            $alert = $this->messages->context($policy, $event, true)['alert'];
+        } catch (\Throwable $e) {
+            EngineLog::warning('alert: recovery wording failed, sent the plain one', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+
+            return $this->recoveryText($event);
+        }
+        $down = $alert['kind'] === AlertCondition::DeviceDown->value && $alert['resolved_message'] !== AlertContext::CLOSED;
+        $lasted = $alert['duration'] !== null ? ' ('.($down ? 'down ' : 'after ').$alert['duration'].')' : '';
+
+        return '✅ '.rtrim($alert['resolved_message'], '.').$lasted.'. '.AlertSummary::ORIGINAL.$event->message;
     }
 
     /**
