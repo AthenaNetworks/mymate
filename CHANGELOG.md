@@ -20,6 +20,9 @@ of commit subjects.
   subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
   original one-line email until you pick a format. Paused devices aren't listed or counted as
   dependents, since they never alert.
+- Links in alert messages to the site's page, every device at the site in Smokeshow, and each map's
+  availability report and Smokeshow. Templates have them as `device.site_url`,
+  `device.site_smokeshow_url`, and `availability_url` and `smokeshow_url` on each of `device.maps`.
 - Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
   placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
   own version per alert kind and separate alert and recovery messages, with a live preview against

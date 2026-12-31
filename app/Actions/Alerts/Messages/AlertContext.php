@@ -93,10 +93,10 @@ class AlertContext
             ? $this->device($device, $tz)
             : [
                 'id' => 0, 'name' => 'core-sw-01', 'ip' => '10.20.0.2', 'type' => 'switch', 'vendor' => 'MikroTik', 'model' => 'CRS326',
-                'site' => 'North Yard', 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
+                'site' => 'North Yard', ...$this->siteLinks(0), 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
                 'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up', 'url' => $this->url('/devices/0')], 'agent' => 'agent-north',
                 'url' => $this->url('/devices/0'), 'events_url' => $this->url('/devices/0?tab=events'),
-                'maps' => [['name' => 'North Yard', 'url' => $this->url('/maps/1-north-yard')]],
+                'maps' => [self::mapLinks(1, 'North Yard')],
             ];
         $deps = [];
         foreach (range(1, 6) as $i) {
@@ -296,6 +296,7 @@ class AlertContext
             'vendor' => $device->vendor,
             'model' => $device->model,
             'site' => $device->site?->name,
+            ...$this->siteLinks($device->site?->id),
             'status' => $device->status instanceof \BackedEnum ? $device->status->value : $device->status,
             'last_rtt_ms' => $device->rtt_ms !== null ? round((float) $device->rtt_ms, 1) : null,
             'last_ping_at' => $this->time($device->ping_at, $tz),
@@ -308,8 +309,34 @@ class AlertContext
             'agent' => $device->agent?->name,
             'url' => $this->url("/devices/{$device->id}"),
             'events_url' => $this->url("/devices/{$device->id}?tab=events"),
-            'maps' => $maps->map(fn ($m) => ['name' => (string) $m->name, 'url' => $this->url(self::mapPath((int) $m->id, (string) $m->name))])->all(),
+            'maps' => $maps->map(fn ($m) => self::mapLinks((int) $m->id, (string) $m->name))->all(),
         ];
+    }
+
+    /**
+     * The site's page and its devices in Smokeshow (resources/js/features/smokeshow/lib/place.ts), null without a site.
+     *
+     * @return array{site_url: ?string, site_smokeshow_url: ?string}
+     */
+    private function siteLinks(?int $id): array
+    {
+        return [
+            'site_url' => $id !== null ? $this->url("/sites/{$id}") : null,
+            'site_smokeshow_url' => $id !== null ? $this->url("/smokeshow?view=site:{$id}") : null,
+        ];
+    }
+
+    /**
+     * A map, its availability report and its devices in Smokeshow.
+     *
+     * @return array{name: string, url: string, availability_url: string, smokeshow_url: string}
+     */
+    private static function mapLinks(int $id, string $name): array
+    {
+        $app = rtrim((string) config('app.url'), '/');
+        $url = $app.self::mapPath($id, $name);
+
+        return ['name' => $name, 'url' => $url, 'availability_url' => "{$url}/availability", 'smokeshow_url' => "{$app}/smokeshow?view=map:{$id}"];
     }
 
     /** @return array{id:int, name:string}|null */

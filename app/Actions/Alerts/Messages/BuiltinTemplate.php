@@ -35,7 +35,7 @@ final class BuiltinTemplate
 Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} ({{ alert.duration }}){% endif %}.
 
 {% if device -%}
-- Site: {{ device.site | default: "none" }}
+- Site: {% if device.site_url %}[{{ device.site }}]({{ device.site_url }}) ([Open site Smokeshow]({{ device.site_smokeshow_url }})){% else %}none{% endif %}
 {% if device.parent -%}
 - Parent: [{{ device.parent.name }} ({{ device.parent.ip }})]({{ device.parent.url }}), {{ device.parent.status }}
 {% endif -%}
@@ -52,7 +52,8 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 
 [Open device]({{ device.url }}) · [Events]({{ device.events_url }})
 {% if device.maps.size > 0 %}
-**On maps:** {% for m in device.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}
+**On maps:**{% for m in device.maps %}\
+[{{ m.name }}]({{ m.url }}) - [Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }}){% endfor %}
 {% endif %}
 {% else -%}
 Alert Policy: {{ policy.name }}
@@ -82,7 +83,7 @@ LIQUID;
 {% if alert.duration %}{% if alert.kind == "device_down" %}Down{% else %}From{% endif %} {{ alert.started_at | date: "%H:%M" }} to {{ alert.resolved_at | date: "%H:%M %Z" }} ({{ alert.duration }}).{% else %}Resolved at {{ alert.resolved_at | date: "%H:%M %Z" }}.{% endif %}
 
 {% if device -%}
-- Site: {{ device.site | default: "none" }}
+- Site: {% if device.site_url %}[{{ device.site }}]({{ device.site_url }}) ([Open site Smokeshow]({{ device.site_smokeshow_url }})){% else %}none{% endif %}
 - Alert Policy: {{ policy.name }}
 
 [Open device]({{ device.url }}) · [Events]({{ device.events_url }})

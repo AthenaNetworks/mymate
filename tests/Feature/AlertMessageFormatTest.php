@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Actions\Alerts\EvaluateAlerts;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\BuiltinTemplate;
+use App\Actions\Alerts\Messages\CardMarkdown;
+use App\Actions\Alerts\Messages\DiscordMarkdown;
 use App\Actions\Alerts\Messages\MarkdownOutput;
 use App\Actions\Alerts\Messages\MarkdownSafe;
 use App\Actions\Alerts\Messages\TemplateRenderer;
@@ -431,6 +433,57 @@ class AlertMessageFormatTest extends TestCase
             $subjects(AlertCondition::AgentDown));
         $this->assertSame(['⚠️ [NEW DEVICE] New device discovered: ap-99 (10.20.0.99).', '✅ [NEW DEVICE] ap-99 (10.20.0.99), 14 min'],
             $subjects(AlertCondition::NewDiscovery));
+    }
+
+    public function test_the_site_and_maps_link_to_their_pages_availability_and_smokeshow(): void
+    {
+        [$yard, $wan] = [Map::factory()->create(['name' => 'North Yard']), Map::factory()->create(['name' => 'WAN [core]'])];
+        foreach ([$yard, $wan] as $map) {
+            DB::table('device_map_positions')->insert(['device_id' => $this->device->id, 'map_id' => $map->id, 'x' => 0, 'y' => 0]);
+        }
+        $this->transport('rich');
+        $mail = $this->fire();
+        $html = (string) $mail->getHtmlBody();
+        $app = 'https://mm.example.test';
+        $site = $this->device->site_id;
+
+        foreach ([
+            "{$app}/sites/{$site}" => 'North Yard', "{$app}/smokeshow?view=site:{$site}" => 'Open site Smokeshow',
+            "{$app}/maps/{$yard->id}-north-yard" => 'North Yard', "{$app}/maps/{$yard->id}-north-yard/availability" => 'Availability',
+            "{$app}/smokeshow?view=map:{$yard->id}" => 'Smokeshow', "{$app}/maps/{$wan->id}-wan-core" => 'WAN [core]',
+        ] as $url => $label) {
+            $this->assertMatchesRegularExpression('#<a[^>]+href="'.preg_quote($url, '#').'"[^>]*>'.preg_quote($label, '#').'</a>#', $html);
+        }
+        // A line for each map.
+        $this->assertMatchesRegularExpression('/On maps:\nNorth Yard: \S+ - Availability: \S+, Smokeshow: \S+\nWAN \[core\]: /', (string) $mail->getTextBody());
+    }
+
+    public function test_the_site_and_map_links_stay_in_the_text_of_a_card(): void
+    {
+        $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, false);
+        $markdown = app(TemplateRenderer::class)->render(null, 'device_down', false, $context)->markdown;
+        $app = 'https://mm.example.test';
+        $map = "[North Yard]({$app}/maps/1-north-yard) - [Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1)";
+
+        foreach ([[CardMarkdown::class, "\n\n"], [DiscordMarkdown::class, "\n"]] as [$class, $break]) {
+            [$body, $buttons] = $class::convert($markdown);
+            $this->assertContains("**On maps:**{$break}{$map}", array_column($body, 'text'));
+            $facts = array_column(collect($body)->firstWhere('type', 'FactSet')['facts'], 'value', 'title');
+            $this->assertSame("[North Yard]({$app}/sites/0) ([Open site Smokeshow]({$app}/smokeshow?view=site:0))", $facts['Site']);
+            $this->assertSame("[gw-01 (10.20.0.1)]({$app}/devices/0), up", $facts['Parent']);
+            $this->assertSame(['Open device', 'Events'], array_slice(array_column($buttons, 'title'), 0, 2));
+        }
+    }
+
+    public function test_a_device_without_a_site_has_no_site_links(): void
+    {
+        $this->device->update(['site_id' => null]);
+        $this->transport('rich');
+
+        $mail = $this->fire();
+
+        $this->assertStringContainsString('Site: none', (string) $mail->getTextBody());
+        $this->assertStringNotContainsString('Smokeshow', (string) $mail->getHtmlBody());
     }
 
     public function test_the_test_button_sends_the_sample_alert_through_the_template(): void

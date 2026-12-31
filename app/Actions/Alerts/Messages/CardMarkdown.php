@@ -183,7 +183,8 @@ class CardMarkdown
         $out = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMText) {
-                $out .= static::escape((string) preg_replace('/\s+/', ' ', $child->textContent));
+                $text = static::escape((string) preg_replace('/\s+/', ' ', $child->textContent));
+                $out .= str_ends_with($out, "\n") ? ltrim($text) : $text; // no space at the start of a line
 
                 continue;
             }
