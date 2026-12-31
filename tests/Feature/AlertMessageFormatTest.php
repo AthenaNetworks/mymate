@@ -454,8 +454,15 @@ class AlertMessageFormatTest extends TestCase
         ] as $url => $label) {
             $this->assertMatchesRegularExpression('#<a[^>]+href="'.preg_quote($url, '#').'"[^>]*>'.preg_quote($label, '#').'</a>#', $html);
         }
-        // A line for each map.
-        $this->assertMatchesRegularExpression('/On maps:\nNorth Yard: \S+ - Availability: \S+, Smokeshow: \S+\nWAN \[core\]: /', (string) $mail->getTextBody());
+        // A line for each map, in the recovery too.
+        $maps = '/On maps:\nNorth Yard: \S+ - Availability: \S+, Smokeshow: \S+\nWAN \[core\]: /';
+        $this->assertMatchesRegularExpression($maps, (string) $mail->getTextBody());
+
+        $this->event->update(['status' => 'resolved', 'recovery_started_at' => now(), 'resolved_at' => now()]);
+        app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
+        $recovery = $this->sent()[1];
+        $this->assertStringContainsString('[UP]', (string) $recovery->getSubject());
+        $this->assertMatchesRegularExpression($maps, (string) $recovery->getTextBody());
     }
 
     public function test_the_site_and_map_links_stay_in_the_text_of_a_card(): void

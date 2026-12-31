@@ -87,6 +87,10 @@ LIQUID;
 - Alert Policy: {{ policy.name }}
 
 [Open device]({{ device.url }}) · [Events]({{ device.events_url }})
+{% if device.maps.size > 0 %}
+**On maps:**{% for m in device.maps %}\
+[{{ m.name }}]({{ m.url }}) - [Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }}){% endfor %}
+{% endif %}
 {% else -%}
 Alert Policy: {{ policy.name }}
 
