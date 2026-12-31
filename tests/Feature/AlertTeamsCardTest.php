@@ -155,7 +155,7 @@ class AlertTeamsCardTest extends TestCase
         $this->assertStringStartsWith('Down since 14:02 UTC', $down['body'][1]['text']);
         $this->assertSame(['Open device', 'Alerts'], array_column($down['actions'], 'title'));
         $this->assertSame('good', $up['body'][0]['style']);
-        $this->assertSame('✅ [RESOLVED] core-sw-01 (10.20.0.2), 3 min', $up['body'][0]['items'][0]['text']);
+        $this->assertSame('✅ [UP] core-sw-01 (10.20.0.2), 3 min', $up['body'][0]['items'][0]['text']);
         $this->assertStringStartsWith('Down 14:02 to 14:05 UTC', $up['body'][1]['text']);
     }
 

@@ -17,14 +17,14 @@ final class BuiltinTemplate
     {
         return ['versions' => ['general' => [
             'alert' => [
-                'subject' => '⚠️ [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if dependents_count > 0 %} - {{ dependents_count }} dependent {% if dependents_count == 1 %}device{% else %}devices{% endif %} suppressed{% endif -%}',
+                'subject' => '{{ alert.emoji }} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if dependents_count > 0 %} - {{ dependents_count }} dependent {% if dependents_count == 1 %}device{% else %}devices{% endif %} suppressed{% endif -%}',
                 'body' => self::ALERT_BODY,
                 'short' => '{{ alert.label }} {{ alert.subject }}{% if device.site %} {{ device.site }}{% endif %} {{ alert.started_at | date: "%H:%M" }}{% if dependents_count > 0 %} +{{ dependents_count }} deps{% endif %}',
             ],
             'recovery' => [
-                'subject' => '✅ [RESOLVED] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
+                'subject' => '{{ alert.emoji }} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
                 'body' => self::RECOVERY_BODY,
-                'short' => 'RESOLVED {{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
+                'short' => '{{ alert.state }} {% if alert.kind != "device_down" %}{{ alert.label_short }} {% endif %}{{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
             ],
         ]]];
     }

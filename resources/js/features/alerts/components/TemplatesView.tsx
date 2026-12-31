@@ -52,8 +52,11 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
         name: 'Alert',
         color: 'text-emerald-300',
         vars: [
-            { name: 'alert.label', hint: 'DOWN, HIGH UTILISATION, RESOLVED...' },
-            { name: 'alert.subject', hint: 'The device name and IP, or the message when there is no device' },
+            { name: 'alert.emoji', hint: 'The state as an emoji: ⚠️ or ✅' },
+            { name: 'alert.state', hint: 'The state as a word: ALERT or RESOLVED' },
+            { name: 'alert.label', hint: 'What it is about: DOWN, HIGH UTILISATION... In a recovery UP, UTILISATION...' },
+            { name: 'alert.label_short', hint: 'The same in one short word: DOWN, UTIL, PORT...' },
+            { name: 'alert.subject', hint: 'The device name and IP, with the port, probe or metric; or the message when there is no device' },
             { name: 'alert.message', hint: 'The one-line alert message' },
             { name: 'alert.kind_label', hint: 'The alert condition, e.g. Device down' },
             { name: 'alert.started_at', insert: '{{ alert.started_at | date: "%H:%M %Z" }}', hint: 'When the problem started (a date: format it)' },

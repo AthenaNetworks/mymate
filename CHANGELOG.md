@@ -44,10 +44,12 @@ of commit subjects.
 
 ### Changed
 - Teams and Discord transports without a format now lead with the subject formatted emails use, such as
-  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
+  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [UP] core-sw-01 (10.20.0.2), 12 min", with the
   alert's message below it when that says more. When devices behind it were held back, the subject
   counts them: "⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed", then
-  "✅ [RESOLVED] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up".
+  "✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up". The emoji says whether
+  it's new or over and the brackets say what it's about, in a recovery too. Port, probe and metric alerts
+  name the port, probe or metric.
 
 ## [2.3.0] - 2026-12-10
 

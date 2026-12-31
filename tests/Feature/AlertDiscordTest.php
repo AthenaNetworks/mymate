@@ -163,7 +163,7 @@ class AlertDiscordTest extends TestCase
         $this->assertSame('<@&'.self::ROLE.'>', $down['content']);
         $this->assertSame(['parse' => [], 'roles' => [self::ROLE]], $down['allowed_mentions']);
 
-        $this->assertSame('✅ [RESOLVED] core-sw-01 (10.20.0.2), 3 min', $up['embeds'][0]['title']);
+        $this->assertSame('✅ [UP] core-sw-01 (10.20.0.2), 3 min', $up['embeds'][0]['title']);
         $this->assertSame(0x16A34A, $up['embeds'][0]['color']);
         $this->assertArrayNotHasKey('content', $up); // a recovery pings nobody
         $this->assertSame(['parse' => []], $up['allowed_mentions']);
