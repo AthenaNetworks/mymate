@@ -162,6 +162,10 @@ return [
         'oids' => [
             'if_descr' => '.1.3.6.1.2.1.2.2.1.2',
             'if_name' => '.1.3.6.1.2.1.31.1.1.1.1',
+            // Trunk members, read at discovery (App\Services\Trunks\TrunkReader).
+            'if_type' => '.1.3.6.1.2.1.2.2.1.3',
+            'if_stack_status' => '.1.3.6.1.2.1.31.1.2.1.3', // index higher.lower ifIndex
+            'lag_port_attached' => '.1.2.840.10006.300.43.1.2.1.1.13', // dot3adAggPortAttachedAggID
             'if_alias' => '.1.3.6.1.2.1.31.1.1.1.18', // operator-set port description (ifAlias)
             'if_high_speed' => '.1.3.6.1.2.1.31.1.1.1.15',
             'if_hc_in_octets' => '.1.3.6.1.2.1.31.1.1.1.6',
@@ -227,6 +231,15 @@ return [
         'mac_timeout' => (int) env('MYMATE_NEIGHBORS_MAC_TIMEOUT', 15), // seconds
         'mac_retries' => (int) env('MYMATE_NEIGHBORS_MAC_RETRIES', 1),
         'budget' => (int) env('MYMATE_NEIGHBORS_BUDGET', 45), // seconds
+        // A device whose MAC tables took longer than `slow_seconds` to read has them read once per
+        // `slow_interval` instead of with every discovery, so its slow SNMP agent is left free to
+        // answer polls. 0 for the interval reads every device every time. "Discover now" always reads.
+        'slow_seconds' => (float) env('MYMATE_NEIGHBORS_SLOW_SECONDS', 5),
+        'slow_interval' => (int) env('MYMATE_NEIGHBORS_SLOW_INTERVAL', 3600), // seconds
+        // Neighbour history: the device page's Neighbors tab keeps every LLDP / CDP / MNDP neighbour a
+        // device reports, with when it was first and last seen. One no longer reported is kept this many
+        // days, so a moved or unplugged cable stays visible for a while; 0 keeps them forever.
+        'history_days' => max(0, (int) env('MYMATE_NEIGHBOR_HISTORY_DAYS', 30)),
     ],
 
     // Site-to-site backhaul liveness (GitHub #94). A link's state is derived from its bound

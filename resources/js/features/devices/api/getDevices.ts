@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { apiClient } from '../../../lib/apiClient';
-import { BACKUP_IN_PROGRESS, UPGRADE_IN_PROGRESS, type Device, type DeviceMetricsFrame, type DeviceStatus, type DeviceType, type PollMethod } from '../../../types';
+import { BACKUP_IN_PROGRESS, UPGRADE_IN_PROGRESS, type AlertScope, type Device, type DeviceMetricsFrame, type DeviceStatus, type DeviceType, type PollMethod } from '../../../types';
 
 // There's no "whole fleet" query any more (GitHub #22). At 25k devices that one payload ran the
 // server out of memory, so each screen asks for the slice it draws:
@@ -32,6 +32,7 @@ export interface DeviceListParams {
     parent_id?: number;
     not_under?: number;
     ids?: number[];
+    scope?: AlertScope; // an include / exclude targeting scope (the dashboard's selection); sent as JSON
     sort?: DeviceSort | `-${DeviceSort}`;
     fields?: 'full' | 'summary';
 }
@@ -69,11 +70,16 @@ export const deviceKeys = {
     versions: () => [...deviceKeys.all, 'versions'] as const,
 };
 
-// Laravel reads booleans as 1/0 and arrays as ids[]=; drop the unset keys.
+// Laravel reads booleans as 1/0 and arrays as ids[]=; drop the unset keys. A scope goes as one
+// JSON string: a query string can't carry its empty lists or a real boolean.
 function toQuery(params: DeviceListParams): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(params)) {
         if (v === undefined || v === null || v === '') continue;
+        if (k === 'scope') {
+            out[k] = JSON.stringify(v);
+            continue;
+        }
         out[k] = typeof v === 'boolean' ? (v ? 1 : 0) : v;
     }
     return out;

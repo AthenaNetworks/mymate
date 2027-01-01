@@ -139,7 +139,7 @@ export function MapDevicePalette() {
                             title="Drag onto the map, or click to place"
                             className="group flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 ring-1 ring-transparent transition hover:bg-white/[0.04] hover:ring-white/10 active:cursor-grabbing"
                         >
-                            <StatusDot status={d.status} />
+                            <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                             <DeviceTypeBadge type={d.device_type} className="h-5 w-6 shrink-0" />
                             <span className="min-w-0 flex-1">
                                 <span className="block truncate text-xs font-medium text-white/85">{d.name}</span>

@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Backup\RustedClient;
 use App\Support\BackupSettings;
 use App\Support\EngineLog;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -28,6 +29,8 @@ use Illuminate\Support\Facades\DB;
  *    the current boot worked out from the last uptime reading
  *
  * Each source is capped (newest first) before merging, which keeps a noisy device's page cheap.
+ * An optional window (the tab's range, see DeviceEventRange) keeps only events inside it; the
+ * availability strip reads the same events through all().
  */
 class GetDeviceEvents
 {
@@ -42,13 +45,35 @@ class GetDeviceEvents
      * @param  list<string>  $types  empty = all
      * @return array{data: list<array<string, mixed>>, meta: array{page:int, per_page:int, total:int, has_more:bool}}
      */
-    public function __invoke(Device $device, int $page, int $perPage, array $types, bool $withBackups): array
+    public function __invoke(Device $device, int $page, int $perPage, array $types, bool $withBackups, ?CarbonInterface $from = null, ?CarbonInterface $to = null): array
+    {
+        $events = $this->all($device, $types, $withBackups, $from, $to);
+        $total = count($events);
+
+        return [
+            'data' => array_slice($events, ($page - 1) * $perPage, $perPage),
+            'meta' => ['page' => $page, 'per_page' => $perPage, 'total' => $total, 'has_more' => $page * $perPage < $total],
+        ];
+    }
+
+    /**
+     * Every event of the wanted types, newest first, optionally only those at or after $from and
+     * at or before $to.
+     *
+     * @param  list<string>  $types  empty = all
+     * @return list<array<string, mixed>>
+     */
+    public function all(Device $device, array $types, bool $withBackups, ?CarbonInterface $from = null, ?CarbonInterface $to = null): array
     {
         $want = fn (string $t) => $types === [] || in_array($t, $types, true);
         $events = [];
 
         if ($want('outage')) {
-            foreach (Outage::where('device_id', $device->id)->latest('started_at')->limit(self::CAP)->get() as $o) {
+            $outages = Outage::where('device_id', $device->id)
+                ->when($to, fn ($q) => $q->where('started_at', '<=', $to))
+                ->when($from, fn ($q) => $q->where(fn ($q) => $q->whereNull('ended_at')->orWhere('ended_at', '>=', $from)))
+                ->latest('started_at')->limit(self::CAP)->get();
+            foreach ($outages as $o) {
                 $events[] = self::event("outage-{$o->id}-down", 'outage', 'down', $o->started_at, 'Went down', $o->cause);
                 if ($o->ended_at !== null) {
                     $events[] = self::event("outage-{$o->id}-up", 'outage', 'up', $o->ended_at, 'Came back up', 'Down for '.self::duration((int) ($o->duration_s ?? $o->started_at->diffInSeconds($o->ended_at, true))));
@@ -60,6 +85,8 @@ class GetDeviceEvents
             $alerts = AlertEvent::with('policy:id,name')
                 ->where(fn ($q) => $q->where('dedupe_key', "device:{$device->id}")->orWhere('dedupe_key', 'like', "device:{$device->id}:%"))
                 ->where('status', '!=', 'pending')
+                ->when($to, fn ($q) => $q->where('fired_at', '<=', $to))
+                ->when($from, fn ($q) => $q->where(fn ($q) => $q->whereNull('resolved_at')->orWhere('resolved_at', '>=', $from)))
                 ->latest('fired_at')->limit(self::CAP)->get();
             foreach ($alerts as $a) {
                 $policy = $a->policy?->name;
@@ -98,7 +125,11 @@ class GetDeviceEvents
         if ($want('reboot')) {
             // Every reboot the metrics poller caught (uptime went backwards), newest first.
             $seen = [];
-            foreach (DB::table('device_reboots')->where('device_id', $device->id)->orderByDesc('booted_at')->limit(self::CAP)->get() as $r) {
+            $reboots = DB::table('device_reboots')->where('device_id', $device->id)
+                ->when($from, fn ($q) => $q->where('booted_at', '>=', $from))
+                ->when($to, fn ($q) => $q->where('booted_at', '<=', $to))
+                ->orderByDesc('booted_at')->limit(self::CAP)->get();
+            foreach ($reboots as $r) {
                 $booted = Carbon::parse($r->booted_at);
                 $seen[] = $booted;
                 $events[] = self::event("reboot-{$r->id}", 'reboot', 'rebooted', $booted, 'Rebooted',
@@ -115,13 +146,19 @@ class GetDeviceEvents
             }
         }
 
-        usort($events, fn ($a, $b) => strcmp($b['at'], $a['at']) ?: strcmp($a['id'], $b['id']));
-        $total = count($events);
+        // Each source is narrowed in its query where it can be; this is the exact cut for all of
+        // them (an outage that started before $from still has its "came back up" inside, and
+        // backups and upgrades are only filtered here). `at` is always Zulu ISO-8601, so the
+        // strings compare in time order.
+        if ($from !== null || $to !== null) {
+            $lo = $from?->copy()->utc()->toIso8601ZuluString();
+            $hi = $to?->copy()->utc()->toIso8601ZuluString();
+            $events = array_values(array_filter($events, fn ($e) => ($lo === null || $e['at'] >= $lo) && ($hi === null || $e['at'] <= $hi)));
+        }
 
-        return [
-            'data' => array_slice($events, ($page - 1) * $perPage, $perPage),
-            'meta' => ['page' => $page, 'per_page' => $perPage, 'total' => $total, 'has_more' => $page * $perPage < $total],
-        ];
+        usort($events, fn ($a, $b) => strcmp($b['at'], $a['at']) ?: strcmp($a['id'], $b['id']));
+
+        return $events;
     }
 
     /** One row of device_upgrades, worded for the timeline. Public so the Overview can reuse it. */

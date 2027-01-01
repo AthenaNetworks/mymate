@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Discovery\ApplySubnetSite;
 use App\Actions\Discovery\CreateSubnet;
 use App\Actions\Discovery\DeleteSubnet;
 use App\Actions\Discovery\UpdateSubnet;
@@ -12,6 +13,7 @@ use App\Http\Resources\SubnetResource;
 use App\Jobs\ScanSubnetJob;
 use App\Models\Subnet;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 
@@ -59,5 +61,25 @@ class SubnetController extends Controller
         }
 
         return (new SubnetResource($subnet->fresh()))->response()->setStatusCode(Response::HTTP_ACCEPTED);
+    }
+
+    /**
+     * The devices already in this range that its site would take: how many are at no site (and
+     * would move), and how many are left alone because they're at another site or were taken off
+     * one by hand. Admin only: it counts across the whole fleet.
+     */
+    public function siteDevices(Request $request, Subnet $subnet, ApplySubnetSite $apply): JsonResponse
+    {
+        abort_unless($request->user()?->isAdmin(), Response::HTTP_FORBIDDEN);
+
+        return response()->json(['data' => $apply($subnet, false)]);
+    }
+
+    /** Put the devices already in this range at its site (see ApplySubnetSite for which ones). */
+    public function applySite(Subnet $subnet, ApplySubnetSite $apply): JsonResponse
+    {
+        abort_if($subnet->site_id === null, Response::HTTP_UNPROCESSABLE_ENTITY, 'This range has no site to put its devices at.');
+
+        return response()->json(['data' => $apply($subnet, true)]);
     }
 }

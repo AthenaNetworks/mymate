@@ -30,7 +30,9 @@ class SuggestHostLinks
     /** @return int how many suggestions were added or refreshed */
     public function __invoke(): int
     {
-        $since = now()->subSeconds(max(3600, 3 * (int) config('mymate.poll.discover_interval', 600)));
+        // Three passes, on top of the wait between reads of a slow device (MacReadSchedule).
+        $passes = 3 * (int) config('mymate.poll.discover_interval', 600);
+        $since = now()->subSeconds(max(3600, $passes + max(0, (int) config('mymate.neighbors.slow_interval', 3600))));
 
         // 1. Device => its MACs.
         $macsOf = [];

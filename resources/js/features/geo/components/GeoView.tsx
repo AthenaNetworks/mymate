@@ -32,6 +32,9 @@ import type { Device, DeviceStatus } from '../../../types';
 type PlacingDevice = Pick<Device, 'id' | 'name'>;
 
 const STATUS_COLOR: Record<DeviceStatus, string> = { up: '#34d399', down: '#f43f5e', unknown: '#52525b' };
+/** What a pin draws: the status, or paused (its status is frozen, so it never reads as down or pulses). */
+type PinState = DeviceStatus | 'paused';
+const pinState = (d: GeoDevice): PinState => (d.paused ? 'paused' : d.status);
 
 /** A pulse's length when the server doesn't say (MYMATE_GEOMAP_ALERT_PULSE_MS): three 0.7s rings. */
 const PULSE_DEFAULT_MS = 2100;
@@ -157,7 +160,16 @@ function zoomIntoCluster(map: L.Map, group: L.MarkerClusterGroup, cluster: L.Mar
  * touch screen an invisible 32px area round the 14px dot takes the finger too; a mouse keeps to
  * the dot, so clicking the map right beside a pin (placing a device) still reaches the map.
  */
-function pinIcon(status: DeviceStatus, id: number): L.DivIcon {
+function pinIcon(status: PinState, id: number): L.DivIcon {
+    if (status === 'paused') {
+        // Paused (shown only when Settings > Geo map says so): a struck-through slate pin, no glow.
+        return L.divIcon({
+            className: '',
+            html: `<span data-geo-device="${id}" style="position:relative;display:block;width:14px;height:14px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"><svg viewBox="0 0 10 10" width="14" height="14" style="display:block;filter:drop-shadow(0 0 2px rgba(0,0,0,0.6))"><circle cx="5" cy="5" r="4.4" fill="#334155" stroke="#0d0d11" stroke-width="0.8"/><line x1="2.3" y1="7.7" x2="7.7" y2="2.3" stroke="#cbd5e1" stroke-width="1.1" stroke-linecap="round"/></svg><span class="absolute -inset-[9px] hidden rounded-full pointer-coarse:block"></span></span>`,
+            iconSize: [14, 14],
+            iconAnchor: [7, 7],
+        });
+    }
     const c = STATUS_COLOR[status] ?? STATUS_COLOR.unknown;
     return L.divIcon({
         className: '',
@@ -388,7 +400,8 @@ export function GeoView() {
                 // A red ring when any device in it is down, so an outage shows at any zoom.
                 const down = c.getAllChildMarkers().some((m) => {
                     const did = markerDevice.current.get(m);
-                    return did !== undefined && placedById.current.get(did)?.status === 'down';
+                    const dev = did !== undefined ? placedById.current.get(did) : undefined;
+                    return dev !== undefined && !dev.paused && dev.status === 'down';
                 });
                 const ring = down ? 'box-shadow:0 0 0 2px #f43f5e;' : '';
                 return L.divIcon({
@@ -590,13 +603,14 @@ export function GeoView() {
         const restyle = new Set<number>();
         const flips = new Map<number, boolean>(); // device id -> went down (false: recovered)
         for (const d of placed) {
+            const state = pinState(d);
             const prev = lastStatus.current.get(d.id);
-            if (prev === d.status) continue;
+            if (prev === state) continue;
             if (prev !== undefined) {
                 restyle.add(d.id);
-                if ((prev === 'up' && d.status === 'down') || (prev === 'down' && d.status === 'up')) flips.set(d.id, d.status === 'down');
+                if ((prev === 'up' && state === 'down') || (prev === 'down' && state === 'up')) flips.set(d.id, state === 'down');
             }
-            lastStatus.current.set(d.id, d.status);
+            lastStatus.current.set(d.id, state);
         }
         // Pulse only what you're there to see: not in a hidden tab, nor the catch-up after one.
         const map = mapRef.current;
@@ -618,7 +632,7 @@ export function GeoView() {
                 // On a touch screen pins don't drag: the enlarged touch area would let a finger
                 // resting on one move it by accident. Admins move one there with the menu's Move pin.
                 const label = displayName(d);
-                marker = L.marker(pos, { icon: pinIcon(d.status, d.id), draggable: isAdmin && !coarsePointer, title: label });
+                marker = L.marker(pos, { icon: pinIcon(pinState(d), d.id), draggable: isAdmin && !coarsePointer, title: label });
                 marker.bindTooltip(textLabel(label), { direction: 'top', offset: [0, -8] });
                 markerLabel.current.set(marker, label);
                 const m = marker;
@@ -651,7 +665,7 @@ export function GeoView() {
                 // pin on each update would pull it from under a finger mid-press.
                 if (!marker.getLatLng().equals(pos)) marker.setLatLng(pos);
                 if (restyle.has(d.id)) {
-                    marker.setIcon(pinIcon(d.status, d.id));
+                    marker.setIcon(pinIcon(pinState(d), d.id));
                     refresh.push(marker);
                 }
                 // Renamed (or given an alias) since the pin was made.
@@ -1014,7 +1028,7 @@ export function GeoView() {
                                                     }`}
                                                 >
                                                     <span className="mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center">
-                                                        <StatusDot status={d.status} />
+                                                        <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                                     </span>
                                                     <span className="flex min-w-0 flex-1 flex-col gap-px">
                                                         <span className="line-clamp-2 leading-snug [overflow-wrap:anywhere]">

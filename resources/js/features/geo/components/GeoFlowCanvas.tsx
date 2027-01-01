@@ -3,6 +3,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { GeoFlow, type GeoNoteHandlers } from './GeoFlow';
 import { LinkBinderDialog, type PendingLink } from '../../topology/components/LinkBinderDialog';
 import { MapSwitcher } from '../../maps/components/MapSwitcher';
+import { MapSmokeshowButton } from '../../smokeshow/components/MapSmokeshowButton';
 import { useMapDevices } from '../../devices/api/getDevices';
 import { useMapLinks } from '../../topology/api/getLinks';
 import { useUpdateDevice } from '../../devices/api/updateDevice';
@@ -12,6 +13,7 @@ import { useMapChannel } from '../../topology/hooks/useMapChannel';
 import { useMapConfig } from '../api/geo';
 import { usePlayback } from '../hooks/usePlayback';
 import { PlaybackBadge, PlaybackBar } from './PlaybackBar';
+import { MapAvailabilityButton } from '../../maps/components/MapAvailabilityButton';
 import { selectDevice, useActiveMapId, useSelectedDeviceId } from '../../../lib/shellStore';
 
 function GeoFlowInner() {
@@ -81,6 +83,8 @@ function GeoFlowInner() {
                 topLeft={
                     <>
                         <MapSwitcher />
+                        <MapAvailabilityButton />
+                        <MapSmokeshowButton />
                         <PlaybackBadge pb={pb} />
                     </>
                 }

@@ -237,7 +237,7 @@ function SelectStep({
                                 <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ring-1 ${on ? 'bg-emerald-500 ring-emerald-400 text-emerald-950' : 'ring-white/20'}`}>
                                     {on && <Check weight="bold" className="h-3.5 w-3.5" />}
                                 </span>
-                                <StatusDot status={d.status} />
+                                <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-white/85">{d.name}</span>
                                 <span className="shrink-0 font-mono text-[11px] text-white/40">{d.mgmt_ip}</span>
                                 <span className="hidden w-16 shrink-0 text-right font-mono text-[10px] text-white/45 sm:inline-block">
@@ -428,7 +428,7 @@ function UpgradeQueue() {
                 {active.map((d) => (
                     <li key={d.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm ring-1 ring-white/[0.06]">
                         <button onClick={() => { selectDevice(d.id); setView('map'); }} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                            <StatusDot status={d.status} />
+                            <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                             <span className="min-w-0 flex-1 truncate font-medium text-white/85">{d.name}</span>
                             {d.upgrade_message && <span className="hidden truncate text-[11px] text-white/40 sm:inline">{d.upgrade_message}</span>}
                         </button>

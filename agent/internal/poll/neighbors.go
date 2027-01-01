@@ -3,6 +3,7 @@ package poll
 import (
 	"encoding/hex"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -46,7 +47,7 @@ var neighborTables = []neighborTable{
 		oidBridgePortIfIndex,         // dot1dBasePortIfIndex
 	}},
 	{name: "fdb", slow: true, columns: []string{
-		oidBridgeFdbPort,         // dot1dTpFdbPort, only when there's no Q-BRIDGE table
+		oidBridgeFdbPort,         // dot1dTpFdbPort, when there's no Q-BRIDGE table or a broken one
 		"1.3.6.1.2.1.17.4.3.1.3", // dot1dTpFdbStatus
 		oidBridgePortIfIndex,
 	}},
@@ -61,6 +62,24 @@ const (
 	oidBridgeFdbPort     = "1.3.6.1.2.1.17.4.3.1.2"
 	oidBridgePortIfIndex = "1.3.6.1.2.1.17.1.4.1.2"
 )
+
+// UniFi switches (except the older Pro models) say they're net-snmp on Linux. A walk of their
+// Q-BRIDGE table starts at the wrong VLAN, so whole VLANs are missing from it with no error, while
+// the plain bridge table is complete. The server has the same rule in NeighborTables::macTables().
+const (
+	oidSysObjectID = "1.3.6.1.2.1.1.2.0"
+	netSnmpLinux   = "1.3.6.1.4.1.8072.3.2.10"
+)
+
+// plainBridgeFirst: whether to try this device's plain bridge table before the Q-BRIDGE one.
+func plainBridgeFirst(get func([]string) (*gosnmp.SnmpPacket, error)) bool {
+	res, err := get([]string{oidSysObjectID})
+	if err != nil || res == nil || len(res.Variables) == 0 {
+		return false
+	}
+	id, _ := res.Variables[0].Value.(string)
+	return strings.TrimPrefix(id, ".") == netSnmpLinux
+}
 
 // The MAC table walks get a longer timeout than polling (#121): a MikroTik CCR2004 or RB5009
 // takes about 9s to start answering its bridge table, and the 2s one gave up every time. Same
@@ -104,8 +123,15 @@ func readNeighbors(get func([]string) (*gosnmp.SnmpPacket, error), walkAll, slow
 	errs := map[string]string{}
 	deadline := clock().Add(neighborBudget)
 	gone := false
-	for _, table := range neighborTables {
-		if table.columns[0] == oidBridgeFdbPort && (nt.Walks[oidQBridgeFdbPort] != nil || errs["fdb"] != "") {
+	tables := append([]neighborTable(nil), neighborTables...)
+	for i := range tables {
+		// Asked only once it's needed, so a device that's gone doesn't cost another timeout.
+		if !gone && tables[i].columns[0] == oidQBridgeFdbPort && tables[i+1].columns[0] == oidBridgeFdbPort && plainBridgeFirst(get) {
+			tables[i], tables[i+1] = tables[i+1], tables[i]
+		}
+		table := tables[i]
+		// The first bridge table that has anything is the one used.
+		if table.name == "fdb" && (nt.Walks[oidQBridgeFdbPort] != nil || nt.Walks[oidBridgeFdbPort] != nil || errs["fdb"] != "") {
 			continue
 		}
 		if gone {

@@ -348,6 +348,82 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Interface" }
+  /devices/{device}/neighbors:
+    parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
+    get:
+      tags: [Devices]
+      summary: A device's neighbours, MAC table and ARP cache
+      description: |
+        The device page's Neighbors tab. LLDP, CDP and MNDP neighbours come from the neighbour
+        history (every neighbour the device has reported, My Mate device or not); a row is `current`
+        when the latest read reported it. The MAC table (by port) and ARP cache are as of the latest
+        read. Not available to restricted operators (403).
+      parameters:
+        - name: history
+          in: query
+          required: false
+          description: Also return neighbours the latest read didn't report (kept for MYMATE_NEIGHBOR_HISTORY_DAYS).
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The device's neighbour data.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      device_id: { type: integer }
+                      supported: { type: boolean, description: "False when nothing can be read: no management IP, no credential, or ping-only." }
+                      read_at: { type: string, format: date-time, nullable: true, description: "When LLDP and CDP were last read in full; a neighbour last seen at or after this is current." }
+                      error: { type: string, nullable: true, description: "The device's neighbor_error: which tables (lldp, cdp, fdb, arp, or read) the last pass couldn't read, and why." }
+                      history: { type: boolean }
+                      history_days: { type: integer }
+                      neighbors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            protocol: { type: string, enum: [lldp, cdp, mndp] }
+                            interface: { type: object, nullable: true, description: "Our port, when matched: id, name, description." }
+                            local_port: { type: string, nullable: true, description: Our port as the device reported it. }
+                            remote_name: { type: string, nullable: true }
+                            remote_chassis_id: { type: string, nullable: true }
+                            remote_ports: { type: array, items: { type: string }, description: "The far port's names, best first." }
+                            remote_ip: { type: string, nullable: true }
+                            device: { type: object, nullable: true, description: "The My Mate device at the far end: id, name." }
+                            link: { type: string, nullable: true, enum: [linked, suggested, ignored], description: Whether this cable is a link or a link suggestion. }
+                            first_seen_at: { type: string, format: date-time }
+                            last_seen_at: { type: string, format: date-time }
+                            current: { type: boolean }
+                      mac_read_at: { type: string, format: date-time, nullable: true }
+                      truncated: { type: boolean, description: True when the MAC table was cut to its first 5000 entries. }
+                      ports:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            interface: { type: object, nullable: true }
+                            macs:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  mac: { type: string }
+                                  vlan: { type: integer, nullable: true }
+                                  ip: { type: string, nullable: true, description: From any device's ARP cache. }
+                                  device: { type: object, nullable: true }
+                      arp:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ip: { type: string }
+                            mac: { type: string }
+                            device: { type: object, nullable: true }
+        "403": { description: Restricted operators can't see neighbour data. }
   /devices/{device}/discover:
     parameters: [ { $ref: "#/components/parameters/DeviceId" } ]
     post:
@@ -998,6 +1074,36 @@ paths:
               schema:
                 type: object
                 properties: { data: { $ref: "#/components/schemas/Subnet" } }
+  /subnets/{subnet}/site-devices:
+    parameters: [ { name: subnet, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Discovery]
+      summary: Count the devices already in a range that its site would take
+      description: >-
+        Admin only. Devices in the range (scanned from the same place: this server or the range's
+        agent), not of the internet type. would_move counts those at no site whose most specific
+        range with a site is this one; elsewhere counts those at another site and by_hand those taken
+        off a site by hand, which stay put. Nothing changes.
+      responses:
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/SubnetSiteDevices" } }
+    post:
+      tags: [Discovery]
+      summary: Put the devices already in a range at its site
+      description: Admin only. Moves the devices would_move counts, marked site_source discovery. 422 when the range has no site.
+      responses:
+        "200":
+          description: The counts, with moved set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: "#/components/schemas/SubnetSiteDevices" } }
   /discovery-candidates:
     get:
       tags: [Discovery]
@@ -1027,8 +1133,9 @@ paths:
         its stored position when it has one and that spot is free; otherwise it takes the next
         free slot along the chosen edge, clear of the cards, child maps, notes, images and moved
         portals already there. Slots are 240 x 144 and on the 16px default snap grid. The body
-        is optional: each field overrides the range's setting for this Add. A device that already
-        exists at the address is reused and left where it is. Ignored for CMR candidates.
+        is optional: each field overrides the range's setting for this Add. A new device is also put
+        at the site of its most specific scan range with one (site_source discovery). A device that
+        already exists at the address is reused and left where it is. Ignored for CMR candidates.
       requestBody:
         required: false
         content:
@@ -1039,6 +1146,7 @@ paths:
                 map_id: { type: integer, nullable: true, description: "The map to add it to. Null or absent: the range's map, else the default map." }
                 placement: { type: string, nullable: true, enum: [right, left, bottom, top, null], description: "The edge of the cards to line it up along." }
                 placement_fill: { type: string, nullable: true, enum: [gaps, new, null], description: "gaps: the first free slot in the outermost column/row; new: start a new column/row beyond everything on the map." }
+                site_id: { type: integer, nullable: true, description: "The site to put it at, recorded as site_source manual. Null: no site. Absent: the range's site, if any." }
       responses:
         "201":
           description: The new device.
@@ -1861,6 +1969,685 @@ paths:
       description: Admin only. Devices keep their own pins; their site link is cleared.
       responses:
         "204": { description: Deleted. }
+  /sites/{site}/devices:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Sites]
+      summary: The devices at a site
+      description: A restricted operator sees only devices on their maps.
+      responses:
+        "200":
+          description: Devices, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteDevice" } } }
+    post:
+      tags: [Sites]
+      summary: Put devices at a site by hand
+      description: >-
+        Admin only. The devices are marked site_source manual, so a CSV import, the nearest-site
+        pass or a suggestion never moves them. A device at another site moves here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_ids]
+              properties: { device_ids: { type: array, items: { type: integer }, maxItems: 2000 } }
+      responses:
+        "200":
+          description: How many were assigned.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { assigned: { type: integer } } } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /sites/{site}/devices/remove:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    post:
+      tags: [Sites]
+      summary: Take devices off a site by hand
+      description: >-
+        Admin only. Only devices at this site are changed. They keep site_source manual with no
+        site, so nothing automatic (suggestions, the nearest-site pass) puts them back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_ids]
+              properties: { device_ids: { type: array, items: { type: integer }, maxItems: 2000 } }
+      responses:
+        "200":
+          description: How many were removed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { removed: { type: integer } } } } }
+  /sites/unsited:
+    get:
+      tags: [Sites]
+      summary: Devices at no site
+      description: >-
+        Admin only. Every device with no site (internet devices left out), with the grouping Site
+        health puts it in and the maps it's on. Devices taken off a site by hand are included with
+        manual true.
+      responses:
+        "200":
+          description: Devices without a site.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteDevice" }
+                        - type: object
+                          properties:
+                            manual: { type: boolean, description: "Taken off a site by hand" }
+                            group:
+                              type: object
+                              nullable: true
+                              properties:
+                                key: { type: string, example: "router:42" }
+                                kind: { type: string, enum: [router, block, site] }
+                                label: { type: string, description: "The router's name, the block, or the site's name" }
+                                via: { type: string, nullable: true, enum: [site, topology, block], description: "How it was grouped" }
+                                site_id: { type: integer, nullable: true, description: "For kind site: the site it leans towards" }
+                            block: { type: string, nullable: true, example: "10.4.x" }
+                            maps: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "403": { description: Not an admin }
+  /sites/kind:
+    post:
+      tags: [Sites]
+      summary: Give several sites one kind
+      description: Admin only. Ids that aren't sites are skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [site_ids, kind]
+              properties:
+                site_ids: { type: array, items: { type: integer }, maxItems: 5000 }
+                kind: { type: string, description: "A site kind's key" }
+      responses:
+        "200":
+          description: How many sites changed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { updated: { type: integer } } } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /sites/{site}/candidates:
+    parameters: [ { name: site, in: path, required: true, schema: { type: integer } } ]
+    get:
+      tags: [Sites]
+      summary: Find devices to add to a site
+      description: Give one of q, behind or cidr. Internet devices are left out. At most 200 rows; meta.total counts them all.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Name, alias or address contains" }
+        - { name: behind, in: query, schema: { type: integer }, description: "A device id: it and everything behind it (topology)" }
+        - { name: cidr, in: query, schema: { type: string, example: 10.20.0.0/16 }, description: "An IPv4 range" }
+      responses:
+        "200":
+          description: Devices, with where they are now.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteDevice" }
+                        - type: object
+                          properties:
+                            site: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                            here: { type: boolean, description: "Already at this site" }
+                            grouping: { type: string, nullable: true, description: "The grouping it falls in when it has no site (the router it is behind, else its address range)" }
+                  meta: { type: object, properties: { total: { type: integer } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies:
+    get:
+      tags: [Sites]
+      summary: How well recorded topology matches the network
+      description: >-
+        Not open to restricted operators. Every site (or map) with how many of its devices got each
+        result, from the last scheduled check (every 10 minutes).
+      parameters:
+        - { name: by, in: query, schema: { type: string, enum: [sites, maps], default: sites } }
+      responses:
+        "200":
+          description: Sites or maps, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        device_count: { type: integer }
+                        counts: { $ref: "#/components/schemas/TopologyCounts" }
+                        read_at: { type: string, format: date-time, nullable: true, description: "The newest evidence used" }
+        "403": { description: A restricted operator. }
+  /topologies/check:
+    get:
+      tags: [Sites]
+      summary: Check recorded parents and links
+      description: >-
+        Not open to restricted operators. Checks the parent and links of every device at a site, on a map,
+        or below a device (itself included) against LLDP, MAC tables and ARP. Give one of site, map or
+        device. Changes nothing.
+      parameters:
+        - { name: site, in: query, schema: { type: integer } }
+        - { name: map, in: query, schema: { type: integer } }
+        - { name: device, in: query, schema: { type: integer } }
+        - { name: trail, in: query, schema: { type: string, example: "site.3,device.41" }, description: "The wider checks this one was narrowed from, outermost first (at most 10); returned with their names" }
+      responses:
+        "200":
+          description: Every device with what's recorded, what was found and the evidence.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      name: { type: string, description: "The site's, map's or device's name" }
+                      trail:
+                        type: array
+                        items: { type: object, properties: { kind: { type: string, enum: [site, map, device] }, id: { type: integer }, name: { type: string } } }
+                      devices: { type: array, items: { $ref: "#/components/schemas/TopologyDevice" } }
+                      limits:
+                        type: array
+                        description: What keeps the check from being complete.
+                        items:
+                          type: object
+                          properties:
+                            device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], nullable: true }
+                            title: { type: string }
+                            detail: { type: string }
+                      counts: { $ref: "#/components/schemas/TopologyCounts" }
+                      read_from: { type: string, format: date-time, nullable: true, description: "The oldest MAC table used" }
+                      read_to: { type: string, format: date-time, nullable: true, description: "The newest MAC table used" }
+        "403": { description: A restricted operator. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/devices/{device}/port-macs:
+    get:
+      tags: [Sites]
+      summary: List the other MACs on a device's port
+      description: >-
+        Not open to restricted operators. The other MACs on the port the network shows a device on, and
+        whose they are. For an MLAG trunk, those on both switches.
+      parameters:
+        - { name: device, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Devices in My Mate first, then MACs with a known address, then the rest. Null when the network doesn't show where the device is.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    nullable: true
+                    properties:
+                      device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], description: "The switch or router the port is on" }
+                      port: { type: string, nullable: true }
+                      count: { type: integer, description: "Other MACs on the port, without those behind the device itself" }
+                      behind: { type: integer, description: "How many more are there because they're behind the device itself" }
+                      at: { type: string, format: date-time, nullable: true, description: "When the MAC table was read" }
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], nullable: true, description: "Null when it isn't one of the site's devices in My Mate" }
+                            macs: { type: array, items: { type: string } }
+                            ips: { type: array, items: { type: string }, description: "Its addresses in the ARP tables, for one that isn't a device" }
+                            made_up: { type: boolean, description: "The MAC was chosen by the device itself, as phones do, not assigned by a maker" }
+        "403": { description: A restricted operator. }
+        "404": { description: No such device. }
+  /topologies/changes:
+    get:
+      tags: [Sites]
+      summary: What was accepted from the check
+      description: >-
+        Not open to restricted operators. The links and parents changed by accepting what the check found,
+        for the devices at a site, on a map, or below a device, the newest 50 batches first. Give one of
+        site, map or device. With search, only the changes that match, from all batches.
+      parameters:
+        - { name: site, in: query, schema: { type: integer } }
+        - { name: map, in: query, schema: { type: integer } }
+        - { name: device, in: query, schema: { type: integer } }
+        - { name: search, in: query, schema: { type: string, maxLength: 100 }, description: "A name, IP, MAC or port, old or new, or who changed it" }
+      responses:
+        "200":
+          description: Batches, each with the devices changed together.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        batch: { type: string, format: uuid }
+                        user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                        at: { type: string, format: date-time }
+                        device_count: { type: integer, description: "How many of these devices the batch changed, whether or not they match the search" }
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer, description: "The change, to undo it with" }
+                              device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                              changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" } }
+                              undone:
+                                type: object
+                                nullable: true
+                                properties:
+                                  at: { type: string, format: date-time }
+                                  user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+                              blocked: { type: string, nullable: true, description: "Why it can't be undone" }
+                  meta:
+                    type: object
+                    properties:
+                      more: { type: boolean, description: "There are older batches" }
+                      batches: { type: integer, description: "All batches, whether or not they match" }
+                      matched: { type: object, nullable: true, description: "Only with search", properties: { devices: { type: integer }, batches: { type: integer } } }
+        "403": { description: A restricted operator. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    post:
+      tags: [Sites]
+      summary: Accept what the check found
+      description: >-
+        Admin only. The check is run again first: a device whose token no longer matches is skipped, as is one
+        whose new parent would make a loop. Each device is changed as a whole or not at all, and one that is
+        skipped doesn't hold up the others.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologyAccept" }
+      responses:
+        "200":
+          description: What was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      changed: { type: array, items: { type: integer }, description: "The changes, to undo them with" }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/changes/preview:
+    post:
+      tags: [Sites]
+      summary: What accepting would do
+      description: Admin only. Takes the same body as accepting, and saves nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologyAccept" }
+      responses:
+        "200":
+          description: The changes, and whose down alerts the new parents hold back.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      devices:
+                        type: array
+                        items:
+                          allOf:
+                            - { $ref: "#/components/schemas/TopologyDeviceRef" }
+                            - { type: object, properties: { changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" } } } }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+                      alerts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            parent: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                                  name: { type: string }
+                                  behind: { type: integer, description: "How many devices are behind it" }
+                                  other_way: { type: string, nullable: true, description: "The other switch of an MLAG pair, which still reaches it" }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/changes/undo:
+    post:
+      tags: [Sites]
+      summary: Undo accepted changes
+      description: >-
+        Admin only. Puts back what was recorded before. A device whose link or parent something else has
+        changed since is skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [changes], properties: { changes: { type: array, minItems: 1, maxItems: 1000, items: { type: integer } } } }
+      responses:
+        "200":
+          description: What was put back.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      undone: { type: array, items: { type: integer } }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks:
+    post:
+      tags: [Sites]
+      summary: Settle devices by hand
+      description: >-
+        Admin only. For what the check can't settle: confirmed (what's recorded is right, though the network
+        can't show it; for "can't verify"), intended (the record is meant to differ from the network; for wrong
+        and incomplete) or dismissed (not worth a look for now; for all three). A settled device leaves those
+        lists until the record changes or the network shows something new. Confirming a device that has a link
+        but no parent sets the parent from the link, and one given a place gets its parent, and its link if
+        asked, set to that. Those changes are listed under changes, and can be undone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologySettle" }
+      responses:
+        "200":
+          description: What was settled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      settled: { type: array, items: { type: integer }, description: "The devices settled" }
+                      changed: { type: array, items: { type: integer }, description: "The changes saved with them, to undo them with" }
+                      disputed: { type: array, items: { type: integer }, description: "Devices put where they were said to be that the network now shows somewhere else" }
+                      skipped: { type: array, items: { $ref: "#/components/schemas/TopologySkipped" } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks/preview:
+    post:
+      tags: [Sites]
+      summary: What settling would change
+      description: Admin only. Takes the same body as settling, and saves nothing. The answer is as for previewing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopologySettle" }
+      responses:
+        "200": { description: "The changes to parents and links, and whose down alerts the new parents hold back." }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /topologies/marks/reopen:
+    post:
+      tags: [Sites]
+      summary: Reopen settled devices
+      description: Admin only. The check judges them again. Parents and links stay as they are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [devices], properties: { devices: { type: array, minItems: 1, maxItems: 1000, items: { type: integer } } } }
+      responses:
+        "200":
+          description: The devices that were settled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: object, properties: { reopened: { type: array, items: { type: integer } } } } }
+        "403": { description: Not an admin. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/menu:
+    get:
+      tags: [Devices]
+      summary: What Smokeshow can show
+      description: >-
+        Maps, sites by kind and quick views, with how many pinged devices each has and how many are down
+        (paused ones never count as down). Sites and maps with none are left out, and a map of
+        maps counts the devices on the maps under it. A restricted operator gets their
+        own maps and no sites.
+      responses:
+        "200":
+          description: The menu.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      quick: { type: object, properties: { worst: { type: integer, nullable: true }, internet: { type: integer }, routers: { type: integer } } }
+                      maps:
+                        type: array
+                        items: { type: object, properties: { id: { type: integer }, name: { type: string }, parent_map_id: { type: integer, nullable: true }, count: { type: integer }, down: { type: integer } } }
+                      kinds:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: { type: string }
+                            label: { type: string }
+                            sites: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string }, count: { type: integer }, down: { type: integer } } } }
+  /smokeshow/devices:
+    get:
+      tags: [Devices]
+      summary: Devices for Smokeshow, with their place in the topology
+      description: >-
+        Give one of site, map, device, quick or scope. A map with no devices of its own gives those on the
+        maps under it; a device gives itself and everything behind it. `worst` is the 30 devices losing the
+        most packets over the last 30 minutes, then the slowest, worst first; the rest are by name. The other
+        `worst-` lists rank only some: infrastructure (internet, routers, switches and access points), routers
+        (with internet), access (switches and access points) and other (what isn't infrastructure).
+      parameters:
+        - { name: site, in: query, schema: { type: integer }, description: Not open to restricted operators }
+        - { name: map, in: query, schema: { type: integer } }
+        - { name: device, in: query, schema: { type: integer } }
+        - { name: quick, in: query, schema: { type: string, enum: [worst, worst-infrastructure, worst-routers, worst-access, worst-other, internet, routers] } }
+        - { name: scope, in: query, schema: { type: string }, description: "An include / exclude filter as JSON, as for GET /devices" }
+      responses:
+        "200":
+          description: >-
+            Device summaries (GET /devices with fields=summary) plus `tree_parent_id`, the nearest device above
+            it that's also in the list (null at the top or when nothing says), and `tree_port`, the port it's on there.
+        "403": { description: A restricted operator asking for a site. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/search:
+    get:
+      tags: [Devices]
+      summary: Find a device for Smokeshow
+      description: Pinged devices by name or address, at most 20, each with its site (never for a restricted operator).
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "Devices (id, name, device_type, site), and `meta.more` when there are others." }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /smokeshow/group-history:
+    get:
+      tags: [Devices]
+      summary: Several devices' ping history as one
+      description: >-
+        At each step, the median of the devices' latency and the worst packet loss any of them had. The shape is
+        GET /devices/{id}/history's for the ping family, plus `worst`: the device with the highest average loss,
+        which is also what the loss series' average is.
+      parameters:
+        - { name: ids, in: query, required: true, schema: { type: string, example: "4,8,15" } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: points, in: query, schema: { type: integer, minimum: 10, maximum: 2000 } }
+      responses:
+        "200": { description: The combined history. }
+        "404": { description: None of the devices exist or can be seen. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-suggestions:
+    get:
+      tags: [Sites]
+      summary: Suggested sites
+      description: >-
+        Admin only. The groupings My Mate makes (everything behind one router, then the
+        address block) for devices with no site, largest first. Devices taken off a site by hand
+        are left out. A grouping that leans towards an existing site is offered as found_by site.
+      responses:
+        "200":
+          description: Suggestions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteSuggestion" } } }
+        "403": { description: Not an admin. }
+  /site-suggestions/apply:
+    post:
+      tags: [Sites]
+      summary: Create sites from suggestions
+      description: >-
+        Admin only. Each item creates one site from one or more suggestion keys (several are
+        merged). An item with a site:{id} key adds the devices to that site instead, and its name
+        and kind are ignored. Only devices still without a site are placed, marked site_source
+        suggested. All or nothing: a new site with no name fails the whole call.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sites]
+              properties:
+                sites:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [keys]
+                    properties:
+                      name: { type: string, nullable: true }
+                      kind: { type: string, nullable: true }
+                      keys: { type: array, items: { type: string }, example: ["router:1007", "block:10.13"] }
+      responses:
+        "200":
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      created: { type: integer }
+                      assigned: { type: integer }
+                      sites: { type: array, items: { type: integer } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-kinds:
+    get:
+      tags: [Sites]
+      summary: Site kinds
+      description: In the order they're listed, with how many sites are each kind.
+      responses:
+        "200":
+          description: Kinds.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteKind" } } }
+    post:
+      tags: [Sites]
+      summary: Add a site kind
+      description: Admin only. The key is made from the label. Labels are unique, ignoring case.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label], properties: { label: { type: string, maxLength: 40 } } }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/SiteKind" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /site-kinds/order:
+    post:
+      tags: [Sites]
+      summary: Set the order of the site kinds
+      description: Admin only. The keys given come first, in that order; the rest keep their order after them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [keys], properties: { keys: { type: array, items: { type: string } } } }
+      responses:
+        "204": { description: Saved. }
+  /site-kinds/{siteKind}:
+    parameters: [ { name: siteKind, in: path, required: true, schema: { type: integer } } ]
+    patch:
+      tags: [Sites]
+      summary: Rename a site kind
+      description: Admin only. The key stays the same, so every site of this kind shows the new name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label], properties: { label: { type: string, maxLength: 40 } } }
+      responses:
+        "200":
+          description: Renamed.
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: "#/components/schemas/SiteKind" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Sites]
+      summary: Remove a site kind
+      description: Admin only. Other can't be removed, nor a kind any site is.
+      responses:
+        "204": { description: Removed. }
+        "422": { description: Other, or in use. }
 
   /site-links/{siteLink}:
     parameters: [ { name: siteLink, in: path, required: true, schema: { type: integer } } ]
@@ -2256,6 +3043,8 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
@@ -2305,6 +3094,8 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
@@ -2321,6 +3112,196 @@ paths:
                   data: { $ref: "#/components/schemas/OutageHistogram" }
         "403": { description: A restricted operator without the `outages` permission. }
         "422": { description: A missing or unknown range, or an unknown grouping. }
+
+  /availability:
+    get:
+      tags: [Outages]
+      summary: Every map's availability over a range
+      description: |
+        The Availability page: each device measured as a map's availability report measures it
+        (overlapping outages once, open ones running to now, parent down worked out from the parent
+        chain, maintenance left out, measured from when the device was added), then gathered per
+        visible map. Each map has `own` figures (the devices placed on it) and, when it has sub-maps,
+        `rolled` ones (those plus every device below it, each counted once). A device on several maps
+        counts in each, and once in `summary`.
+
+        Each figure set carries `cells`: for each slice of the range with anyone down,
+        `[index, devices down, devices parent down (and not down themselves), up to 4 of their ids]`;
+        `names` turns those ids into names. Slices: 144 for 12h and 24h, 168 for 7d, 180 for 30d and 90d.
+
+        Reboots: each figure set has `reboots` and `reboots_silent` (no outage explains them), and
+        `reboot_cells`: for each slice with any, `[index, reboots, of them silent, of them in
+        maintenance, up to 4 device ids]`. Only reboots the poller recorded (devices polled over
+        SNMP); `summary` has the same two totals.
+
+        `scope` (the include / except shape of `Scope`, as JSON) decides which devices count. It's
+        applied to the devices this viewer can see, so it only narrows. Same access rule as
+        `GET /outages`.
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: ["12h", "24h", "7d", "30d", "90d"], default: "7d" }
+        - name: list
+          in: query
+          description: |
+            `maps` (as above), or `sites`: `sites` with each site's `figures`, `no_site` for the devices
+            at none (null when there aren't any) and `kinds` with each kind of site's figures, in place
+            of `maps`. Sites are a `403` for a restricted operator.
+          schema: { type: string, enum: [maps, sites], default: maps }
+        - name: scope
+          in: query
+          description: 'A `Scope` as JSON, eg `{"exclude":{"device_types":["unknown"]}}`.'
+          schema: { type: string }
+      responses:
+        "200":
+          description: The summary, and every visible map's figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      range: { type: string }
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                      bucket_count: { type: integer }
+                      filtered: { type: boolean }
+                      visible_devices: { type: integer }
+                      summary: { type: object }
+                      maps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            parent_id: { type: integer, nullable: true }
+                            position: { type: integer }
+                            has_children: { type: boolean }
+                            own: { type: object }
+                            rolled: { type: object, nullable: true }
+                      names: { type: object, additionalProperties: { type: string } }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "422": { description: An unknown range, or a scope that isn't valid JSON or a valid scope. }
+  /availability/report:
+    get:
+      tags: [Outages]
+      summary: One site's, map's or device's availability
+      description: >-
+        Every device at a place, each with its uptime, downtime, outages, reboots and a strip of the
+        range, and a summary of them: `GET /maps/{map}/availability` for any place. `map` is null and
+        `maps` empty unless it's a map. Same access rule as `GET /outages`.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+        - name: range
+          in: query
+          schema: { type: string, enum: ["6h", "12h", "24h", "7d", "30d", "90d"], default: "7d" }
+        - name: submaps
+          in: query
+          description: For a map, whether the maps under it count.
+          schema: { type: boolean, default: true }
+        - name: scope
+          in: query
+          description: A `Scope` as JSON, to narrow the devices.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "404": { description: "No such place, or one this operator can't see." }
+        "422": { description: A missing or unknown place, range or scope. }
+  /places:
+    get:
+      tags: [Outages]
+      summary: What the Availability and Outages pages can look at
+      description: >-
+        Everything, the sites (null for a restricted operator) and the maps (each with its sub-maps),
+        with how many of the devices this viewer can see are there and how many are down now. Ones
+        with no devices are left out.
+      responses:
+        "200":
+          description: The places.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+  /places/search:
+    get:
+      tags: [Outages]
+      summary: Find a device to look at
+      parameters:
+        - { name: q, in: query, required: true, description: "Part of a name, alias or address.", schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 5 } }
+      responses:
+        "200":
+          description: The first matches by name; `meta.total` says how many there are.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { type: object } }
+        "403": { description: A restricted operator without the `outages` permission. }
+  /places/show:
+    get:
+      tags: [Outages]
+      summary: What a place is
+      description: Its name and, for a device, what's below it and the site and maps it's on.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+      responses:
+        "200":
+          description: The place.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "404": { description: "No such place, or one this operator can't see." }
+  /availability/preview:
+    get:
+      tags: [Outages]
+      summary: How many devices an Availability filter matches
+      description: >-
+        For the Availability page's filter editor: how many of the devices this viewer can see a
+        scope matches, with a few of their names. Any operator who can open the page may ask.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      all: { type: boolean, description: "True when no filter was sent." }
+                      count: { type: integer }
+                      total: { type: integer, description: "Every device this viewer can see." }
+                      sample: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "403": { description: A restricted operator without the `outages` permission. }
 
   # ------------------------------------------------------------------ Agents
   /agents:
@@ -2663,6 +3644,82 @@ paths:
         "200":
           description: Effective settings.
         "422": { $ref: "#/components/responses/ValidationError" }
+  /settings/polling-load:
+    get:
+      tags: [Settings]
+      summary: How busy the poll workers and shards are
+      description: >-
+        Admin only, read-only. The worker limits for the poll and discover queues (set by
+        MYMATE_POLL_PROCESSES / MYMATE_DISCOVER_PROCESSES) with Horizon's live workers, waiting jobs
+        and estimated wait; the shard count (MYMATE_POLL_SHARDS) and how the polled devices spread
+        over it; and, per batch kind, the batch times over the last 15 minutes against the interval
+        and the batches skipped in the last hour because the shard was still busy. Live figures are
+        null when Horizon can't be reached.
+      responses:
+        "200":
+          description: The polling load.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      pools:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            queue: { type: string, enum: [poll, discover] }
+                            env: { type: string }
+                            configured: { type: integer, nullable: true }
+                            running: { type: integer, nullable: true }
+                            waiting: { type: integer, nullable: true }
+                            wait_seconds: { type: integer, nullable: true }
+                      shards:
+                        type: object
+                        properties:
+                          count: { type: integer }
+                          env: { type: string }
+                          devices: { type: integer }
+                          per_shard_avg: { type: number }
+                          per_shard_max: { type: integer }
+                      batches:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            kind: { type: string, enum: [interfaces, metrics] }
+                            interval_seconds: { type: integer }
+                            runs: { type: integer }
+                            typical_ms: { type: integer, nullable: true }
+                            worst_ms: { type: integer, nullable: true }
+                            skipped_last_hour: { type: integer }
+                      window_seconds: { type: integer }
+                      recommendation:
+                        type: object
+                        description: >-
+                          Whether MYMATE_POLL_SHARDS, MYMATE_POLL_PROCESSES or MYMATE_DISCOVER_PROCESSES
+                          need raising and to what, worked out from the batch times of the window, the
+                          workers' time in use and the database connections free. "measuring" until a
+                          full window has passed since the poll loop started or the shard count changed.
+                        properties:
+                          status: { type: string, enum: [ok, change, measuring, no_data] }
+                          ready_in_seconds: { type: integer, nullable: true, description: While measuring. }
+                          busy_percent: { type: integer, nullable: true, description: The poll workers' time in use. }
+                          slowest_percent: { type: integer, nullable: true, description: The slowest shard's typical batch as a share of its interval. }
+                          changes:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                env: { type: string }
+                                current: { type: integer }
+                                suggested: { type: integer }
+                                reason: { type: string }
+                          notes: { type: array, items: { type: string } }
+        "403": { description: Not an admin. }
   /settings/mail:
     get:
       tags: [Settings]
@@ -2711,6 +3768,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Ok" }
         "422": { description: Send failed. }
+  /settings/paused-devices:
+    get:
+      tags: [Settings]
+      summary: Where paused devices show
+      description: Admin only.
+      responses:
+        "200": { description: "{ data: { geo_map: boolean, wallboards: boolean } }" }
+    put:
+      tags: [Settings]
+      summary: Set where paused devices show
+      description: Admin only. Only the keys sent change. Defaults keep paused devices off the Geo page and on shared wallboards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geo_map: { type: boolean }
+                wallboards: { type: boolean }
+      responses:
+        "200": { description: The settings after the change. }
   /settings/backup:
     get:
       tags: [Settings]
@@ -2889,6 +3968,20 @@ components:
       in: query
       description: End of the window (ISO 8601). Defaults to now.
       schema: { type: string, format: date-time }
+    ViewPlace:
+      name: view
+      in: query
+      description: |
+        Only the devices at one place: `site:12`, `map:4` (with its sub-maps, unless `submaps=0`) or
+        `device:34` (with every device below it, unless `only=1`). `site:none` is the devices with no
+        site. A place that doesn't exist, or this operator can't see, is a `404`; sites are a `403`
+        for a restricted operator.
+      schema: { type: string, example: "site:12" }
+    ViewOnly:
+      name: only
+      in: query
+      description: With `view=device:`, that device without what's below it.
+      schema: { type: boolean, default: false }
     OutageMapId:
       name: map_id
       in: query
@@ -3003,6 +4096,8 @@ components:
         mgmt_ip: { type: string, nullable: true }
         poll_method: { type: string, enum: [snmp, routeros, none] }
         monitored: { type: boolean }
+        paused: { type: boolean, description: "Drawn as paused: polling is off, so status is the last reading, frozen. False on a demo install." }
+        paused_at: { type: string, format: date-time, nullable: true, description: "When it was paused; null if live, or paused before this was recorded." }
         status: { type: string, enum: [up, down, unknown] }
         last_change: { type: string, format: date-time, nullable: true }
         map_x: { type: number, nullable: true }
@@ -3109,6 +4204,12 @@ components:
         util_out: { type: number, nullable: true }
         bps_in: { type: integer, nullable: true }
         bps_out: { type: integer, nullable: true }
+        is_aggregate: { type: boolean, description: "Whether this is a trunk (LACP group, bond)." }
+        members_complete: { type: boolean, nullable: true, description: "Trunks: whether its member ports include ones that are down. False = some may be missing. Null = not a trunk." }
+        aggregate_interface_id: { type: integer, nullable: true, description: "The trunk this port is a member of." }
+        trunk_seen_up_at: { type: string, format: date-time, nullable: true, description: "Trunks: when it was first seen up. Null = never, or not a trunk." }
+        mlag_id: { type: integer, nullable: true, description: "Trunks: the MLAG id it shares with its other half, on the other switch of the pair. Read from the RouterOS API only." }
+        mlag_peer_port: { type: boolean, description: "Whether this port leads to the other switch of an MLAG pair. Read from the RouterOS API only." }
 
     ThroughputSample:
       type: object
@@ -3291,6 +4392,13 @@ components:
           properties:
             placement: { type: string, enum: [right, left, bottom, top] }
             placement_fill: { type: string, enum: [gaps, new] }
+        target_site:
+          type: object
+          nullable: true
+          description: The site Add puts it at (its most specific scan range with a site). Null for none and for CMR candidates.
+          properties:
+            id: { type: integer }
+            name: { type: string }
         first_seen: { type: string, format: date-time, nullable: true }
         last_seen: { type: string, format: date-time, nullable: true }
     Subnet:
@@ -3303,6 +4411,7 @@ components:
         scan_interval_s: { type: integer }
         agent_id: { type: integer, nullable: true, description: "The agent that scans it; null = this server." }
         map_id: { type: integer, nullable: true, description: "The map devices added from this range go on; null = the default map." }
+        site_id: { type: integer, nullable: true, description: "The site devices added from this range are put at; null = none. A more specific range with a site wins." }
         placement: { type: string, enum: [right, left, bottom, top], description: "The edge of the cards they're lined up along." }
         placement_fill: { type: string, enum: [gaps, new], description: "gaps: fill the outermost column/row; new: start a new one beyond everything on the map." }
         last_scanned_at: { type: string, format: date-time, nullable: true }
@@ -3310,6 +4419,14 @@ components:
         scan_total: { type: integer, nullable: true }
         scan_swept: { type: integer, nullable: true }
         scan_found: { type: integer, nullable: true }
+    SubnetSiteDevices:
+      type: object
+      properties:
+        site_id: { type: integer, nullable: true }
+        would_move: { type: integer, description: "At no site; would go to the range's site." }
+        moved: { type: integer, description: "Moved by this call (0 for the count)." }
+        elsewhere: { type: integer, description: "In the range but at another site; left alone." }
+        by_hand: { type: integer, description: "Taken off a site by hand; left alone." }
     SubnetWrite:
       type: object
       properties:
@@ -3319,6 +4436,7 @@ components:
         scan_interval_s: { type: integer, minimum: 5, maximum: 86400 }
         agent_id: { type: integer, nullable: true }
         map_id: { type: integer, nullable: true }
+        site_id: { type: integer, nullable: true }
         placement: { type: string, enum: [right, left, bottom, top], default: right }
         placement_fill: { type: string, enum: [gaps, new], default: gaps }
 
@@ -3482,7 +4600,7 @@ components:
       properties:
         id: { type: integer }
         name: { type: string }
-        kind: { type: string, enum: [tower, cabinet, pop, other] }
+        kind: { type: string, description: "A site kind's key (see /site-kinds), eg tower, office, other." }
         latitude: { type: number, nullable: true }
         longitude: { type: number, nullable: true }
         address: { type: string, nullable: true }
@@ -3490,12 +4608,276 @@ components:
         note: { type: string, nullable: true }
         device_count: { type: integer }
         devices_down: { type: integer }
+        blocks: { type: array, items: { type: string }, description: "List only: the address blocks the devices are in, most first, eg 10.4.x." }
+        ranges:
+          type: array
+          description: "List only: the discovery ranges whose new devices are put here."
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              cidr: { type: string }
+              label: { type: string, nullable: true }
+        sources:
+          type: object
+          additionalProperties: { type: integer }
+          description: "List only: how the devices got here (manual, suggested, import, nearest) => count."
+    SiteKind:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { type: string, maxLength: 16, description: "What sites.kind holds. Made from the label when the kind is created; never changes." }
+        label: { type: string, maxLength: 40 }
+        sort: { type: integer }
+        site_count: { type: integer }
+    SiteDevice:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        alias: { type: string, nullable: true }
+        mgmt_ip: { type: string, nullable: true }
+        device_type: { type: string, enum: [router, switch, ap, server, internet, unknown] }
+        status: { type: string, enum: [up, down, unknown] }
+        site_source: { type: string, nullable: true, enum: [manual, suggested, import, nearest, discovery, null] }
+    TopologyCounts:
+      type: object
+      properties:
+        top: { type: integer }
+        verified: { type: integer }
+        wrong: { type: integer }
+        incomplete: { type: integer }
+        unverified: { type: integer }
+        settled: { type: integer, description: "Settled by hand: confirmed, intended or dismissed" }
+    TopologyDeviceRef:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        device_type: { type: string }
+        mgmt_ip: { type: string, nullable: true }
+    TopologyPort:
+      type: object
+      properties:
+        description: { type: string, nullable: true }
+        status: { type: string, nullable: true, enum: [up, down] }
+        speed_mbps: { type: integer, nullable: true }
+        bps_in: { type: integer, nullable: true }
+        bps_out: { type: integer, nullable: true }
+        trunk:
+          type: object
+          nullable: true
+          description: Its member ports, when it's a trunk and any are known.
+          properties:
+            up: { type: integer }
+            total: { type: integer }
+            complete: { type: boolean, description: "False when members that are down may be missing" }
+            members: { type: array, items: { type: object, properties: { port: { type: string }, status: { type: string, nullable: true } } } }
+    TopologyDevice:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        device_type: { type: string }
+        status: { type: string }
+        paused: { type: boolean }
+        mgmt_ip: { type: string, nullable: true }
+        macs: { type: array, items: { type: string }, description: "Its own MACs, the ones seen on the port it was found on first. Empty when none is known" }
+        result: { type: string, enum: [top, verified, wrong, incomplete, unverified, confirmed, intended, dismissed], description: "The last three were settled by hand" }
+        problems: { type: array, items: { type: string, enum: [parent, no_parent, link, port, member, leg, host, unrecorded] }, description: "parent: the recorded one is wrong. no_parent: there's a link but no parent" }
+        reason: { type: string, nullable: true, description: "Why it can't be verified" }
+        recorded:
+          type: object
+          properties:
+            parent: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], nullable: true }
+            links:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  device: { allOf: [ { $ref: "#/components/schemas/TopologyDeviceRef" } ], nullable: true }
+                  far_port: { type: string, nullable: true }
+                  own_port: { type: string, nullable: true }
+                  extra: { type: boolean, description: "Another link to the same device matches the network, and this one has no port there" }
+        found:
+          type: object
+          nullable: true
+          properties:
+            device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+            port: { type: string, nullable: true }
+            own_port: { type: string, nullable: true }
+            port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
+            own_port_info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
+            legs:
+              type: array
+              description: "The two switches of an MLAG pair and the trunk on each, the one above first. Empty when it isn't on one."
+              items:
+                type: object
+                properties:
+                  device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                  port: { type: string }
+                  status: { type: string, nullable: true }
+                  in_use: { type: boolean, description: "It has been up, so it should have a link" }
+                  info: { allOf: [ { $ref: "#/components/schemas/TopologyPort" } ], nullable: true }
+            sure: { type: boolean, description: "False when it only fits what's recorded" }
+            reads: { type: integer, description: "How many reads in a row agree" }
+            by: { type: string, enum: [lldp, mlag, only_mac, shared, once, unsure], description: "How it was found. shared: there are other MACs on the port; once: only one read so far" }
+            strong: { type: boolean, description: "lldp, mlag or only_mac" }
+            others: { type: integer, description: "Other MACs on the port" }
+        port_macs: { type: integer, description: "Other MACs on the port it was found on, without those behind the device itself" }
+        virtual: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/TopologyChange" }, description: "What accepting would change" }
+        needs_host:
+          type: object
+          nullable: true
+          description: A virtual machine that isn't recorded on a host.
+          properties:
+            place: { type: string, description: "The same for every one found in the same place" }
+            hosts: { type: array, items: { $ref: "#/components/schemas/TopologyDeviceRef" }, description: "What it may run on, the likeliest first" }
+        token: { type: string, nullable: true, description: "Send it back when accepting. Null when there's nothing to accept." }
+        state: { type: string, description: "Send it back when settling the device by hand" }
+        mark:
+          type: object
+          nullable: true
+          description: What was settled by hand. Null for a verified device, or once the record it was about has changed.
+          properties:
+            kind: { type: string, enum: [confirmed, intended, dismissed] }
+            stands: { type: boolean, description: "False when the network or the record says something new since, so it's back among the problems" }
+            note: { type: string, nullable: true }
+            place:
+              type: object
+              nullable: true
+              description: Where it was said to be, when confirming it with a place.
+              properties:
+                device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+                port: { type: string, nullable: true }
+                own_port: { type: string, nullable: true }
+            found: { type: string, nullable: true, description: "Where the network showed it then" }
+            user: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+            at: { type: string, format: date-time }
+        maps:
+          type: array
+          description: The maps it's on. Only filled in for a device with an extra link.
+          items: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+        facts:
+          type: object
+          description: The latest readings and hardware details, null where unknown.
+          properties:
+            vendor: { type: string, nullable: true }
+            model: { type: string, nullable: true }
+            os_version: { type: string, nullable: true }
+            rtt_ms: { type: number, nullable: true }
+            loss_pct: { type: number, nullable: true }
+            cpu_pct: { type: number, nullable: true }
+            mem_used_pct: { type: number, nullable: true }
+            temp_c: { type: number, nullable: true }
+            uptime_seconds: { type: integer, nullable: true }
+            uptime_at: { type: string, format: date-time, nullable: true }
+            last_change: { type: string, format: date-time, nullable: true }
+            paused_at: { type: string, format: date-time, nullable: true }
+        evidence:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              detail: { type: string, nullable: true }
+              at: { type: string, format: date-time, nullable: true }
+        tree_parent_id: { type: integer, nullable: true }
+    TopologyChange:
+      type: object
+      properties:
+        key: { type: string, example: "link:41", description: "Names the change within its device" }
+        kind: { type: string, enum: [link_set, link_add, link_remove, parent] }
+        link_id: { type: integer, nullable: true }
+        before: { allOf: [ { $ref: "#/components/schemas/TopologyChangeEnd" } ], nullable: true }
+        after: { allOf: [ { $ref: "#/components/schemas/TopologyChangeEnd" } ], nullable: true }
+    TopologyChangeEnd:
+      type: object
+      description: The device it is linked to or behind. The ports are only there for a link.
+      properties:
+        device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+        port: { type: string, nullable: true }
+        port_id: { type: integer, nullable: true }
+        own_port: { type: string, nullable: true }
+        own_port_id: { type: integer, nullable: true }
+    TopologyAccept:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            required: [device, token]
+            properties:
+              device: { type: integer }
+              token: { type: string, description: "From the check" }
+              keys: { type: array, items: { type: string }, description: "Which of its changes; all of them when left out" }
+              host: { type: integer, nullable: true, description: "What a virtual machine runs on. Only this is set then." }
+    TopologySettle:
+      type: object
+      required: [kind, items]
+      properties:
+        kind: { type: string, enum: [confirmed, intended, dismissed] }
+        note: { type: string, nullable: true, maxLength: 200 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            required: [device, state]
+            properties:
+              device: { type: integer }
+              state: { type: string, description: "From the check" }
+              place:
+                type: object
+                nullable: true
+                description: Where it is, when that isn't what's recorded. Only when confirming.
+                required: [on]
+                properties:
+                  on: { type: integer, description: "The device it's plugged into or runs on, which becomes its parent" }
+                  port: { type: integer, nullable: true, description: "The interface there" }
+                  own_port: { type: integer, nullable: true, description: "Its own interface" }
+                  link: { type: boolean, default: false, description: "Add a link too, or correct the one it has" }
+    TopologySkipped:
+      type: object
+      properties:
+        device: { $ref: "#/components/schemas/TopologyDeviceRef" }
+        reason: { type: string }
+    SiteSuggestion:
+      type: object
+      properties:
+        key: { type: string, example: "router:1007", description: "router:{id}, block:{block} or site:{id}" }
+        found_by: { type: string, enum: [router, block, site], description: "site: most of these devices lean towards an existing site" }
+        name: { type: string, nullable: true, description: "From the router's name, or the existing site's name; null for an address block." }
+        site: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+        router: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+        blocks: { type: array, items: { type: string } }
+        device_count: { type: integer }
+        devices_down: { type: integer }
+        types: { type: object, additionalProperties: { type: integer } }
+        sample: { type: array, items: { type: string } }
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              mgmt_ip: { type: string, nullable: true }
+              device_type: { type: string }
+              status: { type: string }
     SiteWrite:
       type: object
       required: [name]
       properties:
         name: { type: string, maxLength: 255 }
-        kind: { type: string, enum: [tower, cabinet, pop, other] }
+        kind: { type: string, description: "A site kind's key (see /site-kinds). Default other." }
         latitude: { type: number, nullable: true, minimum: -90, maximum: 90 }
         longitude: { type: number, nullable: true, minimum: -180, maximum: 180 }
         address: { type: string, nullable: true, maxLength: 255 }

@@ -17,7 +17,7 @@ const NO_REFS: ChartRefLine[] = [];
 const TIER_LABEL: Record<string, string> = { raw: 'raw samples', '5m': '5 minute rollups', '1h': 'hourly rollups' };
 
 /** True once the element is within a screen of the viewport, false again when it scrolls away. */
-function useInView<T extends Element>(margin = '300px 0px') {
+export function useInView<T extends Element>(margin = '300px 0px') {
     const ref = useRef<T>(null);
     const [inView, setInView] = useState(false);
     useEffect(() => {

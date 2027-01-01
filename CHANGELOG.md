@@ -13,6 +13,358 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- **Availability and Outages can look at one site, map or device.** A picker beside each page's name
+  chooses what it shows: Everything, or a site, map or device found by name or address (recent ones
+  are kept per browser). A device brings everything below it, in Smokeshow's topology order, or can be
+  viewed on its own. The rest
+  of the page works as before on just those devices, and links take the same place to the
+  other page, Smokeshow, Topologies or the site's own page, which links back. It's in the address (`/outages?view=site:12`, `map:4`, `device:34`, with `&only=1` for a
+  device alone), so it can be bookmarked or sent.
+- The Availability page lists **Sites** as well as maps: each site's uptime, downtime and outages,
+  worst first, with the devices at no site last. **Group by kind** puts them under their kind of
+  site by name, each kind saying how many of its sites had downtime.
+- New API endpoints: `availability/report`, `places`, `places/search` and `places/show`;
+  `GET /api/availability` takes `list=sites`, and every outages endpoint takes `view` and `only`.
+- Topologies (new menu entry, and a button on each site's page): checks recorded parents and links
+  against what the network itself reports, from the MAC tables and LLDP neighbours My Mate already
+  collects. Pick a site, a map, or everything below a device to see it as a tree, a diagram or a list of
+  problems, with what's recorded beside what was found: verified, wrong, incomplete (a port, link
+  or parent missing) or can't be verified, each with the evidence behind it. The recorded parent and the
+  recorded link have a column each. A link doesn't stand in for a parent: a device with the right link
+  and no parent is incomplete ("No parent"). Something is only called
+  wrong once two reads in a row agree, and never because a device is down or behind a switch My Mate
+  can't read. Checking changes nothing. New command `mymate:topology:check`, run
+  every 10 minutes by the scheduler, and a new migration: `topology_reads`.
+  The diagram works like the maps (wheel, drag, double-click and pinch, a minimap, the same keys, `/`
+  to find a device) and shows each device's management IP. Pointing at a device or a line shows a card
+  with the details, readable at any zoom. Right-click a device to open it or its map in a new tab,
+  reach it with Winbox, SSH, HTTP, HTTPS or Trace, or show only it and what's behind it, with a trail
+  back to where you were. The tree and the problems list have the same menu, from a right-click or a
+  button on the row, and can show a device on the diagram. A map's address can now name a device to
+  select: `/maps/{id}?device={id}`.
+  A device with a link that matches and another to the same switch without a port, as an import can
+  leave behind, is still verified but tagged "Extra link", with a button to a map to delete it.
+  The lists of sites and maps count them in a column of their own, which can be sorted.
+  A trunk and its member ports count as one place: a link belongs on the trunk, and one recorded on a
+  member port is incomplete. A device on an MLAG pair is on both switches: either can be its parent,
+  and it should have a link to each. The pair is read from RouterOS, or worked out from LLDP and MAC
+  tables where there's no login (which never makes anything wrong). Trunks show how many of their ports are up,
+  and an MLAG leg that's down is tagged. Where My Mate can't see all of a trunk's members it says so instead of
+  calling a port wrong.
+- Topologies: accept what the check found. Tick devices under Problems (the ones with strong evidence, LLDP
+  or the only MAC on a port, are ticked for you), review every link and parent that would change, and save them
+  together, or accept one device from the panel beside it. Accepting a link also fills in a blank parent,
+  so the two always agree. A corrected link keeps its place and look on
+  maps. Virtual machines found on one port get their host or cluster in one go, and extra links without a
+  port are removed. The review says whose down alerts the new parents hold back. A device that changed
+  while you were looking is skipped, not guessed at. Everything accepted is listed under a new Changes
+  tab and can be undone, per device or all together, until something else changes the same link or parent.
+  Admins only. New migration: `topology_changes`.
+- Topologies: every device named under Problems, in the side panel, the review and Changes comes with its
+  management IP, to match it up with other platforms, and the tree shows each device's own. Device names and
+  "Open device" are links: click one for the device's page, or Ctrl+click or middle-click for a new tab.
+  Clicking the rest of a row opens the side panel. Coming Back finds the page as it was left, ticks included.
+- Topologies: Problems sorts by any column, and can show only some kinds of evidence, such as LLDP. The review
+  then takes only the ticked devices that are shown; the others stay ticked.
+- Topologies: a virtual machine's recorded parent is taken as what it runs on unless it's a router, switch,
+  access point or Internet node, so a cluster's address or a host of unknown type no longer leaves it asking
+  for a host. A router or switch counts too when it has the device on a container port (`veth...`). Virtual
+  machines that run router software are recognized without being polled, and a device that shares its MAC with
+  another, as a cluster's address does, says so. The machine that answers for a cluster's address is still
+  placed, once other virtual machines are recorded on the cluster.
+- Topologies: a search beside the tabs, for the tree, the problems and the changes. Find a device by name, IP
+  or MAC, or everything on a switch or port, with the matches marked. Under Changes it looks through all of
+  them, old and new values and who made them. Press `/` to go to it and Esc to clear it. The diagram keeps its own.
+- Topologies: settle by hand what the check can't. Confirm a record the network can't show, one device or many
+  at once, or say where a device is, which sets its parent (and a link, if you want one) and can be undone
+  under Changes. Mark a wrong or incomplete record as intended when it's meant to differ, or dismiss a device
+  for now, with a note if you like. They move to a new Settled list under Problems, with who did it and a
+  Reopen button, and are counted apart. One comes back when the network shows it somewhere else (two reads in
+  a row) or its record changes. Devices that are down or paused are folded away under "Can't verify", and
+  no longer add to the number on the Problems tab. Admins only. New migration: `topology_marks`.
+- Topologies: the diagram's cards and the side panel show a device's own MAC.
+- Topologies: a port with more than one MAC says whose the others are. The diagram's cards name the first
+  five, and the side panel lists them all, with names, IPs and MACs, split into devices in My Mate and the
+  rest. Copy one MAC, or the whole list ready to paste into a spreadsheet.
+- Paused devices now look paused. A device whose polling is turned off isn't pinged, so the
+  up or down it shows is only the last one seen; until now everywhere but the Devices list drew
+  it as if it were live, so a router paused while down stayed red for good. It now gets a
+  struck-through grey dot wherever a status dot appears, and on maps a dimmed card with no red
+  ring, reading "PAUSED · since 4 Nov · last seen down" in place of its load bar. Hovering the
+  dot says when it was paused and what it last showed; the device panel and page say Paused.
+  My Mate starts recording when a device is paused with this release, so devices paused earlier
+  show no date.
+- The Sites pages show paused devices as paused: a site's device list says Paused with the
+  struck-through dot, and a paused device no longer counts towards a site's down count (on the
+  Sites list, a site's page and the suggested sites). The Sites list shows "+1 paused" beside it.
+- Settings > Geo map has a Paused devices section: show paused devices on the Geo map (off, as
+  before) and on shared wallboards (on, as before, now drawn as paused).
+- Sites page (new menu entry): list, create, edit and delete sites, and put devices at them,
+  which until now only a CSV import could do. Each site has its own page with its details, what
+  it's used for (the geo map, discovery ranges) and its devices, and devices can be added by search,
+  everything behind a device, or an address range. Devices added or taken off by hand are never
+  moved by a later CSV import, nearest-site pass or suggestion. Admins can tick several sites in
+  the list and change their kind at once.
+- The Sites list can be sorted by any of its columns: click a heading, and again to reverse it.
+  Devices and Down start with the most.
+- A site's device list can be searched by name or address and sorted by any of its columns, and
+  admins can tick several devices there to move them to another site, make a new site from them, or
+  take them off the site.
+- Discovery ranges can put devices at a site: choose a site on a scan range (beside its map) and
+  devices added from that range's results are put there. The most specific range with a site
+  wins, so a tower's /24 inside a region's /16 goes to the tower. The Add dialog can pick another
+  site, or none. A range's editor also counts the devices already in it that are at no site and
+  puts them there in one click; devices at another site, or taken off one by hand, stay put. The
+  Sites list and each site's page show the ranges that feed it. A later CSV import can still move
+  a device placed this way. New migration: `subnets.site_id`.
+- Devices without a site: a new tab on the Sites page lists every device at no site, with the
+  router it's behind (or else the address range it's in) and the maps it's on, sortable by any column.
+  Tick devices, or a whole group at once, and put them at a site or make a new site from them. A
+  device whose group is mostly at a site already can be moved there in one click. Devices taken
+  off a site by hand are hidden unless you ask for them.
+- Suggested sites: the Sites page offers groupings My Mate finds on its own (the devices
+  behind each router, then the address range they share) as sites to create, named from the
+  router. Several can be merged into one site, and devices that lean towards an existing site are
+  offered to it. Nothing changes until you create them.
+- Site kinds are now defined in Settings > Sites: add, rename, reorder and remove them (Other, and
+  any kind a site still is, can't be removed). They start as Tower, Cabinet, POP, Office, Data
+  center and Other; existing sites keep their kind. The CSV import accepts a kind's name or key.
+- **Polling load** in Settings > Engine (read-only): the poll and discovery workers running against
+  their limit, jobs waiting and the estimated wait; the shards and how many devices each holds;
+  and, for interface and device-metric polls, recent batch times against the poll interval and how
+  many batches were skipped in the last hour because their shard was still busy. It recommends
+  values for `MYMATE_POLL_SHARDS`, `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` when they
+  need raising, worked out from the last 15 minutes' polling and the database connections free.
+- `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
+  discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
+- Smokeshow shows a paused device as paused: its graph says when it was paused and hatches
+  the time since (nothing was pinged), "worst first" and the other rankings put it last, and the
+  live "now" figure reads paused rather than no reply.
+- Smokeshow has a menu, so there's something to open without setting up a filter: your custom views,
+  quick views (worst right now, internet connections, all routers), every map under its parent, and
+  every site by kind, with a search that also finds devices. Sites and maps list their devices in
+  topology order, each under the one it connects through (from the topology check, else the recorded
+  parent or link), so you can see where trouble starts; devices nothing places come last. Four or more
+  alike devices fold into one graph with their typical latency and the worst loss any of them had,
+  and the arrow beside a device shows only it and what's behind it. Graphs are now thin strips by
+  default, so a whole site nearly fits on a screen: click a name for its full graph, and point at any
+  strip to read every device at that moment. Full graphs and Compact are still there. The map's
+  Smokeshow button opens that map here. Ctrl+click (or middle-click) a device or anything in the
+  menu to open it in a new tab. Worst right now is five lists of up to 30 devices: infrastructure
+  (internet, routers, switches and access points), internet and routers, switches and access points,
+  everything else, and all devices. Smokeshow opens on the one you looked at last.
+- Smokeshow, a new page between Graphs and Tools with Smokeping-style latency graphs. Pick devices
+  by type, map or name (the same filter alert policies use) and each gets a graph of its median
+  latency, coloured by packet loss, over smoke showing how far the readings spread; a moment of
+  loss also gets a faint column and a block on the zero line in its colour, so it's easy to spot
+  (Loss columns turns the columns off). Sort worst
+  first or by latency, jitter or name; look back 6 hours to 90 days; drag across one graph to
+  zoom them all. It's drawn from the ping history My Mate already keeps. Smokeshows are saved in
+  each browser, and a copied link opens the same graphs for someone else. Smokeshow in
+  the map's toolbar (or L, or the map's right-click menu) opens the graphs for that map's devices.
+- The dashboard's Edit selection now picks devices the way alert policies do: by device type,
+  by map (optionally with its sub-maps) and by name, with an Except section to leave some out.
+  New devices that match appear on their own, and a selection is no longer limited to 500
+  devices. It opens as a dialog (a sheet along the bottom on a phone), and the header says what
+  the grid is narrowed to. A saved pick of devices carries over; the selection is still kept in
+  each browser. The device list API (`GET /api/devices`) accepts the same `scope`, as JSON.
+- Trunks (LACP groups, bonds) and their member ports. Discovery now learns which ports belong to
+  which trunk, and a device's Ports tab lists them under it, with how many are up. A trunk that has
+  lost a member shows as degraded, with its speed against what it should be, instead of plain "up".
+  Read over SNMP from ifStackTable or the LAG MIB. A MikroTik only names its trunk members over SNMP
+  while they're up, so add a RouterOS login (a user group with the `api` policy) to see all of them;
+  without one the trunk says "maybe more". Devices polled by a remote agent don't show trunks yet.
+  Trunks that are down and have never been seen up (empty slots a UniFi switch always lists, bonds set
+  up ahead of time) are folded into one "not in use" row; one moves to the list the first time it comes
+  up, and stays there. An "Expand all" / "Collapse all" button opens or closes every trunk at once.
+  With a RouterOS login, a trunk's MLAG id and the port to the pair's other switch are read too.
+  Three new migrations, on `interfaces`.
+- The device form's "RouterOS API credential (for OSPF)" is now "(alongside SNMP)" and says what it's
+  used for: OSPF, trunk members, the looking glass and syslog setup.
+- A Neighbors tab on the device page lists every LLDP / CDP / MNDP neighbour the device reports,
+  including phones, printers and other things that aren't My Mate devices, with our port, their
+  name, address and port, the My Mate device at the far end and whether that cable is already a
+  link or a suggestion. Neighbours keep a first and last seen time, and "Include neighbors no longer
+  seen" shows ones that have gone or moved port, for `MYMATE_NEIGHBOR_HISTORY_DAYS` (30 by default).
+  The tab also lists the MACs each port has learned, with an IP and device where one is known, and
+  the device's ARP cache. It shows when the tables were last read and, when part of a read fails
+  (eg a RouterOS user without permission for the bridge host table), which part and why. Restricted
+  operators don't get the tab.
+- `php artisan mymate:neighbors:report` lists every device whose neighbours are read (SNMP or the
+  RouterOS API, by this server or an agent) with its ping and polling state, when it was last read
+  cleanly, its neighbour, MAC table and ARP counts, any error, and a state (`ok`, `stale`,
+  `failing`, `down`, `never`), then a summary with the errors grouped. `--state` and `--method`
+  filter it, `--json` prints JSON, and `--fail-on=failing` exits 1 for monitoring. `--device`
+  shows one device in full; add `--read-now` to read it on the spot and see each table's result,
+  and `--save` to record that read as the loop would.
+- Availability and Outages treat paused devices as paused. A device paused while it was down
+  used to stay "down now" for good, its open outage growing every day. Now its strip is measured
+  up to the pause and hatched after it, its uptime reads "until paused", it isn't counted as
+  down now (the Down now tiles say how many are paused instead), its outage stops counting at
+  the pause, and it gets the struck-through paused dot.
+- The availability bar on a device's Events tab shows a paused device as paused: green only up
+  to the pause and hatched after it, "up until paused", and "Paused since 4 Nov" in place of
+  "Down now"; an outage running when it was paused stops there.
+- **Outages page, next steps.** Summary tiles above the chart: outages (and how many devices),
+  devices down now, time to recover (median and p90), downtime (with reboots, flagging those never
+  seen down) and the device with the most outages; click one to jump to the matching list. The
+  list now has three views: **Outages** (every column sorts, 100 at a time with Load more; the
+  old 500-row cap is gone), **By device** (one row per device with its uptime strip, outages,
+  downtime, longest, last down and uptime, all sortable) and **Incidents** (a device's outage with
+  the devices under it that went down while it was down, folded together; a device flapping
+  through many lone outages becomes one row). A search box narrows the list views by device name,
+  alias, management address or cause. **CSV** downloads every outage that matches, in the order
+  shown. Clicking a row opens a device panel (a sheet on a phone): the device's uptime, outages
+  and strip over the range, its parent, its outages and reboots, and links to the map, its Events
+  tab and its page. Devices with 5 or more outages in the range are marked as flapping; the
+  threshold is in the settings gear (3, 5, 10 or 20). The list view is remembered and in the URL.
+  New API endpoints: `outages/summary`, `outages/devices`, `outages/incidents` and
+  `outages/export`; `GET /api/outages` takes `per_page`, `offset`, `sort`, `dir` and `q`, returning
+  `meta.total` when paged (without `per_page` it behaves as before).
+- An **Availability** page (`/availability`, in the menu above Outages): every map's uptime at a
+  glance. One lane per map shows the share of its devices down at once over the range (red down,
+  amber parent down), with the map's uptime, downtime, outage count and a dot for devices down now;
+  hover a stretch for who was down. Reboots are dots along the top of each lane, one for each
+  stretch in which any of the map's devices rebooted (as on the map report: only devices polled
+  over SNMP report them); hover one for how many, what they likely were and who. A Reboots switch
+  hides them, remembered per browser. Summary boxes show the network's uptime, maps with downtime,
+  outages (with the reboot count) and devices down now. Sub-maps are either rolled up into the maps above them (open a map
+  to see its sub-maps, then its own devices as the map report's strips) or listed as lanes of their
+  own. A device filter decides which devices count: device-type chips (all on; click to leave one
+  out, "only" to keep just one) and More filters, the alert include / except editor for maps and
+  single devices. Ranges 12h to 90d; sort by worst first, most outages, name or map order; hide maps
+  at 100%. The range, sub-maps view and filter are in the URL and kept per browser. On a phone the
+  lanes are cards and the options move into a Filters sheet. It shows Outages data, so restricted
+  operators need the Outages grant, and see only their own maps and devices.
+- An availability report for every device on a map: **Availability** in the map's toolbar (or
+  A, or the map's right-click menu) opens `/maps/{id}-{name}/availability`. Each device gets a
+  strip on one shared time axis (up, down, parent down, maintenance), with its uptime, downtime
+  and outage count; hover a down stretch for the outage, click to open that device's Events tab
+  at the same range. Summary boxes show the map's uptime (the average of its devices, and the
+  share of time when every device was up), devices with downtime, outages and devices down now.
+  Ranges 12h to 90d; include sub-maps (off by default); filter by type; hide devices at 100%;
+  sort by worst uptime, most outages, name, management address (numerically), type, or by
+  sub-map. "Parent down" is worked out from the device's parent chain; maintenance windows are
+  left out of the uptime; devices that aren't monitored are greyed out. On a phone the devices
+  are cards, a tap opens their outages, and the filters move into a sheet. It shows Outages data,
+  so restricted operators need the Outages grant as well as the map. Reboots show as dots on
+  each strip, with a hint on hover (during maintenance, during or just after an outage so likely
+  power, or no outage recorded); when the poller missed a reboot, a hollow "last boot" dot is
+  worked out from the device's uptime. A "Most reboots" sort puts the busiest rebooters first.
+- The device page's Events tab has an availability strip: one bar across the chosen range, green
+  while the device was up and red while it was down, with markers above it for alerts firing,
+  config changes, upgrades and reboots, and the uptime for the range ("98.62% up, 2 outages, 2h
+  19m down"). Hover a marker or an outage for its details (tap on a phone). Ranges are 12h, 24h,
+  7d (the default), 30d and 90d, and the event list below now covers the same range. Uptime counts
+  from when the device was added if that's inside the range. On phones the uptime sits under the
+  legend instead of beside the bar. Icons in the event list now wear their marker's colour
+  (alerts amber, config changes blue, upgrades pink, reboots green). A Strip / Lanes toggle
+  redraws the chart as one lane per event type, with outages and alerts as bars from start to
+  end; a type switched off in the list's filters keeps its lane, hatched. New endpoint
+  `GET /api/devices/{device}/availability`, and `GET /api/devices/{device}/events` takes an
+  optional `range`.
+- The Outages page's chart has a Lanes view (View: Histogram / Lanes, remembered per browser). Each
+  map branch or device type (whichever Colour by picks) gets a lane showing how many of its devices
+  were down at each moment, in slices of a quarter of a histogram bar (15 minutes over 24 hours),
+  so long outages stand apart from blips and a cascade reads across the lanes at once. Each lane is
+  scaled to its own peak ("peak 14 of 140"). Hover a slice for how many were down and which; click a
+  stretch, or drag across a lane, to list that group's outages that were down during it. New
+  endpoint `GET /api/outages/lanes`, and `GET /api/outages` takes `overlap=1` with `from` / `to` to
+  list outages down at any point in the window rather than only those that started in it.
+  In Lanes, Colour by has a third choice, **Kind**: Down, Parent down (a device up its parent
+  chain was down too, worked out as on the map availability report) and Maintenance (inside a
+  maintenance window covering the device), so a cascade reads as a few devices down and then many
+  parent down. The map and type lanes' tooltips say how many of those down were parent down.
+  `GET /api/outages/lanes` takes `group_by=kind`.
+  Click a lane's name to open it into its devices: the 8 with the most downtime, each a thin bar on
+  the same time axis split into down, parent down and maintenance, with its total downtime. A
+  device's name opens its Events tab at the nearest range, and "and N more" lists the whole lane.
+  New endpoint `GET /api/outages/lanes/devices` (`lane` = a lane's key).
+- Reboots on the Outages chart (a **Reboots** toggle in its header, on by default, remembered per
+  browser). The header counts them ("14 reboots, 4 not seen down"); the histogram gets a strip
+  under the bars with each bar's reboots; each lane gets a row of dots along its top, amber when
+  no outage explains the reboot (it came back within the ping interval). Hover for which devices;
+  click a dot to open the device's Events tab, or to list that slice when several rebooted. An
+  opened lane's devices show each reboot above their bar, with a hollow dot for the last boot
+  worked out from uptime. In Kind, a reboot sits over the lane of what the device was doing then,
+  and a "Rebooted, not seen down" lane collects the rest. Only devices polled over SNMP report
+  reboots. The histogram, lanes and lane devices responses gain `reboots` fields.
+- **Hide long-term down** on the Outages page (on by default): devices that were down for the
+  whole range and went down more than a day ago leave the list and the chart, so weeks-dead
+  devices stop crowding out what's happening now and the lanes scale to real changes. A line above
+  the list says how many were hidden, with "show them" to list only those. How long counts as
+  long-term (2 hours to a week) is in the gear, and Clear's defaults can include it. The nav
+  badge is unchanged. `GET /api/outages` (and the histogram and lanes) take `long_down=hide|only`
+  and `long_down_after` seconds; new `GET /api/outages/long-down` counts the hidden devices.
+- Coloured by type, the Outages chart lists device types in network order: Internet, Router,
+  Switch, Access point, Server, Unknown (it was biggest first), in the legend, the stacks and the
+  lanes. Maps are still listed biggest first.
+
+### Changed
+- A map's availability report is now the Availability page looking at that map. Its old address
+  (`/maps/12-name/availability`) still opens it. The Outages list view in the address is now `list`
+  (`?list=incidents`); links with the old `?view=incidents` still work.
+- Looking at one map no longer starts with the device filter you last used: it shows the whole map,
+  with "Use it here" to turn your usual filter on. Opening a link that carries a filter no longer
+  replaces your own saved one.
+- Interface re-discovery is spread across the discover interval instead of running for every
+  device at once, and it runs, with the neighbour and MAC table reads that follow it, on its own
+  `discover` queue and workers. Before, every 10 minutes the whole fleet's discovery held the poll
+  queue up for a minute or two, and every device missed its polls: the regular gaps in short-range
+  graphs. **Restart Horizon after upgrading** so the new discovery workers start; until then
+  discovery jobs wait in their queue.
+- Port, device metric, CPU, storage and sensor samples are stamped with when each device was read,
+  not when its batch started, so a device's samples are evenly spaced and a gap on a graph is a
+  poll that really was missed.
+- Devices that are slow to list their MAC addresses (over 5 seconds for the bridge table and ARP
+  cache, e.g. larger UniFi switches) have those tables read once an hour instead of at every
+  discovery, so their SNMP agent is free to answer polls. LLDP and CDP neighbours are still read
+  every time, and "Discover now" always reads everything. `MYMATE_NEIGHBORS_SLOW_SECONDS` and
+  `MYMATE_NEIGHBORS_SLOW_INTERVAL` change the limits. Link suggestions accept MAC entries up to 90
+  minutes old by default, up from an hour, to allow for it. Devices behind a remote agent are
+  read as before.
+- The Availability page and a map's availability report now fill the window, like Outages, rather than
+  stopping at 1400px. Their name column has a fixed width, so long map or device names (a sub-map's
+  full path in the Separate view) are cut off with "…" (hover for the whole name) instead of
+  squeezing the charts.
+- The Availability page and a map's availability report now share one set of controls, laid out
+  the same way: range and a Clear button in the header; device-type chips and More filters, then
+  Sub-maps, Reboots, Hide 100% uptime and Sort in one row; the legend and notes above the table.
+  The range, device filter, Reboots and Hide 100% uptime carry between the two pages (opening a
+  map's report from the Availability page takes them along), and the report remembers its range.
+  The report gains the full device filter (in place of its type dropdown), a Reboots switch and a
+  breadcrumb back to the Availability page; its sub-maps are Off, Included (now the default) or
+  Grouped, which replaces the "By sub-map" sort. The Availability page can sort by most reboots,
+  and an opened map's devices follow the page's sort. Reboot dots sit along the top edge of every
+  strip on both pages.
+- A **6h** range on the Availability page, map availability reports and a device's Events tab
+  (5-minute slices).
+- The Outages page now uses the Availability pages' controls and layout: range pills, Clear and the
+  settings gear in the header; device-type chips and More filters, then All / Ongoing / Resolved,
+  short outages, Hide long-term down and Reboots in one row; the legend and notes above the chart.
+  The full device filter replaces the map, Include sub-maps and device-type dropdowns, and is shared
+  with the Availability pages (so is the Reboots switch); a saved map or type filter carries over.
+  With one map in the filter the chart still groups by its sub-maps. Ranges are 1h, 2h, 4h, 6h,
+  12h, 24h, 7d, 30d, 90d and 6mo: 1 week, 1 month and 3 months are now 7d, 30d and 90d, and the
+  2-week and 2-month ranges are gone (a saved one moves to the next longer range). The range, state
+  and device filter are in the URL. Reboots are green everywhere, as on the Availability pages
+  ("not seen down" is still said on hover and in the header), and on the Lanes view the dots sit on
+  each lane's top edge instead of in a band above it. On a phone the options move into a Filters
+  sheet. The outage API takes the same `scope` filter as the Availability API; the old range names
+  still work.
+
+### Fixed
+- A device that reports a packet counter too large to be real no longer fails every poll with a
+  `TypeError` and goes without port data (seen on UniFi U7-LR access points). The bad counter is
+  ignored and the rest of the device polls normally.
+- UniFi switches: MAC addresses on some VLANs were missing from the switch's MAC table, so link
+  suggestions couldn't place the devices behind them. These switches leave whole VLANs out when
+  their per-VLAN table is read; My Mate now reads their plain table, which is complete but doesn't
+  say which VLAN a MAC is on. Devices behind a remote agent get this once the agent is upgraded.
+- Escape in a dialog closes just the dialog: one opened from a panel (such as the Outages
+  settings) used to close the panel behind it too.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

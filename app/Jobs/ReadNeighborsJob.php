@@ -26,9 +26,13 @@ class ReadNeighborsJob implements ShouldQueue
 
     public int $timeout;
 
-    public function __construct(public int $deviceId)
+    /** A routine pass rather than someone asking. Not promoted, so a job queued before an upgrade has it too. */
+    public bool $scheduled = false;
+
+    public function __construct(public int $deviceId, bool $scheduled = false)
     {
-        $this->onQueue('poll');
+        $this->scheduled = $scheduled;
+        $this->onQueue('discover'); // its own pool, so it never holds up the polls (config/horizon.php)
         $this->timeout = self::timeoutSeconds();
     }
 
@@ -46,7 +50,7 @@ class ReadNeighborsJob implements ShouldQueue
         if ($device === null || $device->agent_id !== null) {
             return; // gone, or moved behind an agent since discovery queued this
         }
-        $record($device, $read($device));
+        $record($device, $read($device, $this->scheduled));
     }
 
     /** @return array<int, object> */

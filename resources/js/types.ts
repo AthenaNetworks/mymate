@@ -76,6 +76,9 @@ export interface Device {
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
     monitored: boolean; // false = polling paused (no throughput/metrics collected)
+    /** Drawn as paused: polling is off, so `status` is the last reading, frozen. Older servers leave it out. */
+    paused?: boolean;
+    paused_at?: string | null; // when it was paused; null if live or paused before this was recorded
     status: DeviceStatus;
     last_change: string | null;
     map_x: number;
@@ -90,7 +93,7 @@ export interface Device {
     // Site placement: assigning a site places the device at it without copying coordinates.
     site_id: number | null;
     site_name: string | null;
-    site_source: 'manual' | 'import' | 'nearest' | null;
+    site_source: 'manual' | 'suggested' | 'import' | 'nearest' | 'discovery' | null;
     // Effective coords for the geo map (GitHub #21): own, else the site's, else inherited from
     // the uplink parent.
     geo_latitude: number | null;
@@ -98,7 +101,7 @@ export interface Device {
     geo_inherited: boolean;
     credential_id: number | null;
     ssh_credential_id: number | null; // dedicated SSH cred for backups (separate from poll cred)
-    routeros_credential_id: number | null; // optional RouterOS-API cred for OSPF reads on SNMP devices
+    routeros_credential_id: number | null; // optional RouterOS-API cred beside SNMP (OSPF, trunk members, looking glass, syslog setup)
     agent_id: number | null;
     // NOC-console metadata.
     device_type: DeviceType;
@@ -263,6 +266,14 @@ export interface NetworkInterface {
     errors_out?: number | null;
     discards_in?: number | null;
     discards_out?: number | null;
+    // Trunks (LACP groups, bonds): whether this is one, whether its member list can be trusted to
+    // include members that are down, and the trunk this port is in.
+    is_aggregate?: boolean;
+    members_complete?: boolean | null;
+    aggregate_interface_id?: number | null;
+    trunk_seen_up_at?: string | null; // when a trunk was first seen up, null = never
+    mlag_id?: number | null; // MLAG: shared with the trunk's other half, on the pair's other switch
+    mlag_peer_port?: boolean; // MLAG: this port leads to the pair's other switch
 }
 
 export interface Link {
@@ -781,7 +792,7 @@ export interface Outage {
 }
 
 /** Outages page time ranges (App\Support\OutageWindow::RANGES). */
-export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '1w' | '2w' | '1mo' | '2mo' | '3mo' | '6mo';
+export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '7d' | '30d' | '90d' | '6mo';
 
 /** A histogram segment: a map branch, a device type, "other" or "none" (not on a map). */
 export interface OutageHistogramGroup {
@@ -799,8 +810,62 @@ export interface OutageHistogram {
     to: string;
     bucket_s: number;
     groups: OutageHistogramGroup[];
+    // Recorded reboots in the range (devices the map and type filters let in); silent = no outage explains it.
+    reboots?: OutageRebootTotals;
     // Distinct devices that went down in each bar; counts by group key (each device in one group).
-    buckets: { start: string; end: string; total: number; counts: Record<string, number> }[];
+    // reboots / reboots_silent: reboots in the bar (absent from an older server).
+    buckets: { start: string; end: string; total: number; counts: Record<string, number>; reboots?: number; reboots_silent?: number }[];
+}
+
+export interface OutageRebootTotals {
+    total: number;
+    silent: number;
+}
+
+/** What a reboot most likely was: planned, part of an outage, or never seen down. */
+export type RebootHint = 'maintenance' | 'outage' | 'silent';
+
+/** A lane of the Outages page's Lanes view: a histogram group, with devices down per slice. */
+export interface OutageLane extends OutageHistogramGroup {
+    // `devices`: distinct devices down at any point in the range
+    // set on the Kind lanes; 'rebooted' = reboots no downtime explains (drawn as reboots only)
+    kind: 'down' | 'parent' | 'maintenance' | 'rebooted' | null;
+    size: number; // devices in the group (within the page's map and type filters)
+    peak: number; // the most down in one slice
+    // sparse; sample = a few device ids, by name; parent = how many of them were parent down
+    cells: [slice: number, down: number, sample: number[], parent: number][];
+    // sparse: reboots of the group's devices per slice, how many were silent, and a few of the
+    // devices (ids, by name; names in `names`)
+    reboots?: [slice: number, reboots: number, silent: number, sample: number[]][];
+}
+
+/** An opened lane's devices: the ones with the most downtime, each split by kind. */
+export interface OutageLaneDevices {
+    lane: string;
+    total: number; // devices in the lane; more than listed when it's busy
+    devices: {
+        id: number;
+        name: string;
+        alias: string | null;
+        device_type: DeviceType | null;
+        down_s: number; // in the range (for a Kind lane, in that kind)
+        segments: [start: string, end: string, kind: 'down' | 'parent' | 'maintenance'][];
+        // estimated: worked out from the last uptime reading (approximate; never counted)
+        reboots?: [at: string, hint: RebootHint, estimated: boolean][];
+    }[];
+}
+
+export interface OutageLanes {
+    range: OutageRange;
+    group_by: 'map' | 'type' | 'kind';
+    from: string;
+    to: string;
+    now: string;
+    bucket_s: number; // a histogram bar; each is split into 4 slices
+    edges: string[]; // slice boundaries, one more than the slices
+    lanes: OutageLane[];
+    reboots?: OutageRebootTotals;
+    names: Record<string, string>; // device id -> name, for the ids in the samples
 }
 
 // Live throughput event (App\Events\InterfaceUtilUpdated) - coalesced across devices.
@@ -966,6 +1031,7 @@ export interface Subnet {
     scan_found: number | null;
     agent_id: number | null; // scanned by a remote agent when set, else centrally
     map_id: number | null; // devices added from this range go on this map; null = the default map
+    site_id: number | null; // ...and are put at this site; null = none
     placement: SubnetPlacement; // which edge of that map they're lined up along
     placement_fill: SubnetFill; // fill gaps in that edge's column/row, or start a new one
 }
@@ -981,6 +1047,7 @@ export interface DiscoveryCandidate {
     agent: { id: number; name: string | null } | null; // agent whose sweep found it; null = central
     target_map?: { id: number; name: string } | null; // where Add puts it (its subnet's map, else the default)
     target_placement?: { placement: SubnetPlacement; placement_fill: SubnetFill } | null; // the Add dialog's starting choice
+    target_site?: { id: number; name: string } | null; // the site Add puts it at (its most specific range with one), else none
     status: DiscoveryStatus;
     sysname: string | null;
     detected_method: PollMethod | null;

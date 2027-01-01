@@ -174,8 +174,8 @@ class OutageHistogramTest extends TestCase
         $this->assertSame(['2026-11-17T06:00:00Z', 1], [$h['buckets'][11]['start'], $h['buckets'][11]['total']]);
         $this->assertSame(3, array_sum(array_column($h['buckets'], 'total')));
 
-        // Groups carry the label and devices over the whole range, biggest first (ties by name).
-        $this->assertSame([['type:ap', 'Access point', 1, 'ap'], ['type:router', 'Router', 1, 'router']],
+        // Groups carry the label and devices over the whole range, types in network order.
+        $this->assertSame([['type:router', 'Router', 1, 'router'], ['type:ap', 'Access point', 1, 'ap']],
             array_map(fn ($g) => [$g['key'], $g['label'], $g['devices'], $g['type']], $h['groups']));
 
         // Hiding short outages drops the flapping AP altogether.
@@ -227,6 +227,26 @@ class OutageHistogramTest extends TestCase
         $only = $this->histogram("range=24h&group_by=map&map_id={$jobs->id}&submaps=0");
         $this->assertSame(["map:{$jobs->id}" => 1], $only['buckets'][23]['counts']);
         $this->assertSame('Jobsites', $only['groups'][0]['label']);
+    }
+
+    public function test_device_types_come_in_network_order_whatever_their_counts(): void
+    {
+        $this->actingAsUser();
+        // More of the later types, so counts alone would put them first.
+        $counts = ['unknown' => 6, 'server' => 5, 'ap' => 4, 'switch' => 3, 'router' => 2, 'internet' => 1];
+        foreach ($counts as $type => $n) {
+            foreach (range(1, $n) as $_) {
+                $this->down(Device::factory()->create(['device_type' => DeviceType::from($type)]), '2026-11-17 18:10:00');
+            }
+        }
+
+        $expected = ['type:internet', 'type:router', 'type:switch', 'type:ap', 'type:server', 'type:unknown'];
+        $this->assertSame($expected, array_column($this->histogram('range=24h&group_by=type')['groups'], 'key'));
+        $lanes = $this->getJson('/api/outages/lanes?tz='.urlencode(self::TZ).'&range=24h&group_by=type')->assertOk()->json('data.lanes');
+        $this->assertSame($expected, array_column($lanes, 'key'));
+
+        // Maps stay biggest first.
+        $this->assertSame(['none'], array_column($this->histogram('range=24h&group_by=map')['groups'], 'key'));
     }
 
     public function test_past_seven_groups_the_smallest_are_summed_as_other(): void

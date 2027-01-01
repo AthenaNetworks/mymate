@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { isWall } from './wall';
+import { isFleetWide } from './scope';
+import type { AlertScope } from '../types';
 
 /**
  * Tiny dependency-free shell store (same pattern as lib/toast.ts) for the NOC
@@ -7,7 +9,7 @@ import { isWall } from './wall';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import';
+export type View = 'map' | 'availability' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'smokeshow' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import' | 'sites' | 'topologies';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -67,9 +69,9 @@ type ShellState = {
     mapToolsOrphansOnly: boolean; // map tools device list: only devices on no map at all
     deviceInspectorCollapsed: boolean; // device inspector folded to a slim rail on the right (lg+ only)
     // Dashboard: which devices the card grid shows + the auto-page interval.
-    // `dashboardAll` is a mode flag (not a frozen id list) so new devices auto-appear.
-    dashboardAll: boolean;
-    dashboardIds: number[];
+    // An include / exclude scope, as alert policies use (lib/scope); null = every device, so
+    // new devices appear on their own.
+    dashboardScope: AlertScope | null;
     dashboardCycleS: number;
 };
 
@@ -85,14 +87,18 @@ const VIEW_TO_PATH: Record<View, string> = {
     device: '/devices', // the real path carries the id, see DEVICE_PAGE
     discovery: '/discovery',
     graphs: '/graphs',
+    smokeshow: '/smokeshow',
     tools: '/tools',
     outages: '/outages',
+    availability: '/availability',
     syslog: '/syslog',
     alerts: '/alerts',
     upgrades: '/upgrades',
     backups: '/backups',
     settings: '/settings',
     import: '/import',
+    sites: '/sites', // also /sites/suggested, /sites/unsited and /sites/{id}, see SITES_PAGE
+    topologies: '/topologies', // also /topologies/site/{id}, /map/{id} and /device/{id}, see TOPOLOGY_PAGE
 };
 
 // The full device page (/devices/{id}, /devices/{id}/ports/{ifId}) carries ids in its path,
@@ -104,6 +110,14 @@ const DEVICE_PAGE = /^\/devices\/\d+(\/ports\/\d+)?$/;
 // old links still open it.
 const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 
+// The Sites page's sub-pages: the suggestions, devices without a site, and one site's page.
+const SITES_PAGE = /^\/sites\/(suggested|unsited|\d+)$/;
+// The Topologies page checking one site, one map, or everything below a device.
+const TOPOLOGY_PAGE = /^\/topologies\/(site|map|device)\/\d+$/;
+// The older address of a map's availability report, /maps/{id}-{slug}/availability: now the
+// Availability page looking at that map (adoptOldReportPath).
+const MAP_AVAILABILITY = /^\/maps\/(\d+)(?:-[^/]*)?\/availability$/;
+
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
 }
@@ -112,6 +126,8 @@ function pathToView(pathname: string): View {
     const p = normalisePath(pathname);
     if (DEVICE_PAGE.test(p)) return 'device';
     if (MAP_PAGE.test(p)) return 'map';
+    if (SITES_PAGE.test(p)) return 'sites';
+    if (TOPOLOGY_PAGE.test(p)) return 'topologies';
     return (Object.keys(VIEW_TO_PATH) as View[]).find((v) => VIEW_TO_PATH[v] === p) ?? 'map';
 }
 
@@ -120,6 +136,20 @@ export function mapIdFromPath(pathname: string): number | null {
     const m = normalisePath(pathname).match(MAP_PAGE);
     const id = m ? Number(m[1]) : NaN;
     return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** What an older map report's address is now, with its query kept: "/availability?view=map:12&range=24h". */
+export function reportAddress(pathname: string, search: string): string | null {
+    const m = normalisePath(pathname).match(MAP_AVAILABILITY);
+    if (!m) return null;
+    const rest = search.replace(/^\?/, '');
+    return `/availability?view=map:${Number(m[1])}${rest ? `&${rest}` : ''}`;
+}
+
+/** Put a map report's older address right before anything reads it. */
+function adoptOldReportPath(): void {
+    const now = reportAddress(window.location.pathname, window.location.search);
+    if (now !== null) window.history.replaceState({}, '', now);
 }
 
 /** A map's name as a URL slug: "Core Network (Syd)" -> "core-network-syd". May be empty. */
@@ -141,10 +171,19 @@ export function mapPath(id: number | null, name?: string): string {
     return slug ? `/maps/${id}-${slug}` : `/maps/${id}`;
 }
 
+if (typeof window !== 'undefined') adoptOldReportPath();
+
 // Derive the initial view from the URL at module load (before first render -> no flash).
 const initialView: View = typeof window !== 'undefined' ? pathToView(window.location.pathname) : 'map';
 // A map named in the URL wins over the one remembered in this browser.
 const initialMapId: number | null = typeof window !== 'undefined' ? mapIdFromPath(window.location.pathname) : null;
+
+/** A device a /maps/{id}?device={id} link asked to have selected, taken by lib/mapFocus. The query is dropped once read. */
+export const initialMapDevice: { mapId: number; deviceId: number } | null = (() => {
+    if (initialMapId === null) return null;
+    const id = new URLSearchParams(window.location.search).get('device') ?? '';
+    return /^\d+$/.test(id) ? { mapId: initialMapId, deviceId: Number(id) } : null;
+})();
 
 // The last map a URL asked for (a bookmark, a pasted link, Back/Forward) that hasn't been checked
 // against the map list yet. useMapRoute reports it if it's gone or not visible to this user - as
@@ -184,8 +223,7 @@ type Persisted = Pick<
     | 'navCollapsed'
     | 'mapToolsOrphansOnly'
     | 'deviceInspectorCollapsed'
-    | 'dashboardAll'
-    | 'dashboardIds'
+    | 'dashboardScope'
     | 'dashboardCycleS'
 >;
 
@@ -199,6 +237,18 @@ function loadPersisted(): Partial<Persisted> {
     }
 }
 const saved = loadPersisted();
+
+/**
+ * The dashboard's saved selection. Before it was a scope it was "All devices" on or off plus a
+ * list of ticked ids: a saved pick of devices becomes a scope listing them, so the screen keeps
+ * showing the same devices. (Off with nothing ticked showed nothing; it now shows every device.)
+ */
+function initialDashboardScope(): AlertScope | null {
+    if (saved.dashboardScope !== undefined) return saved.dashboardScope;
+    const legacy = saved as { dashboardAll?: boolean; dashboardIds?: number[] };
+    const ids = Array.isArray(legacy.dashboardIds) ? legacy.dashboardIds.filter((id) => Number.isInteger(id)) : [];
+    return legacy.dashboardAll === false && ids.length > 0 ? { type: 'combination', include: { device_ids: ids }, exclude: {} } : null;
+}
 
 /** Whole px within bounds; anything unusable (NaN, a hand-edited string) falls back to the default. */
 export function clampGridSize(n: unknown): number {
@@ -230,8 +280,7 @@ let state: ShellState = {
     navCollapsed: saved.navCollapsed ?? false,
     mapToolsOrphansOnly: saved.mapToolsOrphansOnly ?? false,
     deviceInspectorCollapsed: saved.deviceInspectorCollapsed ?? false,
-    dashboardAll: saved.dashboardAll ?? true,
-    dashboardIds: saved.dashboardIds ?? [],
+    dashboardScope: initialDashboardScope(),
     dashboardCycleS: saved.dashboardCycleS ?? 10,
 };
 const listeners = new Set<() => void>();
@@ -241,13 +290,13 @@ function persist(): void {
     try {
         const {
             selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+            mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardScope, dashboardCycleS,
         } = state;
         window.localStorage.setItem(
             STORAGE_KEY,
             JSON.stringify({
                 selectedDeviceId, activeMapId, chartModeById, ifaceFilterById, tileMetricById, edgeStyle, edgeAttach, ospfCostSize, ospfCostColor, layoutKind, wallboard, mapToolsCollapsed, mapToolsOrphansOnly, navCollapsed, deviceInspectorCollapsed,
-                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardAll, dashboardIds, dashboardCycleS,
+                mapGrid, mapGridSize, mapGridColorDark, mapGridColorLight, mapPortals, dashboardScope, dashboardCycleS,
             }),
         );
     } catch {
@@ -284,6 +333,7 @@ function applyView(view: View, opts: { push: boolean }): void {
  * map a /maps/{id} path names. Never pushes history, so there's no push/pop loop.
  */
 function syncFromLocation(): void {
+    adoptOldReportPath();
     const mapId = mapIdFromPath(window.location.pathname);
     if (mapId !== null) requestedMapId = mapId;
     if (mapId !== null && state.activeMapId !== mapId) {
@@ -294,6 +344,11 @@ function syncFromLocation(): void {
 }
 
 export function setView(view: View): void {
+    // Already there, looking at one place: the menu item goes back to everything.
+    if (state.view === view && KEEPS_PLACE.has(view) && new URLSearchParams(window.location.search).has('view')) {
+        navigateTo(VIEW_TO_PATH[view]);
+        return;
+    }
     applyView(view, { push: true });
 }
 
@@ -580,28 +635,15 @@ export function useMapToolsOrphansOnly(): boolean {
     return useSyncExternalStore(subscribe, () => state.mapToolsOrphansOnly);
 }
 
-// Dashboard selection + cadence. Persisted per browser. `dashboardAll`
-// is a mode flag so newly-added devices appear automatically; `dashboardIds` is the
-// explicit pick used when it\'s off (reconciled against the live list in the view).
-export function setDashboardAll(on: boolean): void {
-    if (state.dashboardAll === on) return;
-    state = { ...state, dashboardAll: on };
+// Dashboard selection + cadence. Persisted per browser (a shared, server-stored selection is
+// planned). The selection is a targeting scope; covering every device is stored as null.
+export function setDashboardScope(scope: AlertScope | null): void {
+    state = { ...state, dashboardScope: scope && !isFleetWide(scope) ? scope : null };
     emit();
 }
 
-export function useDashboardAll(): boolean {
-    return useSyncExternalStore(subscribe, () => state.dashboardAll);
-}
-
-export function toggleDashboardId(id: number): void {
-    const has = state.dashboardIds.includes(id);
-    const dashboardIds = has ? state.dashboardIds.filter((d) => d !== id) : [...state.dashboardIds, id];
-    state = { ...state, dashboardIds };
-    emit();
-}
-
-export function useDashboardIds(): number[] {
-    return useSyncExternalStore(subscribe, () => state.dashboardIds);
+export function useDashboardScope(): AlertScope | null {
+    return useSyncExternalStore(subscribe, () => state.dashboardScope);
 }
 
 export function setDashboardCycleS(seconds: number): void {
@@ -615,6 +657,12 @@ export function useDashboardCycleS(): number {
     return useSyncExternalStore(subscribe, () => state.dashboardCycleS);
 }
 
+/** Views that can look at one place (?view=site:12). */
+const KEEPS_PLACE: ReadonlySet<View> = new Set<View>(['availability', 'outages']);
+
+/** Views whose page state lives in the query, kept when the start-up URL is tidied. */
+const KEEPS_QUERY: ReadonlySet<View> = new Set<View>(['graphs', 'smokeshow', 'availability', 'outages']);
+
 // Keep the store in sync with browser Back/Forward, and normalise the initial URL.
 // Registered at module scope (runs once on import) - not a React effect, so StrictMode
 // can\'t double-register and there\'s no listener to clean up.
@@ -622,12 +670,17 @@ if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
-    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
+    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view,
+    // and so do the Availability and Outages pages (?range=, ?state=, ?scope=, ?view=, ...).
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
             ? mapPath(state.activeMapId)
-            : VIEW_TO_PATH[state.view] + (state.view === 'graphs' ? window.location.search : '');
+            : state.view === 'sites'
+              ? window.location.pathname // keeps /sites/suggested and /sites/{id}
+              : state.view === 'topologies'
+                ? window.location.pathname + window.location.search // which site, map or device, and ?view=
+                : VIEW_TO_PATH[state.view] + (KEEPS_QUERY.has(state.view) ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }

@@ -222,7 +222,7 @@ export function BulkEditDevicesDialog({ deviceIds, onClose, onSaved }: { deviceI
                             </select>
                         </Row>
 
-                        <Row title="RouterOS API credential (OSPF)" current={summarize(devices, count, (d) => d.routeros_credential_id, credName)} changed={rosCred !== KEEP}>
+                        <Row title="RouterOS API credential (alongside SNMP)" current={summarize(devices, count, (d) => d.routeros_credential_id, credName)} changed={rosCred !== KEEP}>
                             <select value={rosCred} onChange={(e) => setRosCred(e.target.value)} className={field}>
                                 <option value={KEEP}>Leave as is</option>
                                 <option value="">None</option>

@@ -16,6 +16,8 @@ final readonly class DevicePollResult
      * @param  array<int, array<string, mixed>>  $history  interface_id => extra history columns for
      *                                                     this tick (port rates, oper_up). Kept out of
      *                                                     the frames so the live broadcast stays small.
+     * @param  string|null  $polledAt  when this device was read ('Y-m-d H:i:s'), the time its history
+     *                                 samples carry. Null = the caller's batch time.
      */
     public function __construct(
         public int $deviceId,
@@ -23,6 +25,7 @@ final readonly class DevicePollResult
         public array $upsertRows,
         public array $frames,
         public array $history = [],
+        public ?string $polledAt = null,
     ) {}
 
     /** The per-device broadcast payload (one entry in a coalesced util event). */

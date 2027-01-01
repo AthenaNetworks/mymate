@@ -64,4 +64,16 @@ class DeviceHierarchy
 
         return $cache;
     }
+
+    /**
+     * A device and every device below it, among those this viewer can see (the Device visibility
+     * scope), nearest first: in topology order, as Smokeshow shows it, so links and what the
+     * network reports count where no parent is recorded.
+     *
+     * @return list<int>
+     */
+    public static function below(int $root): array
+    {
+        return SmokeTree::build()->below($root, Device::query()->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all());
+    }
 }

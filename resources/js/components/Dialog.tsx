@@ -8,14 +8,29 @@ import { X } from '@phosphor-icons/react';
  * (backdrop blur - floating glass card - emerald primary). Escape and the backdrop
  * both dismiss; Enter submits the prompt.
  */
-export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNode; title: string; onClose: () => void; children: ReactNode }) {
-    // Escape closes, regardless of focus.
+export function ModalShell({
+    icon,
+    title,
+    onClose,
+    children,
+    width = 'max-w-sm',
+}: {
+    icon?: ReactNode;
+    title: string;
+    onClose: () => void;
+    children: ReactNode;
+    width?: string; // a Tailwind max-width class; most dialogs are small
+}) {
+    // Escape closes, regardless of focus - only this dialog: it's caught on the way down and goes no
+    // further, so a panel or menu underneath with its own Escape handler stays open.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            onClose();
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
     }, [onClose]);
 
     // Portal to <body>: the device inspector pane is a transform/backdrop-filter ancestor, which
@@ -27,7 +42,7 @@ export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNod
             {/* Backdrop - a fixed element, so glass blur is allowed here (never on the canvas). */}
             <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-            <div className="animate-rise relative w-full max-w-sm rounded-[1.5rem] bg-white/[0.05] p-1 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
+            <div role="dialog" aria-modal="true" aria-label={title} className={`animate-rise relative w-full ${width} rounded-[1.5rem] bg-white/[0.05] p-1 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/10`}>
                 <div className="max-h-[85vh] overflow-y-auto rounded-[calc(1.5rem-0.25rem)] bg-surface p-6 ring-1 ring-white/10">
                     <header className="mb-4 flex items-start justify-between">
                         <div className="flex items-center gap-3">
@@ -40,6 +55,7 @@ export function ModalShell({ icon, title, onClose, children }: { icon?: ReactNod
                         </div>
                         <button
                             onClick={onClose}
+                            aria-label="Close"
                             className="rounded-lg p-1 text-white/40 transition-colors duration-300 ease-fluid hover:bg-white/5 hover:text-white/80"
                         >
                             <X weight="bold" className="h-4 w-4" />

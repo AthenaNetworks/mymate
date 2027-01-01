@@ -14,8 +14,10 @@ import { DevicesView } from '../devices/components/DevicesView';
 import { DevicePage } from '../device-page/components/DevicePage';
 import { DiscoveryView } from '../discovery/components/DiscoveryView';
 import { GraphsView } from '../graphs/components/GraphsView';
+import { SmokeshowView } from '../smokeshow/components/SmokeshowView';
 import { ToolsView } from '../tools/components/ToolsView';
 import { OutagesView } from '../outages/components/OutagesView';
+import { AvailabilityView } from '../availability/components/AvailabilityView';
 import { SyslogView } from '../syslog/components/SyslogView';
 import { useOutages } from '../outages/api/getOutages';
 import { useFiringAlerts } from '../alerts/api/alertEvents';
@@ -25,6 +27,8 @@ import { AlertsView } from '../alerts/components/AlertsView';
 import { UpgradesView } from '../upgrades/components/UpgradesView';
 import { BackupsView } from '../backups/components/BackupsView';
 import { ImportView } from '../import/components/ImportView';
+import { SitesView } from '../sites/components/SitesView';
+import { TopologiesView } from '../topologies/components/TopologiesView';
 import { useMapRoute } from '../maps/lib/useMapRoute';
 
 /**
@@ -71,8 +75,8 @@ export function AppShell() {
 
     // A bookmarked /outages (or the grant taken away meanwhile) lands on the map instead.
     useEffect(() => {
-        if (view === 'outages' && me && !canViewOutages) setView('map');
-        if (view === 'syslog' && me?.restricted) setView('map');
+        if ((view === 'outages' || view === 'availability') && me && !canViewOutages) setView('map');
+        if ((view === 'syslog' || view === 'topologies') && me?.restricted) setView('map');
     }, [view, me, canViewOutages]);
 
     const exitWallboard = () => {
@@ -89,14 +93,18 @@ export function AppShell() {
             {view === 'device' && <DevicePage />}
             {view === 'discovery' && <DiscoveryView />}
             {view === 'graphs' && <GraphsView />}
+            {view === 'smokeshow' && <SmokeshowView />}
             {view === 'tools' && <ToolsView />}
             {view === 'outages' && canViewOutages && <OutagesView />}
+            {view === 'availability' && canViewOutages && <AvailabilityView />}
             {view === 'syslog' && me && !me.restricted && <SyslogView />}
             {view === 'alerts' && <AlertsView />}
             {view === 'upgrades' && <UpgradesView />}
             {view === 'backups' && <BackupsView />}
             {view === 'settings' && <SettingsView />}
             {view === 'import' && <ImportView />}
+            {view === 'sites' && <SitesView />}
+            {view === 'topologies' && me && !me.restricted && <TopologiesView />}
         </main>
     );
 

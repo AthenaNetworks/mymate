@@ -280,7 +280,7 @@ export function BackupsView() {
                                 onClick={() => setSelectedId(d.id)}
                                 className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ring-1 transition ${selectedId === d.id ? 'bg-emerald-500/10 ring-emerald-400/25' : 'bg-white/[0.03] ring-white/[0.06] hover:bg-white/[0.05]'}`}
                             >
-                                <StatusDot status={d.status} />
+                                <StatusDot status={d.status} paused={d.paused} pausedAt={d.paused_at} />
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm font-medium text-white/85">{d.name}</span>
                                     {d.backup_status === 'failed' ? (

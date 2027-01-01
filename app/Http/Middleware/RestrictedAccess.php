@@ -29,10 +29,15 @@ class RestrictedAccess
         // The Geo page's feeds; GeoController scopes both to the operator's devices. The address
         // lookup for the Geo page's search returns only coordinates, nothing from the database.
         'geo.devices', 'geo.backhauls', 'geocode',
+        // Smokeshow's menu and devices: read through the same scopes, and without sites.
+        'smokeshow',
     ];
 
-    /** Carve-outs inside an allowed prefix that stay off-limits (config backups carry secrets). */
-    private const DENIED = ['devices.backups'];
+    /**
+     * Carve-outs inside an allowed prefix that stay off-limits: config backups carry secrets, and
+     * a device's neighbour data names devices, addresses and MACs beyond the granted maps.
+     */
+    private const DENIED = ['devices.backups', 'devices.neighbors'];
 
     public function handle(Request $request, Closure $next): Response
     {
