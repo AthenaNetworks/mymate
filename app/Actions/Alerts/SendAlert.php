@@ -44,12 +44,39 @@ class SendAlert
 
     public function send(AlertPolicy $policy, AlertEvent $event): void
     {
+        $this->fire($policy, $event);
+    }
+
+    /**
+     * Alerts of one outage that go in one message ({@see AlertEvent::$sent_with}). Only for the
+     * transports that get recovery updates, since the recovery is shared too: the others get each alert.
+     *
+     * @param  non-empty-list<AlertEvent>  $events
+     */
+    public function sendTogether(AlertPolicy $policy, array $events): void
+    {
+        $lead = array_shift($events);
+        $this->fire($policy, $lead);
+        foreach ($events as $event) {
+            $this->fire($policy, $event, updates: false);
+            if ($lead->delivered && ! $event->delivered) {
+                $event->update(['delivered' => true]);
+            }
+        }
+    }
+
+    /** @param  bool|null  $updates  as in {@see recover()} */
+    private function fire(AlertPolicy $policy, AlertEvent $event, ?bool $updates = null): void
+    {
         $delivered = false;
         $queued = false;
         $text = $this->firingText($event);
         $context = $this->webhookContext('alert.firing', $policy, $event);
 
         foreach ($policy->transports->where('enabled', true) as $transport) {
+            if ($updates !== null && $transport->getsRecoveryUpdates() !== $updates) {
+                continue;
+            }
             try {
                 if ($transport->type === TransportType::Nocgenie) {
                     // A pager mustn't lose a page to a short outage, so NOCgenie goes through a
@@ -69,7 +96,7 @@ class SendAlert
                 if ($transport->type === TransportType::Teams) {
                     $this->post($transport->config, $this->messages->simpleTeams($policy, $event, false, $text));
                 } else {
-                    $this->deliver($transport, $text, $context);
+                    $this->deliver($transport, $event->sent_with !== null && $transport->getsRecoveryUpdates() ? $this->togetherText($policy, $event, $text) : $text, $context);
                 }
                 $delivered = true;
             } catch (\Throwable $e) {
@@ -124,7 +151,7 @@ class SendAlert
             }
             // No update follows on these, so their one recovery is the end of it.
             $says = $progress !== null && $progress->updates && ! $transport->getsRecoveryUpdates()
-                ? new RecoveryProgress($progress->counted, $progress->back)
+                ? self::alone($event, $progress)
                 : $progress;
             $message = $this->recoveryText($event, $says);
             try {
@@ -152,6 +179,34 @@ class SendAlert
                 ]);
             }
         }
+    }
+
+    /**
+     * What a recovery says on a transport without updates: its own device and those behind it, not
+     * the others of a shared STILL DOWN, which each got an alert there and get a recovery too.
+     */
+    private static function alone(AlertEvent $event, RecoveryProgress $progress): RecoveryProgress
+    {
+        $own = $event->sent_with === null ? $progress->counted : array_values(array_intersect($progress->counted, $event->dependents ?? []));
+
+        return new RecoveryProgress($own, array_values(array_intersect($progress->back, $own)));
+    }
+
+    /** One line for every device of a shared STILL DOWN, or its recovery with `$progress`; `$else` if that fails. */
+    private function togetherText(AlertPolicy $policy, AlertEvent $event, string $else, ?RecoveryProgress $progress = null): string
+    {
+        try {
+            $context = $this->messages->context($policy, $event, $progress !== null, $progress, together: true);
+        } catch (\Throwable $e) {
+            EngineLog::warning('alert: shared wording failed, sent the plain one', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+
+            return $else;
+        }
+        if ($context['group'] === null) {
+            return $else;
+        }
+
+        return ($progress !== null ? $context['alert']['emoji'].' '.$context['alert']['resolved_message'] : $context['alert']['message']).' '.AlertMessages::names($context);
     }
 
     /**
@@ -205,6 +260,9 @@ class SendAlert
      */
     private function readableRecovery(AlertPolicy $policy, AlertEvent $event, ?RecoveryProgress $progress): string
     {
+        if ($progress !== null && $event->sent_with !== null && $progress->shared((int) substr($event->dedupe_key, strlen('device:')))) {
+            return $this->togetherText($policy, $event, $this->recoveryText($event, $progress), $progress);
+        }
         if ($progress !== null && ($progress->isUpdate() || $progress->followUp)) {
             return $this->recoveryText($event, $progress); // it says how many devices are back
         }
@@ -370,7 +428,7 @@ class SendAlert
 
             return;
         }
-        $context = $this->messages->context($policy, $event, $recovery, $progress);
+        $context = $this->messages->context($policy, $event, $recovery, $progress, together: $transport->getsRecoveryUpdates());
         if ($transport->type === TransportType::Teams) {
             try {
                 $this->post($transport->config, $this->messages->teams($transport, $context, $recovery), timeout: 15);
@@ -391,7 +449,7 @@ class SendAlert
     private function deliverDiscord(AlertTransport $transport, AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress): void
     {
         if ($transport->isFormatted()) {
-            $context = $this->messages->context($policy, $event, $recovery, $progress);
+            $context = $this->messages->context($policy, $event, $recovery, $progress, together: $transport->getsRecoveryUpdates());
             try {
                 $this->discordCard($transport, fn (bool $textLinks) => $this->messages->discord($transport, $context, $recovery, textLinks: $textLinks));
 

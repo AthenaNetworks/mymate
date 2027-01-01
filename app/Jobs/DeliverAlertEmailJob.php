@@ -75,7 +75,7 @@ class DeliverAlertEmailJob implements ShouldQueue
             return;
         }
         if (! $this->recovery) {
-            AlertEvent::whereKey($event->id)->update(['delivered' => true]);
+            ($transport->getsRecoveryUpdates() ? $event->together() : AlertEvent::whereKey($event->id))->update(['delivered' => true]);
         }
     }
 

@@ -47,7 +47,8 @@ final class TemplateContent
         }
         $part = $versions[$key][$half] ?? null;
         if (self::blank($part)) {
-            $part = BuiltinTemplate::content()['versions']['general'][$half];
+            $builtin = BuiltinTemplate::content()['versions'];
+            $part = ($builtin[$condition ?? 'general'] ?? $builtin['general'])[$half];
         }
 
         return [

@@ -9,8 +9,8 @@ use DOMText;
 /**
  * A rendered template body (Markdown) as Adaptive Card elements. A card's TextBlock only knows
  * bold, italic, links and lists, so the rest is built from what a card has: headings are larger
- * bold text, a list of "Label: value" lines is a FactSet, a paragraph of nothing but links is a
- * row of buttons, and a graph is an Image. {@see DiscordMarkdown} is the same for Discord's Markdown.
+ * bold text, a paragraph or a one-item list of nothing but links is a row of buttons, a list of "Label: value" lines with different labels is a
+ * FactSet, and a graph is an Image. {@see DiscordMarkdown} is the same for Discord's Markdown.
  */
 class CardMarkdown
 {
@@ -111,21 +111,28 @@ class CardMarkdown
             $holder->parentNode?->removeChild($holder);
         }
 
-        $links = [];
-        foreach ($p->childNodes as $child) {
-            if ($child instanceof DOMElement && strtolower($child->tagName) === 'a' && self::safe($child->getAttribute('href'))) {
-                $links[] = ['title' => trim($child->textContent), 'url' => $child->getAttribute('href')];
-            } elseif (! $child instanceof DOMText || ! preg_match('/^[\s·|,\/•-]*$/u', $child->textContent)) {
-                $links = null;
-                break;
-            }
-        }
+        $links = self::onlyLinks($p);
         if ($links !== null) {
             array_push($this->buttons, ...$links);
 
             return;
         }
         $this->add(self::text(trim($this->inline($p)), $more));
+    }
+
+    /** What to make buttons of: null when there's anything but links in it. @return list<array{title: string, url: string}>|null */
+    private static function onlyLinks(DOMElement $of): ?array
+    {
+        $links = [];
+        foreach ($of->childNodes as $child) {
+            if ($child instanceof DOMElement && strtolower($child->tagName) === 'a' && self::safe($child->getAttribute('href'))) {
+                $links[] = ['title' => trim($child->textContent), 'url' => $child->getAttribute('href')];
+            } elseif (! $child instanceof DOMText || ! preg_match('/^[\s·|,\/•-]*$/u', $child->textContent)) {
+                return null;
+            }
+        }
+
+        return $links;
     }
 
     private function image(DOMElement $img): void
@@ -143,12 +150,18 @@ class CardMarkdown
 
     private function list(DOMElement $list, bool $ordered): void
     {
-        $items = [];
-        foreach ($list->childNodes as $li) {
-            if ($li instanceof DOMElement && strtolower($li->tagName) === 'li') {
-                $items[] = trim($this->inline($li));
+        $only = $list->getElementsByTagName('li');
+        $links = $only->length === 1 ? self::onlyLinks($only->item(0)) : null;
+        if ($links !== null && count($links) > 1) {
+            array_push($this->buttons, ...$links);
+            // Their heading would be left with nothing under it.
+            if (preg_match('/^\*\*[^*]+\*\*$/', end($this->body)['text'] ?? '') === 1) {
+                array_pop($this->body);
             }
+
+            return;
         }
+        $items = $this->items($list);
         $facts = [];
         foreach ($items as $item) {
             if ($ordered || ! preg_match(self::FACT, $item, $m)) {
@@ -157,12 +170,39 @@ class CardMarkdown
             }
             $facts[] = ['title' => $m[1], 'value' => $m[2]];
         }
-        if ($facts !== []) {
+        // Facts are for looking values up: one alone, or "Back: ..." on every line, reads better as text.
+        if (count($facts) > 1 && count(array_unique(array_column($facts, 'title'))) === count($facts)) {
             $this->add(['type' => 'FactSet', 'facts' => $facts]);
         } elseif ($items !== []) {
-            $lines = array_map(fn ($item, $i) => ($ordered ? ($i + 1).'. ' : '- ').$item, $items, array_keys($items));
-            $this->add(['type' => 'TextBlock', 'text' => implode("\n", $lines), 'wrap' => true]);
+            $this->add(['type' => 'TextBlock', 'text' => implode("\n", self::lines($items, $ordered)), 'wrap' => true]);
         }
+    }
+
+    /** The text of each item, with a list inside one as indented lines under it. @return list<string> */
+    private function items(DOMElement $list): array
+    {
+        $items = [];
+        foreach ($list->childNodes as $li) {
+            if (! $li instanceof DOMElement || strtolower($li->tagName) !== 'li') {
+                continue;
+            }
+            $under = [];
+            foreach (iterator_to_array($li->childNodes) as $child) {
+                if ($child instanceof DOMElement && in_array($tag = strtolower($child->tagName), ['ul', 'ol'], true)) {
+                    array_push($under, ...self::lines($this->items($child), $tag === 'ol'));
+                    $li->removeChild($child);
+                }
+            }
+            $items[] = trim($this->inline($li)).implode('', array_map(fn (string $l) => "\n  ".str_replace("\n", "\n  ", $l), $under));
+        }
+
+        return $items;
+    }
+
+    /** @param list<string> $items @return list<string> */
+    private static function lines(array $items, bool $ordered): array
+    {
+        return array_map(fn ($item, $i) => ($ordered ? ($i + 1).'. ' : '- ').$item, $items, array_keys($items));
     }
 
     private function table(DOMElement $table): void

@@ -536,7 +536,9 @@ class RecoveryUpdatesTest extends TestCase
 
         $first = $write(new RecoveryProgress($ids, [$ids[0]], updates: true));
         $this->assertStringContainsString('RTR is back. 1 of the 2 devices behind it is still down.', $first);
-        $this->assertStringNotContainsString('The original alert was', $first);
+        $this->assertStringContainsString('The original alert was: Device RTR', $first);
+        $this->assertStringContainsString('dependent devices are still down. Additional notifications to follow.', $first);
+        $this->assertStringContainsString('Back: AP-1 ('.$this->ap[1]->mgmt_ip.') (uptime: ', $first);
         $this->assertStringContainsString('Still down: AP-2 ('.$this->ap[2]->mgmt_ip.'), alerting separately', $write(new RecoveryProgress($ids, [$ids[0]], [$ids[1]], true, true)));
         $this->assertStringContainsString('The original alert was: Device RTR', $write(new RecoveryProgress($ids, $ids, updates: true)));
     }

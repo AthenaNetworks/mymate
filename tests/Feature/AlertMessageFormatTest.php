@@ -10,6 +10,7 @@ use App\Actions\Alerts\Messages\DiscordMarkdown;
 use App\Actions\Alerts\Messages\MarkdownOutput;
 use App\Actions\Alerts\Messages\MarkdownSafe;
 use App\Actions\Alerts\Messages\RecoveryProgress;
+use App\Actions\Alerts\Messages\TemplateContent;
 use App\Actions\Alerts\Messages\TemplateRenderer;
 use App\Actions\Alerts\SendAlert;
 use App\Enums\AlertCondition;
@@ -131,7 +132,7 @@ class AlertMessageFormatTest extends TestCase
         $this->assertStringContainsString('#dc2626', $html); // the red bar of a firing alert
 
         $text = (string) $mail->getTextBody();
-        $this->assertStringContainsString('Open device: https://mm.example.test/devices/'.$this->device->id, $text);
+        $this->assertStringContainsString('- Overview: https://mm.example.test/devices/'.$this->device->id.' · Events: ', $text);
         $this->assertStringContainsString('- ap-01 (10.20.0.21) · down', $text);
         $this->assertStringContainsString('- ap-03 (10.20.0.23)', $text);
         $this->assertStringNotContainsString('<', $text);
@@ -146,7 +147,7 @@ class AlertMessageFormatTest extends TestCase
 
         $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $mail->getSubject());
         $this->assertNull($mail->getHtmlBody());
-        $this->assertStringContainsString('Since 14:02 UTC, 21 Dec (14 min).', (string) $mail->getTextBody());
+        $this->assertStringContainsString('- Down since 14:02 UTC, 21 Dec (14 min).', (string) $mail->getTextBody());
         $this->assertStringContainsString('Sent by My Mate', (string) $mail->getTextBody());
     }
 
@@ -182,10 +183,10 @@ class AlertMessageFormatTest extends TestCase
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
         $mail = $this->sent()[0];
 
-        $this->assertStringStartsWith("core-sw-01 (10.20.0.2) is back up.\n\nThe original alert was: {$this->event->message}", ltrim((string) $mail->getTextBody()));
+        $this->assertStringStartsWith("core-sw-01 (10.20.0.2) is back up.\n\n- The original alert was: {$this->event->message}", ltrim((string) $mail->getTextBody()));
         $this->assertSame('✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up', $mail->getSubject());
         $this->assertStringContainsString('#16a34a', (string) $mail->getHtmlBody());
-        $this->assertStringContainsString('Down 14:02 to 14:14 UTC (12 min).', (string) $mail->getTextBody());
+        $this->assertStringContainsString('The device was down for 12 minutes from 14:02 to 14:14 UTC.', (string) $mail->getTextBody());
         $this->assertStringContainsString('1 of 3 dependents back up', (string) $mail->getTextBody());
     }
 
@@ -294,7 +295,7 @@ class AlertMessageFormatTest extends TestCase
 
         $text = (string) $this->fire()->getTextBody();
 
-        $this->assertStringContainsString('Since 00:02 AEST, 22 Dec', $text);
+        $this->assertStringContainsString('Down since 00:02 AEST, 22 Dec', $text);
     }
 
     public function test_the_device_maps_are_linked_by_their_slugged_path(): void
@@ -592,14 +593,18 @@ class AlertMessageFormatTest extends TestCase
         $site = $this->device->site_id;
 
         foreach ([
-            "{$app}/sites/{$site}" => 'North Yard', "{$app}/smokeshow?view=site:{$site}" => 'Open site Smokeshow',
+            "{$app}/sites/{$site}" => 'North Yard', "{$app}/smokeshow?view=site:{$site}" => 'Smokeshow', "{$app}/topologies/site/{$site}" => 'Topology',
+            "{$app}/sites/{$site}/availability" => 'Availability', "{$app}/sites/{$site}/outages" => 'Outages',
+            "{$app}/devices/{$this->device->id}?tab=neighbors" => 'Neighbors', "{$app}/smokeshow?view=device:{$this->device->id}" => 'Smokeshow',
+            "{$app}/outages?scope=%7B%22type%22%3A%22map%22%2C%22map_id%22%3A{$yard->id}%7D" => 'Outages', "{$app}/topologies/map/{$yard->id}" => 'Topology',
             "{$app}/maps/{$yard->id}-north-yard" => 'North Yard', "{$app}/maps/{$yard->id}-north-yard/availability" => 'Availability',
             "{$app}/smokeshow?view=map:{$yard->id}" => 'Smokeshow', "{$app}/maps/{$wan->id}-wan-core" => 'WAN [core]',
         ] as $url => $label) {
             $this->assertMatchesRegularExpression('#<a[^>]+href="'.preg_quote($url, '#').'"[^>]*>'.preg_quote($label, '#').'</a>#', $html);
         }
-        // A bullet for each map, in the recovery too.
-        $maps = '/On maps:\n\n- North Yard: \S+ \(Availability: \S+, Smokeshow: \S+\)\n- WAN \[core\]: \S+ \(Availability: \S+, Smokeshow: \S+\)\n\n/';
+        // A bullet for each map with its links under it, in the recovery too.
+        $links = '  - Availability: \S+, Outages: \S+, Smokeshow: \S+, Topology: \S+\n';
+        $maps = "/Map Links\\n\\n- North Yard: \\S+\\n{$links}- WAN \\[core\\]: \\S+\\n{$links}\\n/";
         $this->assertMatchesRegularExpression($maps, (string) $mail->getTextBody());
 
         $this->event->update(['status' => 'resolved', 'recovery_started_at' => now(), 'resolved_at' => now()]);
@@ -611,8 +616,8 @@ class AlertMessageFormatTest extends TestCase
 
     public function test_the_site_and_map_links_stay_in_the_text_of_a_card(): void
     {
-        $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, false);
-        $markdown = app(TemplateRenderer::class)->render(null, 'device_down', false, $context)->markdown;
+        $context = app(AlertContext::class)->sample(AlertCondition::PollFailed, false);
+        $markdown = app(TemplateRenderer::class)->render(null, 'poll_failed', false, $context)->markdown;
         $app = 'https://mm.example.test';
         $map = "- [North Yard]({$app}/maps/1-north-yard) ([Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1))";
 
@@ -627,6 +632,31 @@ class AlertMessageFormatTest extends TestCase
         }
     }
 
+    public function test_a_device_down_card_keeps_its_nested_links_and_makes_buttons_of_the_device_links(): void
+    {
+        $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, true);
+        $markdown = app(TemplateRenderer::class)->render(null, 'device_down', true, $context)->markdown;
+        $app = 'https://mm.example.test';
+
+        foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
+            [$body, $buttons] = $class::convert($markdown);
+            $texts = array_column($body, 'text');
+            $this->assertContains("- [North Yard]({$app}/sites/0)\n  - [Availability]({$app}/sites/0/availability), [Outages]({$app}/sites/0/outages), [Smokeshow]({$app}/smokeshow?view=site:0), [Topology]({$app}/topologies/site/0)", $texts);
+            $this->assertNotContains('**Device Links**', $texts); // they're buttons, so it would head nothing
+            $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology'], array_slice(array_column($buttons, 'title'), 0, 6));
+            $known = collect($texts)->first(fn ($t) => str_contains($t, 'restarted'));
+            $this->assertStringContainsString('**The device restarted at ', $known);
+            $this->assertStringContainsString('The device may have lost power:', $known);
+        }
+    }
+
+    public function test_a_device_down_template_half_left_empty_uses_the_built_in_device_down_one(): void
+    {
+        $part = TemplateContent::pick(['versions' => ['general' => ['alert' => ['subject' => 'x', 'body' => 'x'], 'recovery' => []]]], 'device_down', true);
+
+        $this->assertStringContainsString('What we know', $part['body']);
+    }
+
     public function test_a_device_without_a_site_has_no_site_links(): void
     {
         $this->device->update(['site_id' => null]);
@@ -634,8 +664,8 @@ class AlertMessageFormatTest extends TestCase
 
         $mail = $this->fire();
 
-        $this->assertStringContainsString('Site: none', (string) $mail->getTextBody());
-        $this->assertStringNotContainsString('Smokeshow', (string) $mail->getHtmlBody());
+        $this->assertStringNotContainsString('Site Links', (string) $mail->getTextBody());
+        $this->assertStringNotContainsString('view=site', (string) $mail->getHtmlBody());
     }
 
     public function test_the_test_button_sends_the_sample_alert_through_the_template(): void

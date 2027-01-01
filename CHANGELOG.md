@@ -41,6 +41,18 @@ of commit subjects.
   problem is still there or its device is down, it reads "This alert is closed." instead.
   Templates have the first line as `alert.resolved_message`. Webhook, PagerDuty and NOCgenie
   messages keep their wording, since programs may match on it.
+- Device-down messages say what is known about the outage: when the device last replied, how long it
+  was down, whether it restarted and how long it had been up, and, when it was silent for a while
+  before it started up again, that it may have lost power. Nothing is said about a restart when My
+  Mate has no uptime reading (SNMP is off, or it hasn't been read yet). Recoveries list the uptime
+  of each device that is back. The links are grouped by device, map and site. This is the built-in
+  template's new **Device down** version; a template of yours that only has a General version is
+  used as before, and can get these from the new variables (`known`, `alert.restarted`,
+  `alert.original`, `devices`, `maps`, `sites` and more).
+- One STILL DOWN for an outage. With recovery updates on, devices that are still down after their
+  router or switch came back share one message, and then its recovery messages too, instead of
+  sending one each. A device that gets there more than a minute later has its own. Slack, SMS,
+  webhook, PagerDuty and NOCgenie transports still get one per device.
 - Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
   placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
   own version per alert kind and separate alert and recovery messages, with a live preview against

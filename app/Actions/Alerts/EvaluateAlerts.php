@@ -176,9 +176,10 @@ class EvaluateAlerts
         // What an alert says about the devices behind it, kept so its recovery can count from it.
         $counts = fn (string $key, ?array $wait): array => $updates === null ? [] : [
             'dependents' => $updates->behind((int) substr($key, strlen('device:'))),
-            'still_down' => $wait !== null && $updates->alreadyCounted((int) substr($key, strlen('device:')), $wait['since']),
+            ...$updates->stillDown((int) substr($key, strlen('device:')), $wait['since'] ?? null),
         ];
-        $waits = $this->recoveryWaits($policy, array_diff_key($active, $open->where('status', '!=', 'pending')->all()), $durationMin);
+        $waits = $this->recoveryWaits($policy, array_diff_key($active, $open->where('status', '!=', 'pending')->all()), $durationMin, $updates);
+        $stillDown = []; // sent once the whole list is known, those of one outage in one message
 
         foreach ($active as $key => $message) {
             // Held back until its upstream returned: the recovery wait decides when it fires,
@@ -205,7 +206,7 @@ class EvaluateAlerts
                         'fired_at' => now(),
                     ] + $counts($key, $wait));
                     $open->put($key, $fired);
-                    $this->sender->send($policy, $fired);
+                    $updates?->on && $fired->still_down ? $stillDown[] = $fired : $this->sender->send($policy, $fired);
                 } else {
                     // Start the clock - don't notify yet.
                     AlertEvent::create([
@@ -228,7 +229,7 @@ class EvaluateAlerts
                     'status' => 'firing', 'message' => $message, 'fired_at' => now(),
                     'breach_started_at' => $wait['since'] ?? $event->breach_started_at,
                 ] + $counts($key, $wait));
-                $this->sender->send($policy, $event);
+                $updates?->on && $event->still_down ? $stillDown[] = $event : $this->sender->send($policy, $event);
             } elseif ($event->status === 'resolving') {
                 // Re-breached before the recovery window elapsed - it never really recovered.
                 // Revert to firing; no new down notification (dedupe - same ongoing outage)
@@ -237,6 +238,7 @@ class EvaluateAlerts
             }
             // Already firing -> keep (dedupe; no re-notify while the condition holds).
         }
+        $updates?->sendStillDown($stillDown);
 
         // Conditions that cleared. A `pending` event never fired, so it's just dropped -
         // no down message, no recovery message for a blip that was too short to count.
@@ -263,7 +265,7 @@ class EvaluateAlerts
                 continue;
             }
             // With updates, devices that come back together should all be in the first message.
-            $clearMin = $updates?->on && ($event->dependents ?? []) !== [] ? max(1, $durationMin) : $durationMin;
+            $clearMin = $updates?->on && (($event->dependents ?? []) !== [] || $event->sent_with !== null) ? max(1, $durationMin) : $durationMin;
             if ($event->status === 'firing') {
                 if ($clearMin === 0 && ! $updates?->reportedUpstream($event, $open)) {
                     $this->resolve($policy, $event, $open, $updates, $notifyRecovery);
@@ -704,7 +706,7 @@ class EvaluateAlerts
      * @param  array<string, string>  $active  the active alerts that aren't open yet, by dedupe key
      * @return array<string, array{due: bool, since: Carbon, message: string}>
      */
-    private function recoveryWaits(AlertPolicy $policy, array $active, int $durationMin): array
+    private function recoveryWaits(AlertPolicy $policy, array $active, int $durationMin, ?RecoveryUpdates $updates): array
     {
         $minutes = max(0, (int) ($policy->params['recovery_wait_minutes'] ?? self::RECOVERY_WAIT_MINUTES));
         if ($this->topology === null || $minutes === 0 || $active === []) {
@@ -732,6 +734,7 @@ class EvaluateAlerts
         if ($found === []) {
             return [];
         }
+        $found = $updates?->gather($found, $minutes * 60) ?? $found;
 
         $names = Device::whereIntegerInRaw('id', [...array_keys($found), ...array_filter(array_column($found, 'back'))])
             ->get(['id', 'name', 'mgmt_ip'])->keyBy('id');

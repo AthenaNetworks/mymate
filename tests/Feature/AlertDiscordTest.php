@@ -137,10 +137,10 @@ class AlertDiscordTest extends TestCase
         $this->assertSame("https://mm.example.test/devices/{$this->device->id}", $embed['url']);
         $this->assertSame(0xDC2626, $embed['color']);
         $this->assertStringContainsString('**Device core-sw-01 (10.20.0.2) is down.**', $embed['description']);
-        $this->assertSame('Core down', array_column($embed['fields'], 'value', 'name')['Alert Policy']);
-        $this->assertSame('attachment://graph-1.png', $embed['image']['url']);
+        $this->assertStringContainsString('- Alert Policy: Core down', $embed['description']);
+        $this->assertContains('attachment://graph-1.png', array_column(array_column($body['embeds'], 'image'), 'url'));
         $buttons = $body['components'][0]['components'];
-        $this->assertSame(['Open device', 'Events', 'Latency graph'], array_column($buttons, 'label'));
+        $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology', 'Latency graph'], array_column(array_merge(...array_column($body['components'], 'components')), 'label'));
         $this->assertSame([5], array_values(array_unique(array_column($buttons, 'style'))));
         $this->assertSame(['parse' => []], $body['allowed_mentions']);
         $this->assertArrayNotHasKey('content', $body);
@@ -278,7 +278,7 @@ class AlertDiscordTest extends TestCase
         $this->assertCount(2, $sent);
         $this->assertArrayHasKey('components', $sent[0]);
         $this->assertArrayNotHasKey('components', $sent[1]);
-        $this->assertStringContainsString('[Open device](', json_encode($sent[1], JSON_UNESCAPED_SLASHES));
+        $this->assertStringContainsString('[Overview](', json_encode($sent[1], JSON_UNESCAPED_SLASHES));
 
         $sent = $this->send();
         $this->assertCount(5, $sent);
@@ -347,7 +347,7 @@ class AlertDiscordTest extends TestCase
         $this->assertStringStartsWith('[TEST] ⚠️ [DOWN]', self::sent(Http::recorded()[0][0])['embeds'][0]['title']);
 
         $data = $this->postJson('/api/alert-templates/preview', ['format' => 'card', 'transport' => 'discord'])->assertOk()->json('data');
-        $this->assertStringContainsString('Open device', $data['html']);
+        $this->assertStringContainsString('Overview', $data['html']);
         $this->assertSame(2, substr_count($data['html'], 'src="data:image/png'));
         $this->assertGreaterThan(100, $data['characters']);
         $this->assertNull($data['bytes']);

@@ -29,6 +29,15 @@ final class RecoveryProgress
         return $this->updates && count($this->back) < count($this->counted);
     }
 
+    /**
+     * Whether this speaks for every device of a shared STILL DOWN that `$id` was in, rather than for
+     * that one alone. A follow-up always does: it only counts the devices that were still waited for.
+     */
+    public function shared(int $id): bool
+    {
+        return $this->followUp || in_array($id, $this->counted, true);
+    }
+
     public function label(): string
     {
         return $this->isUpdate() ? 'UPDATE' : 'RESOLVED';

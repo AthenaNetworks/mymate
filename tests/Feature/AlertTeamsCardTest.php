@@ -128,15 +128,14 @@ class AlertTeamsCardTest extends TestCase
         $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $payload['text']);
         $this->assertSame('attention', $card['body'][0]['style']);
         $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $card['body'][0]['items'][0]['text']);
-        $facts = array_column(self::ofType($card, 'FactSet')[0]['facts'], 'value', 'title');
-        $this->assertSame('Core down', $facts['Alert Policy']);
+        $this->assertContains('- Alert Policy: Core down', array_column(self::ofType($card, 'TextBlock'), 'text'));
         $image = self::ofType($card, 'Image')[0];
         $this->assertSame('data:image/png;base64,'.base64_encode("\x89PNG small"), $image['url']);
         $this->assertStringContainsString('Latency to core-sw-01', $image['altText']);
         $this->assertStringContainsString("/devices/{$this->device->id}?tab=graphs", $image['selectAction']['url']);
-        $this->assertSame(['Open device', 'Events'], array_column($card['actions'], 'title'));
+        $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology'], array_column($card['actions'], 'title'));
         $this->assertSame("https://mm.example.test/devices/{$this->device->id}", $card['actions'][0]['url']);
-        $this->assertStringNotContainsString('Open device](', json_encode($card['body']));
+        $this->assertStringNotContainsString('Device Links', json_encode($card['body']));
         $this->assertTrue($this->event->fresh()->delivered);
     }
 
@@ -299,7 +298,7 @@ class AlertTeamsCardTest extends TestCase
         $this->assertStringStartsWith('[TEST] ⚠️ [DOWN]', Http::recorded()[0][0]->data()['text']);
 
         $data = $this->postJson('/api/alert-templates/preview', ['format' => 'card'])->assertOk()->json('data');
-        $this->assertStringContainsString('Open device', $data['html']);
+        $this->assertStringContainsString('Overview', $data['html']);
         $this->assertSame(2, substr_count($data['html'], 'src="data:image/png'));
         $this->assertGreaterThan(1000, $data['bytes']);
         $this->assertNull($this->postJson('/api/alert-templates/preview', ['format' => 'rich'])->json('data.bytes'));

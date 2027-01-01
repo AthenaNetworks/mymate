@@ -25,9 +25,9 @@ class AlertMessages
     ) {}
 
     /** @return array<string, mixed> */
-    public function context(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null): array
+    public function context(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null, bool $together = false): array
     {
-        return $this->contexts->forEvent($policy, $event, $recovery, $progress);
+        return $this->contexts->forEvent($policy, $event, $recovery, $progress, $together);
     }
 
     /** @param array<string, mixed> $context */
@@ -109,7 +109,7 @@ class AlertMessages
     private function simple(AlertPolicy $policy, AlertEvent $event, bool $recovery, string $text, ?RecoveryProgress $progress): array
     {
         try {
-            $context = $this->contexts->forEvent($policy, $event, $recovery, $progress);
+            $context = $this->contexts->forEvent($policy, $event, $recovery, $progress, together: true); // both chats get updates
             $title = $this->renderer->render(null, $context['alert']['kind'] ?? null, $recovery, $context)->subject;
         } catch (\Throwable $e) {
             EngineLog::warning('alert: chat title failed, sent the message alone', ['error' => mb_substr($e->getMessage(), 0, 300)]);
@@ -117,11 +117,25 @@ class AlertMessages
             return [$recovery ? "✅ Resolved: {$text}" : $text, '']; // never lose the alert to its wording
         }
 
+        if ($context['group'] !== null) {
+            return [$title, self::names($context)];
+        }
         if ($recovery && $policy->condition !== AlertCondition::DeviceDown) {
             return [$title, $context['alert']['resolved_message'].' '.AlertSummary::ORIGINAL.$event->message];
         }
 
         return [$title, str_contains($title, $event->message) || $policy->condition === AlertCondition::DeviceDown ? '' : $text];
+    }
+
+    /** The devices of a shared STILL DOWN or its recovery, for a message without a template. @param array<string, mixed> $context */
+    public static function names(array $context): string
+    {
+        $back = $context['alert']['resolved'];
+        $list = array_filter($back ? $context['dependents'] : $context['group']['list'], fn (array $d) => $d['down'] !== $back);
+        $names = array_map(fn (array $d) => $d['name'].($d['ip'] !== null ? " ({$d['ip']})" : ''), array_slice($list, 0, 20));
+        $more = count($list) - count($names);
+
+        return ($back ? 'Back: ' : 'Still down: ').implode(', ', $names).($more > 0 ? " and {$more} more" : '').'.';
     }
 
     public function testDiscord(AlertTransport $transport, bool $textLinks = false): DiscordPost

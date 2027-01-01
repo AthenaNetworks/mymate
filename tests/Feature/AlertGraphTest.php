@@ -223,7 +223,8 @@ class AlertGraphTest extends TestCase
 
         $html = (string) $this->send()[0]->getHtmlBody();
 
-        $this->assertStringNotContainsString('graph', strtolower($html));
+        $this->assertStringNotContainsString('cid:', $html);
+        $this->assertStringNotContainsString(' graph', strtolower($html)); // the Graphs tab's link is still there
     }
 
     public function test_one_alert_to_two_transports_draws_its_graphs_once(): void

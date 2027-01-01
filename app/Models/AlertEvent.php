@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Events\AlertStateChanged;
 use App\Support\LiveBroadcast;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class AlertEvent extends Model
 {
-    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'dependents', 'recovery_waiting', 'recovery_updated_at', 'still_down'];
+    protected $fillable = ['alert_policy_id', 'dedupe_key', 'status', 'message', 'delivered', 'breach_started_at', 'fired_at', 'recovery_started_at', 'resolved_at', 'acknowledged_at', 'acknowledged_by', 'dependents', 'recovery_waiting', 'recovery_updated_at', 'still_down', 'counted_by_event_id', 'sent_with'];
 
     protected $casts = [
         'delivered' => 'boolean',
@@ -27,6 +28,8 @@ class AlertEvent extends Model
         'recovery_waiting' => 'array',
         'recovery_updated_at' => 'datetime',
         'still_down' => 'boolean',
+        'counted_by_event_id' => 'integer',
+        'sent_with' => 'array',
     ];
 
     /**
@@ -61,6 +64,23 @@ class AlertEvent extends Model
     {
         $condition = $this->policy()->value('condition');
         LiveBroadcast::send(new AlertStateChanged($this, $state, $condition instanceof \BackedEnum ? $condition->value : $condition));
+    }
+
+    /** The earlier alert whose DOWN already counted this device: the one the outage began with. */
+    public function countedBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'counted_by_event_id');
+    }
+
+    /** The alerts in the same STILL DOWN message as this one, itself included. */
+    public function together(): Builder
+    {
+        if ($this->sent_with === null) {
+            return self::query()->whereKey($this->id);
+        }
+
+        return self::query()->where('alert_policy_id', $this->alert_policy_id)->where('fired_at', $this->fired_at)
+            ->whereIn('dedupe_key', array_map(fn (int $id) => "device:{$id}", $this->sent_with));
     }
 
     public function policy(): BelongsTo

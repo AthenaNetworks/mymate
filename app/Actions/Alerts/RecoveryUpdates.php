@@ -7,6 +7,7 @@ use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Support\Upstreams;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -19,11 +20,20 @@ use Illuminate\Support\Collection;
  * is counted in the upstream's recovery and sends none itself. One that outlasts its wait sends its
  * own DOWN and is no longer waited for, and nor is anything behind it.
  *
+ * Devices that outlast it together share one STILL DOWN, and then its recovery messages too: the
+ * first of them to recover speaks for all of them, like a top device for those behind it.
+ *
  * Built for one policy in one run of EvaluateAlerts.
  */
 final class RecoveryUpdates
 {
     private const EVERY_SECONDS = 60;
+
+    /** How long a device whose wait is over is kept back for others about to get there, so one message has them all. */
+    private const GATHER_SECONDS = 60;
+
+    /** @var array<int, AlertEvent|null> device id => the alert that already counted it */
+    private array $countedBy = [];
 
     /** @var Collection<int, AlertEvent>|null recovered devices with others still to report */
     private ?Collection $running = null;
@@ -54,14 +64,76 @@ final class RecoveryUpdates
         return array_values(array_filter($this->upstreams->heldBackBy($id, $this->down), $this->covers));
     }
 
-    /** Whether a DOWN sent in this device's outage already counted it. */
-    public function alreadyCounted(int $id, CarbonInterface $since): bool
+    /**
+     * What to record on the alert of a device that outlasted its wait (`$since` is when it went down).
+     *
+     * @return array{still_down: bool, counted_by_event_id: int|null}
+     */
+    public function stillDown(int $id, ?CarbonInterface $since): array
     {
-        return AlertEvent::where('alert_policy_id', $this->policy->id)
+        $by = $since === null ? null : $this->countedBy($id, $since);
+
+        return ['still_down' => $by !== null, 'counted_by_event_id' => $by?->id];
+    }
+
+    /**
+     * Keep back the devices whose wait has just ended while another of the same outage is about to
+     * get there. Never by more than GATHER_SECONDS.
+     *
+     * @param  array<int, array{since: int, reachable: int, due: bool}>  $found  by device id
+     * @return array<int, array{since: int, reachable: int, due: bool}>
+     */
+    public function gather(array $found, int $wait): array
+    {
+        if (! $this->on) {
+            return $found;
+        }
+        $by = fn (int $id): ?int => $this->countedBy($id, Carbon::createFromTimestamp($found[$id]['since'], config('app.timezone')))?->id;
+        $near = array_filter($found, fn (array $f) => ! $f['due'] && $wait - $f['reachable'] <= self::GATHER_SECONDS);
+        foreach ($found as $id => $f) {
+            $left = self::GATHER_SECONDS - ($f['reachable'] - $wait);
+            if (! $f['due'] || $left <= 0 || ($event = $by($id)) === null) {
+                continue;
+            }
+            foreach ($near as $other => $o) {
+                if ($wait - $o['reachable'] <= $left && ($this->covers)($other) && $by($other) === $event) {
+                    $found[$id]['due'] = false;
+                    break;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Send the STILL DOWN alerts that fired in this run, those of one outage in one message.
+     *
+     * @param  list<AlertEvent>  $events
+     */
+    public function sendStillDown(array $events): void
+    {
+        foreach (collect($events)->groupBy('counted_by_event_id') as $group) {
+            if ($group->count() > 1) {
+                $ids = $group->map(self::deviceId(...))->values()->all();
+                $group->each(fn (AlertEvent $e) => $e->update(['sent_with' => $ids]));
+            }
+            $this->sender->sendTogether($this->policy, $group->values()->all());
+        }
+    }
+
+    /** The first alert of this device's outage whose DOWN counted it. */
+    private function countedBy(int $id, CarbonInterface $since): ?AlertEvent
+    {
+        if (array_key_exists($id, $this->countedBy)) {
+            return $this->countedBy[$id];
+        }
+
+        return $this->countedBy[$id] = AlertEvent::where('alert_policy_id', $this->policy->id)
             ->whereIn('status', ['firing', 'resolving', 'resolved'])
             ->where(fn ($q) => $q->whereNull('resolved_at')->orWhere('resolved_at', '>=', $since))
             ->whereJsonContains('dependents', $id)
-            ->exists();
+            ->orderBy('fired_at')->orderBy('id')->first();
     }
 
     /**
@@ -82,6 +154,8 @@ final class RecoveryUpdates
 
         return $open->contains(fn (AlertEvent $e) => $e->status === 'resolving' && $e->id !== $event->id
                 && self::firedSince($e, $event) && in_array($id, $e->dependents ?? [], true) && ($this->covers)(self::deviceId($e)))
+            || ($this->on && $this->companions($event, $open)->contains(fn (AlertEvent $e) => $e->status === 'resolving'
+                && [$e->recovery_started_at, $e->id] < [$event->recovery_started_at ?? now(), $event->id]))
             || ($this->on && $this->running()->contains(fn (AlertEvent $e) => self::firedSince($e, $event) && in_array($id, $e->recovery_waiting ?? [], true)));
     }
 
@@ -99,7 +173,18 @@ final class RecoveryUpdates
         $counted = $event->dependents === null
             ? $behind
             : array_values(array_unique([...array_filter($event->dependents, $this->covers), ...array_filter($behind, $this->isDown(...))]));
-        [$waiting, $back] = $this->split($counted);
+        // Sent in one STILL DOWN with others: this message is about all of them, itself included.
+        $all = $counted;
+        $companions = $this->on ? $this->companions($event, $open) : collect();
+        if ($companions->isNotEmpty()) {
+            $all = [$id, ...$counted];
+            foreach ($companions as $e) {
+                $own = self::deviceId($e);
+                $all = [...$all, $own, ...array_filter($e->dependents ?? [], $this->covers), ...array_filter($this->behind($own), $this->isDown(...))];
+            }
+            $all = array_values(array_unique($all));
+        }
+        [$waiting, $back] = $this->split($all);
 
         $event->update([
             'dependents' => $counted,
@@ -112,10 +197,10 @@ final class RecoveryUpdates
         if ($event->recovery_waiting !== null && $this->running !== null) {
             $this->running->push($event);
         }
-        $this->sender->sendRecovery($this->policy, $event, new RecoveryProgress($counted, $back, updates: $this->on));
+        $this->sender->sendRecovery($this->policy, $event, new RecoveryProgress($all, $back, updates: $this->on));
         $this->fold($back, $event, $open);
         if ($this->on) {
-            $this->takeFromOthers($counted, $event, $open);
+            $this->takeFromOthers($all, $event, $open);
         }
     }
 
@@ -223,6 +308,22 @@ final class RecoveryUpdates
                 $e->update(['dependents' => $left]);
             }
         }
+    }
+
+    /**
+     * The others of the STILL DOWN this one was sent in that are still open.
+     *
+     * @param  Collection<string, AlertEvent>  $open
+     * @return Collection<string, AlertEvent>
+     */
+    private function companions(AlertEvent $event, Collection $open): Collection
+    {
+        if ($event->sent_with === null) {
+            return collect();
+        }
+
+        return $open->filter(fn (AlertEvent $e) => $e->id !== $event->id && $e->sent_with === $event->sent_with
+            && $e->fired_at->equalTo($event->fired_at) && in_array($e->status, ['firing', 'resolving'], true) && ($this->covers)(self::deviceId($e)));
     }
 
     /** @return Collection<int, AlertEvent> */

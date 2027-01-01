@@ -4,6 +4,7 @@ namespace App\Actions\Alerts\Messages;
 
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
+use App\Enums\PollMethod;
 use App\Models\Agent;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
@@ -35,8 +36,11 @@ class AlertContext
 
     public function __construct(private AlertMessageSettings $settings) {}
 
-    /** @return array<string, mixed> */
-    public function forEvent(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null): array
+    /**
+     * @param  bool  $together  the message speaks for every device of a shared STILL DOWN (a recovery says so itself, in $progress)
+     * @return array<string, mixed>
+     */
+    public function forEvent(AlertPolicy $policy, AlertEvent $event, bool $recovery, ?RecoveryProgress $progress = null, bool $together = false): array
     {
         $tz = $this->settings->timezone();
         $condition = $policy->condition instanceof AlertCondition ? $policy->condition : AlertCondition::tryFrom((string) $policy->condition);
@@ -59,6 +63,9 @@ class AlertContext
                 'follow_up' => $recovery && $progress?->followUp === true,
                 'message' => (string) $event->message,
                 'resolved_message' => null, // below, in a recovery
+                'still_down' => $event->still_down && ! $recovery,
+                'original' => $recovery ? (string) $event->message : null,
+                'restarted' => null, // below, for a device that was down
                 'subject' => '', // below, once the port is known
                 'started_at' => $this->time($started, $tz),
                 'fired_at' => $this->time($event->fired_at, $tz),
@@ -86,11 +93,144 @@ class AlertContext
 
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
-        if ($suppressing && $device !== null && ($progress !== null || $event->dependents !== null)) {
-            return $context + $this->counted($progress, $event->dependents ?? []);
+        $context += $suppressing && $device !== null && ($progress !== null || $event->dependents !== null)
+            ? $this->counted($progress, $event->dependents ?? [])
+            : $this->dependents($suppressing ? $device : null, (bool) ($policy->params['use_links'] ?? false));
+        $context += $this->places($context['device'] !== null ? [$context['device']] : []) + ['group' => null, 'known' => []];
+
+        return $condition === AlertCondition::DeviceDown && $device !== null
+            ? $this->outage($context, $event, $device, $recovery, $progress, $together, $tz)
+            : $context;
+    }
+
+    /**
+     * What only a device-down message has: what is known about the outage, and for devices that share
+     * a STILL DOWN, all of them in place of the one the alert is on.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    private function outage(array $context, AlertEvent $event, Device $device, bool $recovery, ?RecoveryProgress $progress, bool $together, string $tz): array
+    {
+        $root = $event->counted_by_event_id !== null ? AlertEvent::find($event->counted_by_event_id) : null;
+        $context['alert']['original'] = $recovery ? (string) ($root?->message ?? $event->message) : $root?->message;
+        $update = $progress?->isUpdate() === true;
+
+        $shared = count($event->sent_with ?? []) > 1 && ($recovery ? $progress?->shared($device->id) === true : $together);
+        if (! $shared) {
+            $member = [['device' => $device, 'name' => (string) $device->name, 'start' => $context['alert']['started_at'], 'end' => $context['alert']['resolved_at']]];
+            $ids = $event->dependents ?? [];
+            if (! $recovery) {
+                $facts = [...OutageFacts::down($member, Carbon::now($tz)), ...OutageFacts::dependentsDown($context['dependents_count'], $context['dependents_down'])];
+            } elseif ($progress === null && $context['alert']['resolved_message'] === self::CLOSED) {
+                $facts = [OutageFacts::fact('down', 'The alert was open for '.OutageFacts::words($context['alert']['duration_minutes']).'.')]; // not because it's back
+            } else {
+                $facts = [...OutageFacts::back($member), ...OutageFacts::dependentsBack(count($ids), $this->stillDown($ids, $progress), $update)];
+            }
+
+            return $this->know($context, $facts);
         }
 
-        return $context + $this->dependents($suppressing ? $device : null, (bool) ($policy->params['use_links'] ?? false));
+        /** @var \Illuminate\Support\Collection<int, AlertEvent> $events by device id */
+        $events = $event->together()->get()->keyBy(fn (AlertEvent $e) => (int) substr($e->dedupe_key, strlen('device:')));
+        $ids = $recovery ? array_values(array_intersect($event->sent_with, $progress->back)) : $event->sent_with;
+        $devices = Device::with(['site', 'parent', 'agent'])->whereIntegerInRaw('id', $ids)->orderBy('name')->get()->filter(fn (Device $d) => $events->has($d->id));
+        $members = $devices->map(fn (Device $d) => [
+            'device' => $d, 'name' => (string) $d->name,
+            'start' => $this->time($events[$d->id]->breach_started_at ?? $events[$d->id]->fired_at, $tz),
+            'end' => $recovery ? $this->time($events[$d->id]->recovery_started_at ?? now(), $tz) : null,
+        ])->values()->all();
+
+        // Everything the outage took down, as its first alert counted it.
+        $outage = $root->dependents ?? [];
+        $outage = $outage !== [] ? $outage : ($progress->counted ?? $event->sent_with);
+        $down = $this->stillDown($outage, $progress);
+        $top = $root !== null ? $this->deviceFor($root->dedupe_key) : null;
+        $topName = $top?->name ?? 'the device above them';
+        $n = count($outage);
+        $are = fn (int $n): string => $n === 1 ? 'is' : 'are';
+
+        $context['group'] = [
+            'count' => count($ids), 'total' => $n, 'down' => $down, 'up' => $n - $down, 'upstream' => $topName,
+            'list' => $this->entries($outage, $progress, withParent: true),
+        ];
+        $behind = 'behind '.($top !== null ? self::nameAndIp($topName, $top->mgmt_ip) : $topName);
+        if ($recovery) {
+            $back = count($progress->back);
+            $of = count($progress->counted);
+            $context['alert']['subject'] = ($update ? "{$back} of {$of}" : $back).' '.($of === 1 ? 'device' : 'devices')." {$behind}";
+            $context['alert']['resolved_message'] = match (true) {
+                $progress->followUp => "{$back} more ".($back === 1 ? 'device' : 'devices')." behind {$topName} {$are($back)} back.",
+                $update => "{$back} of the {$of} devices behind {$topName} that were still down {$are($back)} back.",
+                default => "The {$back} devices behind {$topName} that were still down are back.",
+            };
+            $facts = [...($members !== [] ? OutageFacts::back($members, named: true) : []), ...OutageFacts::dependentsBack($n, $down, $update)];
+            if ($members !== []) {
+                $minutes = (int) collect($members)->min('start')->diffInMinutes(collect($members)->max('end'));
+                $context['alert'] = ['duration_minutes' => $minutes, 'duration' => $minutes > 0 ? self::duration($minutes) : null,
+                    'started_at' => collect($members)->min('start'), 'resolved_at' => collect($members)->max('end')] + $context['alert'];
+            }
+        } else {
+            $returned = $root?->recovery_started_at ?? $root?->resolved_at;
+            $ago = $returned !== null ? max(1, (int) $returned->diffInMinutes($event->fired_at ?? now())) : null;
+            $context['alert']['subject'] = "{$down} of {$n} devices {$behind}";
+            $context['alert']['message'] = "{$down} of the {$n} devices behind {$topName} {$are($down)} still down"
+                .($ago !== null ? ", {$ago} ".($ago === 1 ? 'minute' : 'minutes').' after it came back.' : '.');
+            $facts = OutageFacts::down($members, Carbon::now($tz));
+            if ($returned !== null) {
+                $facts[] = OutageFacts::fact('upstream', "{$topName} has been back up since ".OutageFacts::clock($this->time($returned, $tz), Carbon::now($tz)).'.');
+            }
+            // The list of the outage has them, and the others are no longer held back.
+            $context = ['dependents' => [], 'dependents_count' => 0, 'dependents_down' => 0, 'dependents_up' => 0] + $context;
+        }
+
+        return $this->know($this->places($devices->map(fn (Device $d) => $this->device($d, $tz))->values()->all()) + $context, $facts);
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @param  list<array<string, mixed>>  $facts
+     * @return array<string, mixed>
+     */
+    private function know(array $context, array $facts): array
+    {
+        $restart = collect($facts)->firstWhere('key', 'restart');
+        $context['known'] = $facts;
+        $context['alert']['restarted'] = $restart === null ? null : str_contains((string) $restart['strong'], 'restarted at');
+
+        return $context;
+    }
+
+    /** How many of these are down, as of the message: a queued one is written later. @param list<int> $ids */
+    private function stillDown(array $ids, ?RecoveryProgress $progress): int
+    {
+        $decided = $progress->counted ?? [];
+
+        return count(array_intersect($ids, array_diff($decided, $progress->back ?? [])))
+            + Device::whereIntegerInRaw('id', array_diff($ids, $decided))->where('status', DeviceStatus::Down)->get(['id', 'monitored'])
+                ->filter(fn (Device $d) => Device::countsAsLive($d->monitored))->count();
+    }
+
+    /**
+     * The devices a message is about with their links, and the maps and sites they're on, each once.
+     *
+     * @param  list<array<string, mixed>>  $devices  as {@see device()} writes them
+     * @return array<string, mixed>
+     */
+    private function places(array $devices): array
+    {
+        $parents = array_column($devices, 'parent');
+        $sites = array_filter($devices, fn (array $d) => ($d['site'] ?? null) !== null);
+
+        return [
+            'devices' => $devices,
+            'parent' => $parents !== [] && count(array_unique(array_map(fn (?array $p) => $p['url'] ?? null, $parents))) === 1 ? $parents[0] : null,
+            'maps' => collect($devices)->pluck('maps')->flatten(1)->unique('url')->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
+            'sites' => collect($sites)->unique('site_url')->map(fn (array $d) => [
+                'name' => $d['site'], 'url' => $d['site_url'], 'availability_url' => $d['site_availability_url'],
+                'outages_url' => $d['site_outages_url'], 'smokeshow_url' => $d['site_smokeshow_url'], 'topology_url' => $d['site_topology_url'],
+            ])->values()->all(),
+        ];
     }
 
     /**
@@ -114,14 +254,29 @@ class AlertContext
                 'id' => 0, 'name' => 'core-sw-01', 'ip' => '10.20.0.2', 'type' => 'switch', 'vendor' => 'MikroTik', 'model' => 'CRS326',
                 'site' => 'North Yard', ...$this->siteLinks(0), 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
                 'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up', 'url' => $this->url('/devices/0')], 'agent' => 'agent-north',
-                'url' => $this->url('/devices/0'), 'events_url' => $this->url('/devices/0?tab=events'),
+                'url' => $this->url('/devices/0'), ...$this->deviceLinks(0),
                 'maps' => [self::mapLinks(1, 'North Yard')],
             ];
         $deps = [];
         foreach (range(1, 6) as $i) {
-            $deps[] = ['name' => "ap-0{$i}", 'ip' => "10.20.0.2{$i}", 'down' => $recovery ? $i === 6 : true, 'separate' => false];
+            $deps[] = ['name' => "ap-0{$i}", 'ip' => "10.20.0.2{$i}", 'down' => $recovery ? $i === 6 : true, 'separate' => false, 'uptime' => $recovery && $i < 6 ? ($i === 5 ? 'SNMP off' : '3 min') : null, 'parent' => null];
         }
         $name = $devices['name'];
+        $down = $condition === AlertCondition::DeviceDown;
+        $known = match (true) {
+            ! $down => [],
+            $recovery => [
+                OutageFacts::fact('down', 'The device was down for 12 minutes from '.$started->format('H:i').' to '.$started->copy()->addMinutes(12)->format('H:i T').'.'),
+                OutageFacts::fact('restart', 'It had been up 16 days 23 hours.', strong: 'The device restarted at '.$started->copy()->addMinutes(10)->format('H:i T').'.'),
+                OutageFacts::fact('cause', 'it was silent for 10 minutes before it started up again.', cause: 'The device may have lost power:'),
+                ...OutageFacts::dependentsBack(6, 1, false),
+            ],
+            default => [
+                OutageFacts::fact('down', 'Down since '.$started->format('H:i T, j M').' (14 min).'),
+                OutageFacts::fact('last_reply', 'Last reply at '.$started->copy()->subMinute()->format('H:i T').' with 3.2 ms latency.'),
+                ...OutageFacts::dependentsDown(6, 6),
+            ],
+        };
 
         return $this->base($tz) + [
             'alert' => [
@@ -135,6 +290,9 @@ class AlertContext
                 'follow_up' => false,
                 'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
                 'resolved_message' => $recovery ? self::resolvedLine($condition, self::nameAndIp($name, $devices['ip'] ?? null), self::samplePart($condition, true)) : null,
+                'still_down' => false,
+                'original' => $recovery ? "{$name} (".($devices['ip'] ?? '').') is down.' : null,
+                'restarted' => $down && $recovery ? true : null,
                 'subject' => trim(self::nameAndIp($name, $devices['ip'] ?? null).' '.self::samplePart($condition, $recovery)),
                 'started_at' => $started,
                 'fired_at' => $started->copy()->addMinutes(3),
@@ -153,7 +311,9 @@ class AlertContext
             'dependents_down' => $condition === AlertCondition::DeviceDown ? count(array_filter($deps, fn ($d) => $d['down'])) : 0,
             'dependents_up' => $condition === AlertCondition::DeviceDown ? count(array_filter($deps, fn ($d) => ! $d['down'])) : 0,
             'suppressing' => $condition === AlertCondition::DeviceDown,
-        ];
+            'group' => null,
+            'known' => $known,
+        ] + $this->places([$devices]);
     }
 
     /** "12 min", "2 h 5 min", "3 d 4 h". */
@@ -398,35 +558,58 @@ class AlertContext
             ] : null,
             'agent' => $device->agent?->name,
             'url' => $this->url("/devices/{$device->id}"),
-            'events_url' => $this->url("/devices/{$device->id}?tab=events"),
+            ...$this->deviceLinks($device->id),
             'maps' => $maps->map(fn ($m) => self::mapLinks((int) $m->id, (string) $m->name))->all(),
         ];
     }
 
     /**
-     * The site's page and its devices in Smokeshow (resources/js/features/smokeshow/lib/place.ts), null without a site.
+     * The device page's tabs, the device in Smokeshow and its topology check.
      *
-     * @return array{site_url: ?string, site_smokeshow_url: ?string}
+     * @return array<string, string>
+     */
+    private function deviceLinks(int $id): array
+    {
+        return [
+            'events_url' => $this->url("/devices/{$id}?tab=events"),
+            'graphs_url' => $this->url("/devices/{$id}?tab=graphs"),
+            'neighbors_url' => $this->url("/devices/{$id}?tab=neighbors"),
+            'smokeshow_url' => $this->url("/smokeshow?view=device:{$id}"),
+            'topology_url' => $this->url("/topologies/device/{$id}"),
+        ];
+    }
+
+    /**
+     * The site's page, reports, devices in Smokeshow (resources/js/features/smokeshow/lib/place.ts) and topology check, null without a site.
+     *
+     * @return array<string, ?string>
      */
     private function siteLinks(?int $id): array
     {
         return [
             'site_url' => $id !== null ? $this->url("/sites/{$id}") : null,
+            'site_availability_url' => $id !== null ? $this->url("/sites/{$id}/availability") : null,
+            'site_outages_url' => $id !== null ? $this->url("/sites/{$id}/outages") : null,
             'site_smokeshow_url' => $id !== null ? $this->url("/smokeshow?view=site:{$id}") : null,
+            'site_topology_url' => $id !== null ? $this->url("/topologies/site/{$id}") : null,
         ];
     }
 
     /**
-     * A map, its availability report and its devices in Smokeshow.
+     * A map, its availability report, its outages, its devices in Smokeshow and its topology check.
      *
-     * @return array{name: string, url: string, availability_url: string, smokeshow_url: string}
+     * @return array<string, string>
      */
     private static function mapLinks(int $id, string $name): array
     {
         $app = rtrim((string) config('app.url'), '/');
         $url = $app.self::mapPath($id, $name);
 
-        return ['name' => $name, 'url' => $url, 'availability_url' => "{$url}/availability", 'smokeshow_url' => "{$app}/smokeshow?view=map:{$id}"];
+        return [
+            'name' => $name, 'url' => $url, 'availability_url' => "{$url}/availability",
+            'outages_url' => "{$app}/outages?scope=".rawurlencode((string) json_encode(['type' => 'map', 'map_id' => $id])),
+            'smokeshow_url' => "{$app}/smokeshow?view=map:{$id}", 'topology_url' => "{$app}/topologies/map/{$id}",
+        ];
     }
 
     /** @return array{id:int, name:string}|null */
@@ -457,12 +640,7 @@ class AlertContext
      */
     private function counted(?RecoveryProgress $progress, array $ids): array
     {
-        $rows = Device::whereIntegerInRaw('id', $progress->counted ?? $ids)->orderBy('name')->get(['id', 'name', 'mgmt_ip', 'status']);
-        $list = $rows->map(fn (Device $d) => [
-            'name' => (string) $d->name, 'ip' => $d->mgmt_ip,
-            'down' => $progress === null ? self::isDown($d) : ! in_array($d->id, $progress->back, true),
-            'separate' => $progress !== null && in_array($d->id, $progress->separate, true),
-        ]);
+        $list = collect($this->entries($progress->counted ?? $ids, $progress));
         $down = $list->where('down', true)->count();
 
         return [
@@ -472,6 +650,46 @@ class AlertContext
             'dependents_up' => $list->count() - $down,
             'suppressing' => true,
         ];
+    }
+
+    /**
+     * Devices as a message lists them. `uptime` is for one that's back: a reading from after its
+     * outage, or why there is none.
+     *
+     * @param  list<int>  $ids
+     * @return list<array<string, mixed>>
+     */
+    private function entries(array $ids, ?RecoveryProgress $progress, bool $withParent = false): array
+    {
+        $rows = Device::whereIntegerInRaw('id', $ids)->orderBy('name')->when($withParent, fn ($q) => $q->with('parent:id,name,mgmt_ip'))
+            ->get(['id', 'name', 'mgmt_ip', 'status', 'poll_method', 'credential_id', 'uptime_seconds', 'uptime_at', 'parent_device_id']);
+        $ended = DB::table('outages')->whereIntegerInRaw('device_id', $rows->modelKeys())->whereNotNull('ended_at')->groupBy('device_id')
+            ->selectRaw('device_id, max(ended_at) as ended_at')->pluck('ended_at', 'device_id');
+
+        return $rows->map(function (Device $d) use ($progress, $ended, $withParent): array {
+            $down = $progress !== null && in_array($d->id, $progress->counted, true) ? ! in_array($d->id, $progress->back, true) : self::isDown($d);
+
+            return [
+                'name' => (string) $d->name, 'ip' => $d->mgmt_ip, 'down' => $down,
+                'separate' => $progress !== null && in_array($d->id, $progress->separate, true),
+                'uptime' => $down ? null : self::uptime($d, isset($ended[$d->id]) ? Carbon::parse($ended[$d->id], 'UTC') : null),
+                'parent' => $withParent && $d->parent !== null ? self::nameAndIp((string) $d->parent->name, $d->parent->mgmt_ip) : null,
+            ];
+        })->all();
+    }
+
+    /** "3 min", or why it isn't known. */
+    private static function uptime(Device $d, ?CarbonInterface $back): string
+    {
+        if ($d->poll_method === PollMethod::None || $d->credential_id === null) {
+            return 'SNMP off';
+        }
+        if ($d->uptime_seconds === null || $d->uptime_at === null || ($back !== null && $d->uptime_at->lt($back))) {
+            return 'no reading yet';
+        }
+        $minutes = intdiv($d->uptime_seconds + (int) $d->uptime_at->diffInSeconds(now(), true), 60);
+
+        return $minutes < 1 ? 'under 1 min' : self::duration($minutes);
     }
 
     /**
@@ -501,9 +719,7 @@ class AlertContext
         $down = $rows->filter(fn (Device $d) => self::isDown($d))->count();
 
         return [
-            'dependents' => $rows->take(self::DEPENDENTS_LIMIT)->map(fn (Device $d) => [
-                'name' => (string) $d->name, 'ip' => $d->mgmt_ip, 'down' => self::isDown($d), 'separate' => false,
-            ])->values()->all(),
+            'dependents' => $this->entries($rows->take(self::DEPENDENTS_LIMIT)->modelKeys(), null),
             'dependents_count' => $rows->count(),
             'dependents_down' => $down,
             'dependents_up' => $rows->count() - $down,

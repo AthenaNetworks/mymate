@@ -13,6 +13,7 @@
   .mm-body p { margin: 0 0 10px; }
   .mm-body ul, .mm-body ol { margin: 0 0 10px; padding-left: 20px; }
   .mm-body li { margin: 2px 0; }
+  .mm-body li ul, .mm-body li ol { margin: 0; }
   .mm-body a { color: #2563eb; }
   .mm-body code { font-family: Consolas, Menlo, monospace; font-size: 13px; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
   .mm-body table { border-collapse: collapse; margin: 0 0 10px; }

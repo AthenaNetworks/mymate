@@ -41,6 +41,10 @@ final class AlertSummary
         if ($facts !== []) {
             $lines[] = implode(' · ', $facts);
         }
+        $restart = collect($context['known'] ?? [])->firstWhere('key', 'restart');
+        if ($restart !== null) {
+            $lines[] = trim("{$restart['strong']} {$restart['text']}");
+        }
         $buttons = array_filter([
             isset($context['device']['url']) ? ['title' => 'Open device', 'url' => $context['device']['url']] : null,
             ['title' => 'Alerts', 'url' => $context['links']['alerts']],

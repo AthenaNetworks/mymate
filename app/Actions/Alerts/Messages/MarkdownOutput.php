@@ -115,7 +115,7 @@ final class MarkdownOutput
                 $href = $child->getAttribute('href');
                 $out .= $href === '' || $href === $label ? ($href ?: $label) : "{$label}: {$href}";
             } elseif (in_array($tag, ['ul', 'ol'], true)) {
-                $out .= "\n".rtrim(self::list($child, $tag === 'ol'));
+                $out = rtrim($out)."\n".preg_replace('/^/m', '  ', rtrim(self::list($child, $tag === 'ol')));
             } elseif ($tag === 'p') {
                 $out .= trim(self::inline($child))."\n";
             } else {
