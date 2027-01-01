@@ -594,9 +594,9 @@ class AlertMessageFormatTest extends TestCase
 
         foreach ([
             "{$app}/sites/{$site}" => 'North Yard', "{$app}/smokeshow?view=site:{$site}" => 'Smokeshow', "{$app}/topologies/site/{$site}" => 'Topology',
-            "{$app}/sites/{$site}/availability" => 'Availability', "{$app}/sites/{$site}/outages" => 'Outages',
+            "{$app}/availability?view=site:{$site}" => 'Availability', "{$app}/outages?view=site:{$site}" => 'Outages',
             "{$app}/devices/{$this->device->id}?tab=neighbors" => 'Neighbors', "{$app}/smokeshow?view=device:{$this->device->id}" => 'Smokeshow',
-            "{$app}/outages?scope=%7B%22type%22%3A%22map%22%2C%22map_id%22%3A{$yard->id}%7D" => 'Outages', "{$app}/topologies/map/{$yard->id}" => 'Topology',
+            "{$app}/outages?view=map:{$yard->id}" => 'Outages', "{$app}/topologies/map/{$yard->id}" => 'Topology',
             "{$app}/maps/{$yard->id}-north-yard" => 'North Yard', "{$app}/maps/{$yard->id}-north-yard/availability" => 'Availability',
             "{$app}/smokeshow?view=map:{$yard->id}" => 'Smokeshow', "{$app}/maps/{$wan->id}-wan-core" => 'WAN [core]',
         ] as $url => $label) {
@@ -641,7 +641,7 @@ class AlertMessageFormatTest extends TestCase
         foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
             $body = $class::convert($markdown);
             $texts = array_column($body, 'text');
-            $this->assertContains("- [North Yard]({$app}/sites/0)\n  - [Availability]({$app}/sites/0/availability), [Outages]({$app}/sites/0/outages), [Smokeshow]({$app}/smokeshow?view=site:0), [Topology]({$app}/topologies/site/0)", $texts);
+            $this->assertContains("- [North Yard]({$app}/sites/0)\n  - [Availability]({$app}/availability?view=site:0), [Outages]({$app}/outages?view=site:0), [Smokeshow]({$app}/smokeshow?view=site:0), [Topology]({$app}/topologies/site/0)", $texts);
             $this->assertContains('**Device Links**', $texts);
             $this->assertNotNull(collect($texts)->first(fn ($t) => str_starts_with($t, "- [Overview]({$app}/devices/0) · [Events](")));
             $known = collect($texts)->first(fn ($t) => str_contains($t, 'restarted'));

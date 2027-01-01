@@ -600,8 +600,8 @@ class AlertContext
     {
         return [
             'site_url' => $id !== null ? $this->url("/sites/{$id}") : null,
-            'site_availability_url' => $id !== null ? $this->url("/sites/{$id}/availability") : null,
-            'site_outages_url' => $id !== null ? $this->url("/sites/{$id}/outages") : null,
+            'site_availability_url' => $id !== null ? $this->url("/availability?view=site:{$id}") : null,
+            'site_outages_url' => $id !== null ? $this->url("/outages?view=site:{$id}") : null,
             'site_smokeshow_url' => $id !== null ? $this->url("/smokeshow?view=site:{$id}") : null,
             'site_topology_url' => $id !== null ? $this->url("/topologies/site/{$id}") : null,
         ];
@@ -619,7 +619,7 @@ class AlertContext
 
         return [
             'name' => $name, 'url' => $url, 'availability_url' => "{$url}/availability",
-            'outages_url' => "{$app}/outages?scope=".rawurlencode((string) json_encode(['type' => 'map', 'map_id' => $id])),
+            'outages_url' => "{$app}/outages?view=map:{$id}",
             'smokeshow_url' => "{$app}/smokeshow?view=map:{$id}", 'topology_url' => "{$app}/topologies/map/{$id}",
         ];
     }
