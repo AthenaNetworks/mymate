@@ -3,7 +3,11 @@
 namespace App\Http\Requests;
 
 use App\Enums\DeviceType;
+use App\Support\DeviceScope;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Validation for a targeting `scope` (alert policies, maintenance windows, custom sensors), in
@@ -47,5 +51,29 @@ final class ScopeRules
         }
 
         return $rules;
+    }
+
+    /**
+     * A scope sent as JSON in the query string (`?scope={"exclude":{"device_types":["unknown"]}}`),
+     * for GET pages that filter by one (the Availability page, a map's availability report):
+     * validated like a stored scope and normalised. Null when absent or empty.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws ValidationException
+     */
+    public static function fromQuery(Request $request): ?array
+    {
+        $raw = $request->query('scope');
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        $decoded = is_string($raw) && strlen($raw) <= 65536 ? json_decode($raw, true) : null;
+        if (! is_array($decoded)) {
+            throw ValidationException::withMessages(['scope' => 'The scope must be a JSON object.']);
+        }
+        Validator::make(['scope' => $decoded], self::rules())->validate();
+
+        return DeviceScope::normalize($decoded);
     }
 }

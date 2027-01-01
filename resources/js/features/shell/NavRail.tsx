@@ -1,4 +1,4 @@
-import { MapTrifold, GlobeHemisphereWest, Buildings, TreeStructure, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wind, Wrench, Warning, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
+import { MapTrifold, GlobeHemisphereWest, Buildings, TreeStructure, SquaresFour, ListDashes, MagnifyingGlass, ChartLine, Wind, Wrench, Warning, Pulse, Bell, ArrowCircleUp, Archive, Scroll, GearSix, DownloadSimple, X, CaretDoubleLeft, CaretDoubleRight, type Icon } from '@phosphor-icons/react';
 import { useView, setView, useNavOpen, setNavOpen, useNavCollapsed, setNavCollapsed, type View } from '../../lib/shellStore';
 import { useUpdateCheck } from '../settings/api/updateCheck';
 import { MapLegend } from './MapLegend';
@@ -15,6 +15,7 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
     { id: 'graphs', label: 'Graphs', icon: ChartLine },
     { id: 'smokeshow', label: 'Smokeshow', icon: Wind },
     { id: 'tools', label: 'Tools', icon: Wrench },
+    { id: 'availability', label: 'Availability', icon: Pulse },
     { id: 'outages', label: 'Outages', icon: Warning },
     { id: 'syslog', label: 'Syslog', icon: Scroll },
     { id: 'alerts', label: 'Alerts', icon: Bell },
@@ -35,10 +36,11 @@ export function viewLabel(view: View): string {
 function NavContent({ outageCount, alertCount, collapsible = false }: { outageCount: number; alertCount: number; collapsible?: boolean }) {
     const view = useView();
     const { data: me } = useCurrentUser();
-    // Outages is hidden from a restricted operator who hasn't been given it (directly or by a group).
+    // Outages (and Availability, which shows the same data) is hidden from a restricted operator who
+    // hasn't been given it (directly or by a group).
     // Syslog isn't open to a restricted operator at all (messages from unassigned senders can't be
     // scoped to their maps), and neither is Topologies: a check names devices from the whole site.
-    const items = ITEMS.filter((it) => (it.id !== 'outages' || me?.can_view_outages !== false) && ((it.id !== 'syslog' && it.id !== 'topologies') || me?.restricted !== true));
+    const items = ITEMS.filter((it) => ((it.id !== 'outages' && it.id !== 'availability') || me?.can_view_outages !== false) && ((it.id !== 'syslog' && it.id !== 'topologies') || me?.restricted !== true));
     // This install's version, from the update-check endpoint (VERSION file / MYMATE_VERSION).
     const { data: update } = useUpdateCheck();
     const version = update?.current ? (update.current === 'dev' ? 'dev' : `v${update.current}`) : '';

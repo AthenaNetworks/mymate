@@ -8,14 +8,29 @@ import { X } from '@phosphor-icons/react';
  * (backdrop blur - floating glass card - emerald primary). Escape and the backdrop
  * both dismiss; Enter submits the prompt.
  */
-export function ModalShell({ icon, title, onClose, children, width = 'max-w-sm' }: { icon?: ReactNode; title: string; onClose: () => void; children: ReactNode; width?: string }) {
-    // Escape closes, regardless of focus.
+export function ModalShell({
+    icon,
+    title,
+    onClose,
+    children,
+    width = 'max-w-sm',
+}: {
+    icon?: ReactNode;
+    title: string;
+    onClose: () => void;
+    children: ReactNode;
+    width?: string; // a Tailwind max-width class; most dialogs are small
+}) {
+    // Escape closes, regardless of focus - only this dialog: it's caught on the way down and goes no
+    // further, so a panel or menu underneath with its own Escape handler stays open.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            onClose();
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
     }, [onClose]);
 
     // Portal to <body>: the device inspector pane is a transform/backdrop-filter ancestor, which

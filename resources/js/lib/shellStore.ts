@@ -9,7 +9,7 @@ import type { AlertScope } from '../types';
  * Lives in the shared core so the shell and the topology feature both read/write
  * it without a cross-feature import. No provider needed.
  */
-export type View = 'map' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'smokeshow' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import' | 'sites' | 'topologies';
+export type View = 'map' | 'availability' | 'geo' | 'dashboard' | 'devices' | 'device' | 'discovery' | 'graphs' | 'smokeshow' | 'tools' | 'outages' | 'syslog' | 'alerts' | 'upgrades' | 'backups' | 'settings' | 'import' | 'sites' | 'topologies';
 
 /** Per-device inspector view prefs. */
 export type ChartMode = 'util' | 'rate';
@@ -90,6 +90,7 @@ const VIEW_TO_PATH: Record<View, string> = {
     smokeshow: '/smokeshow',
     tools: '/tools',
     outages: '/outages',
+    availability: '/availability',
     syslog: '/syslog',
     alerts: '/alerts',
     upgrades: '/upgrades',
@@ -113,6 +114,9 @@ const MAP_PAGE = /^\/maps\/(\d+)(?:-[^/]*)?$/;
 const SITES_PAGE = /^\/sites\/(suggested|unsited|\d+)$/;
 // The Topologies page checking one site, one map, or everything below a device.
 const TOPOLOGY_PAGE = /^\/topologies\/(site|map|device)\/\d+$/;
+// The older address of a map's availability report, /maps/{id}-{slug}/availability: now the
+// Availability page looking at that map (adoptOldReportPath).
+const MAP_AVAILABILITY = /^\/maps\/(\d+)(?:-[^/]*)?\/availability$/;
 
 function normalisePath(pathname: string): string {
     return pathname.replace(/\/+$/, '').toLowerCase() || '/';
@@ -134,6 +138,20 @@ export function mapIdFromPath(pathname: string): number | null {
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+/** What an older map report's address is now, with its query kept: "/availability?view=map:12&range=24h". */
+export function reportAddress(pathname: string, search: string): string | null {
+    const m = normalisePath(pathname).match(MAP_AVAILABILITY);
+    if (!m) return null;
+    const rest = search.replace(/^\?/, '');
+    return `/availability?view=map:${Number(m[1])}${rest ? `&${rest}` : ''}`;
+}
+
+/** Put a map report's older address right before anything reads it. */
+function adoptOldReportPath(): void {
+    const now = reportAddress(window.location.pathname, window.location.search);
+    if (now !== null) window.history.replaceState({}, '', now);
+}
+
 /** A map's name as a URL slug: "Core Network (Syd)" -> "core-network-syd". May be empty. */
 export function mapSlug(name: string): string {
     return name
@@ -152,6 +170,8 @@ export function mapPath(id: number | null, name?: string): string {
     const slug = name ? mapSlug(name) : '';
     return slug ? `/maps/${id}-${slug}` : `/maps/${id}`;
 }
+
+if (typeof window !== 'undefined') adoptOldReportPath();
 
 // Derive the initial view from the URL at module load (before first render -> no flash).
 const initialView: View = typeof window !== 'undefined' ? pathToView(window.location.pathname) : 'map';
@@ -313,6 +333,7 @@ function applyView(view: View, opts: { push: boolean }): void {
  * map a /maps/{id} path names. Never pushes history, so there's no push/pop loop.
  */
 function syncFromLocation(): void {
+    adoptOldReportPath();
     const mapId = mapIdFromPath(window.location.pathname);
     if (mapId !== null) requestedMapId = mapId;
     if (mapId !== null && state.activeMapId !== mapId) {
@@ -323,6 +344,11 @@ function syncFromLocation(): void {
 }
 
 export function setView(view: View): void {
+    // Already there, looking at one place: the menu item goes back to everything.
+    if (state.view === view && KEEPS_PLACE.has(view) && new URLSearchParams(window.location.search).has('view')) {
+        navigateTo(VIEW_TO_PATH[view]);
+        return;
+    }
     applyView(view, { push: true });
 }
 
@@ -631,6 +657,12 @@ export function useDashboardCycleS(): number {
     return useSyncExternalStore(subscribe, () => state.dashboardCycleS);
 }
 
+/** Views that can look at one place (?view=site:12). */
+const KEEPS_PLACE: ReadonlySet<View> = new Set<View>(['availability', 'outages']);
+
+/** Views whose page state lives in the query, kept when the start-up URL is tidied. */
+const KEEPS_QUERY: ReadonlySet<View> = new Set<View>(['graphs', 'smokeshow', 'availability', 'outages']);
+
 // Keep the store in sync with browser Back/Forward, and normalise the initial URL.
 // Registered at module scope (runs once on import) - not a React effect, so StrictMode
 // can\'t double-register and there\'s no listener to clean up.
@@ -638,7 +670,8 @@ if (typeof window !== 'undefined') {
     window.addEventListener('popstate', syncFromLocation);
     // The device page's own path + query (ids, tab, graph range) is the page, keep it as is.
     // The map view keeps the map it opened on (useMapRoute adds the name once maps load).
-    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view.
+    // The Graphs page keeps its query too (?graph=, ?range=, ?end=), so a shared link opens that view,
+    // and so do the Availability and Outages pages (?range=, ?state=, ?scope=, ?view=, ...).
     // A public wallboard's /wall/{token} URL is its login, so it's never rewritten.
     if (state.view !== 'device' && !isWall()) {
         const path = state.view === 'map'
@@ -647,7 +680,7 @@ if (typeof window !== 'undefined') {
               ? window.location.pathname // keeps /sites/suggested and /sites/{id}
               : state.view === 'topologies'
                 ? window.location.pathname + window.location.search // which site, map or device, and ?view=
-              : VIEW_TO_PATH[state.view] + (state.view === 'graphs' || state.view === 'smokeshow' ? window.location.search : '');
+                : VIEW_TO_PATH[state.view] + (KEEPS_QUERY.has(state.view) ? window.location.search : '');
         window.history.replaceState({ view: state.view }, '', path);
     }
 }

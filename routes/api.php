@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\AlertPolicyController;
 use App\Http\Controllers\Api\AlertTransportController;
 use App\Http\Controllers\Api\ApiTokenController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\AvailabilityController;
 use App\Http\Controllers\Api\BackupSettingController;
 use App\Http\Controllers\Api\CmrSettingController;
 use App\Http\Controllers\Api\CommandRunController;
@@ -34,11 +35,14 @@ use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\LinkSuggestionController;
 use App\Http\Controllers\Api\MailSettingController;
 use App\Http\Controllers\Api\MaintenanceWindowController;
+use App\Http\Controllers\Api\MapAvailabilityController;
 use App\Http\Controllers\Api\MapBackgroundController;
 use App\Http\Controllers\Api\MapController;
 use App\Http\Controllers\Api\MapPlaybackController;
 use App\Http\Controllers\Api\MapShareController;
 use App\Http\Controllers\Api\OutageController;
+use App\Http\Controllers\Api\OutageInsightController;
+use App\Http\Controllers\Api\PlaceController;
 use App\Http\Controllers\Api\PasskeyController;
 use App\Http\Controllers\Api\PollingLoadController;
 use App\Http\Controllers\Api\ProbeController;
@@ -367,6 +371,7 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     Route::get('devices/{device}/history', [DeviceHistoryController::class, 'history'])->name('devices.history');
     Route::get('devices/{device}/billing', [DeviceHistoryController::class, 'billing'])->name('devices.billing');
     Route::get('devices/{device}/events', [DeviceHistoryController::class, 'events'])->name('devices.events');
+    Route::get('devices/{device}/availability', [DeviceHistoryController::class, 'availability'])->name('devices.availability');
     Route::get('devices/{device}/summary', [DeviceHistoryController::class, 'summary'])->name('devices.summary');
     // LLDP / CDP / MNDP neighbours (with history), MACs per port and ARP - the Neighbors tab. Not
     // for restricted operators (RestrictedAccess): it names devices beyond their maps.
@@ -445,6 +450,24 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
     // Outage timeline - ?device_id= , ?state=open|closed.
     Route::get('outages', [OutageController::class, 'index'])->name('outages.index');
     Route::get('outages/histogram', [OutageController::class, 'histogram'])->name('outages.histogram');
+    // A map's availability report. Named under outages. so restricted operators need the Outages grant.
+    Route::get('maps/{map}/availability', MapAvailabilityController::class)->name('outages.map-availability');
+    Route::get('outages/lanes', [OutageController::class, 'lanes'])->name('outages.lanes');
+    Route::get('outages/lanes/devices', [OutageController::class, 'laneDevices'])->name('outages.lane-devices');
+    Route::get('outages/long-down', [OutageController::class, 'longDown'])->name('outages.long-down');
+    Route::get('outages/summary', [OutageInsightController::class, 'summary'])->name('outages.summary');
+    Route::get('outages/devices', [OutageInsightController::class, 'devices'])->name('outages.devices');
+    Route::get('outages/incidents', [OutageInsightController::class, 'incidents'])->name('outages.incidents');
+    Route::get('outages/export', [OutageController::class, 'export'])->middleware('throttle:20,1')->name('outages.export');
+    // The Availability page: every map's uptime at once. Named under outages. (the Outages grant).
+    Route::get('availability', [AvailabilityController::class, 'index'])->name('outages.availability');
+    Route::get('availability/report', [AvailabilityController::class, 'report'])->name('outages.availability-report');
+    // What both pages' picker offers: sites and maps, a device search, and what's chosen.
+    Route::get('places', [PlaceController::class, 'index'])->name('outages.places');
+    Route::get('places/search', [PlaceController::class, 'search'])->name('outages.places-search');
+    Route::get('places/show', [PlaceController::class, 'show'])->name('outages.places-show');
+    Route::get('availability/preview', [AvailabilityController::class, 'preview'])
+        ->middleware('throttle:120,1')->name('outages.availability-preview');
 
     // Received syslog (FR-41). Not open to restricted operators (RestrictedAccess); assigning a
     // sender is a write, so admin-only (RestrictWritesToAdmins).

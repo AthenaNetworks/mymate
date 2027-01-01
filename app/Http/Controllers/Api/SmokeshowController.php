@@ -10,13 +10,16 @@ use App\Http\Resources\DeviceSummaryResource;
 use App\Models\Device;
 use App\Models\Map;
 use App\Models\Site;
-use App\Models\SiteKind;
+use App\Support\DeviceHierarchy;
 use App\Support\DeviceScope;
+use App\Support\PlaceMenu;
+use App\Support\SiteKindLabels;
 use App\Support\SmokeTree;
 use App\Support\Visibility;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -48,47 +51,24 @@ class SmokeshowController extends Controller
     /** GET /api/smokeshow/menu - maps, sites by kind and quick views, with how many devices have graphs. */
     public function menu(): JsonResponse
     {
-        $devices = $this->pinged()->toBase()->get(['id', 'site_id', 'device_type', 'status', 'monitored'])->keyBy('id');
-        $isDown = fn (object $d) => $d->status === 'down' && Device::countsAsLive((bool) $d->monitored);
-        $count = fn (iterable $rows) => ['count' => collect($rows)->count(), 'down' => collect($rows)->filter($isDown)->count()];
+        $devices = $this->pinged()->toBase()->get([...PlaceMenu::COLUMNS, 'device_type'])->keyBy('id');
         $type = fn (DeviceType $t) => $devices->where('device_type', $t->value)->count();
+        $menu = new PlaceMenu($devices);
 
-        $onMap = DB::table('device_map_positions')->distinct()->get(['map_id', 'device_id'])->groupBy('map_id')
-            ->map(fn ($rows) => $rows->map(fn ($r) => $devices[$r->device_id] ?? null)->filter()->values());
-        $maps = Map::query()->orderBy('position')->orderBy('name')->get(['id', 'name', 'parent_map_id']);
-        // A map of maps stands for the devices on the maps under it, as opening it does.
-        $under = $maps->groupBy('parent_map_id');
-        $all = function (int $id, array $seen = []) use (&$all, $under, $onMap) {
-            $rows = $onMap[$id] ?? collect();
-            foreach (isset($seen[$id]) ? [] : $under[$id] ?? [] as $child) {
-                $rows = $rows->concat($all($child->id, $seen + [$id => true]));
-            }
-
-            return $rows->unique('id');
-        };
-        $maps = $maps->map(fn (Map $m) => [$m, $all($m->id)])->filter(fn (array $m) => $m[1]->isNotEmpty())
-            ->map(fn (array $m) => ['id' => $m[0]->id, 'name' => $m[0]->name, 'parent_map_id' => $m[0]->parent_map_id]
-                + $count(isset($onMap[$m[0]->id]) ? $onMap[$m[0]->id] : $m[1]));
-
-        $sites = [];
-        if (Visibility::restrictedUser() === null) {
-            $labels = SiteKind::query()->orderBy('sort')->orderBy('label')->pluck('label', 'key');
-            $order = array_flip($labels->keys()->all());
-            $atSite = $devices->whereNotNull('site_id')->groupBy('site_id');
-            $sites = Site::query()->orderBy('name')->get(['id', 'name', 'kind'])->filter(fn (Site $s) => isset($atSite[$s->id]))
-                ->groupBy(fn (Site $s) => (string) $s->kind)
-                ->sortBy(fn ($_, string $kind) => $order[$kind] ?? PHP_INT_MAX)
-                ->map(fn ($group, string $kind) => [
-                    'key' => $kind,
-                    'label' => $labels[$kind] ?? $kind,
-                    'sites' => $group->map(fn (Site $s) => ['id' => $s->id, 'name' => $s->name] + $count($atSite[$s->id]))->values(),
-                ])->values();
-        }
+        $order = array_flip(array_keys(SiteKindLabels::all()));
+        $kinds = collect($menu->sites() ?? [])->groupBy('kind')
+            ->sortBy(fn ($_, string $kind) => $order[$kind] ?? PHP_INT_MAX)
+            ->map(fn ($group, string $kind) => [
+                'key' => $kind,
+                'label' => $group[0]['kind_label'],
+                'sites' => $group->map(fn (array $s) => Arr::only($s, ['id', 'name', 'count', 'down']))->values(),
+            ])->values();
 
         return response()->json(['data' => [
             'quick' => ['worst' => null, 'internet' => $type(DeviceType::Internet), 'routers' => $type(DeviceType::Router)],
-            'maps' => $maps->values(),
-            'kinds' => $sites,
+            // A map with devices of its own shows just those; a map of maps, the ones under it.
+            'maps' => $menu->maps(ownFirst: true),
+            'kinds' => $kinds,
         ]]);
     }
 
@@ -121,8 +101,7 @@ class SmokeshowController extends Controller
             $query->whereIntegerInRaw('devices.id', DeviceScope::resolve($scope) ?? []);
         } elseif (isset($in['device'])) {
             $name = Device::query()->findOrFail($in['device'])->name;
-            $all = Device::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $query->whereIntegerInRaw('devices.id', $tree->below((int) $in['device'], $all));
+            $query->whereIntegerInRaw('devices.id', DeviceHierarchy::below((int) $in['device']));
         } elseif (isset($in['quick'])) {
             if (str_starts_with($in['quick'], 'worst')) {
                 $rank = $this->worst($in['quick']);

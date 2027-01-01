@@ -17,6 +17,7 @@ import { GraphsView } from '../graphs/components/GraphsView';
 import { SmokeshowView } from '../smokeshow/components/SmokeshowView';
 import { ToolsView } from '../tools/components/ToolsView';
 import { OutagesView } from '../outages/components/OutagesView';
+import { AvailabilityView } from '../availability/components/AvailabilityView';
 import { SyslogView } from '../syslog/components/SyslogView';
 import { useOutages } from '../outages/api/getOutages';
 import { useFiringAlerts } from '../alerts/api/alertEvents';
@@ -74,7 +75,7 @@ export function AppShell() {
 
     // A bookmarked /outages (or the grant taken away meanwhile) lands on the map instead.
     useEffect(() => {
-        if (view === 'outages' && me && !canViewOutages) setView('map');
+        if ((view === 'outages' || view === 'availability') && me && !canViewOutages) setView('map');
         if ((view === 'syslog' || view === 'topologies') && me?.restricted) setView('map');
     }, [view, me, canViewOutages]);
 
@@ -95,6 +96,7 @@ export function AppShell() {
             {view === 'smokeshow' && <SmokeshowView />}
             {view === 'tools' && <ToolsView />}
             {view === 'outages' && canViewOutages && <OutagesView />}
+            {view === 'availability' && canViewOutages && <AvailabilityView />}
             {view === 'syslog' && me && !me.restricted && <SyslogView />}
             {view === 'alerts' && <AlertsView />}
             {view === 'upgrades' && <UpgradesView />}

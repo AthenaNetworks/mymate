@@ -3,6 +3,7 @@ import { CaretDown, CaretRight, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds } from '../features/devices/api/getDevices';
 import { useMaps } from '../features/maps/api/maps';
 import { useScopePreview } from '../features/alerts/api/scopePreview';
+import { useAvailabilityPreview, type PreviewWithin } from '../features/availability/api/availability';
 import { SCOPE_DEVICE_TYPES, toCombination } from '../lib/scope';
 import type { AlertScope, DeviceType, NetworkMap, ScopeRule } from '../types';
 
@@ -31,21 +32,27 @@ type Rule = Required<ScopeRule>;
 export function ScopeEditor({
     scope,
     onChange,
-    preview: showPreview = true,
     heading = 'Applies to',
     hint = 'Leave everything empty for all devices',
+    preview: previewFrom = 'admin',
+    within,
 }: {
     scope: AlertScope;
     onChange: (s: AlertScope) => void;
-    preview?: boolean;
     heading?: string;
     hint?: string; // beside the heading
+    // Where the match count comes from: the admin preview (every device), the Availability page's,
+    // which counts only the devices this viewer can see (any operator may use it), or none.
+    preview?: 'admin' | 'visible' | false;
+    within?: PreviewWithin; // with 'visible': only the devices at this place
 }) {
     const { data: maps } = useMaps();
     const full = toCombination(scope);
     const hasExclusions = full.exclude.device_types.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
     const [showExclude, setShowExclude] = useState(hasExclusions);
-    const { data: preview } = useScopePreview(full, showPreview);
+    const { data: adminPreview } = useScopePreview(full, previewFrom === 'admin');
+    const { data: visiblePreview } = useAvailabilityPreview(full, previewFrom === 'visible', within);
+    const preview = previewFrom === 'admin' ? adminPreview : visiblePreview;
 
     const setSide = (side: 'include' | 'exclude', patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });
 
@@ -78,7 +85,7 @@ export function ScopeEditor({
                 )}
             </div>
 
-            {showPreview && <PreviewLine preview={preview} />}
+            {previewFrom && <PreviewLine preview={preview} />}
         </div>
     );
 }
@@ -265,6 +272,13 @@ function PreviewLine({ preview }: { preview: ReturnType<typeof useScopePreview>[
     if (preview.all) return <p className="px-1 text-xs text-white/55">Covers all {preview.total} devices.</p>;
     if (preview.count === 0) return <p className="px-1 text-xs text-amber-300/80">Matches no devices.</p>;
     const names = preview.sample.map((d) => d.name).join(', ');
+    if (names === '') {
+        return (
+            <p className="px-1 text-xs text-white/55">
+                Matches <span className="font-semibold text-white/80">{preview.count}</span> of {preview.total} devices
+            </p>
+        );
+    }
     return (
         <p className="px-1 text-xs text-white/55" title={names}>
             Matches <span className="font-semibold text-white/80">{preview.count}</span> of {preview.total} devices

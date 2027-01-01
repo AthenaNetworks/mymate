@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { StatusDot } from '../../../components/StatusDot';
-import { ArrowLeft, Buildings, Trash, TreeStructure, X } from '@phosphor-icons/react';
-import { useIsAdmin } from '../../auth/api/auth';
+import { ArrowLeft, Buildings, Pulse, Trash, TreeStructure, Warning, Wind, X } from '@phosphor-icons/react';
+import { useIsAdmin, useCurrentUser } from '../../auth/api/auth';
 import { ConfirmDialog } from '../../../components/Dialog';
 import { pushToast } from '../../../lib/toast';
 import { validationMessage } from '../../../lib/apiClient';
 import { openDevicePage } from '../../device-page/lib/location';
 import { navigateTo, setView } from '../../../lib/shellStore';
+import { viewedHref, type ViewedPlace } from '../../../lib/place';
 import {
     SOURCE_LABEL,
     useAddSiteDevices,
@@ -35,6 +36,8 @@ export function SitePage({ siteId }: { siteId: number }) {
     const { data: sites, isLoading } = useSitesPage();
     const site = sites?.find((s) => s.id === siteId);
     const isAdmin = useIsAdmin();
+    const { data: me } = useCurrentUser();
+    const here: ViewedPlace = { kind: 'site', id: siteId, only: false };
     const { data: devices } = useSiteDevices(siteId);
     const del = useDeleteSite();
     const [confirming, setConfirming] = useState(false);
@@ -73,6 +76,19 @@ export function SitePage({ siteId }: { siteId: number }) {
                     </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    {me?.can_view_outages !== false && (
+                        <>
+                            <button type="button" onClick={() => navigateTo(viewedHref('/availability', here))} className={quietBtn}>
+                                <Pulse className="h-3.5 w-3.5" /> Availability
+                            </button>
+                            <button type="button" onClick={() => navigateTo(viewedHref('/outages', here))} className={quietBtn}>
+                                <Warning className="h-3.5 w-3.5" /> Outages
+                            </button>
+                        </>
+                    )}
+                    <button type="button" onClick={() => navigateTo(viewedHref('/smokeshow', here))} className={quietBtn}>
+                        <Wind className="h-3.5 w-3.5" /> Smokeshow
+                    </button>
                     <button type="button" onClick={() => navigateTo(`/topologies/site/${site.id}`)} className={quietBtn}>
                         <TreeStructure className="h-3.5 w-3.5" /> Check topology
                     </button>

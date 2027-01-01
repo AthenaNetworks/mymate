@@ -1,6 +1,9 @@
 import type { DeviceStatus } from '../types';
 import { parseUtc } from './parseUtc';
 
+/** The hatch over the time after a device was paused, on availability strips. */
+export const PAUSED_HATCH = 'repeating-linear-gradient(135deg, rgba(148,163,184,0.30) 0 3px, rgba(148,163,184,0.06) 3px 7px)';
+
 /** "4 Nov" this year, "4 Nov 2025" otherwise; null when the pause date isn't known. */
 export function pausedSince(pausedAt: string | null | undefined): string | null {
     if (!pausedAt) return null;
