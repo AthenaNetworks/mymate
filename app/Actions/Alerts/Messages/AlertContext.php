@@ -152,6 +152,7 @@ class AlertContext
 
         $context['group'] = [
             'count' => count($ids), 'total' => $n, 'down' => $down, 'up' => $n - $down, 'upstream' => $topName,
+            'url' => $top !== null ? $this->url("/devices/{$top->id}") : null,
             'list' => $this->entries($outage, $progress, withParent: true),
         ];
         $behind = 'behind '.($top !== null ? self::nameAndIp($topName, $top->mgmt_ip) : $topName);
@@ -314,6 +315,17 @@ class AlertContext
             'group' => null,
             'known' => $known,
         ] + $this->places([$devices]);
+    }
+
+    /**
+     * Where a chat card's one button goes: the device's page, or for several that share a message, the
+     * page of the one above them, which the title names. Null for an alert that isn't about a device.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public static function overviewUrl(array $context): ?string
+    {
+        return $context['group']['url'] ?? $context['device']['url'] ?? null;
     }
 
     /** "12 min", "2 h 5 min", "3 d 4 h". */

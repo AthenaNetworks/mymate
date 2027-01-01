@@ -122,7 +122,7 @@ const VARIABLE_GROUPS: { name: string; color: string; vars: { name: string; inse
             { name: 'parent.name', hint: 'The upstream device, if they all have the same one. Also ip, status and url' },
             { name: 'maps', insert: '{% for m in maps %}\n- [{{ m.name }}]({{ m.url }})\n{% endfor %}', hint: 'The maps any of them is on, each once. Same fields as device.maps' },
             { name: 'sites', insert: '{% for s in sites %}\n- [{{ s.name }}]({{ s.url }})\n{% endfor %}', hint: 'Their sites, each once: name, url, availability_url, outages_url, smokeshow_url and topology_url' },
-            { name: 'group', insert: '{% if group %}{{ group.down }} of {{ group.total }} still down{% endif %}', hint: 'Only when several share a message: count, total, down, up, upstream, and list (every device of the outage: name, ip, down, uptime, parent)' },
+            { name: 'group', insert: '{% if group %}{{ group.down }} of {{ group.total }} still down{% endif %}', hint: 'Only when several share a message: count, total, down, up, upstream, url (the page of the upstream device), and list (every device of the outage: name, ip, down, uptime, parent)' },
         ],
     },
     {
@@ -730,7 +730,7 @@ function TemplateEditor({
                         </div>
                         {problems.bytes !== null && (
                             <div className="text-white/45">
-                                {(problems.bytes / 1000).toFixed(1)} of the 28 KB Teams takes. Graphs that don't fit become buttons. Teams' own look differs a little.
+                                {(problems.bytes / 1000).toFixed(1)} of the 28 KB Teams takes. Graphs that don't fit become links. Teams' own look differs a little.
                             </div>
                         )}
                         {problems.characters !== null && (

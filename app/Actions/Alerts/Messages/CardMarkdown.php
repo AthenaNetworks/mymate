@@ -9,7 +9,7 @@ use DOMText;
 /**
  * A rendered template body (Markdown) as Adaptive Card elements. A card's TextBlock only knows
  * bold, italic, links and lists, so the rest is built from what a card has: headings are larger
- * bold text, a paragraph or a one-item list of nothing but links is a row of buttons, a list of "Label: value" lines with different labels is a
+ * bold text, a list of "Label: value" lines with different labels is a
  * FactSet, and a graph is an Image. {@see DiscordMarkdown} is the same for Discord's Markdown.
  */
 class CardMarkdown
@@ -23,9 +23,6 @@ class CardMarkdown
     /** @var list<array<string, mixed>> */
     private array $body = [];
 
-    /** @var list<array{title: string, url: string}> */
-    private array $buttons = [];
-
     private bool $separate = false;
 
     /** @param array<string, string> $images picture data by the content id the Markdown names */
@@ -33,7 +30,7 @@ class CardMarkdown
 
     /**
      * @param  array<string, string>  $images
-     * @return array{0: list<array<string, mixed>>, 1: list<array{title: string, url: string}>} elements and buttons
+     * @return list<array<string, mixed>>
      */
     public static function convert(string $markdown, array $images = []): array
     {
@@ -43,7 +40,7 @@ class CardMarkdown
             $self->blocks($root);
         }
 
-        return [$self->body, $self->buttons];
+        return $self->body;
     }
 
     /** Plain text for a TextBlock, so that nothing in a name formats or links. */
@@ -111,28 +108,7 @@ class CardMarkdown
             $holder->parentNode?->removeChild($holder);
         }
 
-        $links = self::onlyLinks($p);
-        if ($links !== null) {
-            array_push($this->buttons, ...$links);
-
-            return;
-        }
         $this->add(self::text(trim($this->inline($p)), $more));
-    }
-
-    /** What to make buttons of: null when there's anything but links in it. @return list<array{title: string, url: string}>|null */
-    private static function onlyLinks(DOMElement $of): ?array
-    {
-        $links = [];
-        foreach ($of->childNodes as $child) {
-            if ($child instanceof DOMElement && strtolower($child->tagName) === 'a' && self::safe($child->getAttribute('href'))) {
-                $links[] = ['title' => trim($child->textContent), 'url' => $child->getAttribute('href')];
-            } elseif (! $child instanceof DOMText || ! preg_match('/^[\s·|,\/•-]*$/u', $child->textContent)) {
-                return null;
-            }
-        }
-
-        return $links;
     }
 
     private function image(DOMElement $img): void
@@ -150,17 +126,6 @@ class CardMarkdown
 
     private function list(DOMElement $list, bool $ordered): void
     {
-        $only = $list->getElementsByTagName('li');
-        $links = $only->length === 1 ? self::onlyLinks($only->item(0)) : null;
-        if ($links !== null && count($links) > 1) {
-            array_push($this->buttons, ...$links);
-            // Their heading would be left with nothing under it.
-            if (preg_match('/^\*\*[^*]+\*\*$/', end($this->body)['text'] ?? '') === 1) {
-                array_pop($this->body);
-            }
-
-            return;
-        }
         $items = $this->items($list);
         $facts = [];
         foreach ($items as $item) {

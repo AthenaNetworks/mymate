@@ -321,6 +321,31 @@ class SharedStillDownTest extends TestCase
         $this->assertStringContainsString('- Back: AP-1 (10.20.0.3) (uptime: no reading yet)', $this->lastText());
     }
 
+    public function test_a_shared_card_opens_the_device_its_title_names(): void
+    {
+        $policy = $this->policy();
+        foreach (['teams' => 'https://93.184.216.34/teams', 'discord' => 'https://discord.com/api/webhooks/1/x'] as $type => $hook) {
+            foreach (['card', 'summary'] as $format) {
+                $policy->transports()->attach(AlertTransport::factory()->create(['type' => $type, 'format' => $format, 'config' => ['webhook_url' => $hook]])->id);
+            }
+        }
+        $this->outlast();
+
+        $router = "https://mm.example.test/devices/{$this->router->id}";
+        $sent = collect(Http::recorded())->map(fn ($r) => $r[0]->isMultipart() ? json_decode(collect($r[0]->data())->firstWhere('name', 'payload_json')['contents'], true) : $r[0]->data());
+        $teams = $sent->filter(fn ($b) => str_contains($b['text'] ?? '', '[STILL DOWN]') && isset($b['attachments']))->values();
+        $discord = $sent->filter(fn ($b) => str_contains($b['embeds'][0]['title'] ?? '', '[STILL DOWN]'))->values();
+        $this->assertCount(2, $teams);
+        $this->assertCount(2, $discord);
+        foreach ($teams as $b) {
+            $this->assertSame([['type' => 'Action.OpenUrl', 'title' => 'Device Overview', 'url' => $router]], $b['attachments'][0]['content']['actions']);
+        }
+        foreach ($discord as $b) {
+            $this->assertSame([$router, $router], [$b['embeds'][0]['url'], $b['components'][0]['components'][0]['url']]);
+            $this->assertCount(1, $b['components'][0]['components']);
+        }
+    }
+
     public function test_devices_with_different_stories_get_a_line_each(): void
     {
         $at = fn (string $t) => Carbon::parse("2026-01-10 {$t}", 'UTC');

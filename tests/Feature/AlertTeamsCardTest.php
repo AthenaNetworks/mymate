@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\Alerts\Graphs\SvgToPng;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\CardMarkdown;
+use App\Actions\Alerts\Messages\DiscordMessage;
 use App\Actions\Alerts\Messages\RenderedMessage;
 use App\Actions\Alerts\Messages\TeamsCard;
 use App\Actions\Alerts\SendAlert;
@@ -115,7 +116,7 @@ class AlertTeamsCardTest extends TestCase
         return array_values(array_filter($card['body'], fn ($e) => $e['type'] === $type));
     }
 
-    public function test_the_detail_card_has_title_facts_graph_and_buttons(): void
+    public function test_the_detail_card_has_title_facts_graph_and_one_button(): void
     {
         Http::fake();
         $this->pings();
@@ -133,9 +134,9 @@ class AlertTeamsCardTest extends TestCase
         $this->assertSame('data:image/png;base64,'.base64_encode("\x89PNG small"), $image['url']);
         $this->assertStringContainsString('Latency to core-sw-01', $image['altText']);
         $this->assertStringContainsString("/devices/{$this->device->id}?tab=graphs", $image['selectAction']['url']);
-        $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology'], array_column($card['actions'], 'title'));
+        $this->assertSame(['Device Overview'], array_column($card['actions'], 'title'));
         $this->assertSame("https://mm.example.test/devices/{$this->device->id}", $card['actions'][0]['url']);
-        $this->assertStringNotContainsString('Device Links', json_encode($card['body']));
+        $this->assertStringContainsString('- [Overview](https://mm.example.test/devices/'.$this->device->id.') · [Events](', json_encode($card['body'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         $this->assertTrue($this->event->fresh()->delivered);
     }
 
@@ -152,7 +153,7 @@ class AlertTeamsCardTest extends TestCase
 
         $this->assertSame(['Container', 'TextBlock'], array_column($down['body'], 'type'));
         $this->assertStringStartsWith('Down since 14:02 UTC', $down['body'][1]['text']);
-        $this->assertSame(['Open device', 'Alerts'], array_column($down['actions'], 'title'));
+        $this->assertSame(['Device Overview'], array_column($down['actions'], 'title'));
         $this->assertSame('good', $up['body'][0]['style']);
         $this->assertSame('✅ [UP] core-sw-01 (10.20.0.2), 3 min', $up['body'][0]['items'][0]['text']);
         $this->assertStringStartsWith('Down 14:02 to 14:05 UTC', $up['body'][1]['text']);
@@ -188,7 +189,7 @@ class AlertTeamsCardTest extends TestCase
 
     public function test_markdown_becomes_what_a_card_has(): void
     {
-        [$body, $buttons] = CardMarkdown::convert(<<<'MD'
+        $body = CardMarkdown::convert(<<<'MD'
             ## Big *title*
 
             Some **bold** and [a link](https://ok.example/a_(b)), [bad](javascript:alert(1)).
@@ -215,8 +216,6 @@ class AlertTeamsCardTest extends TestCase
             [One](https://ok.example/1) · [Two](https://ok.example/2)
             MD);
 
-        $this->assertSame(['title' => 'One', 'url' => 'https://ok.example/1'], $buttons[0]);
-        $this->assertCount(2, $buttons);
         $this->assertSame(['Big _title_', 'Bolder'], [$body[0]['text'], $body[0]['weight']]);
         $this->assertSame('Some **bold** and [a link](https://ok.example/a_%28b%29), bad.', $body[1]['text']);
         $this->assertSame([['title' => 'Site', 'value' => 'North'], ['title' => 'Seen', 'value' => '14:02']], $body[2]['facts']);
@@ -225,7 +224,8 @@ class AlertTeamsCardTest extends TestCase
         $this->assertSame(['quoted', true, true], [$body[5]['text'], $body[5]['isSubtle'], $body[5]['separator']]);
         $this->assertSame(['A · B', '1 · 2'], [$body[6]['text'], $body[7]['text']]);
         $this->assertSame('<b>raw</b>', $body[8]['text']);
-        $this->assertCount(9, $body);
+        $this->assertSame('[One](https://ok.example/1) · [Two](https://ok.example/2)', $body[9]['text']);
+        $this->assertCount(10, $body);
     }
 
     public function test_a_card_stays_within_the_limit(): void
@@ -240,7 +240,8 @@ class AlertTeamsCardTest extends TestCase
         $this->picture(str_repeat('x', 15_000)); // one does
         $payload = $build($graphs);
         $this->assertCount(1, self::ofType(self::card($payload), 'Image'));
-        $this->assertSame(['Traffic graph'], array_column(self::card($payload)['actions'], 'title'));
+        $this->assertSame(['Device Overview'], array_column(self::card($payload)['actions'], 'title'));
+        $this->assertMatchesRegularExpression('#^\[Traffic graph\]\(https://\S+\) \(too large to show in Teams\)$#', last(self::card($payload)['body'])['text']); // where it was
         $this->assertLessThanOrEqual(TeamsCard::LIMIT, TeamsCard::bytes($payload));
 
         // Too much text: cut from the end, and said so. Emoji count as they're sent.
@@ -273,7 +274,22 @@ class AlertTeamsCardTest extends TestCase
 
         $this->assertSame('My core-sw-01', $card['body'][0]['items'][0]['text']);
         $this->assertSame('Hello core-sw-01', $card['body'][1]['text']);
-        $this->assertSame(['Go'], array_column($card['actions'], 'title'));
+        $this->assertSame("[Go](https://mm.example.test/devices/{$this->device->id})", $card['body'][2]['text']);
+        $this->assertSame(['Device Overview'], array_column($card['actions'], 'title'));
+    }
+
+    public function test_an_alert_without_a_device_has_no_button(): void
+    {
+        $context = ['device' => null] + app(AlertContext::class)->sample(AlertCondition::AgentDown, false);
+        foreach ([MessageFormat::Card, MessageFormat::Summary] as $format) {
+            $message = new RenderedMessage('T', "Gone\n\n[Alerts](https://mm.example.test/alerts)", 'T');
+            $card = self::card(app(TeamsCard::class)->build($format, $message, $context, false));
+            $this->assertArrayNotHasKey('actions', $card);
+            $this->assertSame('[Alerts](https://mm.example.test/alerts)', last($card['body'])['text']);
+            $body = app(DiscordMessage::class)->build($format, $message, $context, false)->body;
+            $this->assertArrayNotHasKey('components', $body);
+            $this->assertStringEndsWith('[Alerts](https://mm.example.test/alerts)', $body['embeds'][0]['description']);
+        }
     }
 
     public function test_the_api_takes_each_types_own_formats(): void

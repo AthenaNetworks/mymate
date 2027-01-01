@@ -622,28 +622,28 @@ class AlertMessageFormatTest extends TestCase
         $map = "- [North Yard]({$app}/maps/1-north-yard) ([Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1))";
 
         foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
-            [$body, $buttons] = $class::convert($markdown);
+            $body = $class::convert($markdown);
             $this->assertContains('**On maps:**', array_column($body, 'text'));
             $this->assertContains($map, array_column($body, 'text'));
             $facts = array_column(collect($body)->firstWhere('type', 'FactSet')['facts'], 'value', 'title');
             $this->assertSame("[North Yard]({$app}/sites/0) ([Open site Smokeshow]({$app}/smokeshow?view=site:0))", $facts['Site']);
             $this->assertSame("[gw-01 (10.20.0.1)]({$app}/devices/0), up", $facts['Parent']);
-            $this->assertSame(['Open device', 'Events'], array_slice(array_column($buttons, 'title'), 0, 2));
+            $this->assertContains("[Open device]({$app}/devices/0) · [Events]({$app}/devices/0?tab=events)", array_column($body, 'text'));
         }
     }
 
-    public function test_a_device_down_card_keeps_its_nested_links_and_makes_buttons_of_the_device_links(): void
+    public function test_a_device_down_card_keeps_its_links_in_the_text(): void
     {
         $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, true);
         $markdown = app(TemplateRenderer::class)->render(null, 'device_down', true, $context)->markdown;
         $app = 'https://mm.example.test';
 
         foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
-            [$body, $buttons] = $class::convert($markdown);
+            $body = $class::convert($markdown);
             $texts = array_column($body, 'text');
             $this->assertContains("- [North Yard]({$app}/sites/0)\n  - [Availability]({$app}/sites/0/availability), [Outages]({$app}/sites/0/outages), [Smokeshow]({$app}/smokeshow?view=site:0), [Topology]({$app}/topologies/site/0)", $texts);
-            $this->assertNotContains('**Device Links**', $texts); // they're buttons, so it would head nothing
-            $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology'], array_slice(array_column($buttons, 'title'), 0, 6));
+            $this->assertContains('**Device Links**', $texts);
+            $this->assertNotNull(collect($texts)->first(fn ($t) => str_starts_with($t, "- [Overview]({$app}/devices/0) · [Events](")));
             $known = collect($texts)->first(fn ($t) => str_contains($t, 'restarted'));
             $this->assertStringContainsString('**The device restarted at ', $known);
             $this->assertStringContainsString('The device may have lost power:', $known);

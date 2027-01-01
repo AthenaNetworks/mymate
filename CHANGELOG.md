@@ -65,11 +65,11 @@ of commit subjects.
   with an optional window; Plain emails get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
   DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
 - Better Teams alerts. A Teams transport now has a **Format**: *Detail card* (the message template as
-  a card, with a red or green title, the graphs, and its links as buttons) or *Summary card* (the
-  title, when and where, and two buttons). Teams limits a message to 28 KB, so the graphs are small,
-  and one that doesn't fit becomes a button.
+  a card, with a red or green title and the graphs) or *Summary card* (the title, when and where).
+  Both have a **Device Overview** button. Teams limits a message to 28 KB, so the graphs are small,
+  and one that doesn't fit becomes a link.
 - Better Discord alerts. A Discord transport has the same two formats: *Detail card*, with a red or
-  green bar, full-size graphs and link buttons, and *Summary card*. An optional **Mention** pings a
+  green bar and full-size graphs, and *Summary card*, each with a **Device Overview** button. An optional **Mention** pings a
   role or `@here` for new alerts; nothing else in an alert can ping anyone. Discord alerts are now
   sent from the queue, wait when Discord says it's busy, and are retried if it can't be reached.
 - Formatted alert emails are sent from the queue and retried if the mail server can't be reached.

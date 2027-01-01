@@ -119,7 +119,7 @@ class AlertDiscordTest extends TestCase
         );
     }
 
-    public function test_the_detail_card_has_title_fields_uploaded_graph_and_buttons(): void
+    public function test_the_detail_card_has_title_fields_uploaded_graph_and_one_button(): void
     {
         Http::fake();
         $this->pings();
@@ -140,7 +140,10 @@ class AlertDiscordTest extends TestCase
         $this->assertStringContainsString('- Alert Policy: Core down', $embed['description']);
         $this->assertContains('attachment://graph-1.png', array_column(array_column($body['embeds'], 'image'), 'url'));
         $buttons = $body['components'][0]['components'];
-        $this->assertSame(['Overview', 'Events', 'Graphs', 'Neighbors', 'Smokeshow', 'Topology', 'Latency graph'], array_column(array_merge(...array_column($body['components'], 'components')), 'label'));
+        $this->assertSame(['Device Overview'], array_column(array_merge(...array_column($body['components'], 'components')), 'label'));
+        $text = implode("\n", array_column($body['embeds'], 'description'));
+        $this->assertStringContainsString('**Device Links**', $text);
+        $this->assertStringContainsString('[Latency graph](https://', $text); // a picture can't be clicked
         $this->assertSame([5], array_values(array_unique(array_column($buttons, 'style'))));
         $this->assertSame(['parse' => []], $body['allowed_mentions']);
         $this->assertArrayNotHasKey('content', $body);
@@ -159,7 +162,7 @@ class AlertDiscordTest extends TestCase
 
         $this->assertCount(1, $down['embeds']);
         $this->assertStringStartsWith('Down since 14:02 UTC', $down['embeds'][0]['description']);
-        $this->assertSame(['Open device', 'Alerts'], array_column($down['components'][0]['components'], 'label'));
+        $this->assertSame(['Device Overview'], array_column($down['components'][0]['components'], 'label'));
         $this->assertSame('<@&'.self::ROLE.'>', $down['content']);
         $this->assertSame(['parse' => [], 'roles' => [self::ROLE]], $down['allowed_mentions']);
 
@@ -227,10 +230,13 @@ class AlertDiscordTest extends TestCase
             MD);
         $embeds = $post->body['embeds'];
 
-        $this->assertCount(3, $embeds);
-        $this->assertSame(['Intro', 2, 'attachment://graph-1.png'], [$embeds[0]['description'], count($embeds[0]['fields']), $embeds[0]['image']['url']]);
-        $this->assertSame('attachment://graph-2.png', $embeds[1]['image']['url']);
-        $this->assertSame("### Dependents\n- ap-01\n- ap-02\n\n> quoted twice\n\n```\na *b* <c>\n```", $embeds[2]['description']);
+        $this->assertCount(4, $embeds);
+        $this->assertSame(['Intro', 2], [$embeds[0]['description'], count($embeds[0]['fields'])]);
+        foreach ([1 => 'Latency graph', 2 => 'Traffic graph'] as $i => $label) {
+            $this->assertMatchesRegularExpression("#^\\[{$label}\\]\\(https://\\S+\\)$#", $embeds[$i]['description']);
+            $this->assertSame("attachment://graph-{$i}.png", $embeds[$i]['image']['url']);
+        }
+        $this->assertSame("### Dependents\n- ap-01\n- ap-02\n\n> quoted twice\n\n```\na *b* <c>\n```", $embeds[3]['description']);
         $this->assertSame(['graph-1.png', 'graph-2.png'], array_keys($post->files));
     }
 
@@ -266,10 +272,10 @@ class AlertDiscordTest extends TestCase
 
         $this->assertArrayNotHasKey('components', $body);
         $this->assertArrayNotHasKey('url', $body['embeds'][0]);
-        $this->assertStringContainsString("[Open device](https://localhost:9443/devices/{$this->device->id})", $body['embeds'][0]['description']);
+        $this->assertStringContainsString("[Device Overview](https://localhost:9443/devices/{$this->device->id})", $body['embeds'][0]['description']);
     }
 
-    public function test_a_refused_card_is_sent_without_buttons_then_as_the_simple_message(): void
+    public function test_a_refused_card_is_sent_without_its_button_then_as_the_simple_message(): void
     {
         $this->transport('card');
         Http::fakeSequence('*')->push('bad url', 400)->push('', 200)->push('bad', 400)->push('bad', 400)->push('', 200);
@@ -278,7 +284,7 @@ class AlertDiscordTest extends TestCase
         $this->assertCount(2, $sent);
         $this->assertArrayHasKey('components', $sent[0]);
         $this->assertArrayNotHasKey('components', $sent[1]);
-        $this->assertStringContainsString('[Overview](', json_encode($sent[1], JSON_UNESCAPED_SLASHES));
+        $this->assertStringContainsString('[Device Overview](', json_encode($sent[1], JSON_UNESCAPED_SLASHES));
 
         $sent = $this->send();
         $this->assertCount(5, $sent);

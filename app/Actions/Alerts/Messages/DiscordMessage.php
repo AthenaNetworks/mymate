@@ -9,9 +9,10 @@ use App\Enums\MessageFormat;
 /**
  * Shapes a rendered alert for a Discord webhook, as embeds with a red or green bar.
  *
- *  - card: the template's subject as the title, its body as text, fields and full-size graphs, and
- *    its line of links as buttons;
- *  - summary: the title, one line saying when, where and how many dependents, and two buttons.
+ *  - card: the template's subject as the title, and its body as text, fields and full-size graphs;
+ *  - summary: the title, and one line saying when, where and how many dependents.
+ *
+ * Both have one button, to the device's page. The other links are in the text.
  *
  * An embed always shows its text, then its fields, then one picture, so a body in another order
  * carries on in the next embed. Text over Discord's limit is cut from the end; graphs are kept.
@@ -29,9 +30,6 @@ class DiscordMessage
 
     private const MAX_DESCRIPTION = 4_096;
 
-    /** Five rows of five. */
-    private const MAX_BUTTONS = 25;
-
     private const RED = 0xDC2626;
 
     private const GREEN = 0x16A34A;
@@ -43,29 +41,25 @@ class DiscordMessage
     /**
      * @param  array<string, mixed>  $context  the alert's template context
      * @param  string|null  $mention  `here` or a role id, to ping with it
-     * @param  bool  $textLinks  write links in the text: Discord refuses a whole message over a button address it doesn't like
+     * @param  bool  $textLinks  write the button as a link in the text: Discord refuses a whole message over a button address it doesn't like
      */
     public function build(MessageFormat $format, RenderedMessage $message, array $context, bool $recovery, ?string $mention = null, bool $textLinks = false): DiscordPost
     {
-        [$elements, $buttons, $files] = $format === MessageFormat::Summary
+        [$elements, $files] = $format === MessageFormat::Summary
             ? $this->summary($context, $recovery)
             : $this->detail($message->markdown, $context);
 
-        $buttons = array_slice($buttons, 0, self::MAX_BUTTONS);
-        $textLinks = $textLinks || array_filter($buttons, fn ($b) => ! self::linkable($b['url'])) !== [];
-        $links = $textLinks ? implode(' · ', array_map(
-            fn ($b) => '['.DiscordMarkdown::escape($b['title']).']('.str_replace(['(', ')', ' '], ['%28', '%29', '%20'], $b['url']).')', $buttons,
-        )) : '';
+        $overview = AlertContext::overviewUrl($context);
+        $textLinks = $textLinks || ($overview !== null && ! self::linkable($overview));
+        $links = $textLinks && $overview !== null ? '['.TeamsCard::BUTTON.']('.str_replace(['(', ')', ' '], ['%28', '%29', '%20'], $overview).')' : '';
 
-        $url = $context['device']['url'] ?? $context['links']['alerts'] ?? '';
+        $url = $overview ?? $context['links']['alerts'] ?? '';
         $title = self::cut(DiscordMarkdown::escape($message->subject !== '' ? $message->subject : 'My Mate alert'), 256);
         $body = self::mention($mention) + [
             'embeds' => self::embeds($title, ! $textLinks && self::linkable($url) ? $url : null, $elements, $links, ($context['alert']['update'] ?? false) ? self::AMBER : ($recovery ? self::GREEN : self::RED)),
         ];
-        if (! $textLinks && $buttons !== []) {
-            $body['components'] = array_map(fn (array $row) => ['type' => 1, 'components' => array_map(
-                fn ($b) => ['type' => 2, 'style' => 5, 'label' => self::cut($b['title'] !== '' ? $b['title'] : 'Open', 80), 'url' => $b['url']], $row,
-            )], array_chunk($buttons, 5));
+        if (! $textLinks && $overview !== null) {
+            $body['components'] = [['type' => 1, 'components' => [['type' => 2, 'style' => 5, 'label' => TeamsCard::BUTTON, 'url' => $overview]]]];
         }
 
         return new DiscordPost($body, $files);
@@ -109,35 +103,34 @@ class DiscordMessage
 
     /**
      * @param  array<string, mixed>  $context
-     * @return array{0: list<array<string, mixed>>, 1: list<array{title: string, url: string}>, 2: array<string, string>}
+     * @return array{0: list<array<string, mixed>>, 1: array<string, string>}
      */
     private function detail(string $markdown, array $context): array
     {
-        $images = $files = $opens = [];
-        $markdown = AlertGraphs::place($markdown, $this->graphs->in($markdown, $context, true), function (Graph $g) use (&$images, &$files, &$opens): string {
+        $images = $files = [];
+        $markdown = AlertGraphs::place($markdown, $this->graphs->in($markdown, $context, true), function (Graph $g) use (&$images, &$files): string {
             if ($g->png === null) {
-                return AlertGraphs::link($g); // alone in its paragraph, so it becomes a button
+                return AlertGraphs::link($g);
             }
             $id = 'graph-'.(count($images) + 1);
             $images[$id] = $files["{$id}.png"] = $g->png;
-            $opens[] = ['title' => $g->label, 'url' => $g->url]; // a picture in an embed can't be a link
 
-            return AlertGraphs::picture($g, "cid:{$id}");
+            // A picture in an embed can't be a link, so there's one above it.
+            return AlertGraphs::link($g)."\n\n".AlertGraphs::picture($g, "cid:{$id}");
         });
-        [$elements, $buttons] = DiscordMarkdown::convert($markdown, $images);
 
-        return [$elements, [...$buttons, ...$opens], $files];
+        return [DiscordMarkdown::convert($markdown, $images), $files];
     }
 
     /**
      * @param  array<string, mixed>  $context
-     * @return array{0: list<array<string, mixed>>, 1: list<array{title: string, url: string}>, 2: array<string, string>}
+     * @return array{0: list<array<string, mixed>>, 1: array<string, string>}
      */
     private function summary(array $context, bool $recovery): array
     {
-        [$lines, $buttons] = AlertSummary::of($context, $recovery);
+        $lines = array_map(fn ($l) => DiscordMarkdown::text(DiscordMarkdown::escape($l)), AlertSummary::of($context, $recovery));
 
-        return [array_map(fn ($l) => DiscordMarkdown::text(DiscordMarkdown::escape($l)), $lines), $buttons, []];
+        return [AlertContext::overviewUrl($context) !== null ? $lines : [...$lines, DiscordMarkdown::text("[Alerts]({$context['links']['alerts']})")], []];
     }
 
     /**

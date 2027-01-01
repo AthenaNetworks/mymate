@@ -523,13 +523,13 @@ const FORMATS: Partial<Record<AlertTransport['type'], { value: MessageFormat | n
         { value: null, label: 'One line (original)', hint: 'The original one-line message with the subject "My Mate alert".' },
     ],
     teams: [
-        { value: 'card', label: 'Detail card', hint: 'The whole template as a card, with its graphs and buttons.' },
-        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: 'card', label: 'Detail card', hint: 'The whole template as a card, with its graphs and a button to the device.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and a button to the device.' },
         { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
     ],
     discord: [
-        { value: 'card', label: 'Detail card', hint: 'The whole template, with full-size graphs and buttons.' },
-        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and buttons to the device and the alerts.' },
+        { value: 'card', label: 'Detail card', hint: 'The whole template, with full-size graphs and a button to the device.' },
+        { value: 'summary', label: 'Summary card', hint: 'The template\'s subject, when and where, and a button to the device.' },
         { value: null, label: 'Simple message', hint: 'The built-in subject, and the alert\'s message where that says more. No template.' },
     ],
 };

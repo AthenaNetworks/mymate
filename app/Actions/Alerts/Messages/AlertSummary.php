@@ -2,7 +2,7 @@
 
 namespace App\Actions\Alerts\Messages;
 
-/** What a chat transport's summary card says under its title: a line or two, and two buttons. */
+/** What a chat transport's summary card says under its title: a line or two. */
 final class AlertSummary
 {
     /** Put before an alert's own message once it's over, so it can't be read as how things are now. */
@@ -10,7 +10,7 @@ final class AlertSummary
 
     /**
      * @param  array<string, mixed>  $context  the alert's template context
-     * @return array{0: list<string>, 1: list<array{title: string, url: string}>} plain text lines, and buttons
+     * @return list<string> plain text lines
      */
     public static function of(array $context, bool $recovery): array
     {
@@ -45,11 +45,7 @@ final class AlertSummary
         if ($restart !== null) {
             $lines[] = trim("{$restart['strong']} {$restart['text']}");
         }
-        $buttons = array_filter([
-            isset($context['device']['url']) ? ['title' => 'Open device', 'url' => $context['device']['url']] : null,
-            ['title' => 'Alerts', 'url' => $context['links']['alerts']],
-        ]);
 
-        return [$lines, array_values($buttons)];
+        return $lines;
     }
 }
