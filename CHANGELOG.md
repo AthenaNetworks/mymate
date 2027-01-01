@@ -13,6 +13,13 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Alert policies, maintenance windows and custom sensors can target sites. Pick any sites in
+  "Applies to" or "Except", beside the device types and maps: a device matches when it's at one of
+  the sites or on one of the maps, and devices added to a site later are covered by themselves.
+  Going back to an older version keeps such a policy on the devices it matched when it was last
+  saved, rather than on every device.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

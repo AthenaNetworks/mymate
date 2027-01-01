@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CaretDown, CaretRight, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds } from '../features/devices/api/getDevices';
+import { useSites, type Site } from '../features/geo/api/sites';
 import { useMaps } from '../features/maps/api/maps';
 import { useScopePreview } from '../features/alerts/api/scopePreview';
 import { SCOPE_DEVICE_TYPES, toCombination } from '../lib/scope';
@@ -19,16 +20,18 @@ type Rule = Required<ScopeRule>;
 
 /**
  * Targeting editor shared by alert policies, maintenance windows and custom sensors. Include
- * devices by type (any of them), by map (any of them, optionally with their sub-maps) - both
- * together means a device must match each - plus any devices listed by name; then take out
+ * devices by type (any of them) and by place (at any of the sites or on any of the maps, optionally
+ * with their sub-maps) - types and places together means a device must match each - plus any
+ * devices listed by name; then take out
  * anything matching the exclusions. Nothing chosen means every device. A live "Matches N devices"
  * line shows what the scope covers. Always writes the combination shape (App\Support\DeviceScope);
  * an older single-choice scope is converted with the same meaning when it's opened.
  */
 export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: (s: AlertScope) => void }) {
     const { data: maps } = useMaps();
+    const { data: sites } = useSites();
     const full = toCombination(scope);
-    const hasExclusions = full.exclude.device_types.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
+    const hasExclusions = full.exclude.device_types.length + full.exclude.site_ids.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
     const [showExclude, setShowExclude] = useState(hasExclusions);
     const { data: preview } = useScopePreview(full);
 
@@ -41,7 +44,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
                     <span className="text-sm text-white/70">Applies to</span>
                     <span className="text-[11px] text-white/35">Leave everything empty for all devices</span>
                 </div>
-                <RuleEditor rule={full.include} maps={maps} onChange={(p) => setSide('include', p)} verb="include" />
+                <RuleEditor rule={full.include} maps={maps} sites={sites} onChange={(p) => setSide('include', p)} verb="include" />
             </div>
 
             <div className="border-t border-white/[0.06] pt-2">
@@ -58,7 +61,7 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
                 {(showExclude || hasExclusions) && (
                     <div className="mt-2 space-y-2">
                         <p className="text-[11px] text-white/35">A device matching any of these is left out, even if it's included above.</p>
-                        <RuleEditor rule={full.exclude} maps={maps} onChange={(p) => setSide('exclude', p)} verb="exclude" />
+                        <RuleEditor rule={full.exclude} maps={maps} sites={sites} onChange={(p) => setSide('exclude', p)} verb="exclude" />
                     </div>
                 )}
             </div>
@@ -68,10 +71,15 @@ export function ScopeEditor({ scope, onChange }: { scope: AlertScope; onChange: 
     );
 }
 
-/** Types, maps (with the sub-maps switch) and listed devices for one side. */
-function RuleEditor({ rule, maps, onChange, verb }: { rule: Rule; maps: NetworkMap[] | undefined; onChange: (p: Partial<Rule>) => void; verb: 'include' | 'exclude' }) {
+/** Types, sites, maps (with the sub-maps switch) and listed devices for one side. */
+function RuleEditor({ rule, maps, sites, onChange, verb }: { rule: Rule; maps: NetworkMap[] | undefined; sites: Site[] | undefined; onChange: (p: Partial<Rule>) => void; verb: 'include' | 'exclude' }) {
     const toggleType = (t: DeviceType) =>
         onChange({ device_types: rule.device_types.includes(t) ? rule.device_types.filter((x) => x !== t) : [...rule.device_types, t] });
+
+    // With sites and maps both chosen, either will do; with types too, a device must be one of those.
+    const both = rule.site_ids.length > 0 && rule.map_ids.length > 0;
+    const and = rule.device_types.length > 0 ? 'and ' : '';
+    const placeHint = (one: string) => (verb !== 'include' ? undefined : both ? `${and}at any of these sites or maps` : and ? `and ${one}` : undefined);
 
     return (
         <div className="space-y-2">
@@ -101,13 +109,15 @@ function RuleEditor({ rule, maps, onChange, verb }: { rule: Rule; maps: NetworkM
                 </div>
             </div>
 
+            <SitePicker sites={sites} value={rule.site_ids} onChange={(site_ids) => onChange({ site_ids })} hint={placeHint('at any of these sites')} />
+
             <MapPicker
                 maps={maps}
                 value={rule.map_ids}
                 submaps={rule.submaps}
                 onChange={(map_ids) => onChange({ map_ids })}
                 onSubmaps={(submaps) => onChange({ submaps })}
-                hint={verb === 'include' && rule.device_types.length > 0 ? 'and on any of these maps' : undefined}
+                hint={placeHint('on any of these maps')}
             />
 
             <DevicePicker value={rule.device_ids} onChange={(device_ids) => onChange({ device_ids })} title={verb === 'include' ? 'Also these devices' : 'Devices'} />
@@ -135,6 +145,44 @@ function treeOrder(maps: NetworkMap[]): { map: NetworkMap; depth: number }[] {
     };
     walk(null, 0);
     return out;
+}
+
+/** Sites by name. Left out until there are some. One that's been deleted stays listed while chosen, so it can be taken off. */
+function SitePicker({ sites, value, onChange, hint }: { sites: Site[] | undefined; value: number[]; onChange: (ids: number[]) => void; hint?: string }) {
+    const [q, setQ] = useState('');
+    const gone = sites ? value.filter((id) => !sites.some((s) => s.id === id)) : [];
+    if (!sites || (sites.length === 0 && gone.length === 0)) return null;
+    const needle = q.trim().toLowerCase();
+    const shown = needle ? sites.filter((s) => s.name.toLowerCase().includes(needle)) : sites;
+    const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+
+    return (
+        <div className="space-y-1">
+            <div className="flex items-baseline justify-between gap-2">
+                <p className={label}>
+                    Sites {hint && <span className="normal-case tracking-normal text-white/25">- {hint}</span>}
+                </p>
+                <span className="text-[11px] text-white/35">{value.length > 0 ? `${value.length} selected` : 'any'}</span>
+            </div>
+            {sites.length > 8 && <input className={field} placeholder="Find a site..." aria-label="Find a site" value={q} onChange={(e) => setQ(e.target.value)} />}
+            <div className={box}>
+                {gone.map((id) => (
+                    <label key={id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-white/75 hover:bg-white/[0.04]">
+                        <input type="checkbox" checked onChange={() => toggle(id)} className={check} />
+                        <span className="min-w-0 flex-1 truncate text-amber-300/80">Deleted site #{id}</span>
+                    </label>
+                ))}
+                {shown.map((s) => (
+                    <label key={s.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-white/75 hover:bg-white/[0.04]">
+                        <input type="checkbox" checked={value.includes(s.id)} onChange={() => toggle(s.id)} className={check} />
+                        <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-white/30">{s.device_count}</span>
+                    </label>
+                ))}
+                {shown.length === 0 && <p className="px-2 py-1 text-xs text-white/35">No sites match.</p>}
+            </div>
+        </div>
+    );
 }
 
 function MapPicker({

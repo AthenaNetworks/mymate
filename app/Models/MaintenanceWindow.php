@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\TargetScope;
 use Database\Factories\MaintenanceWindowFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,7 +22,7 @@ class MaintenanceWindow extends Model
     protected $casts = [
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',
-        'scope' => 'array',
+        'scope' => TargetScope::class,
         'enabled' => 'boolean',
     ];
 
