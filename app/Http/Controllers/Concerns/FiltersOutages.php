@@ -9,6 +9,7 @@ use App\Models\Outage;
 use App\Support\DeviceScope;
 use App\Support\MapTree;
 use App\Support\OutageWindow;
+use App\Support\ViewPlace;
 use App\Support\Visibility;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,6 +32,16 @@ trait FiltersOutages
      * @var array<string, array{ids: array<int>|null, except: array<int>|null}>
      */
     private array $scopeParts = [];
+
+    /**
+     * The places resolved so far, by what was asked for (place()), and their devices.
+     *
+     * @var array<string, ViewPlace>
+     */
+    private array $places = [];
+
+    /** @var array<string, list<int>> */
+    private array $placeIds = [];
 
     /**
      * Validate the request and add its device filter (`scope`, as JSON in the query) as `scope`.
@@ -70,7 +81,37 @@ trait FiltersOutages
     }
 
     /**
-     * Every device the page's map, device-type and scope filters let in (whether or not it had an
+     * What the page is looking at (`view`, `only`), resolved once per request: its device ids, or
+     * null for everything. `submaps` belongs to `map_id` when that's sent too (a lane picked inside
+     * a map), so it only narrows a `view=map:` on its own.
+     *
+     * @param  array<string, mixed>  $v
+     * @return list<int>|null
+     */
+    private function placeDevices(array $v): ?array
+    {
+        $place = $this->place($v);
+        if ($place === null) {
+            return null;
+        }
+        $submaps = isset($v['map_id']) || (bool) ($v['submaps'] ?? true);
+
+        return $this->placeIds[$place->key().'|'.(int) $place->only.(int) $submaps.'|'.auth()->id()] ??= $place->deviceIds($submaps);
+    }
+
+    /** @param  array<string, mixed>  $v */
+    private function place(array $v): ?ViewPlace
+    {
+        if (empty($v['view'])) {
+            return null;
+        }
+        $only = (bool) ($v['only'] ?? false);
+
+        return $this->places[$v['view'].'|'.(int) $only.'|'.auth()->id()] ??= ViewPlace::find($v['view'], $only);
+    }
+
+    /**
+     * Every device the page's place, map, device-type and scope filters let in (whether or not it had an
      * outage), through the Device visibility scope.
      *
      * @param  array<string, mixed>  $v
@@ -79,6 +120,10 @@ trait FiltersOutages
     private function candidateDevices(array $v): array
     {
         $query = Device::query();
+        $here = $this->placeDevices($v);
+        if ($here !== null) {
+            $query->whereIntegerInRaw('id', $here);
+        }
         if (isset($v['map_id'])) {
             $mapIds = $this->mapAndDescendants((int) $v['map_id'], (bool) ($v['submaps'] ?? true));
             $query->whereHas('mapPositions', fn (Builder $p) => $p->whereIn('map_id', $mapIds));
@@ -101,6 +146,7 @@ trait FiltersOutages
     private function filterRules(): array
     {
         return [
+            ...ViewPlace::rules(),
             'state' => ['sometimes', 'nullable', 'string'],
             'map_id' => ['sometimes', 'integer'],
             'submaps' => ['sometimes', 'boolean'],
@@ -138,6 +184,11 @@ trait FiltersOutages
             }
         } elseif ($state === 'closed') {
             $query->whereNotNull('ended_at');
+        }
+
+        $here = $this->placeDevices($v);
+        if ($here !== null) {
+            $query->whereIntegerInRaw('device_id', $here);
         }
 
         if (isset($v['map_id'])) {

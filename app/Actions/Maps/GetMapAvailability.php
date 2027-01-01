@@ -106,16 +106,54 @@ class GetMapAvailability
 
         return [
             'map' => ['id' => $map->id, 'name' => $map->name],
-            'range' => $w['range'],
             'submaps' => $withSubmaps,
+            ...self::heading($w),
+            'maps' => collect($mapIds)->map(fn (int $id) => ['id' => $id, 'name' => $mapNames[$id] ?? null])->values()->all(),
+            'summary' => self::summary($rows, $measured['all_down'], $w),
+            'devices' => $rows,
+        ];
+    }
+
+    /**
+     * The same report for any set of devices (a site's, a device and what's below it): no maps in it.
+     *
+     * @param  list<int>  $deviceIds
+     * @return array<string, mixed>
+     */
+    public function forDevices(array $deviceIds, string $range, ?CarbonImmutable $now = null): array
+    {
+        $w = self::window($range, $now);
+        $devices = collect();
+        foreach (array_chunk($deviceIds, 1000) as $chunk) {
+            $devices = $devices->concat(Device::query()->whereIntegerInRaw('id', $chunk)->get(self::COLUMNS));
+        }
+        $measured = $this->measure($devices, $w, true);
+
+        return [
+            'map' => null,
+            'submaps' => false,
+            ...self::heading($w),
+            'maps' => [],
+            'summary' => self::summary($measured['rows'], $measured['all_down'], $w),
+            'devices' => $measured['rows'],
+        ];
+    }
+
+    /**
+     * The window as a response says it.
+     *
+     * @param  array{range: string, from: int, to: int, kept_from: ?int, retention_days: int, buckets: int}  $w
+     * @return array<string, mixed>
+     */
+    public static function heading(array $w): array
+    {
+        return [
+            'range' => $w['range'],
             'from' => self::iso($w['from']),
             'to' => self::iso($w['to']),
             'kept_from' => $w['kept_from'] !== null && $w['kept_from'] > $w['from'] ? self::iso($w['kept_from']) : null,
             'retention_days' => $w['retention_days'],
             'bucket_count' => $w['buckets'],
-            'maps' => collect($mapIds)->map(fn (int $id) => ['id' => $id, 'name' => $mapNames[$id] ?? null])->values()->all(),
-            'summary' => self::summary($rows, $measured['all_down'], $w),
-            'devices' => $rows,
         ];
     }
 

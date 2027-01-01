@@ -31,6 +31,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * cap, so a quiet map's outages aren't crowded out by a busy one's:
  *
  *  - `device_id` (one device), `state=open|closed`
+ *  - `view=site:12 | map:4 | device:34` (ViewPlace): only what's there. A map includes its sub-maps
+ *    unless `submaps=0`; a device includes everything below it unless `only=1`.
  *  - `map_id` (devices placed on that map, plus its sub-maps unless `submaps=0`)
  *  - `device_types[]` (router, switch, ap, server, internet, unknown - any of them)
  *  - `scope` (the alert include / except shape, as JSON: ScopeRules::fromQuery): the device filter
@@ -805,7 +807,8 @@ class OutageController extends Controller
 
     /**
      * The map the page is narrowed to, for grouping by map branch: `map_id` (with `submaps`, on
-     * by default), else the one map a scope includes (with its `submaps`), else none.
+     * by default), else the one map a scope includes (with its `submaps`), else the map being
+     * viewed (`view=map:4`), else none.
      *
      * @param  array<string, mixed>  $v
      * @return array{0: ?int, 1: bool}
@@ -818,6 +821,10 @@ class OutageController extends Controller
         $include = $v['scope']['include'] ?? null;
         if (is_array($include) && count($include['map_ids'] ?? []) === 1) {
             return [(int) $include['map_ids'][0], (bool) ($include['submaps'] ?? false)];
+        }
+        $place = $this->place($v);
+        if ($place?->type === 'map') {
+            return [$place->id, (bool) ($v['submaps'] ?? true)];
         }
 
         return [null, true];
