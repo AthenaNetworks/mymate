@@ -1,17 +1,21 @@
 import { EVENT_RANGES, type EventRange } from '../../device-page/api/devicePage';
 import { SCOPE_DEVICE_TYPES, isFleetWide, toCombination, type FullScope } from '../../../lib/scope';
 import type { AlertScope, DeviceType } from '../../../types';
-import type { AvailabilityFigures, AvailabilityMap } from '../api/availability';
+import type { AvailabilityFigures, AvailabilityList, AvailabilityMap } from '../api/availability';
 import { SORTS, type AvailabilitySort } from '../../maps/lib/availabilityList';
 
-// The choices of the two availability pages: the Availability page (/availability) and a map's
-// report (/maps/{id}/availability). They share one set: the range, device filter, Reboots and
-// "Hide 100% uptime" carry from one page to the other, and each page adds its own sort and
-// sub-maps view. The range, sub-maps view and filter are in the URL too, so a copied link opens
-// the same page (the URL wins over what this browser remembers); everything is kept per browser.
+// The choices of the Availability page (/availability), which shows the whole network or one place
+// (?view=site:12). The two share one set: the range, Reboots and "Hide 100% uptime" carry from one
+// to the other, and each adds its own sort and sub-maps view. What's in the URL too (the range,
+// list, sub-maps view and filter) wins over what this browser remembers, so a copied link opens
+// the same page; everything is kept per browser.
+//
+// The device filter is kept only from the whole network: at a place it starts off and isn't saved.
+// A filter that came in a link isn't saved either, until the reader changes it.
 
 export type MapSort = 'worst' | 'outages' | 'reboots' | 'name' | 'order';
 export type SubmapView = 'rolled' | 'separate';
+export type SiteSort = Exclude<MapSort, 'order'>;
 /** The map report's sub-maps: left out, counted in one list, or listed under each sub-map. */
 export type ReportSubmaps = 'off' | 'included' | 'grouped';
 
@@ -22,6 +26,8 @@ export const MAP_SORTS: { value: MapSort; label: string }[] = [
     { value: 'name', label: 'Name' },
     { value: 'order', label: 'Map order' },
 ];
+
+export const SITE_SORTS = MAP_SORTS.filter((s): s is { value: SiteSort; label: string } => s.value !== 'order');
 
 export const REPORT_SUBMAPS: { value: ReportSubmaps; label: string; title: string }[] = [
     { value: 'off', label: 'Off', title: "Only the devices on this map" },
@@ -38,7 +44,11 @@ export interface AvailabilityPagePrefs {
     // the Availability page
     sort: MapSort;
     submaps: SubmapView;
-    // the map report
+    list: AvailabilityList;
+    siteSort: SiteSort; // the Sites list
+    groupKinds: boolean; // sites under their kind...
+    kindSort: SiteSort; // ...and how each kind's are sorted
+    // one place
     reportSort: AvailabilitySort;
     reportSubmaps: ReportSubmaps;
 }
@@ -54,12 +64,17 @@ export const DEFAULT_PREFS: AvailabilityPagePrefs = {
     scope: null,
     sort: 'worst',
     submaps: 'rolled',
+    list: 'maps',
+    siteSort: 'worst',
+    groupKinds: false,
+    kindSort: 'name',
     reportSort: 'worst',
     reportSubmaps: 'included',
 };
 
 const isRange = (v: unknown): v is EventRange => typeof v === 'string' && (EVENT_RANGES as readonly string[]).includes(v);
 const isReportSubmaps = (v: unknown): v is ReportSubmaps => v === 'off' || v === 'included' || v === 'grouped';
+const readSiteSort = (v: unknown, fallback: SiteSort): SiteSort => SITE_SORTS.find((s) => s.value === v)?.value ?? fallback;
 const isReportSort = (v: unknown): v is AvailabilitySort => SORTS.some((s) => s.value === v);
 
 /** A scope worth keeping: the combination shape, or null when it covers every device. */
@@ -93,6 +108,10 @@ function fromStorage(): AvailabilityPagePrefs {
         scope: cleanScope(raw.scope),
         sort: MAP_SORTS.some((s) => s.value === raw.sort) ? (raw.sort as MapSort) : DEFAULT_PREFS.sort,
         submaps: raw.submaps === 'separate' ? 'separate' : 'rolled',
+        list: raw.list === 'sites' ? 'sites' : 'maps',
+        siteSort: readSiteSort(raw.siteSort, DEFAULT_PREFS.siteSort),
+        groupKinds: raw.groupKinds === true,
+        kindSort: readSiteSort(raw.kindSort, DEFAULT_PREFS.kindSort),
         reportSort: isReportSort(raw.reportSort) ? raw.reportSort : isReportSort(old.sort) ? old.sort : DEFAULT_PREFS.reportSort,
         reportSubmaps: isReportSubmaps(raw.reportSubmaps) ? raw.reportSubmaps : old.sort === 'submap' ? 'grouped' : DEFAULT_PREFS.reportSubmaps,
     };
@@ -108,25 +127,29 @@ function urlScope(params: URLSearchParams): FullScope | null | undefined {
     }
 }
 
-/** The choices for either page: the URL's where it has them, else this browser's. */
-export function readPrefs(params: URLSearchParams): AvailabilityPagePrefs {
+/** The choices: the URL's where it has them, else this browser's (at a place, without its filter). */
+export function readPrefs(params: URLSearchParams, atPlace: boolean): AvailabilityPagePrefs {
     const stored = fromStorage();
+    const list = params.get('list');
     const range = params.get('range');
     const submaps = params.get('submaps');
     const scope = urlScope(params);
     return {
         ...stored,
         range: isRange(range) ? range : stored.range,
-        scope: scope === undefined ? stored.scope : scope,
+        scope: scope === undefined ? (atPlace ? null : stored.scope) : scope,
+        list: list === 'sites' || list === 'maps' ? list : stored.list,
+        groupKinds: params.get('group') === 'kind' || (list !== 'sites' && stored.groupKinds),
         submaps: submaps === 'separate' || submaps === 'rolled' ? submaps : stored.submaps,
         // the report's links from before it had three ways: submaps=1 / 0
         reportSubmaps: isReportSubmaps(submaps) ? submaps : submaps === '1' ? 'included' : submaps === '0' ? 'off' : stored.reportSubmaps,
     };
 }
 
-export function writePrefs(p: AvailabilityPagePrefs): void {
+/** Keep these choices. `keepScope` leaves the saved device filter as it is. */
+export function writePrefs(p: AvailabilityPagePrefs, { keepScope = false }: { keepScope?: boolean } = {}): void {
     try {
-        window.localStorage.setItem(KEY, JSON.stringify(p));
+        window.localStorage.setItem(KEY, JSON.stringify(keepScope ? { ...p, scope: fromStorage().scope } : p));
     } catch {
         // private mode or full storage: the choice just doesn't stick
     }
@@ -142,50 +165,42 @@ export function writeShared(patch: Partial<Pick<AvailabilityPagePrefs, 'scope' |
     writePrefs({ ...fromStorage(), ...patch });
 }
 
-/** Whether a URL already names any of the choices it can carry. */
-export function urlHasPrefs(params: URLSearchParams): boolean {
-    return params.has('range') || params.has('submaps') || params.has('scope');
-}
-
 /** The Availability page's query string for these choices (defaults left out). */
 export function prefsQuery(p: AvailabilityPagePrefs): Record<string, string | null> {
     return {
         range: p.range === DEFAULT_PREFS.range ? null : p.range,
-        submaps: p.submaps === DEFAULT_PREFS.submaps ? null : p.submaps,
+        list: p.list === DEFAULT_PREFS.list ? null : p.list,
+        group: p.list === 'sites' && p.groupKinds ? 'kind' : null,
+        submaps: p.list === 'sites' || p.submaps === DEFAULT_PREFS.submaps ? null : p.submaps,
         scope: p.scope ? JSON.stringify(p.scope) : null,
     };
 }
 
-/** The map report's query string for these choices (defaults left out). */
-export function reportQuery(p: AvailabilityPagePrefs): Record<string, string | null> {
+/** A place's query string for these choices (defaults left out). */
+export function reportQuery(p: AvailabilityPagePrefs, isMap: boolean): Record<string, string | null> {
     return {
         range: p.range === DEFAULT_PREFS.range ? null : p.range,
-        submaps: p.reportSubmaps === DEFAULT_PREFS.reportSubmaps ? null : p.reportSubmaps,
+        submaps: !isMap || p.reportSubmaps === DEFAULT_PREFS.reportSubmaps ? null : p.reportSubmaps,
         scope: p.scope ? JSON.stringify(p.scope) : null,
     };
-}
-
-/** "?range=30d&scope=..." for a link to a map's report, or '' with everything at its default. */
-export function reportSearch(p: AvailabilityPagePrefs): string {
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(reportQuery(p))) if (v !== null) q.set(k, v);
-    const s = q.toString();
-    return s ? `?${s}` : '';
 }
 
 const SHARED = ['range', 'hideFull', 'showReboots', 'scope'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether anything a page's Clear button resets differs from the defaults. */
-export function changed(p: AvailabilityPagePrefs, page: 'overview' | 'report'): boolean {
-    const own = page === 'overview' ? (['sort', 'submaps'] as const) : (['reportSort', 'reportSubmaps'] as const);
+/** What's being viewed: everything, a map (which has sub-maps), or a site or device. */
+export type Viewing = 'overview' | 'map' | 'place';
+
+/** Whether anything the page's Clear button resets differs from the defaults. Maps or Sites is what's being viewed, so it stays. */
+export function changed(p: AvailabilityPagePrefs, page: Viewing): boolean {
+    const own = page === 'overview' ? (['sort', 'submaps', 'siteSort', 'groupKinds', 'kindSort'] as const) : page === 'map' ? (['reportSort', 'reportSubmaps'] as const) : (['reportSort'] as const);
     return [...SHARED, ...own].some((k) => !same(p[k], DEFAULT_PREFS[k]));
 }
 
 /** These choices with what a page's Clear button resets put back (the other page's own kept). */
-export function cleared(p: AvailabilityPagePrefs, page: 'overview' | 'report'): AvailabilityPagePrefs {
+export function cleared(p: AvailabilityPagePrefs, page: Viewing): AvailabilityPagePrefs {
     const base = { ...p, range: DEFAULT_PREFS.range, hideFull: DEFAULT_PREFS.hideFull, showReboots: DEFAULT_PREFS.showReboots, scope: null };
-    return page === 'overview' ? { ...base, sort: DEFAULT_PREFS.sort, submaps: DEFAULT_PREFS.submaps } : { ...base, reportSort: DEFAULT_PREFS.reportSort, reportSubmaps: DEFAULT_PREFS.reportSubmaps };
+    return page === 'overview' ? { ...base, sort: DEFAULT_PREFS.sort, submaps: DEFAULT_PREFS.submaps, siteSort: DEFAULT_PREFS.siteSort, groupKinds: DEFAULT_PREFS.groupKinds, kindSort: DEFAULT_PREFS.kindSort } : { ...base, reportSort: DEFAULT_PREFS.reportSort, ...(page === 'map' ? { reportSubmaps: DEFAULT_PREFS.reportSubmaps } : {}) };
 }
 
 /** The device sort that matches a map sort, for an opened map's devices. */
@@ -254,8 +269,10 @@ export function mapIsFull(f: AvailabilityFigures): boolean {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+type Named = Pick<AvailabilityMap, 'id' | 'name' | 'position'>;
+
 /** Down now first, then lowest uptime, then most downtime, then name; maps with nothing monitored last. */
-function worst(a: { f: AvailabilityFigures; m: AvailabilityMap }, b: { f: AvailabilityFigures; m: AvailabilityMap }): number {
+function worst(a: { f: AvailabilityFigures; m: Named }, b: { f: AvailabilityFigures; m: Named }): number {
     const ua = a.f.uptime_pct ?? 101;
     const ub = b.f.uptime_pct ?? 101;
     return Number(b.f.down_now > 0) - Number(a.f.down_now > 0) || ua - ub || b.f.down_s - a.f.down_s || collator.compare(a.m.name, b.m.name);
@@ -265,7 +282,7 @@ function worst(a: { f: AvailabilityFigures; m: AvailabilityMap }, b: { f: Availa
  * Order a list of sibling lanes. Map order is the sidebar's (position, then name); the others
  * compare the lanes' figures.
  */
-export function sortLanes<T extends { f: AvailabilityFigures; m: AvailabilityMap }>(list: T[], sort: MapSort): T[] {
+export function sortLanes<T extends { f: AvailabilityFigures; m: Named }>(list: T[], sort: MapSort): T[] {
     const out = [...list];
     switch (sort) {
         case 'outages':

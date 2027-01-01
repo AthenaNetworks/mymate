@@ -1882,7 +1882,7 @@ export function MapCanvas() {
                                               label: 'Availability report',
                                               icon: <ChartBar weight="light" className="h-4 w-4 text-emerald-300" />,
                                               shortcut: 'A',
-                                              onSelect: () => openMapAvailability(activeMapId, mapDetail?.name),
+                                              onSelect: () => openMapAvailability(activeMapId),
                                           },
                                       ]
                                     : []),

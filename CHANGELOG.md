@@ -14,6 +14,17 @@ of commit subjects.
 ## [Unreleased]
 
 ### Added
+- **Availability and Outages can look at one site, map or device.** A picker beside each page's name
+  chooses what it shows: Everything, or a site, map or device found by name or address (recent ones
+  are kept per browser). A device brings everything below it, or can be viewed on its own. The rest
+  of the page works as before on just those devices, and a link takes the same place to the other
+  page. It's in the address (`/outages?view=site:12`, `map:4`, `device:34`, with `&only=1` for a
+  device alone), so it can be bookmarked or sent.
+- The Availability page lists **Sites** as well as maps: each site's uptime, downtime and outages,
+  worst first, with the devices at no site last. **Group by kind** puts them under their kind of
+  site by name, each kind saying how many of its sites had downtime.
+- New API endpoints: `availability/report`, `places`, `places/search` and `places/show`;
+  `GET /api/availability` takes `list=sites`, and every outages endpoint takes `view` and `only`.
 - Availability and Outages treat paused devices as paused. A device paused while it was down
   used to stay "down now" for good, its open outage growing every day. Now its strip is measured
   up to the pause and hatched after it, its uptime reads "until paused", it isn't counted as
@@ -128,6 +139,12 @@ of commit subjects.
   lanes. Maps are still listed biggest first.
 
 ### Changed
+- A map's availability report is now the Availability page looking at that map. Its old address
+  (`/maps/12-name/availability`) still opens it. The Outages list view in the address is now `list`
+  (`?list=incidents`); links with the old `?view=incidents` still work.
+- Looking at one map no longer starts with the device filter you last used: it shows the whole map,
+  with "Use it here" to turn your usual filter on. Opening a link that carries a filter no longer
+  replaces your own saved one.
 - The Availability page and a map's availability report now fill the window, like Outages, rather than
   stopping at 1400px. Their name column has a fixed width, so long map or device names (a sub-map's
   full path in the Separate view) are cut off with "…" (hover for the whole name) instead of

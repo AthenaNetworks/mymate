@@ -202,10 +202,13 @@ export function loadOutagePrefs(defaults: OutageFilters = BUILT_IN_FILTERS): Out
     }
 }
 
-/** Keep the page's choices: its own here, the device filter and Reboots in the shared store. */
-export function saveOutagePrefs(p: OutagePrefs): void {
-    const { scope, showReboots, ...own } = p;
-    writeShared({ scope, showReboots });
+/**
+ * Keep the page's choices: its own here, Reboots in the shared store. Not the device filter: that's
+ * kept (writeShared) when the reader changes it, so a link's filter doesn't replace theirs.
+ */
+export function saveOutagePrefs(p: Omit<OutagePrefs, 'scope'>): void {
+    const { showReboots, ...own } = p;
+    writeShared({ showReboots });
     try {
         window.localStorage.setItem(KEY, JSON.stringify(own));
     } catch {

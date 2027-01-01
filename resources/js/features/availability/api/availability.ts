@@ -37,7 +37,26 @@ export interface AvailabilityMap {
     rolled: AvailabilityFigures | null; // those plus every map below it; null when it has none
 }
 
+/** One site's figures (`list=sites`). */
+export interface AvailabilitySite {
+    id: number;
+    name: string;
+    kind: string;
+    kind_label: string;
+    figures: AvailabilityFigures;
+}
+
+/** A kind of site's figures, averaged over its devices. Only kinds with a counted device. */
+export interface AvailabilityKind {
+    key: string;
+    label: string;
+    figures: Omit<AvailabilityFigures, 'cells' | 'reboot_cells'>;
+}
+
+export type AvailabilityList = 'maps' | 'sites';
+
 export interface Availability {
+    list: AvailabilityList;
     range: EventRange;
     from: string;
     to: string;
@@ -60,7 +79,10 @@ export interface Availability {
         reboots_silent: number;
         on_no_map: number;
     };
-    maps: AvailabilityMap[];
+    maps?: AvailabilityMap[]; // list=maps
+    sites?: AvailabilitySite[]; // list=sites, as the two below
+    kinds?: AvailabilityKind[];
+    no_site?: AvailabilityFigures | null; // the devices at none; null when there aren't any
     names: Record<string, string>;
 }
 
@@ -69,12 +91,12 @@ export function scopeParam(scope: AlertScope | null): string | undefined {
     return scope ? JSON.stringify(scope) : undefined;
 }
 
-export function useAvailability(range: EventRange, scope: AlertScope | null) {
+export function useAvailability(range: EventRange, scope: AlertScope | null, list: AvailabilityList) {
     const param = scopeParam(scope);
     return useQuery({
-        queryKey: ['availability', range, param ?? null],
+        queryKey: ['availability', 'all', list, range, param ?? null],
         queryFn: async (): Promise<Availability> => {
-            const { data } = await apiClient.get<{ data: Availability }>('/availability', { params: { range, scope: param } });
+            const { data } = await apiClient.get<{ data: Availability }>('/availability', { params: { range, list, scope: param } });
             return data.data;
         },
         placeholderData: keepPreviousData,
@@ -82,16 +104,19 @@ export function useAvailability(range: EventRange, scope: AlertScope | null) {
     });
 }
 
+/** A place as the preview's parameters: only what's there counts. */
+export type PreviewWithin = { view?: string; only?: 1; submaps?: 0 | 1 };
+
 /**
- * How many devices a filter matches, of those this viewer can see: the filter dialog's
+ * How many devices a filter matches, of those this viewer can see (at `within`, when given): the filter dialog's
  * "Matches N devices" line. Debounced like the admin preview.
  */
-export function useAvailabilityPreview(scope: AlertScope, enabled = true) {
+export function useAvailabilityPreview(scope: AlertScope, enabled = true, within?: PreviewWithin) {
     const key = useDebounced(JSON.stringify(scope), 300);
     return useQuery({
-        queryKey: ['availability-preview', key] as const,
+        queryKey: ['availability-preview', key, within ?? null] as const,
         queryFn: async (): Promise<ScopePreview> => {
-            const { data } = await apiClient.get<{ data: ScopePreview }>('/availability/preview', { params: { scope: key } });
+            const { data } = await apiClient.get<{ data: ScopePreview }>('/availability/preview', { params: { scope: key, ...within } });
             return data.data;
         },
         enabled,

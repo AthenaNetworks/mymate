@@ -3,7 +3,7 @@ import { CaretDown, CaretRight, X } from '@phosphor-icons/react';
 import { useDebounced, useDeviceList, useDevicesByIds } from '../features/devices/api/getDevices';
 import { useMaps } from '../features/maps/api/maps';
 import { useScopePreview } from '../features/alerts/api/scopePreview';
-import { useAvailabilityPreview } from '../features/availability/api/availability';
+import { useAvailabilityPreview, type PreviewWithin } from '../features/availability/api/availability';
 import { SCOPE_DEVICE_TYPES, toCombination } from '../lib/scope';
 import type { AlertScope, DeviceType, NetworkMap, ScopeRule } from '../types';
 
@@ -31,6 +31,7 @@ export function ScopeEditor({
     onChange,
     heading = 'Applies to',
     preview: previewFrom = 'admin',
+    within,
 }: {
     scope: AlertScope;
     onChange: (s: AlertScope) => void;
@@ -38,13 +39,14 @@ export function ScopeEditor({
     // Where the match count comes from: the admin preview (every device), or the Availability
     // page's, which counts only the devices this viewer can see (any operator may use it).
     preview?: 'admin' | 'visible';
+    within?: PreviewWithin; // with 'visible': only the devices at this place
 }) {
     const { data: maps } = useMaps();
     const full = toCombination(scope);
     const hasExclusions = full.exclude.device_types.length + full.exclude.map_ids.length + full.exclude.device_ids.length > 0;
     const [showExclude, setShowExclude] = useState(hasExclusions);
     const { data: adminPreview } = useScopePreview(full, previewFrom === 'admin');
-    const { data: visiblePreview } = useAvailabilityPreview(full, previewFrom === 'visible');
+    const { data: visiblePreview } = useAvailabilityPreview(full, previewFrom === 'visible', within);
     const preview = previewFrom === 'admin' ? adminPreview : visiblePreview;
 
     const setSide = (side: 'include' | 'exclude', patch: Partial<Rule>) => onChange({ ...full, [side]: { ...full[side], ...patch } });

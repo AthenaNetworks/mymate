@@ -12,9 +12,11 @@ import { useMediaQuery } from '../../../lib/useMediaQuery';
 import { useMaps } from '../../maps/api/maps';
 import { Sheet } from '../../maps/components/MapAvailabilityView';
 import { useShowOnMap } from '../../maps/lib/useShowOnMap';
-import { setQuery } from '../../device-page/lib/location';
+import { setQuery, useLocationHref } from '../../device-page/lib/location';
+import { readViewed, viewedKey, viewedParams, viewedQuery, type ViewedPlace } from '../../../lib/place';
+import { PlaceHeading, PlaceMissing, UsualFilterNote, useViewedPlace } from '../../places/components/PlaceHeading';
 import { describeScope, toCombination, type FullScope } from '../../../lib/scope';
-import { cleanScope, onlyType } from '../../availability/lib/availabilityPrefs';
+import { cleanScope, onlyType, sharedPrefs, writeShared } from '../../availability/lib/availabilityPrefs';
 import {
     ClearButton,
     FilterDialog,
@@ -144,7 +146,8 @@ function outageDeviceName(o: Outage): string {
 /** The range, state and device filter a URL names (each undefined when it names none). */
 function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null; listView?: OutageListView } {
     const out: { range?: OutageRange; state?: OutageStateFilter; scope?: FullScope | null; listView?: OutageListView } = {};
-    const view = readListView(params.get('view'));
+    // The list was `view` before the page could look at one place (?view=site:12).
+    const view = readListView(params.get('list')) ?? readListView(params.get('view'));
     if (view) out.listView = view;
     const range = readRange(params.get('range'));
     if (range) out.range = range;
@@ -160,10 +163,11 @@ function fromUrl(params: URLSearchParams): { range?: OutageRange; state?: Outage
     return out;
 }
 
-/** The query string for the range, state, device filter and list view (My Mate's defaults left out). */
-function urlQuery(range: OutageRange, state: OutageStateFilter, scope: FullScope | null, view: OutageListView): Record<string, string | null> {
+/** The query string for the place, range, state, device filter and list view (My Mate's defaults left out). */
+function urlQuery(place: ViewedPlace | null, range: OutageRange, state: OutageStateFilter, scope: FullScope | null, view: OutageListView): Record<string, string | null> {
     return {
-        view: view === 'outages' ? null : view,
+        ...viewedQuery(place),
+        list: view === 'outages' ? null : view,
         range: range === BUILT_IN_FILTERS.range ? null : range,
         state: state === BUILT_IN_FILTERS.state ? null : state,
         scope: scope ? JSON.stringify(scope) : null,
@@ -184,7 +188,16 @@ function windowLabel(w: { start: string; end: string }): string {
     return s.toDateString() === e.toDateString() ? `${day(s)} ${time(s)} – ${time(e)}` : `${day(s)} ${time(s)} – ${day(e)} ${time(e)}`;
 }
 
+/**
+ * The Outages page: everything, or one site, map or device (?view=site:12), which starts afresh:
+ * without the reader's usual device filter, and with nothing left over from the last place.
+ */
 export function OutagesView() {
+    const place = readViewed(new URL(useLocationHref(), window.location.origin).searchParams);
+    return <Outages key={place ? `${viewedKey(place)}${place.only}` : 'all'} place={place} />;
+}
+
+function Outages({ place }: { place: ViewedPlace | null }) {
     // Filters, the range and the histogram's layout are remembered in this browser, like the
     // Devices page filters. The bar the list is narrowed to isn't - it belongs to this visit.
     // The gear's settings (what Clear resets to, the columns) - also kept in this browser. A first
@@ -218,9 +231,16 @@ export function OutagesView() {
     // (the URL wins over what this browser remembers). The device filter and Reboots are shared
     // with the Availability pages.
     const [arrival] = useState(() => fromUrl(new URLSearchParams(window.location.search)));
-    const [saved] = useState(() => ({ ...loadOutagePrefs(settings.clearDefaults), ...arrival }));
+    const [saved] = useState(() => ({ ...loadOutagePrefs(settings.clearDefaults), ...(place ? { scope: null } : {}), ...arrival }));
+    const [usual] = useState(() => (place ? sharedPrefs().scope : null));
+    const { info, missing } = useViewedPlace('outages', place);
     const [filter, setFilter] = useState<OutageStateFilter>(saved.state);
-    const [scope, setScope] = useState<FullScope | null>(saved.scope);
+    const [scope, showScope] = useState<FullScope | null>(saved.scope);
+    // Kept as the reader's own only from the whole network.
+    const setScope = (s: FullScope | null) => {
+        showScope(s);
+        if (!place) writeShared({ scope: s });
+    };
     const [minDuration, setMinDuration] = useState(saved.minDuration);
     const [range, setRange] = useState<OutageRange>(saved.range);
     const [hideLongDown, setHideLongDown] = useState(saved.hideLongDown);
@@ -246,13 +266,14 @@ export function OutagesView() {
     const phone = useMediaQuery('(max-width: 639px)');
     const [editing, setEditing] = useState(false); // the device filter's dialog
     const [filtersOpen, setFiltersOpen] = useState(false); // the phone's Filters sheet
-    // The map the filter is narrowed to, when it includes exactly one (the chart groups by its sub-maps).
-    const selectedMapId = scope && scope.include.map_ids.length === 1 ? scope.include.map_ids[0] : null;
+    // The map the filter is narrowed to, when it includes exactly one, else the one being viewed (the chart groups by its sub-maps).
+    const selectedMapId = scope && scope.include.map_ids.length === 1 ? scope.include.map_ids[0] : place?.kind === 'map' ? place.id : null;
 
     const state = filter === 'all' ? undefined : filter;
     const longDownAfter = settings.longDownHours * 3600;
     const longDown = longDownOnly ? ('only' as const) : hideLongDown ? ('hide' as const) : undefined;
     const shared = {
+        place,
         scope,
         minDuration,
         range,
@@ -289,16 +310,14 @@ export function OutagesView() {
 
     useEffect(
         () =>
-            saveOutagePrefs({ state: filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed, listView, listSort, deviceSort }),
-        [filter, scope, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed, listView, listSort, deviceSort],
+            saveOutagePrefs({ state: filter, minDuration, range, hideLongDown, colourBy, chartView, showReboots, histogramCollapsed: collapsed, listView, listSort, deviceSort }),
+        [filter, minDuration, range, hideLongDown, colourBy, chartView, showReboots, collapsed, listView, listSort, deviceSort],
     );
     useEffect(() => saveOutageSettings(settings), [settings]);
     // The URL follows the range, state and device filter. Opened from the menu (no query string),
     // this puts the remembered ones in, so a copied link opens the same page.
-    useEffect(() => setQuery(urlQuery(range, filter, scope, listView)), [range, filter, scope, listView]);
-    useEffect(() => {
-        document.title = 'Outages';
-    }, []);
+    // (The place is the page's key, so it's the same one throughout.)
+    useEffect(() => setQuery(urlQuery(place, range, filter, scope, listView)), [range, filter, scope, listView]);
 
     // A narrowed-to bar belongs to the chart it was picked from: any filter change redraws the
     // chart, so it lets the bar go rather than leave the list on a slice that's moved.
@@ -361,7 +380,8 @@ export function OutagesView() {
     // The histogram's colour and collapse are layout, not filters, so they stay. Only offered
     // while something differs from those defaults.
     const current: OutageFilters = { state: filter, scope, minDuration, range, hideLongDown };
-    const defaults = settings.clearDefaults;
+    // At a place Clear shows all of it: the filter in the defaults is for the whole network.
+    const defaults = place ? { ...settings.clearDefaults, scope: null } : settings.clearDefaults;
     const filtersActive = !sameFilters(current, defaults) || bar !== null || lanePick !== null || longDownOnly || search !== '';
     const clearFilters = () => {
         setSearch('');
@@ -557,17 +577,23 @@ export function OutagesView() {
         />
     );
 
+    const usualNote = place && usual && !scope && <UsualFilterNote place={place} scope={usual} onUse={() => setScope(usual)} />;
+
+    if (missing && place) {
+        return (
+            <div className="h-full overflow-y-auto px-4 py-5 sm:px-6">
+                <PlaceHeading page="outages" place={place} info={info} missing={missing} range={range} />
+                <PlaceMissing page="outages" place={place} />
+            </div>
+        );
+    }
+
     return (
         <div className="h-full overflow-y-auto">
             <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
-                <header className="flex flex-wrap items-end justify-between gap-3">
-                    <h1 className="text-xl font-semibold tracking-tight text-white">
-                        Outages
-                        <span className="ml-2 text-sm font-normal text-white/45">{rangeWords(range)}</span>
-                    </h1>
-                    <div className="flex flex-wrap items-center gap-2.5">
+                <PlaceHeading page="outages" place={place} info={info} missing={missing} range={range}>
                         {phone ? (
-                            <button type="button" onClick={() => setFiltersOpen(true)} className={`${ctl} flex min-h-[40px] items-center gap-1.5`}>
+                            <button type="button" onClick={() => setFiltersOpen(true)} className={`${ctl} flex min-h-[44px] items-center gap-1.5`}>
                                 <Funnel className="h-4 w-4" /> Filters{scope ? ' · 1' : ''}
                             </button>
                         ) : (
@@ -601,21 +627,24 @@ export function OutagesView() {
                                 />
                             )}
                         </div>
-                    </div>
-                </header>
+                </PlaceHeading>
 
                 {phone ? (
                     <div className="flex flex-col gap-2.5">
                         <div className="-mx-4 flex justify-center overflow-x-auto px-4">{ranges}</div>
                         {filterText && <PhoneFilterLine filterText={filterText} onClear={() => setScope(null)} />}
+                        {usualNote}
                     </div>
                 ) : (
-                    <FilterRow scope={scope} onScope={setScope} onMore={() => setEditing(true)} filterText={filterText}>
-                        <Segments label="Outages" options={STATES} value={filter} onChange={setFilter} />
-                        {shortSelect}
-                        {longDownToggle}
-                        <RebootsToggle on={showReboots} onChange={setShowReboots} />
-                    </FilterRow>
+                    <div className="flex flex-col gap-2">
+                        <FilterRow scope={scope} onScope={setScope} onMore={() => setEditing(true)} filterText={filterText}>
+                            <Segments label="Outages" options={STATES} value={filter} onChange={setFilter} />
+                            {shortSelect}
+                            {longDownToggle}
+                            <RebootsToggle on={showReboots} onChange={setShowReboots} />
+                        </FilterRow>
+                        {usualNote}
+                    </div>
                 )}
 
                 <OutageTiles
@@ -840,6 +869,7 @@ export function OutagesView() {
             {editing && (
                 <FilterDialog
                     scope={scope}
+                    within={viewedParams(place)}
                     onClose={() => setEditing(false)}
                     onApply={(next) => {
                         setScope(next);

@@ -1,228 +1,27 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CaretRight, Funnel, X } from '@phosphor-icons/react';
-import { availabilityMapIdFromPath, mapPath, navigateTo } from '../../../lib/shellStore';
+import { X } from '@phosphor-icons/react';
 import { displayName } from '../../../lib/deviceName';
-import { useMediaQuery } from '../../../lib/useMediaQuery';
-import { describeScope } from '../../../lib/scope';
 import { DeviceTypeBadge } from '../../../components/DeviceTypeBadge';
 import { RANGE_WORDS, inHours, type EventRange } from '../../device-page/api/devicePage';
-import { openDevicePage, setQuery, useLocationHref } from '../../device-page/lib/location';
+import { openDevicePage } from '../../device-page/lib/location';
 import { readEventsPrefs, writeEventsPrefs } from '../../device-page/lib/eventsPrefs';
 import { fmtDuration, fmtStamp } from '../../device-page/lib/format';
 import { Axis, useScale, useTicks, useWidth } from '../../device-page/components/eventsChart';
 import { DEVICE_TYPE_OPTIONS } from '../../outages/lib/outagePrefs';
-import { scopeParam } from '../../availability/api/availability';
-import {
-    ClearButton,
-    FilterDialog,
-    FilterRow,
-    FiltersSheetBody,
-    HideFullToggle,
-    LegendNotes,
-    PhoneFilterLine,
-    RangePills,
-    RebootsToggle,
-    Segments,
-    SortSelect,
-    ctl,
-    outagesNote,
-} from '../../availability/components/AvailabilityControls';
-import { REPORT_SUBMAPS, changed, cleared, readPrefs, reportQuery, urlHasPrefs, writePrefs, type AvailabilityPagePrefs } from '../../availability/lib/availabilityPrefs';
-import { useMaps } from '../api/maps';
-import { useMapAvailability, type MapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../api/mapAvailability';
-import { REBOOT_HINTS, SORTS, fmtUptime, hideFullDevices, isFull, sortDevices, uptimeText, uptimeTone, worstFirst } from '../lib/availabilityList';
+import { outagesNote } from '../../availability/components/AvailabilityControls';
+import { type MapAvailability, type MapAvailabilityDevice, type MapAvailabilityOutage, type MapAvailabilityReboot } from '../api/mapAvailability';
+import { REBOOT_HINTS, fmtUptime, uptimeText, uptimeTone, worstFirst } from '../lib/availabilityList';
 import { NowMark, RebootDot, RebootLane, UptimeStrip, isMeasured } from './UptimeStrip';
 
-/**
- * The availability report for a map (/maps/{id}-{slug}/availability): every device on the map
- * (and its sub-maps, unless they're off), each with its availability strip on one shared time
- * axis, its uptime, downtime and outage count. The same picture as the device page's Events tab
- * strip, for a whole map at once.
- *
- * Its controls are the Availability page's, laid out the same way, and the choices they share
- * (range, device filter, Reboots, Hide 100% uptime) carry between the two pages. The range,
- * sub-maps and filter are in the URL, so a copied link opens the same report. A phone gets cards
- * instead of the table, tapping a card opens its outages in a sheet, and the controls move into a
- * sheet too.
- */
+// The pieces of an availability report: the figures, the table of devices with their strips on one
+// time axis, and a phone's cards and sheet. PlaceReport puts them together for a site, map or
+// device; the Availability page lists an opened map's or site's devices with them.
 
 /** Open a device's Events tab at this report's range (the tab keeps its range per browser). */
 export function openEvents(deviceId: number, range: EventRange) {
     writeEventsPrefs({ ...readEventsPrefs(), range });
     openDevicePage(deviceId, null, new URLSearchParams({ tab: 'events' }));
-}
-
-/** The choices kept only per browser (the rest are in the URL). */
-const pickLocal = (p: AvailabilityPagePrefs) => ({ hideFull: p.hideFull, showReboots: p.showReboots, reportSort: p.reportSort });
-
-export function MapAvailabilityView() {
-    const href = useLocationHref();
-    const url = new URL(href, window.location.origin);
-    const mapId = availabilityMapIdFromPath(url.pathname);
-    const fromUrl = readPrefs(url.searchParams);
-    const [local, setLocal] = useState(() => pickLocal(fromUrl));
-    const prefs: AvailabilityPagePrefs = { ...fromUrl, ...local };
-
-    const update = (patch: Partial<AvailabilityPagePrefs>) => {
-        const next = { ...prefs, ...patch };
-        writePrefs(next);
-        setLocal(pickLocal(next));
-        setQuery(reportQuery(next));
-    };
-
-    // Opened from the map (no query string): put this browser's choices into the URL, so a copied
-    // link opens the same report.
-    useEffect(() => {
-        const q = reportQuery(prefs);
-        if (!urlHasPrefs(url.searchParams) && Object.values(q).some((v) => v !== null)) setQuery(q);
-        // only on arrival
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    const submaps = prefs.reportSubmaps !== 'off';
-    const { data, isLoading, isError, isFetching } = useMapAvailability(mapId, prefs.range, submaps, scopeParam(prefs.scope));
-    const { data: maps } = useMaps();
-    const phone = useMediaQuery('(max-width: 639px)');
-    const [filtersOpen, setFiltersOpen] = useState(false);
-    const [editing, setEditing] = useState(false);
-    const [sheet, setSheet] = useState<MapAvailabilityDevice | null>(null);
-
-    const shown = useMemo(() => (data ? sortDevices(hideFullDevices(data.devices, prefs.hideFull), prefs.reportSort) : []), [data, prefs.hideFull, prefs.reportSort]);
-    const hiddenFull = data && prefs.hideFull ? data.devices.filter(isFull).length : 0;
-    const filterText = prefs.scope ? describeScope(prefs.scope, maps) : null;
-    const counting = data ? `${data.summary.devices} device${data.summary.devices === 1 ? '' : 's'}` : undefined;
-
-    const mapName = data?.map.name ?? maps?.find((m) => m.id === mapId)?.name;
-    useEffect(() => {
-        document.title = mapName ? `Availability - ${mapName}` : 'Availability';
-    }, [mapName]);
-
-    const back = () => mapId !== null && navigateTo(mapPath(mapId, mapName));
-
-    if (mapId === null || isError) {
-        return (
-            <div className="grid h-full place-items-center p-6 text-center">
-                <div>
-                    <p className="text-sm text-white/70">This map doesn't exist, or it isn't one you can see.</p>
-                    <button type="button" onClick={() => navigateTo('/')} className="mt-3 text-sm text-emerald-300 hover:underline">
-                        Go to the map
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    const ranges = <RangePills value={prefs.range} onChange={(range) => update({ range })} />;
-    const submapSwitch = <Segments label="Sub-maps" options={REPORT_SUBMAPS} value={prefs.reportSubmaps} onChange={(reportSubmaps) => update({ reportSubmaps })} />;
-
-    return (
-        <div className="h-full overflow-y-auto">
-            <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
-                <header className="flex flex-wrap items-end justify-between gap-3">
-                    <div className="min-w-0">
-                        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-white/50">
-                            <button type="button" onClick={() => navigateTo('/availability')} className="shrink-0 hover:text-white/80">
-                                Availability
-                            </button>
-                            <CaretRight aria-hidden className="h-3 w-3 shrink-0 text-white/30" />
-                            <button type="button" onClick={back} title="Open the map" className="truncate hover:text-white/80">
-                                {mapName ?? 'Map'}
-                            </button>
-                        </nav>
-                        <h1 className="mt-1 truncate text-xl font-semibold tracking-tight text-white">
-                            {mapName ?? 'Map'}
-                            <span className="ml-2 text-sm font-normal text-white/45">availability, last {RANGE_WORDS[prefs.range]}</span>
-                        </h1>
-                    </div>
-                    {phone ? (
-                        <button type="button" onClick={() => setFiltersOpen(true)} className={`${ctl} flex min-h-[40px] items-center gap-1.5`}>
-                            <Funnel className="h-4 w-4" /> Filters{prefs.scope ? ' · 1' : ''}
-                        </button>
-                    ) : (
-                        <div className="flex items-center gap-2.5">
-                            {changed(prefs, 'report') && <ClearButton onClick={() => update(cleared(prefs, 'report'))} />}
-                            {ranges}
-                        </div>
-                    )}
-                </header>
-
-                {phone ? (
-                    <div className="flex flex-col gap-2.5">
-                        <div className="flex justify-center">{ranges}</div>
-                        {filterText && <PhoneFilterLine filterText={filterText} counting={counting} onClear={() => update({ scope: null })} />}
-                    </div>
-                ) : (
-                    <FilterRow scope={prefs.scope} onScope={(scope) => update({ scope })} onMore={() => setEditing(true)} filterText={filterText} counting={counting}>
-                        <span className="flex items-center gap-2 text-xs text-white/50">Sub-maps {submapSwitch}</span>
-                        <RebootsToggle on={prefs.showReboots} onChange={(showReboots) => update({ showReboots })} />
-                        <HideFullToggle on={prefs.hideFull} onChange={(hideFull) => update({ hideFull })} />
-                        <SortSelect options={SORTS} value={prefs.reportSort} onChange={(reportSort) => update({ reportSort })} />
-                        {isFetching && !isLoading && <span className="text-[11px] text-white/35">Updating...</span>}
-                    </FilterRow>
-                )}
-
-                {isLoading || !data ? (
-                    <p className="py-10 text-center text-sm text-white/45">Loading the report...</p>
-                ) : (
-                    <>
-                        <Summary data={data} />
-                        <LegendNotes reboots={prefs.showReboots} keptFrom={data.kept_from} retentionDays={data.retention_days} />
-                        {shown.length === 0 ? (
-                            <p className="rounded-2xl bg-white/[0.02] py-10 text-center text-sm text-white/45 ring-1 ring-white/[0.06]">
-                                {data.devices.length > 0
-                                    ? 'Every device is at 100%.'
-                                    : prefs.scope
-                                      ? 'No devices here match the filter.'
-                                      : 'No devices on this map' + (submaps ? ' or its sub-maps.' : '.')}
-                            </p>
-                        ) : phone ? (
-                            <Cards data={data} devices={shown} onOpen={setSheet} boots={prefs.showReboots} />
-                        ) : (
-                            <Table data={data} devices={shown} grouped={prefs.reportSubmaps === 'grouped'} boots={prefs.showReboots} />
-                        )}
-                        <p className="text-[11px] text-white/40">
-                            Showing {shown.length} of {data.devices.length} devices{submaps ? ' (sub-maps included)' : ''}.{hiddenFull > 0 && ` ${hiddenFull} at 100% are hidden.`}
-                        </p>
-                    </>
-                )}
-            </div>
-
-            {editing && (
-                <FilterDialog
-                    scope={prefs.scope}
-                    onClose={() => setEditing(false)}
-                    onApply={(scope) => {
-                        update({ scope });
-                        setEditing(false);
-                    }}
-                />
-            )}
-
-            {phone && filtersOpen && (
-                <Sheet title="Filters" onClose={() => setFiltersOpen(false)}>
-                    <FiltersSheetBody
-                        scope={prefs.scope}
-                        onScope={(scope) => update({ scope })}
-                        onMore={() => setEditing(true)}
-                        submaps={submapSwitch}
-                        sorts={SORTS}
-                        sort={prefs.reportSort}
-                        onSort={(reportSort) => update({ reportSort })}
-                        showReboots={prefs.showReboots}
-                        onReboots={(showReboots) => update({ showReboots })}
-                        hideFull={prefs.hideFull}
-                        onHideFull={(hideFull) => update({ hideFull })}
-                        onReset={() => update(cleared(prefs, 'report'))}
-                        onDone={() => setFiltersOpen(false)}
-                        doneLabel={`Show ${shown.length} devices`}
-                    />
-                </Sheet>
-            )}
-
-            {phone && sheet && data && <DeviceSheet data={data} device={sheet} onClose={() => setSheet(null)} />}
-        </div>
-    );
 }
 
 export function Tile({ label, value, note, tone = 'text-white' }: { label: string; value: ReactNode; note?: ReactNode; tone?: string }) {
@@ -252,7 +51,7 @@ export function UptimeTile({ avg, allUp, monitored }: { avg: number | null; allU
     );
 }
 
-function Summary({ data }: { data: MapAvailability }) {
+export function Summary({ data }: { data: MapAvailability }) {
     const s = data.summary;
     const downNow = data.devices.filter((d) => d.down_now).sort(worstFirst);
     return (
@@ -287,7 +86,7 @@ function Summary({ data }: { data: MapAvailability }) {
 
 export type Hover = { name: string; x: number; y: number } & ({ kind: 'outage'; outage: MapAvailabilityOutage } | { kind: 'reboot'; reboot: MapAvailabilityReboot });
 
-function Table({ data, devices, grouped, boots }: { data: MapAvailability; devices: MapAvailabilityDevice[]; grouped: boolean; boots: boolean }) {
+export function Table({ data, devices, grouped, boots }: { data: MapAvailability; devices: MapAvailabilityDevice[]; grouped: boolean; boots: boolean }) {
     const from = Date.parse(data.from);
     const to = Date.parse(data.to);
     const axisRef = useRef<HTMLTableCellElement>(null);
@@ -300,15 +99,15 @@ function Table({ data, devices, grouped, boots }: { data: MapAvailability; devic
     const groups = useMemo(() => {
         if (!grouped) return [{ key: 'all', title: null as string | null, list: devices }];
         const by = new Map<number, MapAvailabilityDevice[]>();
-        for (const d of devices) by.set(d.branch_map_id, [...(by.get(d.branch_map_id) ?? []), d]);
+        for (const d of devices) by.set(d.branch_map_id ?? 0, [...(by.get(d.branch_map_id ?? 0) ?? []), d]);
         return [...by.entries()]
-            .sort(([a], [b]) => (a === data.map.id ? -1 : b === data.map.id ? 1 : (mapNames.get(a) ?? '').localeCompare(mapNames.get(b) ?? '')))
+            .sort(([a], [b]) => (a === data.map?.id ? -1 : b === data.map?.id ? 1 : (mapNames.get(a) ?? '').localeCompare(mapNames.get(b) ?? '')))
             .map(([id, list]) => {
                 const measured = list.filter((d) => d.uptime_pct !== null);
                 const avg = measured.length ? measured.reduce((n, d) => n + (d.uptime_pct ?? 0), 0) / measured.length : null;
                 return { key: String(id), title: `${mapNames.get(id) ?? 'Map'} - ${fmtUptime(avg === null ? null : Math.round(avg * 100) / 100)}`, list };
             });
-    }, [grouped, devices, data.map.id, mapNames]);
+    }, [grouped, devices, data.map?.id, mapNames]);
 
     const onHover = (d: MapAvailabilityDevice) => (o: MapAvailabilityOutage | null, e: MouseEvent) =>
         setHover(o ? { kind: 'outage', outage: o, name: displayName(d), x: e.clientX, y: e.clientY } : null);
@@ -376,13 +175,15 @@ export function DeviceRow({
     boots?: boolean; // the reboot dots (the pages' Reboots switch)
     indent?: number; // extra left padding in rem, under an opened lane
 }) {
+    // Its sub-map, when it isn't on the report's own map.
+    const on = data.submaps && d.map_id !== null && d.map_id !== data.map?.id ? (mapNames.get(d.map_id) ?? '') : null;
     return (
         <tr className="hover:bg-white/[0.02]">
             <th scope="row" className="border-b border-white/[0.04] px-4 py-2 text-left font-normal" style={indent ? { paddingLeft: `${1 + indent}rem` } : undefined}>
                 <button
                     type="button"
                     onClick={() => openDevicePage(d.id)}
-                    title={`${displayName(d)}${data.submaps && d.map_id !== data.map.id ? ` (${mapNames.get(d.map_id) ?? ''})` : ''}`}
+                    title={`${displayName(d)}${on !== null ? ` (${on})` : ''}`}
                     className="flex min-w-0 max-w-full items-center gap-2 text-left"
                 >
                     <DeviceTypeBadge type={d.device_type ?? 'unknown'} className="h-6 w-7 shrink-0" />
@@ -393,7 +194,7 @@ export function DeviceRow({
                         </span>
                         <span className="block truncate font-mono text-[10px] text-white/40">
                             {d.mgmt_ip ?? 'no address'}
-                            {data.submaps && d.map_id !== data.map.id && ` - ${mapNames.get(d.map_id) ?? ''}`}
+                            {on !== null && ` - ${on}`}
                         </span>
                     </span>
                 </button>

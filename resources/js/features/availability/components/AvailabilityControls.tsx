@@ -7,6 +7,7 @@ import { EVENT_RANGES, type EventRange } from '../../device-page/api/devicePage'
 import { fmtStamp } from '../../device-page/lib/format';
 import { LEGEND, REBOOT_COLOUR, RebootDot } from '../../maps/components/UptimeStrip';
 import { cleanScope, moreCount, onlyType, toggleType, typeLit } from '../lib/availabilityPrefs';
+import type { PreviewWithin } from '../api/availability';
 import type { AlertScope, DeviceType } from '../../../types';
 
 // The controls the two availability pages share (the Availability page and a map's report), so
@@ -209,6 +210,7 @@ export function FiltersSheetBody<S extends string>({
     onScope,
     onMore,
     submaps,
+    submapsLabel = 'Sub-maps',
     sorts,
     sort,
     onSort,
@@ -225,6 +227,7 @@ export function FiltersSheetBody<S extends string>({
     onScope: (s: FullScope | null) => void;
     onMore: () => void;
     submaps?: ReactNode;
+    submapsLabel?: string;
     sorts?: { value: S; label: string }[];
     sort?: S;
     onSort?: (s: S) => void;
@@ -251,7 +254,7 @@ export function FiltersSheetBody<S extends string>({
             </button>
             {submaps && (
                 <>
-                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">Sub-maps</p>
+                    <p className="mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-white/45">{submapsLabel}</p>
                     {submaps}
                 </>
             )}
@@ -355,11 +358,11 @@ export function TypeChips({ scope, big, onToggle, onOnly }: { scope: FullScope |
 
 // --- The include / except dialog.
 
-export function FilterDialog({ scope, onClose, onApply }: { scope: FullScope | null; onClose: () => void; onApply: (s: FullScope | null) => void }) {
+export function FilterDialog({ scope, within, onClose, onApply }: { scope: FullScope | null; within?: PreviewWithin; onClose: () => void; onApply: (s: FullScope | null) => void }) {
     const [draft, setDraft] = useState<AlertScope>(scope ?? { type: 'combination', include: {}, exclude: {} });
     return (
         <ModalShell title="Devices to count" onClose={onClose} width="max-w-xl">
-            <ScopeEditor scope={draft} onChange={setDraft} heading="Count" preview="visible" />
+            <ScopeEditor scope={draft} onChange={setDraft} heading="Count" preview="visible" within={within} />
             <div className="mt-4 flex items-center justify-between gap-2">
                 <button type="button" onClick={() => setDraft({ type: 'combination', include: {}, exclude: {} })} className="text-sm text-white/50 hover:text-white/80">
                     Clear: all devices

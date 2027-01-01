@@ -41,8 +41,8 @@ export interface MapAvailabilityDevice {
     monitored: boolean;
     paused?: boolean; // polling is off: measured up to paused_at (not at all when that's unknown or before the range)
     paused_at?: string | null;
-    map_id: number;
-    branch_map_id: number; // the map directly under the report's map that it sits beneath (or that map)
+    map_id: number | null; // null in a site's or a device's report
+    branch_map_id: number | null; // the map directly under the report's map that it sits beneath (or that map)
     measured_from: string;
     uptime_pct: number | null; // null when it isn't monitored
     down_s: number;
@@ -56,7 +56,7 @@ export interface MapAvailabilityDevice {
 }
 
 export interface MapAvailability {
-    map: { id: number; name: string };
+    map: { id: number; name: string } | null; // null when it isn't a map's
     range: EventRange;
     submaps: boolean;
     from: string;
@@ -80,18 +80,22 @@ export interface MapAvailability {
     devices: MapAvailabilityDevice[];
 }
 
-/** `scope` narrows the devices (the Availability page's device filter, as JSON); undefined for all of them. */
-export function useMapAvailability(mapId: number | null, range: EventRange, submaps: boolean, scope?: string) {
+/**
+ * The report for a place: `view` is a site, map or device ("map:12"), or "site:none" for the devices
+ * with no site. `submaps` counts only for a map, `only` for a device. `scope` narrows the devices
+ * (the Availability page's device filter, as JSON); undefined for all of them.
+ */
+export function usePlaceReport(view: string, range: EventRange, { submaps = true, only = false, scope }: { submaps?: boolean; only?: boolean; scope?: string } = {}) {
     return useQuery({
-        queryKey: ['maps', 'availability', mapId, range, submaps, scope ?? null],
+        queryKey: ['availability', 'report', view, range, submaps, only, scope ?? null],
         queryFn: async (): Promise<MapAvailability> => {
-            const { data } = await apiClient.get<{ data: MapAvailability }>(`/maps/${mapId}/availability`, { params: { range, submaps: submaps ? 1 : 0, scope } });
+            const { data } = await apiClient.get<{ data: MapAvailability }>('/availability/report', { params: { view, range, submaps: submaps ? 1 : 0, only: only ? 1 : 0, scope } });
             return data.data;
         },
-        enabled: mapId !== null,
-        placeholderData: keepPreviousData,
+        // the last figures stay up while a choice changes them, but never another place's
+        placeholderData: (last, query) => (query?.queryKey[2] === view ? keepPreviousData(last) : undefined),
         refetchInterval: 60_000,
-        // a map that's gone or not this operator's isn't going to appear on a retry
+        // somewhere that's gone or not this operator's isn't going to appear on a retry
         retry: (count, err: unknown) => count < 2 && !((err as { response?: { status?: number } })?.response?.status ?? 0).toString().startsWith('4'),
     });
 }

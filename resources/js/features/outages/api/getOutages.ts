@@ -1,9 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
+import { viewedParams, type ViewedPlace } from '../../../lib/place';
 import type { FullScope } from '../../../lib/scope';
 import type { DeviceType, Outage, OutageHistogram, OutageLaneDevices, OutageLanes, OutageRange } from '../../../types';
 
 export type OutageQuery = {
+    place?: ViewedPlace | null; // only the devices at this site, map or device (null / absent = everything)
     state?: 'open' | 'closed';
     scope?: FullScope | null; // the device filter shared with the Availability pages (null / absent = every device)
     mapId?: number; // and only devices on this map (a lane picked in the chart)...
@@ -28,6 +30,7 @@ const viewerTz = (): string => {
 
 export function filterParams(q: OutageQuery): Record<string, string | number | string[]> {
     const params: Record<string, string | number | string[]> = {};
+    Object.assign(params, viewedParams(q.place));
     if (q.state) params.state = q.state;
     if (q.scope) params.scope = JSON.stringify(q.scope);
     if (q.mapId !== undefined) {

@@ -24,7 +24,7 @@ const ITEMS: { id: View; label: string; icon: Icon }[] = [
 
 /** A page's name as the nav shows it, for the top bar's breadcrumb. The device page sits under Devices. */
 export function viewLabel(view: View): string {
-    const id = view === 'device' ? 'devices' : view === 'mapAvailability' ? 'map' : view;
+    const id = view === 'device' ? 'devices' : view;
     return ITEMS.find((it) => it.id === id)?.label ?? '';
 }
 
@@ -61,7 +61,7 @@ function NavContent({ outageCount, alertCount, collapsible = false }: { outageCo
 
             <ul className="space-y-0.5">
                 {items.map((it) => {
-                    const active = view === it.id || (view === 'device' && it.id === 'devices') || (view === 'mapAvailability' && it.id === 'map');
+                    const active = view === it.id || (view === 'device' && it.id === 'devices');
                     const Icon = it.icon;
                     return (
                         <li key={it.id}>
