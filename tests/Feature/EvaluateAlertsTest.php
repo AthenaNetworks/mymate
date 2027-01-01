@@ -649,7 +649,7 @@ class EvaluateAlertsTest extends TestCase
         app(EvaluateAlerts::class)();
         $this->assertDatabaseHas('alert_events', ['dedupe_key' => "device:{$device->id}", 'status' => 'resolved']);
         Http::assertSentCount(2);
-        Http::assertSent(fn ($req) => str_contains((string) ($req->data()['text'] ?? ''), 'Resolved after')
+        Http::assertSent(fn ($req) => str_contains((string) ($req->data()['text'] ?? ''), 'is back up (down ')
             && str_contains((string) ($req->data()['text'] ?? ''), 'min'));
     }
 
@@ -747,7 +747,7 @@ class EvaluateAlertsTest extends TestCase
         app(EvaluateAlerts::class)(); // resolves -> recovery delivery
 
         Http::assertSentCount(2);
-        Http::assertSent(fn ($req) => str_contains((string) ($req->data()['text'] ?? ''), 'Resolved'));
+        Http::assertSent(fn ($req) => str_contains((string) ($req->data()['text'] ?? ''), 'is back up. The original alert was: '));
         $this->assertSame('resolved', AlertEvent::firstOrFail()->status);
     }
 

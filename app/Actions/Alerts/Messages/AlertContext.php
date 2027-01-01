@@ -4,10 +4,13 @@ namespace App\Actions\Alerts\Messages;
 
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
+use App\Models\Agent;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\Device;
 use App\Models\Link;
+use App\Models\NetworkInterface;
+use App\Models\Probe;
 use App\Support\AlertMessageSettings;
 use App\Support\Upstreams;
 use Carbon\Carbon;
@@ -24,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  */
 class AlertContext
 {
+    /** The top of a recovery when the alert ended without the problem being seen to end. */
+    public const CLOSED = 'This alert is closed.';
+
     /** The most dependents listed; the counts still cover them all. */
     public const DEPENDENTS_LIMIT = 100;
 
@@ -45,17 +51,15 @@ class AlertContext
                 'id' => $event->id,
                 'kind' => $condition?->value,
                 'kind_label' => $condition?->label(),
-                'label' => match (true) {
-                    $recovery => $progress?->label() ?? 'RESOLVED',
-                    $event->still_down => 'STILL DOWN',
-                    default => self::label($condition),
-                },
+                ...self::words($condition, $recovery, $progress),
+                ...($event->still_down && ! $recovery ? ['label' => 'STILL DOWN'] : []),
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
                 'update' => $recovery && $progress?->isUpdate() === true,
                 'follow_up' => $recovery && $progress?->followUp === true,
                 'message' => (string) $event->message,
-                'subject' => $device !== null ? self::nameAndIp($device->name, $device->mgmt_ip) : (string) $event->message,
+                'resolved_message' => null, // below, in a recovery
+                'subject' => '', // below, once the port is known
                 'started_at' => $this->time($started, $tz),
                 'fired_at' => $this->time($event->fired_at, $tz),
                 'resolved_at' => $recovery ? $this->time($ended, $tz) : null,
@@ -71,6 +75,14 @@ class AlertContext
         $context['interface'] = $device !== null ? $this->interface($device, $event->dedupe_key) : null;
 
         $context['link'] = $this->link($event->dedupe_key);
+
+        if ($recovery) {
+            $context['alert']['resolved_message'] = $this->resolution($condition, $event, $device, $context['interface']['name'] ?? null);
+        }
+
+        $context['alert']['subject'] = $device !== null
+            ? trim(self::nameAndIp($device->name, $device->mgmt_ip).' '.$this->part($event, $context['interface']['name'] ?? null, $recovery))
+            : self::withoutDevice((string) $event->message, $recovery);
 
         $suppressing = $condition === AlertCondition::DeviceDown && (bool) ($policy->params['suppress_dependent'] ?? true);
 
@@ -100,10 +112,10 @@ class AlertContext
             ? $this->device($device, $tz)
             : [
                 'id' => 0, 'name' => 'core-sw-01', 'ip' => '10.20.0.2', 'type' => 'switch', 'vendor' => 'MikroTik', 'model' => 'CRS326',
-                'site' => 'North Yard', 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
-                'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up'], 'agent' => 'agent-north',
+                'site' => 'North Yard', ...$this->siteLinks(0), 'status' => $recovery ? 'up' : 'down', 'last_rtt_ms' => 3.2, 'last_ping_at' => $started->copy()->subMinute(),
+                'parent' => ['name' => 'gw-01', 'ip' => '10.20.0.1', 'status' => 'up', 'url' => $this->url('/devices/0')], 'agent' => 'agent-north',
                 'url' => $this->url('/devices/0'), 'events_url' => $this->url('/devices/0?tab=events'),
-                'maps' => [['name' => 'North Yard', 'url' => $this->url('/maps/1-north-yard')]],
+                'maps' => [self::mapLinks(1, 'North Yard')],
             ];
         $deps = [];
         foreach (range(1, 6) as $i) {
@@ -116,13 +128,14 @@ class AlertContext
                 'id' => 0,
                 'kind' => $condition->value,
                 'kind_label' => $condition->label(),
-                'label' => $recovery ? 'RESOLVED' : self::label($condition),
+                ...self::words($condition, $recovery),
                 'status' => $recovery ? 'resolved' : 'firing',
                 'resolved' => $recovery,
                 'update' => false,
                 'follow_up' => false,
                 'message' => $condition === AlertCondition::DeviceDown ? "{$name} (".($devices['ip'] ?? '').') is down.' : "{$name}: ".$condition->label(),
-                'subject' => self::nameAndIp($name, $devices['ip'] ?? null),
+                'resolved_message' => $recovery ? self::resolvedLine($condition, self::nameAndIp($name, $devices['ip'] ?? null), self::samplePart($condition, true)) : null,
+                'subject' => trim(self::nameAndIp($name, $devices['ip'] ?? null).' '.self::samplePart($condition, $recovery)),
                 'started_at' => $started,
                 'fired_at' => $started->copy()->addMinutes(3),
                 'resolved_at' => $recovery ? $started->copy()->addMinutes($minutes) : null,
@@ -159,25 +172,179 @@ class AlertContext
         return intdiv($minutes, 1440).' d'.($h > 0 ? " {$h} h" : '');
     }
 
-    /** The short word a subject starts with: DOWN for a device, else a few words for the condition. */
-    public static function label(?AlertCondition $condition): string
+    /**
+     * How a message names its state and its kind. The emoji and `state` say whether it's new, partly over or over;
+     * the labels only say what it's about.
+     *
+     * @return array{emoji: string, state: string, label: string, label_short: string}
+     */
+    private static function words(?AlertCondition $condition, bool $recovery, ?RecoveryProgress $progress = null): array
+    {
+        return [
+            'emoji' => $recovery ? ($progress?->isUpdate() ? '🔄' : '✅') : '⚠️',
+            'state' => $recovery ? ($progress?->label() ?? 'RESOLVED') : 'ALERT',
+            'label' => self::label($condition, $recovery),
+            'label_short' => self::shortLabel($condition, $recovery),
+        ];
+    }
+
+    /**
+     * What an alert is about, in a few words for a subject. Once it's over the words no longer say
+     * something is wrong: "✅ [DOWN]" would read as an outage.
+     */
+    public static function label(?AlertCondition $condition, bool $recovery = false): string
     {
         return match ($condition) {
-            AlertCondition::DeviceDown => 'DOWN',
-            AlertCondition::HighUtil => 'HIGH UTILISATION',
-            AlertCondition::LowThroughput => 'LOW THROUGHPUT',
-            AlertCondition::InterfaceDown => 'INTERFACE DOWN',
-            AlertCondition::UpgradeFailed => 'UPGRADE FAILED',
+            AlertCondition::DeviceDown => $recovery ? 'UP' : 'DOWN',
+            AlertCondition::HighUtil => $recovery ? 'UTILISATION' : 'HIGH UTILISATION',
+            AlertCondition::LowThroughput => $recovery ? 'THROUGHPUT' : 'LOW THROUGHPUT',
+            AlertCondition::InterfaceDown => $recovery ? 'INTERFACE UP' : 'INTERFACE DOWN',
+            AlertCondition::UpgradeFailed => $recovery ? 'UPGRADE' : 'UPGRADE FAILED',
             AlertCondition::NewDiscovery => 'NEW DEVICE',
-            AlertCondition::BackupFailed => 'BACKUP FAILED',
-            AlertCondition::HighMetric => 'HIGH METRIC',
-            AlertCondition::ProbeDown => 'PROBE DOWN',
-            AlertCondition::ProbeSlow => 'PROBE SLOW',
-            AlertCondition::AgentDown => 'AGENT DOWN',
+            AlertCondition::BackupFailed => $recovery ? 'BACKUP' : 'BACKUP FAILED',
+            AlertCondition::HighMetric => $recovery ? 'METRIC' : 'HIGH METRIC',
+            AlertCondition::ProbeDown => $recovery ? 'PROBE UP' : 'PROBE DOWN',
+            AlertCondition::ProbeSlow => $recovery ? 'PROBE SPEED' : 'PROBE SLOW',
+            AlertCondition::AgentDown => $recovery ? 'AGENT UP' : 'AGENT DOWN',
             AlertCondition::OpticalPower => 'OPTICAL POWER',
-            AlertCondition::PollFailed => 'POLLING FAILED',
+            AlertCondition::PollFailed => $recovery ? 'POLLING' : 'POLLING FAILED',
             AlertCondition::SyslogMatch => 'SYSLOG',
             null => 'ALERT',
+        };
+    }
+
+    /** The same in one short word, for a text message or a phone's list of emails. */
+    public static function shortLabel(?AlertCondition $condition, bool $recovery = false): string
+    {
+        return match ($condition) {
+            AlertCondition::DeviceDown => $recovery ? 'UP' : 'DOWN',
+            AlertCondition::HighUtil => 'UTIL',
+            AlertCondition::LowThroughput => 'TPUT',
+            AlertCondition::InterfaceDown => 'PORT',
+            AlertCondition::UpgradeFailed => 'UPGR',
+            AlertCondition::NewDiscovery => 'NEW',
+            AlertCondition::BackupFailed => 'BKUP',
+            AlertCondition::HighMetric => 'METRIC',
+            AlertCondition::ProbeDown, AlertCondition::ProbeSlow => 'PROBE',
+            AlertCondition::AgentDown => 'AGENT',
+            AlertCondition::OpticalPower => 'SFP',
+            AlertCondition::PollFailed => 'POLL',
+            AlertCondition::SyslogMatch => 'LOG',
+            null => 'ALERT',
+        };
+    }
+
+    /** Which part of the device an alert is about: "ether2", "sfp1 Rx", a probe's name, "CPU 95%". Empty for the device itself. */
+    private function part(AlertEvent $event, ?string $interface, bool $recovery): string
+    {
+        if ($interface !== null) {
+            return $interface.(preg_match('/:optical:(rx|tx)$/', $event->dedupe_key, $m) === 1 ? ' '.ucfirst($m[1]) : '');
+        }
+        if (preg_match('/:probe:(\d+)/', $event->dedupe_key, $m) === 1) {
+            return (string) Probe::whereKey((int) $m[1])->value('name');
+        }
+        // The reading is only in the message: "High CPU 95% on core-sw-01 (10.20.0.2)." It's old news once it's over.
+        if (str_contains($event->dedupe_key, ':metric:') && preg_match('/^High (.+?) (\S+) on /', (string) $event->message, $m) === 1) {
+            return $recovery ? $m[1] : "{$m[1]} {$m[2]}";
+        }
+
+        return '';
+    }
+
+    private static function samplePart(AlertCondition $condition, bool $recovery): string
+    {
+        return match ($condition) {
+            AlertCondition::InterfaceDown, AlertCondition::LowThroughput => 'ether2',
+            AlertCondition::OpticalPower => 'ether2 Rx',
+            AlertCondition::ProbeDown, AlertCondition::ProbeSlow => 'Web check',
+            AlertCondition::HighMetric => $recovery ? 'CPU' : 'CPU 95%',
+            default => '',
+        };
+    }
+
+    /**
+     * The subject of an alert that isn't about one device: its message, or once it's over only what it
+     * was about, since "Agent north is offline" is no longer true.
+     */
+    private static function withoutDevice(string $message, bool $recovery): string
+    {
+        return $recovery ? (self::about($message) ?? rtrim($message, '.')) : $message;
+    }
+
+    /** The link, agent, new device or deleted device a message names, or null. */
+    private static function about(string $message): ?string
+    {
+        foreach (['/ on link (.+?)\.?$/', '/^Agent "(.+)" is offline\./', '/^New device discovered: (.+?)\.?$/', '/^Device (.+) is down\.$/', '/ on unmatched sender (\S+): /'] as $about) {
+            if (preg_match($about, $message, $m) === 1) {
+                return $m[1];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * How things are now that an alert is over, for the top of a recovery. An alert also closes when
+     * its device leaves the policy, or its port or probe is deleted: then nothing is said to be back.
+     */
+    private function resolution(?AlertCondition $condition, AlertEvent $event, ?Device $device, ?string $interface): string
+    {
+        $who = $device !== null ? self::nameAndIp($device->name, $device->mgmt_ip) : self::about((string) $event->message);
+        if ($who === null || $condition === null || $this->stillWrong($condition, $event, $device)) {
+            return self::CLOSED;
+        }
+
+        return self::resolvedLine($condition, $who, $this->part($event, $interface, true), $device !== null) ?? self::CLOSED;
+    }
+
+    /** Whether the problem is still there, or can't be known to be over. */
+    private function stillWrong(AlertCondition $condition, AlertEvent $event, ?Device $device): bool
+    {
+        $id = fn (string $what): int => preg_match("/(?:^|:){$what}:(\\d+)/", $event->dedupe_key, $m) === 1 ? (int) $m[1] : 0;
+
+        return match ($condition) {
+            AlertCondition::InterfaceDown => $device?->status === DeviceStatus::Down
+                || NetworkInterface::whereKey($id('iface'))->value('oper_status') === 'down',
+            // A probe can work on a device that doesn't answer ping.
+            AlertCondition::ProbeDown, AlertCondition::ProbeSlow => Probe::find($id('probe'))?->status === DeviceStatus::Down,
+            AlertCondition::AgentDown => Agent::find($id('agent'))?->isDown() === true,
+            AlertCondition::BackupFailed, AlertCondition::UpgradeFailed, AlertCondition::SyslogMatch => false,
+            // Most alerts also end when their device goes down: there are no readings to say it's better.
+            default => $device?->status === DeviceStatus::Down,
+        };
+    }
+
+    /**
+     * "core-sw-01 (10.20.0.2) is back up." Null when the port or probe it was about is gone.
+     *
+     * @param  string  $part  what {@see part()} says
+     */
+    private static function resolvedLine(AlertCondition $condition, string $who, string $part, bool $onDevice = true): ?string
+    {
+        $needsPart = match ($condition) {
+            AlertCondition::InterfaceDown, AlertCondition::OpticalPower, AlertCondition::ProbeDown, AlertCondition::ProbeSlow, AlertCondition::HighMetric => true,
+            AlertCondition::LowThroughput => $onDevice,
+            default => false,
+        };
+        if ($needsPart && $part === '') {
+            return null;
+        }
+
+        return match ($condition) {
+            AlertCondition::DeviceDown => "{$who} is back up.",
+            AlertCondition::HighUtil => "Utilisation on {$who} is back below the limit.",
+            AlertCondition::LowThroughput => 'Traffic on '.($onDevice ? "{$part} of {$who}" : $who).' is back above the minimum.',
+            AlertCondition::InterfaceDown => "{$part} on {$who} is back up.",
+            AlertCondition::UpgradeFailed => "The upgrade on {$who} is no longer marked as failed.",
+            AlertCondition::NewDiscovery => "{$who} is no longer waiting for review.",
+            AlertCondition::BackupFailed => "The config backup on {$who} is no longer failing.",
+            AlertCondition::HighMetric => ucfirst($part)." on {$who} is back below the limit.",
+            AlertCondition::ProbeDown => "{$part} on {$who} is working again.",
+            AlertCondition::ProbeSlow => "{$part} on {$who} is back to a normal speed.",
+            AlertCondition::AgentDown => "Agent {$who} is back online.",
+            AlertCondition::OpticalPower => 'Optical '.(string) preg_replace('/^(.+) (Rx|Tx)$/', '$2 power on $1', $part)." of {$who} is back within the limit.",
+            AlertCondition::PollFailed => "Polling is working again on {$who}.",
+            AlertCondition::SyslogMatch => "No more matching syslog messages from {$who}.",
         };
     }
 
@@ -219,6 +386,7 @@ class AlertContext
             'vendor' => $device->vendor,
             'model' => $device->model,
             'site' => $device->site?->name,
+            ...$this->siteLinks($device->site?->id),
             'status' => $device->status instanceof \BackedEnum ? $device->status->value : $device->status,
             'last_rtt_ms' => $device->rtt_ms !== null ? round((float) $device->rtt_ms, 1) : null,
             'last_ping_at' => $this->time($device->ping_at, $tz),
@@ -226,12 +394,39 @@ class AlertContext
                 'name' => (string) $device->parent->name,
                 'ip' => $device->parent->mgmt_ip,
                 'status' => $device->parent->status instanceof \BackedEnum ? $device->parent->status->value : $device->parent->status,
+                'url' => $this->url("/devices/{$device->parent->id}"),
             ] : null,
             'agent' => $device->agent?->name,
             'url' => $this->url("/devices/{$device->id}"),
             'events_url' => $this->url("/devices/{$device->id}?tab=events"),
-            'maps' => $maps->map(fn ($m) => ['name' => (string) $m->name, 'url' => $this->url(self::mapPath((int) $m->id, (string) $m->name))])->all(),
+            'maps' => $maps->map(fn ($m) => self::mapLinks((int) $m->id, (string) $m->name))->all(),
         ];
+    }
+
+    /**
+     * The site's page and its devices in Smokeshow (resources/js/features/smokeshow/lib/place.ts), null without a site.
+     *
+     * @return array{site_url: ?string, site_smokeshow_url: ?string}
+     */
+    private function siteLinks(?int $id): array
+    {
+        return [
+            'site_url' => $id !== null ? $this->url("/sites/{$id}") : null,
+            'site_smokeshow_url' => $id !== null ? $this->url("/smokeshow?view=site:{$id}") : null,
+        ];
+    }
+
+    /**
+     * A map, its availability report and its devices in Smokeshow.
+     *
+     * @return array{name: string, url: string, availability_url: string, smokeshow_url: string}
+     */
+    private static function mapLinks(int $id, string $name): array
+    {
+        $app = rtrim((string) config('app.url'), '/');
+        $url = $app.self::mapPath($id, $name);
+
+        return ['name' => $name, 'url' => $url, 'availability_url' => "{$url}/availability", 'smokeshow_url' => "{$app}/smokeshow?view=map:{$id}"];
     }
 
     /** @return array{id:int, name:string}|null */

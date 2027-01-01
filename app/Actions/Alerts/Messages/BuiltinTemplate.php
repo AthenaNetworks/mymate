@@ -17,14 +17,14 @@ final class BuiltinTemplate
     {
         return ['versions' => ['general' => [
             'alert' => [
-                'subject' => '⚠️ [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if dependents_count > 0 %} - {{ dependents_count }} dependent {% if dependents_count == 1 %}device{% else %}devices{% endif %} suppressed{% endif -%}',
+                'subject' => '{{ alert.emoji }} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if dependents_count > 0 %} - {{ dependents_count }} dependent {% if dependents_count == 1 %}device{% else %}devices{% endif %} suppressed{% endif -%}',
                 'body' => self::ALERT_BODY,
                 'short' => '{{ alert.label }} {{ alert.subject }}{% if device.site %} {{ device.site }}{% endif %} {{ alert.started_at | date: "%H:%M" }}{% if dependents_count > 0 %} +{{ dependents_count }} deps{% endif %}',
             ],
             'recovery' => [
-                'subject' => '{% if alert.update %}🔄{% else %}✅{% endif %} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
+                'subject' => '{{ alert.emoji }} [{{ alert.label }}] {% if dependents_count > 0 %}[+{{ dependents_up }}/{{ dependents_count }}] {% endif -%}{{ alert.subject }}{% if alert.duration %}, {{ alert.duration }}{% endif %}{% if dependents_count > 0 %} - {{ dependents_up }} of {{ dependents_count }} dependents back up{% endif -%}',
                 'body' => self::RECOVERY_BODY,
-                'short' => 'RESOLVED {{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
+                'short' => '{{ alert.state }} {% if alert.kind != "device_down" %}{{ alert.label_short }} {% endif %}{{ alert.subject }}{% if alert.duration %} after {{ alert.duration }}{% endif %}',
             ],
         ]]];
     }
@@ -35,9 +35,9 @@ final class BuiltinTemplate
 Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} ({{ alert.duration }}){% endif %}.
 
 {% if device -%}
-- Site: {{ device.site | default: "none" }}
+- Site: {% if device.site_url %}[{{ device.site }}]({{ device.site_url }}) ([Open site Smokeshow]({{ device.site_smokeshow_url }})){% else %}none{% endif %}
 {% if device.parent -%}
-- Parent: {{ device.parent.name }} ({{ device.parent.ip }}), {{ device.parent.status }}
+- Parent: [{{ device.parent.name }} ({{ device.parent.ip }})]({{ device.parent.url }}), {{ device.parent.status }}
 {% endif -%}
 {% if device.agent -%}
 - Agent: {{ device.agent }}
@@ -48,14 +48,18 @@ Since {{ alert.started_at | date: "%H:%M %Z, %-d %b" }}{% if alert.duration %} (
 {% if interface -%}
 - Interface: {{ interface.name }}
 {% endif -%}
-- Policy: {{ policy.name }}
+- Alert Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+[Open device]({{ device.url }}) · [Events]({{ device.events_url }})
 {% if device.maps.size > 0 %}
-**On maps:** {% for m in device.maps %}[{{ m.name }}]({{ m.url }}){% unless forloop.last %}, {% endunless %}{% endfor %}
+**On maps:**
+
+{% for m in device.maps -%}
+- [{{ m.name }}]({{ m.url }}) ([Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }}))
+{% endfor %}
 {% endif %}
 {% else -%}
-Policy: {{ policy.name }}
+Alert Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
 {% endif %}
@@ -82,18 +86,27 @@ LIQUID;
 {% elsif alert.update -%}
 **{{ device.name }} is back. {{ dependents_down }} of the {{ dependents_count }} devices behind it {% if dependents_down == 1 %}is{% else %}are{% endif %} still down.**
 {% else -%}
-**Resolved: {{ alert.message }}**
+**{{ alert.resolved_message }}**
+
+The original alert was: {{ alert.message }}
 {% endif %}
 
 {% if alert.duration %}{% if alert.kind == "device_down" %}Down{% else %}From{% endif %} {{ alert.started_at | date: "%H:%M" }} to {{ alert.resolved_at | date: "%H:%M %Z" }} ({{ alert.duration }}).{% else %}Resolved at {{ alert.resolved_at | date: "%H:%M %Z" }}.{% endif %}
 
 {% if device -%}
-- Site: {{ device.site | default: "none" }}
-- Policy: {{ policy.name }}
+- Site: {% if device.site_url %}[{{ device.site }}]({{ device.site_url }}) ([Open site Smokeshow]({{ device.site_smokeshow_url }})){% else %}none{% endif %}
+- Alert Policy: {{ policy.name }}
 
-[Open device]({{ device.url }}) · [Events]({{ device.events_url }}) · [Alerts]({{ links.alerts }})
+[Open device]({{ device.url }}) · [Events]({{ device.events_url }})
+{% if device.maps.size > 0 %}
+**On maps:**
+
+{% for m in device.maps -%}
+- [{{ m.name }}]({{ m.url }}) ([Availability]({{ m.availability_url }}), [Smokeshow]({{ m.smokeshow_url }}))
+{% endfor %}
+{% endif %}
 {% else -%}
-Policy: {{ policy.name }}
+Alert Policy: {{ policy.name }}
 
 [Alerts]({{ links.alerts }})
 {% endif %}

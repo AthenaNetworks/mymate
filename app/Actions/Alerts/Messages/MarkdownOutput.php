@@ -99,7 +99,8 @@ final class MarkdownOutput
         $out = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMText) {
-                $out .= (string) preg_replace('/\s+/', ' ', $child->textContent);
+                $text = (string) preg_replace('/\s+/', ' ', $child->textContent);
+                $out .= str_ends_with($out, "\n") ? ltrim($text) : $text; // no space at the start of a line
 
                 continue;
             }

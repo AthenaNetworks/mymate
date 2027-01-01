@@ -5,6 +5,9 @@ namespace App\Actions\Alerts\Messages;
 /** What a chat transport's summary card says under its title: a line or two, and two buttons. */
 final class AlertSummary
 {
+    /** Put before an alert's own message once it's over, so it can't be read as how things are now. */
+    public const ORIGINAL = 'The original alert was: ';
+
     /**
      * @param  array<string, mixed>  $context  the alert's template context
      * @return array{0: list<string>, 1: list<array{title: string, url: string}>} plain text lines, and buttons
@@ -30,7 +33,11 @@ final class AlertSummary
             },
         ]);
 
-        $lines = $down ? [] : [(string) $alert['message']]; // it has the figures
+        $lines = match (true) {
+            $down => [],
+            $recovery => [(string) $alert['resolved_message'], self::ORIGINAL.$alert['message']],
+            default => [(string) $alert['message']], // it has the figures
+        };
         if ($facts !== []) {
             $lines[] = implode(' · ', $facts);
         }

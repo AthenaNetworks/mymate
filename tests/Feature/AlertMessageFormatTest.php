@@ -2,27 +2,36 @@
 
 namespace Tests\Feature;
 
+use App\Actions\Alerts\EvaluateAlerts;
 use App\Actions\Alerts\Messages\AlertContext;
 use App\Actions\Alerts\Messages\BuiltinTemplate;
+use App\Actions\Alerts\Messages\CardMarkdown;
+use App\Actions\Alerts\Messages\DiscordMarkdown;
 use App\Actions\Alerts\Messages\MarkdownOutput;
 use App\Actions\Alerts\Messages\MarkdownSafe;
+use App\Actions\Alerts\Messages\RecoveryProgress;
 use App\Actions\Alerts\Messages\TemplateRenderer;
 use App\Actions\Alerts\SendAlert;
 use App\Enums\AlertCondition;
 use App\Enums\DeviceStatus;
 use App\Enums\DeviceType;
+use App\Models\Agent;
 use App\Models\AlertEvent;
 use App\Models\AlertPolicy;
 use App\Models\AlertTemplate;
 use App\Models\AlertTransport;
 use App\Models\Device;
+use App\Models\DiscoveryCandidate;
 use App\Models\Link;
 use App\Models\Map;
+use App\Models\NetworkInterface;
+use App\Models\Probe;
 use App\Models\Site;
 use App\Support\AlertMessageSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
@@ -115,7 +124,9 @@ class AlertMessageFormatTest extends TestCase
         $this->assertStringContainsString('core-sw-01 (10.20.0.2) is down.', $html);
         $this->assertStringContainsString('href="https://mm.example.test/devices/'.$this->device->id.'"', $html);
         $this->assertStringContainsString('North Yard', $html);
-        $this->assertStringContainsString('gw-01', $html);
+        $this->assertMatchesRegularExpression('#<a[^>]+href="https://mm\.example\.test/devices/'.$this->device->parent_device_id.'"[^>]*>gw-01 \(10\.20\.0\.1\)</a>, up#', $html);
+        $this->assertStringContainsString('Alert Policy: Core down', $html);
+        $this->assertSame(1, substr_count($html, 'https://mm.example.test/alerts')); // only the one at the bottom
         $this->assertStringContainsString('3 dependent devices suppressed', $html);
         $this->assertStringContainsString('#dc2626', $html); // the red bar of a firing alert
 
@@ -165,12 +176,14 @@ class AlertMessageFormatTest extends TestCase
     public function test_recovery_uses_the_recovery_template_and_the_real_outage_length(): void
     {
         $this->transport('rich');
+        $this->device->update(['status' => DeviceStatus::Up]);
         $this->event->update(['status' => 'resolved', 'recovery_started_at' => now()->subMinutes(2), 'resolved_at' => now()]);
 
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
         $mail = $this->sent()[0];
 
-        $this->assertSame('✅ [RESOLVED] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up', $mail->getSubject());
+        $this->assertStringStartsWith("core-sw-01 (10.20.0.2) is back up.\n\nThe original alert was: {$this->event->message}", ltrim((string) $mail->getTextBody()));
+        $this->assertSame('✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up', $mail->getSubject());
         $this->assertStringContainsString('#16a34a', (string) $mail->getHtmlBody());
         $this->assertStringContainsString('Down 14:02 to 14:14 UTC (12 min).', (string) $mail->getTextBody());
         $this->assertStringContainsString('1 of 3 dependents back up', (string) $mail->getTextBody());
@@ -263,7 +276,7 @@ class AlertMessageFormatTest extends TestCase
 
         app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event);
 
-        $this->assertStringStartsWith('✅ [RESOLVED] [+1/3] core-sw-01', (string) $this->sent()[0]->getSubject());
+        $this->assertStringStartsWith('✅ [UP] [+1/3] core-sw-01', (string) $this->sent()[0]->getSubject());
     }
 
     public function test_html_and_script_links_in_a_template_are_not_passed_through(): void
@@ -378,7 +391,251 @@ class AlertMessageFormatTest extends TestCase
         $mail = $this->fire();
 
         $this->assertSame('⚠️ [DOWN] Agent north stopped reporting.', $mail->getSubject());
-        $this->assertStringContainsString('Policy: Core down', (string) $mail->getTextBody());
+        $this->assertStringContainsString('Alert Policy: Core down', (string) $mail->getTextBody());
+    }
+
+    /** The built-in subject and text message for an alert and then its recovery, 14 minutes later. */
+    private function wording(AlertCondition $condition, string $key, string $message): array
+    {
+        $this->policy->update(['condition' => $condition]);
+        $this->event->update(['dedupe_key' => $key, 'message' => $message, 'recovery_started_at' => now(), 'resolved_at' => now()]);
+        $out = [];
+        foreach ([false, true] as $recovery) {
+            $context = app(AlertContext::class)->forEvent($this->policy->fresh(), $this->event->fresh(), $recovery);
+            $rendered = app(TemplateRenderer::class)->render(null, $condition->value, $recovery, $context);
+            array_push($out, $rendered->subject, $rendered->short);
+        }
+
+        return $out;
+    }
+
+    public function test_a_recovery_keeps_the_kind_and_the_emoji_says_it_is_over(): void
+    {
+        $this->assertSame([
+            '⚠️ [POLLING FAILED] core-sw-01 (10.20.0.2)', 'POLLING FAILED core-sw-01 (10.20.0.2) North Yard 14:02',
+            '✅ [POLLING] core-sw-01 (10.20.0.2), 14 min', 'RESOLVED POLL core-sw-01 (10.20.0.2) after 14 min',
+        ], $this->wording(AlertCondition::PollFailed, "device:{$this->device->id}:poll", 'Polling has stopped working on core-sw-01.'));
+
+        // A device's own recovery needs no kind in a text message.
+        $this->assertSame('RESOLVED core-sw-01 (10.20.0.2) after 14 min',
+            $this->wording(AlertCondition::DeviceDown, "device:{$this->device->id}", 'core-sw-01 (10.20.0.2) is down.')[3]);
+    }
+
+    public function test_an_update_and_a_late_down_say_so(): void
+    {
+        $words = fn (bool $recovery, ?RecoveryProgress $p = null) => array_values(array_intersect_key(
+            app(AlertContext::class)->forEvent($this->policy, $this->event, $recovery, $p)['alert'],
+            array_flip(['emoji', 'state', 'label', 'label_short']),
+        ));
+
+        $this->assertSame(['🔄', 'UPDATE', 'UP', 'UP'], $words(true, new RecoveryProgress([1, 2], [1], updates: true)));
+        $this->assertSame(['✅', 'RESOLVED', 'UP', 'UP'], $words(true, new RecoveryProgress([1, 2], [1, 2], updates: true)));
+        $this->event->still_down = true;
+        $this->assertSame(['⚠️', 'ALERT', 'STILL DOWN', 'DOWN'], $words(false));
+    }
+
+    public function test_a_recovery_says_how_things_are_now(): void
+    {
+        $id = $this->device->id;
+        $this->device->update(['status' => DeviceStatus::Up]);
+        $port = NetworkInterface::factory()->create(['device_id' => $id, 'name' => 'ether2', 'oper_status' => 'up']);
+        $probe = Probe::factory()->create(['device_id' => $id, 'name' => 'Web check', 'status' => DeviceStatus::Up]);
+        $who = 'core-sw-01 (10.20.0.2)';
+        $agent = Agent::factory()->create(['name' => 'north', 'last_seen_at' => now()]);
+
+        foreach ([
+            [AlertCondition::DeviceDown, '', 'x', "{$who} is back up."],
+            [AlertCondition::HighMetric, ':metric:cpu', "High CPU 95% on {$who}.", "CPU on {$who} is back below the limit."],
+            [AlertCondition::PollFailed, ':poll', 'x', "Polling is working again on {$who}."],
+            [AlertCondition::BackupFailed, ':backup', 'x', "The config backup on {$who} is no longer failing."],
+            [AlertCondition::UpgradeFailed, ':upgrade:1', 'x', "The upgrade on {$who} is no longer marked as failed."],
+            [AlertCondition::ProbeDown, ":probe:{$probe->id}", 'x', "Web check on {$who} is working again."],
+            [AlertCondition::ProbeSlow, ":probe:{$probe->id}:slow", 'x', "Web check on {$who} is back to a normal speed."],
+            [AlertCondition::InterfaceDown, ":iface:{$port->id}", 'x', "ether2 on {$who} is back up."],
+            [AlertCondition::OpticalPower, ":iface:{$port->id}:optical:rx", 'x', "Optical Rx power on ether2 of {$who} is back within the limit."],
+            [AlertCondition::LowThroughput, ":iface:{$port->id}:low", 'x', "Traffic on ether2 of {$who} is back above the minimum."],
+            [AlertCondition::SyslogMatch, ':syslog', 'x', "No more matching syslog messages from {$who}."],
+            // The port or probe is gone: nothing can be said to be back.
+            [AlertCondition::InterfaceDown, ':iface:999999', 'x', 'This alert is closed.'],
+            [AlertCondition::ProbeDown, ':probe:999999', 'x', 'This alert is closed.'],
+        ] as [$condition, $key, $message, $says]) {
+            $this->assertSame($says, $this->resolvedMessage($condition, "device:{$id}{$key}", $message));
+        }
+        foreach ([
+            [AlertCondition::HighUtil, 'link:1', 'High utilisation 95% on link a <-> b.', 'Utilisation on a <-> b is back below the limit.'],
+            [AlertCondition::LowThroughput, 'link:1', 'Low throughput 1 Mbps on link a <-> b.', 'Traffic on a <-> b is back above the minimum.'],
+            [AlertCondition::AgentDown, "agent:{$agent->id}", 'Agent "north" is offline. 0 devices behind it can\'t be polled.', 'Agent north is back online.'],
+            [AlertCondition::NewDiscovery, 'candidate:1', 'New device discovered: ap-07 (10.0.0.9).', 'ap-07 (10.0.0.9) is no longer waiting for review.'],
+        ] as [$condition, $key, $message, $says]) {
+            $this->assertSame($says, $this->resolvedMessage($condition, $key, $message));
+        }
+
+        // Still wrong: the alert ended for another reason, such as its device leaving the policy.
+        $this->device->update(['status' => DeviceStatus::Down]);
+        $port->update(['oper_status' => 'down']);
+        $agent->update(['last_seen_at' => now()->subDay()]);
+        $probe->forceFill(['status' => DeviceStatus::Down])->save();
+        foreach ([
+            [AlertCondition::DeviceDown, "device:{$id}"], [AlertCondition::InterfaceDown, "device:{$id}:iface:{$port->id}"],
+            [AlertCondition::PollFailed, "device:{$id}:poll"], [AlertCondition::HighMetric, "device:{$id}:metric:cpu"],
+            [AlertCondition::ProbeDown, "device:{$id}:probe:{$probe->id}"], [AlertCondition::AgentDown, "agent:{$agent->id}"],
+        ] as [$condition, $key]) {
+            $this->assertSame('This alert is closed.', $this->resolvedMessage($condition, $key, 'Agent "north" is offline.'));
+        }
+    }
+
+    private function resolvedMessage(AlertCondition $condition, string $key, string $message): ?string
+    {
+        $this->policy->update(['condition' => $condition]);
+        $this->event->update(['dedupe_key' => $key, 'message' => $message, 'recovery_started_at' => now(), 'resolved_at' => now()]);
+        $this->assertNull(app(AlertContext::class)->forEvent($this->policy->fresh(), $this->event->fresh(), false)['alert']['resolved_message']);
+
+        return app(AlertContext::class)->forEvent($this->policy->fresh(), $this->event->fresh(), true)['alert']['resolved_message'];
+    }
+
+    public function test_an_unformatted_recovery_says_so_too_but_programs_keep_the_old_text(): void
+    {
+        Http::fake();
+        $this->device->update(['status' => DeviceStatus::Up]);
+        $ids = [];
+        foreach (['slack', 'webhook'] as $type) {
+            $ids[] = AlertTransport::create(['name' => $type, 'type' => $type, 'enabled' => true, 'config' => ['webhook_url' => "https://93.184.216.34/{$type}"]])->id;
+        }
+        $this->policy->transports()->sync($ids);
+        $this->event->update(['status' => 'resolved', 'recovery_started_at' => now()->subMinutes(2), 'resolved_at' => now()]);
+        app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
+        $text = collect(Http::recorded())->mapWithKeys(fn ($r) => [basename($r[0]->url()) => $r[0]['text']]);
+
+        $was = $this->event->fresh()->message;
+        $this->assertSame("✅ core-sw-01 (10.20.0.2) is back up (down 12 min). The original alert was: {$was}", $text['slack']);
+        $this->assertSame("✅ Resolved after 12 min: {$was}", $text['webhook']);
+    }
+
+    public function test_the_state_and_labels_are_variables(): void
+    {
+        $words = fn (bool $recovery) => array_intersect_key(
+            app(AlertContext::class)->sample(AlertCondition::HighUtil, $recovery)['alert'],
+            array_flip(['emoji', 'state', 'label', 'label_short']),
+        );
+
+        $this->assertEquals(['emoji' => '⚠️', 'state' => 'ALERT', 'label' => 'HIGH UTILISATION', 'label_short' => 'UTIL'], $words(false));
+        $this->assertEquals(['emoji' => '✅', 'state' => 'RESOLVED', 'label' => 'UTILISATION', 'label_short' => 'UTIL'], $words(true));
+    }
+
+    public function test_subjects_name_the_port_probe_or_metric(): void
+    {
+        $id = $this->device->id;
+        $port = NetworkInterface::factory()->create(['device_id' => $id, 'name' => 'ether2']);
+        $probe = Probe::factory()->create(['device_id' => $id, 'name' => 'Web check']);
+        $who = 'core-sw-01 (10.20.0.2)';
+        $subjects = function (AlertCondition $c, string $key, string $message): array {
+            [$alert, , $recovery] = $this->wording($c, $key, $message);
+
+            return [$alert, $recovery];
+        };
+
+        $this->assertSame(["⚠️ [INTERFACE DOWN] {$who} ether2", "✅ [INTERFACE UP] {$who} ether2, 14 min"],
+            $subjects(AlertCondition::InterfaceDown, "device:{$id}:iface:{$port->id}", 'x'));
+        $this->assertSame(["⚠️ [LOW THROUGHPUT] {$who} ether2", "✅ [THROUGHPUT] {$who} ether2, 14 min"],
+            $subjects(AlertCondition::LowThroughput, "device:{$id}:iface:{$port->id}:low", 'x'));
+        $this->assertSame(["⚠️ [OPTICAL POWER] {$who} ether2 Rx", "✅ [OPTICAL POWER] {$who} ether2 Rx, 14 min"],
+            $subjects(AlertCondition::OpticalPower, "device:{$id}:iface:{$port->id}:optical:rx", 'x'));
+        $this->assertSame(["⚠️ [PROBE DOWN] {$who} Web check", "✅ [PROBE UP] {$who} Web check, 14 min"],
+            $subjects(AlertCondition::ProbeDown, "device:{$id}:probe:{$probe->id}", 'x'));
+        $this->assertSame(["⚠️ [PROBE SLOW] {$who} Web check", "✅ [PROBE SPEED] {$who} Web check, 14 min"],
+            $subjects(AlertCondition::ProbeSlow, "device:{$id}:probe:{$probe->id}:slow", 'x'));
+    }
+
+    /** The metric, link, agent and new device are read out of the message, so these use the evaluator's own. */
+    public function test_subjects_read_from_the_message_match_what_the_evaluator_writes(): void
+    {
+        $this->device->update(['status' => DeviceStatus::Up, 'loss_pct' => 40, 'ping_at' => now()]);
+        $far = Device::factory()->create(['name' => 'far-sw', 'status' => DeviceStatus::Up]);
+        $ports = [$this->device, $far];
+        $ports = array_map(fn (Device $d) => NetworkInterface::factory()->create([
+            'device_id' => $d->id, 'speed_mbps' => 100, 'util_in' => 95, 'util_out' => 95, 'bps_in' => 95_000_000, 'bps_out' => 95_000_000,
+        ])->id, $ports);
+        Link::create(['a_device_id' => $this->device->id, 'b_device_id' => $far->id, 'a_interface_id' => $ports[0], 'b_interface_id' => $ports[1]]);
+        Agent::factory()->create(['name' => 'north', 'last_seen_at' => now()->subDay()]);
+        DiscoveryCandidate::factory()->create(['ip' => '10.20.0.99', 'sysname' => 'ap-99', 'status' => 'new']);
+
+        $subjects = function (AlertCondition $condition, array $params = []): array {
+            $policy = AlertPolicy::factory()->create(['condition' => $condition, 'params' => $params]);
+            app(EvaluateAlerts::class)();
+            $event = AlertEvent::where('alert_policy_id', $policy->id)->sole();
+            $policy->update(['enabled' => false]);
+            [$alert, , $recovery] = $this->wording($condition, $event->dedupe_key, $event->message);
+
+            return [$alert, $recovery];
+        };
+
+        $this->assertSame(['⚠️ [HIGH METRIC] core-sw-01 (10.20.0.2) packet loss 40%', '✅ [METRIC] core-sw-01 (10.20.0.2) packet loss, 14 min'],
+            $subjects(AlertCondition::HighMetric, ['metric' => 'loss', 'threshold' => 20]));
+        $this->assertSame(['⚠️ [HIGH UTILISATION] High utilisation 95% on link core-sw-01 <-> far-sw.', '✅ [UTILISATION] core-sw-01 <-> far-sw, 14 min'],
+            $subjects(AlertCondition::HighUtil, ['threshold' => 90]));
+        $this->assertSame(['⚠️ [AGENT DOWN] Agent "north" is offline. 0 devices behind it can\'t be polled.', '✅ [AGENT UP] north, 14 min'],
+            $subjects(AlertCondition::AgentDown));
+        $this->assertSame(['⚠️ [NEW DEVICE] New device discovered: ap-99 (10.20.0.99).', '✅ [NEW DEVICE] ap-99 (10.20.0.99), 14 min'],
+            $subjects(AlertCondition::NewDiscovery));
+    }
+
+    public function test_the_site_and_maps_link_to_their_pages_availability_and_smokeshow(): void
+    {
+        [$yard, $wan] = [Map::factory()->create(['name' => 'North Yard']), Map::factory()->create(['name' => 'WAN [core]'])];
+        foreach ([$yard, $wan] as $map) {
+            DB::table('device_map_positions')->insert(['device_id' => $this->device->id, 'map_id' => $map->id, 'x' => 0, 'y' => 0]);
+        }
+        $this->transport('rich');
+        $mail = $this->fire();
+        $html = (string) $mail->getHtmlBody();
+        $app = 'https://mm.example.test';
+        $site = $this->device->site_id;
+
+        foreach ([
+            "{$app}/sites/{$site}" => 'North Yard', "{$app}/smokeshow?view=site:{$site}" => 'Open site Smokeshow',
+            "{$app}/maps/{$yard->id}-north-yard" => 'North Yard', "{$app}/maps/{$yard->id}-north-yard/availability" => 'Availability',
+            "{$app}/smokeshow?view=map:{$yard->id}" => 'Smokeshow', "{$app}/maps/{$wan->id}-wan-core" => 'WAN [core]',
+        ] as $url => $label) {
+            $this->assertMatchesRegularExpression('#<a[^>]+href="'.preg_quote($url, '#').'"[^>]*>'.preg_quote($label, '#').'</a>#', $html);
+        }
+        // A bullet for each map, in the recovery too.
+        $maps = '/On maps:\n\n- North Yard: \S+ \(Availability: \S+, Smokeshow: \S+\)\n- WAN \[core\]: \S+ \(Availability: \S+, Smokeshow: \S+\)\n\n/';
+        $this->assertMatchesRegularExpression($maps, (string) $mail->getTextBody());
+
+        $this->event->update(['status' => 'resolved', 'recovery_started_at' => now(), 'resolved_at' => now()]);
+        app(SendAlert::class)->sendRecovery($this->policy->fresh(), $this->event->fresh());
+        $recovery = $this->sent()[1];
+        $this->assertStringContainsString('[UP]', (string) $recovery->getSubject());
+        $this->assertMatchesRegularExpression($maps, (string) $recovery->getTextBody());
+    }
+
+    public function test_the_site_and_map_links_stay_in_the_text_of_a_card(): void
+    {
+        $context = app(AlertContext::class)->sample(AlertCondition::DeviceDown, false);
+        $markdown = app(TemplateRenderer::class)->render(null, 'device_down', false, $context)->markdown;
+        $app = 'https://mm.example.test';
+        $map = "- [North Yard]({$app}/maps/1-north-yard) ([Availability]({$app}/maps/1-north-yard/availability), [Smokeshow]({$app}/smokeshow?view=map:1))";
+
+        foreach ([CardMarkdown::class, DiscordMarkdown::class] as $class) {
+            [$body, $buttons] = $class::convert($markdown);
+            $this->assertContains('**On maps:**', array_column($body, 'text'));
+            $this->assertContains($map, array_column($body, 'text'));
+            $facts = array_column(collect($body)->firstWhere('type', 'FactSet')['facts'], 'value', 'title');
+            $this->assertSame("[North Yard]({$app}/sites/0) ([Open site Smokeshow]({$app}/smokeshow?view=site:0))", $facts['Site']);
+            $this->assertSame("[gw-01 (10.20.0.1)]({$app}/devices/0), up", $facts['Parent']);
+            $this->assertSame(['Open device', 'Events'], array_slice(array_column($buttons, 'title'), 0, 2));
+        }
+    }
+
+    public function test_a_device_without_a_site_has_no_site_links(): void
+    {
+        $this->device->update(['site_id' => null]);
+        $this->transport('rich');
+
+        $mail = $this->fire();
+
+        $this->assertStringContainsString('Site: none', (string) $mail->getTextBody());
+        $this->assertStringNotContainsString('Smokeshow', (string) $mail->getHtmlBody());
     }
 
     public function test_the_test_button_sends_the_sample_alert_through_the_template(): void
@@ -406,8 +663,8 @@ class AlertMessageFormatTest extends TestCase
         $this->assertSame('⚠️ [DOWN] core-sw-01 (10.20.0.2)', $subject(false, 0, 0));
         $this->assertSame('⚠️ [DOWN] [+1] core-sw-01 (10.20.0.2) - 1 dependent device suppressed', $subject(false, 1, 0));
         $this->assertSame('⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed', $subject(false, 3, 0));
-        $this->assertSame('✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min', $subject(true, 0, 0));
-        $this->assertSame('✅ [RESOLVED] [+7/9] core-sw-01 (10.20.0.2), 12 min - 7 of 9 dependents back up', $subject(true, 9, 7));
+        $this->assertSame('✅ [UP] core-sw-01 (10.20.0.2), 12 min', $subject(true, 0, 0));
+        $this->assertSame('✅ [UP] [+7/9] core-sw-01 (10.20.0.2), 12 min - 7 of 9 dependents back up', $subject(true, 9, 7));
     }
 
     public function test_the_built_in_template_renders_for_every_kind(): void

@@ -78,7 +78,7 @@ class RecoveryUpdatesTest extends TestCase
     private function messages(): array
     {
         return collect($this->textsTo('teams'))->map(function (string $t): string {
-            $this->assertSame(1, preg_match('/^\S+ (\[[A-Z ]+\](?: \[\+[\d\/]+\])?) (\S+)/u', $t, $m), $t);
+            $this->assertSame(1, preg_match('/^(?:⚠️ )?((?:\S+ )?\[[A-Z ]+\](?: \[\+[\d\/]+\])?) (\S+)/u', $t, $m), $t);
 
             return "{$m[1]} {$m[2]}";
         })->all();
@@ -103,10 +103,11 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->ap);
         $this->runUntil(3000);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+0/6] RTR', '[UPDATE] [+2/6] RTR', '[RESOLVED] [+4/4] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+0/6] RTR', '🔄 [UP] [+2/6] RTR', '✅ [UP] [+4/4] RTR'], $this->messages());
         // A program or a text message gets one DOWN and one recovery.
         $this->assertCount(2, $this->textsTo('slack'));
-        $this->assertStringStartsWith('✅ Resolved', $this->textsTo('slack')[1]);
+        $this->assertStringStartsWith('✅ RTR', $this->textsTo('slack')[1]);
+        $this->assertStringContainsString('is back up (down ', $this->textsTo('slack')[1]);
         $this->assertNull($this->eventFor($this->router)->recovery_waiting);
     }
 
@@ -122,7 +123,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->sw, ...$this->ap);
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
     }
 
     public function test_a_switch_as_the_top_device_works_the_same(): void
@@ -137,7 +138,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->ap[2]);
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] [+2] SW-1', '[UPDATE] [+0/2] SW-1', '[UPDATE] [+1/2] SW-1', '[RESOLVED] [+1/1] SW-1'], $this->messages());
+        $this->assertSame(['[DOWN] [+2] SW-1', '🔄 [UP] [+0/2] SW-1', '🔄 [UP] [+1/2] SW-1', '✅ [UP] [+1/1] SW-1'], $this->messages());
     }
 
     public function test_updates_come_at_most_once_a_minute(): void
@@ -153,7 +154,7 @@ class RecoveryUpdatesTest extends TestCase
         }
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+0/6] RTR', '[UPDATE] [+5/6] RTR', '[RESOLVED] [+1/1] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+0/6] RTR', '🔄 [UP] [+5/6] RTR', '✅ [UP] [+1/1] RTR'], $this->messages());
     }
 
     public function test_a_device_that_stays_down_is_still_down_and_its_recovery_ends_the_outage(): void
@@ -169,7 +170,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->runUntil(2400);
 
         $this->assertSame([
-            '[DOWN] [+6] RTR', '[UPDATE] [+2/6] RTR', '[UPDATE] [+3/4] RTR', '[STILL DOWN] AP-4', '[RESOLVED] AP-4',
+            '[DOWN] [+6] RTR', '🔄 [UP] [+2/6] RTR', '🔄 [UP] [+3/4] RTR', '[STILL DOWN] AP-4', '✅ [UP] AP-4',
         ], $this->messages());
         $this->assertNull($this->eventFor($this->router)->recovery_waiting);
     }
@@ -184,12 +185,12 @@ class RecoveryUpdatesTest extends TestCase
         $this->runUntil(1000);
 
         // SW-2 took the two behind it along: nothing is left for the router's updates.
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+3/6] RTR', '[STILL DOWN] [+2] SW-2'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+3/6] RTR', '[STILL DOWN] [+2] SW-2'], $this->messages());
         $this->up($this->sw[2]);
         $this->runUntil(1100);
         $this->up($this->ap[3], $this->ap[4]);
         $this->runUntil(1500);
-        $this->assertSame(['[UPDATE] [+0/2] SW-2', '[RESOLVED] [+2/2] SW-2'], array_slice($this->messages(), 3));
+        $this->assertSame(['🔄 [UP] [+0/2] SW-2', '✅ [UP] [+2/2] SW-2'], array_slice($this->messages(), 3));
         $this->assertSame($policy->id, $this->eventFor($this->sw[2])->alert_policy_id);
     }
 
@@ -208,10 +209,10 @@ class RecoveryUpdatesTest extends TestCase
         $this->runUntil(1112);
         $messages = $this->messages();
         $this->assertContains('[STILL DOWN] AP-4', $messages);
-        $this->assertNotContains('[RESOLVED] [+1/1] RTR', $messages);
+        $this->assertNotContains('✅ [UP] [+1/1] RTR', $messages);
         $this->up($this->ap[4]);
         $this->runUntil(1400);
-        $this->assertSame('[RESOLVED] AP-4', collect($this->messages())->last(fn ($m) => str_contains($m, 'AP-4')));
+        $this->assertSame('✅ [UP] AP-4', collect($this->messages())->last(fn ($m) => str_contains($m, 'AP-4')));
         $this->assertSame([], array_values(array_filter(array_slice($this->messages(), count($messages)), fn ($m) => str_contains($m, 'RTR'))));
     }
 
@@ -229,7 +230,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->runUntil(1400);
 
         $this->assertSame([
-            '[DOWN] [+6] RTR', '[UPDATE] [+2/6] RTR', '[UPDATE] [+1/4] RTR', '[STILL DOWN] AP-1', '[UPDATE] [+2/3] RTR',
+            '[DOWN] [+6] RTR', '🔄 [UP] [+2/6] RTR', '🔄 [UP] [+1/4] RTR', '[STILL DOWN] AP-1', '🔄 [UP] [+2/3] RTR',
         ], $this->messages());
         $this->assertNull($this->eventFor($this->router)->recovery_waiting);
     }
@@ -254,7 +255,7 @@ class RecoveryUpdatesTest extends TestCase
         }
         $this->runUntil(1500);
 
-        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
         // Slack can't tell which devices came back, so the switch's own recovery still goes there.
         $this->assertCount(4, $this->textsTo('slack'));
         $this->assertSame(0, AlertEvent::whereIn('status', ['firing', 'resolving'])->count());
@@ -272,7 +273,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->sw[1], $this->ap[1], $this->ap[2]);
         $this->runUntil(2400);
 
-        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '[UPDATE] [+3/6] RTR', '[RESOLVED] [+3/3] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '🔄 [UP] [+3/6] RTR', '✅ [UP] [+3/3] RTR'], $this->messages());
         $this->assertCount(4, $this->textsTo('slack'));
     }
 
@@ -288,7 +289,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->everything());
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] AP-1', '[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] AP-1', '[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
     }
 
     public function test_a_switch_reported_back_that_drops_again_is_a_new_alert(): void
@@ -319,7 +320,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->ap);
         $this->runUntil(1500);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[RESOLVED] [+0/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '✅ [UP] [+0/6] RTR'], $this->messages());
     }
 
     public function test_with_updates_off_a_switch_that_went_down_first_and_returns_later_reports_itself(): void
@@ -334,7 +335,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->sw[1]);
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '[RESOLVED] [+5/6] RTR', '[RESOLVED] [+2/2] SW-1'], $this->messages());
+        $this->assertSame(['[DOWN] [+2] SW-1', '[DOWN] [+6] RTR', '✅ [UP] [+5/6] RTR', '✅ [UP] [+2/2] SW-1'], $this->messages());
     }
 
     public function test_the_router_dropping_again_starts_over(): void
@@ -349,7 +350,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->everything());
         $this->runUntil(1600);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+0/6] RTR', '[DOWN] [+6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+0/6] RTR', '[DOWN] [+6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
         $this->assertSame(0, AlertEvent::whereNotNull('recovery_waiting')->count());
     }
 
@@ -365,7 +366,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->router, ...$this->sw, ...$this->ap);
         $this->runUntil(1200);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+0/6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+0/6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
     }
 
     public function test_something_above_going_down_takes_over(): void
@@ -382,7 +383,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($isp, ...$this->everything());
         $this->runUntil(1600);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[UPDATE] [+0/6] RTR', '[DOWN] [+7] ISP', '[RESOLVED] [+7/7] ISP'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '🔄 [UP] [+0/6] RTR', '[DOWN] [+7] ISP', '✅ [UP] [+7/7] ISP'], $this->messages());
     }
 
     public function test_only_devices_the_policy_covers_are_counted_and_waited_for(): void
@@ -394,7 +395,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up(...$this->everything()); // the printer never returns
         $this->runUntil(1500);
 
-        $this->assertSame(['[DOWN] [+6] RTR', '[RESOLVED] [+6/6] RTR'], $this->messages());
+        $this->assertSame(['[DOWN] [+6] RTR', '✅ [UP] [+6/6] RTR'], $this->messages());
     }
 
     public function test_a_dependent_paused_during_the_updates_isnt_waited_for(): void
@@ -408,7 +409,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->sw[2]);
         $this->runUntil(800);
 
-        $this->assertSame('[RESOLVED] [+1/1] RTR', collect($this->messages())->last());
+        $this->assertSame('✅ [UP] [+1/1] RTR', collect($this->messages())->last());
     }
 
     public function test_a_switch_reports_itself_when_its_router_is_paused_during_the_updates(): void
@@ -425,7 +426,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->sw[1]);
         $this->runUntil(1000);
 
-        $this->assertSame('[RESOLVED] [+2/2] SW-1', collect($this->messages())->last());
+        $this->assertSame('✅ [UP] [+2/2] SW-1', collect($this->messages())->last());
         $this->assertSame(0, AlertEvent::whereNotNull('recovery_waiting')->count());
     }
 
@@ -444,7 +445,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($b);
         $this->runUntil(1200);
 
-        $this->assertSame(['[RESOLVED] [+1/1] ISP-A', '[RESOLVED] ISP-B'], array_slice($this->messages(), -2));
+        $this->assertSame(['✅ [UP] [+1/1] ISP-A', '✅ [UP] ISP-B'], array_slice($this->messages(), -2));
     }
 
     public function test_no_recovery_messages_at_all_when_the_policy_sends_none(): void
@@ -470,7 +471,7 @@ class RecoveryUpdatesTest extends TestCase
         $this->up($this->router, ...$this->sw);
         $this->runUntil(700);
 
-        $this->assertSame('[UPDATE] [+2/6] RTR', collect($this->messages())->last());
+        $this->assertSame('🔄 [UP] [+2/6] RTR', collect($this->messages())->last());
     }
 
     public function test_switching_updates_off_stops_them(): void
@@ -514,7 +515,7 @@ class RecoveryUpdatesTest extends TestCase
         $event = $this->eventFor($this->router);
         $content = $messages->email($email, $messages->context($policy, $event, true, $job->progress), true);
 
-        $this->assertSame('🔄 [UPDATE] [+2/6] RTR ('.$this->router->mgmt_ip.'), 10 min - 2 of 6 dependents back up', $content->subject);
+        $this->assertSame('🔄 [UP] [+2/6] RTR ('.$this->router->mgmt_ip.'), 10 min - 2 of 6 dependents back up', $content->subject);
         $this->assertStringContainsString('2 more devices behind RTR are back.', $content->text);
         $this->assertStringContainsString('Back: SW-1', $content->text);
         $this->assertStringContainsString('Still down: AP-4', $content->text);
@@ -535,9 +536,9 @@ class RecoveryUpdatesTest extends TestCase
 
         $first = $write(new RecoveryProgress($ids, [$ids[0]], updates: true));
         $this->assertStringContainsString('RTR is back. 1 of the 2 devices behind it is still down.', $first);
-        $this->assertStringNotContainsString('Resolved:', $first);
+        $this->assertStringNotContainsString('The original alert was', $first);
         $this->assertStringContainsString('Still down: AP-2 ('.$this->ap[2]->mgmt_ip.'), alerting separately', $write(new RecoveryProgress($ids, [$ids[0]], [$ids[1]], true, true)));
-        $this->assertStringContainsString('Resolved: Device RTR', $write(new RecoveryProgress($ids, $ids, updates: true)));
+        $this->assertStringContainsString('The original alert was: Device RTR', $write(new RecoveryProgress($ids, $ids, updates: true)));
     }
 
     public function test_telegram_gets_updates_in_plain_words(): void

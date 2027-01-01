@@ -33,6 +33,14 @@ of commit subjects.
   subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
   original one-line email until you pick a format. Paused devices aren't listed or counted as
   dependents, since they never alert.
+- Links in alert messages to the site's page, every device at the site in Smokeshow, and each map's
+  availability report and Smokeshow. Templates have them as `device.site_url`,
+  `device.site_smokeshow_url`, and `availability_url` and `smokeshow_url` on each of `device.maps`.
+- A recovery starts with how things are now, then names the alert that is over: "core-sw-01
+  (10.20.0.2) is back up. The original alert was: …" instead of "Resolved: … is down". If the
+  problem is still there or its device is down, it reads "This alert is closed." instead.
+  Templates have the first line as `alert.resolved_message`. Webhook, PagerDuty and NOCgenie
+  messages keep their wording, since programs may match on it.
 - Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
   placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
   own version per alert kind and separate alert and recovery messages, with a live preview against
@@ -66,10 +74,12 @@ of commit subjects.
 - Device-down alerts count only the devices their policy covers as dependents, and a recovery counts
   the ones its DOWN did.
 - Teams and Discord transports without a format now lead with the subject formatted emails use, such as
-  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [RESOLVED] core-sw-01 (10.20.0.2), 12 min", with the
+  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [UP] core-sw-01 (10.20.0.2), 12 min", with the
   alert's message below it when that says more. When devices behind it were held back, the subject
   counts them: "⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed", then
-  "✅ [RESOLVED] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up".
+  "✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up". The emoji says whether
+  it's new or over and the brackets say what it's about, in a recovery too. Port, probe and metric alerts
+  name the port, probe or metric.
 
 ## [2.3.0] - 2026-12-10
 

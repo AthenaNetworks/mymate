@@ -117,6 +117,10 @@ class AlertMessages
             return [$recovery ? "✅ Resolved: {$text}" : $text, '']; // never lose the alert to its wording
         }
 
+        if ($recovery && $policy->condition !== AlertCondition::DeviceDown) {
+            return [$title, $context['alert']['resolved_message'].' '.AlertSummary::ORIGINAL.$event->message];
+        }
+
         return [$title, str_contains($title, $event->message) || $policy->condition === AlertCondition::DeviceDown ? '' : $text];
     }
 
