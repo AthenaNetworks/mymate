@@ -3871,8 +3871,8 @@ components:
         Targeting rule shared by alert policies, sensors and maintenance windows, in one of two
         shapes (not mixed). The original single choice: `type` plus its field (a `map` scope covers
         only devices placed directly on that map). Or combinations: `include` - device types (any of
-        them) AND maps (any of them), plus listed devices - minus `exclude`, where a device matching
-        any of its fields is removed. Empty or missing lists don't restrict; nothing set anywhere
+        them) AND places (at any of the sites or on any of the maps), plus listed devices - minus
+        `exclude`, where a device matching any of its fields is removed. Empty or missing lists don't restrict; nothing set anywhere
         means every device. A combination is saved and returned with `type: combination`; sending
         it without the type works too. Saved scopes are stored cleaned, and a fleet-wide one is
         returned as `{type: all}`.
@@ -3890,7 +3890,7 @@ components:
       description: >-
         Whether this scoped policy takes its devices over from a fleet-wide policy for the same
         condition, so they alert from this one only. null (the default) = automatic: it does when
-        the scope has include rules (device types, maps or devices, or an original single-choice
+        the scope has include rules (device types, sites, maps or devices, or an original single-choice
         scope other than all) and doesn't when it only excludes, eg everything except access
         points. true / false force it. Has no effect on a fleet-wide policy.
 
@@ -3899,6 +3899,7 @@ components:
       description: One side (include or exclude) of a combination scope.
       properties:
         device_types: { type: array, items: { type: string, enum: [router, switch, ap, server, internet, unknown] } }
+        site_ids: { type: array, items: { type: integer }, description: "A device at any of these sites or on any of the maps matches. Left out of responses when empty." }
         map_ids: { type: array, items: { type: integer } }
         submaps: { type: boolean, default: false, description: "Also the maps under the listed ones." }
         device_ids: { type: array, items: { type: integer } }

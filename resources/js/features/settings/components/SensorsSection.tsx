@@ -6,6 +6,7 @@ import { ScopeEditor } from '../../../components/ScopeEditor';
 import { DevicePicker } from '../../../components/DevicePicker';
 import { pushToast } from '../../../lib/toast';
 import { describeScope } from '../../../lib/scope';
+import { useSites } from '../../geo/api/sites';
 import { useMaps } from '../../maps/api/maps';
 import type { Device, Sensor } from '../../../types';
 
@@ -149,7 +150,8 @@ function SensorForm({ initial, onDone }: { initial?: Sensor; onDone: () => void 
 
 export function SensorsSection() {
     const { data: sensors } = useSensors();
-    const { data: maps } = useMaps(); // map names for the scope summaries
+    const { data: maps } = useMaps(); // map and site names for the scope summaries
+    const { data: sites } = useSites();
     const del = useDeleteSensor();
     const [adding, setAdding] = useState(false);
     const [editing, setEditing] = useState<number | null>(null);
@@ -183,7 +185,7 @@ export function SensorsSection() {
                                         <span className="truncate font-medium text-white/85">{s.name}</span>
                                         {!s.enabled && <span className="shrink-0 text-[10px] text-white/30">disabled</span>}
                                     </div>
-                                    <div className="mt-0.5 truncate font-mono text-white/40">{s.oid}{s.unit ? ` · ${s.unit}` : ''} · {describeScope(s.scope, maps)}</div>
+                                    <div className="mt-0.5 truncate font-mono text-white/40">{s.oid}{s.unit ? ` · ${s.unit}` : ''} · {describeScope(s.scope, maps, sites)}</div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                     <button onClick={() => { setEditing(s.id); setAdding(false); }} className="rounded-lg p-1 text-white/40 hover:bg-white/5 hover:text-white/80"><PencilSimple weight="bold" className="h-3.5 w-3.5" /></button>

@@ -15,9 +15,11 @@ use App\Models\DeviceMapPosition;
 use App\Models\MaintenanceWindow;
 use App\Models\Map;
 use App\Models\Sensor;
+use App\Models\Site;
 use App\Models\User;
 use App\Support\DeviceScope;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -132,6 +134,124 @@ class DeviceScopeTest extends TestCase
             $this->ids(['loose-server']),
             $this->resolved(['include' => ['device_ids' => [$this->d['loose-server']->id]]]),
         );
+    }
+
+    /** Puts these devices at a new site. @param  list<string>  $names */
+    private function siteWith(array $names): Site
+    {
+        $site = Site::factory()->create();
+        Device::whereIn('id', $this->ids($names))->update(['site_id' => $site->id]);
+
+        return $site;
+    }
+
+    public function test_sites_and_maps_are_either_or_and_types_narrow_both(): void
+    {
+        $yard = $this->siteWith(['loose-server', 'lab-router']);
+        $office = $this->siteWith(['bldg-ap']);
+
+        $this->assertSame($this->ids(['lab-router', 'loose-server']), $this->resolved(['include' => ['site_ids' => [$yard->id]]]));
+        $this->assertSame($this->ids(['bldg-ap', 'lab-router', 'loose-server']), $this->resolved(['include' => ['site_ids' => [$yard->id, $office->id]]]));
+        // At the site or on the map: neither device needs both.
+        $this->assertSame(
+            $this->ids(['lab-router', 'loose-server', 'site-router', 'site-switch']),
+            $this->resolved(['include' => ['site_ids' => [$yard->id], 'map_ids' => [$this->site->id]]]),
+        );
+        $this->assertSame(
+            $this->ids(['lab-router', 'site-router']),
+            $this->resolved(['include' => ['device_types' => ['router'], 'site_ids' => [$yard->id], 'map_ids' => [$this->site->id]]]),
+        );
+        $this->assertSame(
+            $this->ids(['bldg-switch', 'lab-router', 'loose-server']),
+            $this->resolved(['include' => ['site_ids' => [$yard->id], 'device_ids' => [$this->d['bldg-switch']->id]]]),
+        );
+    }
+
+    public function test_a_site_can_be_excluded(): void
+    {
+        $yard = $this->siteWith(['loose-server', 'lab-router']);
+
+        $this->assertSame(
+            $this->ids(['bldg-ap', 'bldg-switch', 'site-router', 'site-switch']),
+            $this->resolved(['exclude' => ['site_ids' => [$yard->id]]]),
+        );
+        $this->assertSame($this->ids(['site-router']), $this->resolved([
+            'include' => ['device_types' => ['router']], 'exclude' => ['site_ids' => [$yard->id]],
+        ]));
+        $this->assertSame($this->ids(['lab-router', 'loose-server']), DeviceScope::resolveParts(['exclude' => ['site_ids' => [$yard->id]]])['except']);
+    }
+
+    public function test_a_site_that_is_empty_or_deleted_matches_no_devices_never_all(): void
+    {
+        $site = Site::factory()->create();
+        $scope = ['type' => 'combination', 'include' => ['site_ids' => [$site->id]]];
+        $policy = $this->policy(AlertCondition::DeviceDown, $scope);
+
+        $this->assertSame([], $this->resolved($policy->fresh()->scope));
+        $site->delete();
+        $this->assertSame([], $this->resolved($policy->fresh()->scope));
+        $this->assertTrue($policy->fresh()->claimsDevices());
+    }
+
+    public function test_a_scope_with_sites_is_saved_with_its_devices_for_older_releases(): void
+    {
+        $this->actingAsUser();
+        $yard = $this->siteWith(['loose-server', 'lab-router']);
+        $scope = ['include' => ['site_ids' => [$yard->id]], 'exclude' => ['device_types' => ['server']]];
+        $window = ['starts_at' => now()->subMinute()->toIso8601String(), 'ends_at' => now()->addHour()->toIso8601String()];
+
+        $saved = [
+            ['alert-policies', 'alert_policies', ['name' => 'P', 'condition' => 'device_down']],
+            ['maintenance-windows', 'maintenance_windows', ['name' => 'W'] + $window],
+            ['sensors', 'sensors', ['name' => 'S', 'oid' => '1.3.6.1.2.1.1.3.0']],
+        ];
+        foreach ($saved as [$path, $table, $body]) {
+            $made = $this->postJson("/api/{$path}", $body + ['scope' => $scope])->assertCreated()
+                ->assertJsonPath('data.scope.type', 'combination')
+                ->assertJsonPath('data.scope.include.site_ids', [$yard->id])
+                ->assertJsonMissingPath('data.scope.rules')
+                ->assertJsonMissingPath('data.scope.exclude.site_ids');
+
+            // What's in the column, as a release without sites reads it: the devices it matched.
+            $raw = json_decode(DB::table($table)->where('id', $made->json('data.id'))->value('scope'), true);
+            $this->assertSame('devices', $raw['type'], $path);
+            $this->assertSame($this->ids(['lab-router']), $raw['device_ids'], $path);
+            $this->assertArrayNotHasKey('include', $raw, $path);
+            $this->getJson("/api/{$path}")->assertOk()->assertJsonPath('data.0.scope.include.site_ids', [$yard->id]);
+        }
+
+        // This release follows the site, not that list.
+        $this->d['site-router']->update(['site_id' => $yard->id]);
+        $this->assertSame($this->ids(['lab-router', 'site-router']), $this->resolved(AlertPolicy::latest('id')->first()->scope));
+    }
+
+    public function test_sites_are_validated_and_counted_in_the_preview(): void
+    {
+        $this->actingAsUser();
+        $yard = $this->siteWith(['loose-server', 'lab-router']);
+
+        $this->postJson('/api/scopes/preview', ['scope' => ['include' => ['site_ids' => [$yard->id]]]])
+            ->assertOk()->assertJsonPath('data.all', false)->assertJsonPath('data.count', 2);
+        $this->postJson('/api/scopes/preview', ['scope' => ['include' => ['site_ids' => [999999]]]])
+            ->assertStatus(422)->assertJsonValidationErrors('scope.include.site_ids.0');
+    }
+
+    public function test_a_policy_and_a_maintenance_window_for_a_site_cover_only_its_devices(): void
+    {
+        Http::fake();
+        $yard = $this->siteWith(['lab-router', 'bldg-switch']);
+        $policy = $this->policy(AlertCondition::DeviceDown, ['type' => 'combination', 'include' => ['site_ids' => [$yard->id]]]);
+        MaintenanceWindow::create([
+            'name' => 'Router work', 'starts_at' => now()->subMinute(), 'ends_at' => now()->addHour(), 'enabled' => true,
+            'scope' => ['type' => 'combination', 'include' => ['device_types' => ['router'], 'site_ids' => [$yard->id]]],
+        ]);
+        foreach (['lab-router', 'bldg-switch', 'site-router'] as $name) {
+            $this->d[$name]->update(['status' => DeviceStatus::Down]);
+        }
+        app(EvaluateAlerts::class)();
+
+        // The window holds the router at the site; the site router is at another one.
+        $this->assertEqualsCanonicalizing([$this->key('bldg-switch')], $this->keysOf($policy));
     }
 
     public function test_exclusions_by_type_map_and_device_always_win(): void

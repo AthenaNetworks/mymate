@@ -608,6 +608,7 @@ export type DeviceMetricKey = 'cpu' | 'mem' | 'temp' | 'latency' | 'loss';
 /** One side (include or exclude) of a combination scope. Empty lists don't restrict. */
 export interface ScopeRule {
     device_types?: DeviceType[];
+    site_ids?: number[];
     map_ids?: number[];
     submaps?: boolean; // also the maps under the listed ones (off by default)
     device_ids?: number[];
@@ -615,8 +616,8 @@ export interface ScopeRule {
 
 /**
  * Targeting - which devices an alert policy, maintenance window or custom sensor covers. Either the
- * original single choice (`type` + its field), or combinations: `include` (types OR'd, maps OR'd,
- * types AND maps, listed devices added) minus `exclude` (anything matching any of it). Saved scopes
+ * original single choice (`type` + its field), or combinations: `include` (types OR'd, sites and maps
+ * OR'd together, types AND those places, listed devices added) minus `exclude` (anything matching any of it). Saved scopes
  * may be either; the editor always writes combinations, with `type: 'combination'` (lib/scope.ts).
  * App\Support\DeviceScope.
  */

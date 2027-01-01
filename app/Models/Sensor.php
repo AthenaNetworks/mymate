@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\TargetScope;
 use Database\Factories\SensorFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -26,7 +27,7 @@ class Sensor extends Model
 
     protected $casts = [
         'divisor' => 'float',
-        'scope' => 'array',
+        'scope' => TargetScope::class,
         'enabled' => 'boolean',
         'on_face' => 'boolean',
     ];

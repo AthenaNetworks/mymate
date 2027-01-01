@@ -19,6 +19,8 @@ final class ScopeRules
 
     private const MAX_MAPS = 1000;
 
+    private const MAX_SITES = 1000;
+
     /** @return array<string, mixed> */
     public static function rules(): array
     {
@@ -38,6 +40,8 @@ final class ScopeRules
                 "scope.{$side}" => ['sometimes', 'array', 'prohibited_if:scope.type,all,device_type,map,devices'],
                 "scope.{$side}.device_types" => ['sometimes', 'array', 'max:'.count(DeviceType::cases())],
                 "scope.{$side}.device_types.*" => ['distinct', Rule::enum(DeviceType::class)],
+                "scope.{$side}.site_ids" => ['sometimes', 'array', 'max:'.self::MAX_SITES],
+                "scope.{$side}.site_ids.*" => ['integer', 'distinct', 'exists:sites,id'],
                 "scope.{$side}.map_ids" => ['sometimes', 'array', 'max:'.self::MAX_MAPS],
                 "scope.{$side}.map_ids.*" => ['integer', 'distinct', 'exists:maps,id'],
                 "scope.{$side}.submaps" => ['sometimes', 'boolean'],

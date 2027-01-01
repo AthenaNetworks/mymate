@@ -6,6 +6,7 @@ use App\Enums\DeviceType;
 use App\Models\Device;
 use App\Models\DeviceMapPosition;
 use App\Models\Map;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 /**
@@ -22,17 +23,20 @@ use Illuminate\Http\Request;
  *  - Combinations with exclusions:
  *
  *        {type: combination,
- *         include: {device_types[], map_ids[], submaps, device_ids[]},
- *         exclude: {device_types[], map_ids[], submaps, device_ids[]}}
+ *         include: {device_types[], site_ids[], map_ids[], submaps, device_ids[]},
+ *         exclude: {device_types[], site_ids[], map_ids[], submaps, device_ids[]}}
  *
  *    `type: combination` is written on save so the shape can be told apart (and so a server
  *    rolled back to a release without combinations sees an unknown type rather than nothing);
  *    a combination sent without it is still read.
  *
- *    Include: within a field any value matches (OR); across device_types and map_ids a device
- *    must match each field that's set (AND) - "routers or switches on map 4 or 9". device_ids are
- *    added on top whatever the rules say. Nothing set means every device. Exclude: a device that
- *    matches ANY exclude field (a type, a map, or listed) is removed, and exclusions always win.
+ *    Include: within a field any value matches (OR). Sites and maps are both places, so a device
+ *    at any listed site or on any listed map matches; with device_types set it must also be one of
+ *    those (AND) - "routers or switches at site 2 or on map 4 or 9". device_ids are added on top
+ *    whatever the rules say. Nothing set means every device. Exclude: a device that matches ANY
+ *    exclude field (a type, a site, a map, or listed) is removed, and exclusions always win.
+ *    `site_ids` is left out of a stored scope when it's empty; one that has it is stored with a
+ *    list of its devices for older releases (App\Casts\TargetScope).
  *    `submaps` (off by default) widens that side's maps to every map under them.
  *
  * Device visibility scopes (restricted operators) are ignored: targeting is an admin setting
@@ -75,7 +79,7 @@ class DeviceScope
     }
 
     /**
-     * True when the scope picks devices in (a type, a map, listed devices) rather than starting
+     * True when the scope picks devices in (a type, a site, a map, listed devices) rather than starting
      * from every device. A scope that only excludes ("all except access points") has none. The
      * original single-choice shapes other than `all` always do.
      *
@@ -117,7 +121,26 @@ class DeviceScope
 
         $out = ['type' => 'combination', 'include' => self::side($scope['include'] ?? []), 'exclude' => self::side($scope['exclude'] ?? [])];
 
-        return self::isEmptySide($out['include']) && self::isEmptySide($out['exclude']) ? null : $out;
+        if (self::isEmptySide($out['include']) && self::isEmptySide($out['exclude'])) {
+            return null;
+        }
+        foreach (['include', 'exclude'] as $side) {
+            if ($out[$side]['site_ids'] === []) {
+                unset($out[$side]['site_ids']);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * True when either side names a site.
+     *
+     * @param  array<string, mixed>|null  $scope
+     */
+    public static function usesSites(?array $scope): bool
+    {
+        return self::side($scope['include'] ?? [])['site_ids'] !== [] || self::side($scope['exclude'] ?? [])['site_ids'] !== [];
     }
 
     /**
@@ -148,16 +171,19 @@ class DeviceScope
         $inc = self::side($scope['include'] ?? []);
         $exc = self::side($scope['exclude'] ?? []);
 
-        // What the include rules match: null = every device (no type or map rule).
+        // What the include rules match: null = every device (no type, site or map rule).
         $matched = null;
-        if ($inc['device_types'] !== [] || $inc['map_ids'] !== []) {
+        $places = $inc['site_ids'] !== [] || $inc['map_ids'] !== [];
+        if ($inc['device_types'] !== [] || $places) {
             $q = Device::withoutGlobalScopes();
             if ($inc['device_types'] !== []) {
                 $q->whereIn('device_type', $inc['device_types']);
             }
-            if ($inc['map_ids'] !== []) {
-                $q->whereIn('id', DeviceMapPosition::query()->select('device_id')
-                    ->whereIn('map_id', self::maps($inc['map_ids'], $inc['submaps'])));
+            if ($places) {
+                $q->where(fn (Builder $w) => $w
+                    ->whereIn('site_id', $inc['site_ids'])
+                    ->orWhereIn('id', DeviceMapPosition::query()->select('device_id')
+                        ->whereIn('map_id', self::maps($inc['map_ids'], $inc['submaps']))));
             }
             $matched = $q->pluck('id')->all();
         } elseif ($inc['device_ids'] !== []) {
@@ -185,10 +211,10 @@ class DeviceScope
     }
 
     /**
-     * Every device an exclude side removes: any listed type, anything on a listed map (and its
-     * sub-maps when asked), and the listed devices.
+     * Every device an exclude side removes: any listed type, anything at a listed site or on a
+     * listed map (and its sub-maps when asked), and the listed devices.
      *
-     * @param  array{device_types: list<string>, map_ids: list<int>, submaps: bool, device_ids: list<int>}  $exc
+     * @param  array{device_types: list<string>, site_ids: list<int>, map_ids: list<int>, submaps: bool, device_ids: list<int>}  $exc
      * @return array<int>
      */
     private static function excluded(array $exc): array
@@ -196,6 +222,9 @@ class DeviceScope
         $ids = $exc['device_ids'];
         if ($exc['device_types'] !== []) {
             $ids = [...$ids, ...Device::withoutGlobalScopes()->whereIn('device_type', $exc['device_types'])->pluck('id')->all()];
+        }
+        if ($exc['site_ids'] !== []) {
+            $ids = [...$ids, ...Device::withoutGlobalScopes()->whereIn('site_id', $exc['site_ids'])->pluck('id')->all()];
         }
         if ($exc['map_ids'] !== []) {
             $ids = [...$ids, ...DeviceMapPosition::whereIn('map_id', self::maps($exc['map_ids'], $exc['submaps']))->pluck('device_id')->all()];
@@ -239,7 +268,7 @@ class DeviceScope
     /**
      * One side, cleaned: known device types only, positive unique int ids, a real boolean.
      *
-     * @return array{device_types: list<string>, map_ids: list<int>, submaps: bool, device_ids: list<int>}
+     * @return array{device_types: list<string>, site_ids: list<int>, map_ids: list<int>, submaps: bool, device_ids: list<int>}
      */
     private static function side(mixed $raw): array
     {
@@ -253,6 +282,7 @@ class DeviceScope
 
         return [
             'device_types' => $types,
+            'site_ids' => self::ints($raw['site_ids'] ?? []),
             'map_ids' => self::ints($raw['map_ids'] ?? []),
             'submaps' => filter_var($raw['submaps'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'device_ids' => self::ints($raw['device_ids'] ?? []),
@@ -261,7 +291,7 @@ class DeviceScope
 
     private static function isEmptySide(array $side): bool
     {
-        return $side['device_types'] === [] && $side['map_ids'] === [] && $side['device_ids'] === [];
+        return $side['device_types'] === [] && $side['site_ids'] === [] && $side['map_ids'] === [] && $side['device_ids'] === [];
     }
 
     /** @return list<int> */

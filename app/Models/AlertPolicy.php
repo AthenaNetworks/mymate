@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\TargetScope;
 use App\Enums\AlertCondition;
 use App\Support\DeviceScope;
 use Database\Factories\AlertPolicyFactory;
@@ -44,7 +45,7 @@ class AlertPolicy extends Model
     protected $casts = [
         'condition' => AlertCondition::class,
         'params' => 'array',
-        'scope' => 'array', // targeting bag; null = all devices
+        'scope' => TargetScope::class, // targeting bag; null = all devices
         'overrides_fleet_wide' => 'boolean', // null = automatic (see claimsDevices())
         'enabled' => 'boolean',
     ];
