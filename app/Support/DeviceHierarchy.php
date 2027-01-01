@@ -64,4 +64,30 @@ class DeviceHierarchy
 
         return $cache;
     }
+
+    /**
+     * A device and every device below it, among those this viewer can see (the Device visibility
+     * scope), nearest first. Cycle-guarded.
+     *
+     * @return list<int>
+     */
+    public static function below(int $root): array
+    {
+        $children = [];
+        foreach (Device::query()->whereNotNull('parent_device_id')->orderBy('id')->pluck('parent_device_id', 'id') as $id => $parent) {
+            $children[(int) $parent][] = (int) $id;
+        }
+        $seen = [$root => true];
+        $queue = [$root];
+        for ($i = 0; $i < count($queue); $i++) {
+            foreach ($children[$queue[$i]] ?? [] as $child) {
+                if (! isset($seen[$child])) {
+                    $seen[$child] = true;
+                    $queue[] = $child;
+                }
+            }
+        }
+
+        return $queue;
+    }
 }

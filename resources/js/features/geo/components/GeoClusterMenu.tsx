@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowsDownUp, CaretLeft, CaretRight, MagnifyingGlass } from '@phosphor-icons/react';
-import { Backdrop, CloseButton, DevicePanel, DeviceSheetBody, MENU_W, PANEL, Sheet, STATUS_DOT, downFor, menuHeight, useEscape, type OnMovePin } from './GeoDeviceMenu';
+import { Backdrop, CloseButton, DevicePanel, DeviceSheetBody, MENU_W, PANEL, Sheet, GeoDot, geoState, type GeoState, downFor, menuHeight, useEscape, type OnMovePin } from './GeoDeviceMenu';
 import { displayName } from '../../../lib/deviceName';
 import type { GeoDevice } from '../api/sites';
 
@@ -64,10 +64,11 @@ const byAddress = (a: GeoDevice, b: GeoDevice) => {
     return ka < kb ? -1 : ka > kb ? 1 : byName(a, b);
 };
 
-const GROUPS: { status: GeoDevice['status']; label: string; cls: string }[] = [
+const GROUPS: { status: GeoState; label: string; cls: string }[] = [
     { status: 'down', label: 'Down', cls: 'text-rose-300' },
     { status: 'up', label: 'Up', cls: 'text-white/45' },
     { status: 'unknown', label: 'Unknown', cls: 'text-white/45' },
+    { status: 'paused', label: 'Paused', cls: 'text-white/45' },
 ];
 
 // Desktop geometry: the header and filter above the list, and one row.
@@ -97,8 +98,8 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
 
     const all = target.devices;
     const counts = useMemo(() => {
-        const c = { up: 0, down: 0, unknown: 0 };
-        for (const d of all) c[d.status] += 1;
+        const c = { up: 0, down: 0, unknown: 0, paused: 0 };
+        for (const d of all) c[geoState(d)] += 1;
         return c;
     }, [all]);
     const groups = useMemo(() => {
@@ -110,7 +111,7 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
         const sorted = [...shown].sort(sort === 'address' ? byAddress : byName);
         // Each group lists its first GROUP_MAX; `more` counts the rest, which the filter narrows to.
         return GROUPS.map((g) => {
-            const inGroup = sorted.filter((d) => d.status === g.status);
+            const inGroup = sorted.filter((d) => geoState(d) === g.status);
             return { ...g, total: inGroup.length, items: inGroup.slice(0, GROUP_MAX), more: Math.max(0, inGroup.length - GROUP_MAX) };
         }).filter((g) => g.total > 0);
     }, [all, q, sort]);
@@ -144,6 +145,7 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
             {counts.down > 0 && counts.up > 0 && ' · '}
             {counts.up > 0 && `${counts.up} up`}
             {counts.unknown > 0 && `${counts.down + counts.up > 0 ? ' · ' : ''}${counts.unknown} unknown`}
+            {counts.paused > 0 && `${counts.down + counts.up + counts.unknown > 0 ? ' · ' : ''}${counts.paused} paused`}
         </>
     );
     const sortButton = (big: boolean) => (
@@ -206,7 +208,7 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
                                     <p className={`flex h-7 items-end px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider ${g.cls}`}>{g.label} ({g.total})</p>
                                     {g.items.map((d) => (
                                         <button key={d.id} onClick={() => setSel({ device: d, top: 0 })} className="flex h-12 w-full items-center gap-3 rounded-lg px-2 text-left text-[15px] text-white/90 active:bg-white/[0.06]">
-                                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${STATUS_DOT[d.status]}`} />
+                                            <GeoDot d={d} big />
                                             <span className="min-w-0 flex-1 truncate">{displayName(d)}</span>
                                             {rowEnd(d, true)}
                                             <CaretRight weight="bold" className="h-3.5 w-3.5 shrink-0 text-white/45" />
@@ -272,7 +274,7 @@ export function GeoClusterMenu({ target, onClose, onMove }: { target: GeoCluster
                                     onClick={(e) => pick(d, e.currentTarget)}
                                     className={`flex h-8 w-full items-center gap-2.5 whitespace-nowrap rounded-lg pl-2.5 pr-2 text-left text-[13px] text-white/85 focus-visible:outline-none ${sel?.device.id === d.id ? 'bg-white/[0.07]' : 'hover:bg-white/[0.04]'}`}
                                 >
-                                    <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[d.status]}`} />
+                                    <GeoDot d={d} />
                                     <span className="min-w-0 flex-1 truncate" title={displayName(d)}>{displayName(d)}</span>
                                     {rowEnd(d, false)}
                                     <CaretRight weight="bold" className="h-3 w-3 shrink-0 text-white/45" />

@@ -76,6 +76,9 @@ export interface Device {
     ping_source: string | null; // local address the up/down ping is sent FROM; null = global default
     poll_method: PollMethod;
     monitored: boolean; // false = polling paused (no throughput/metrics collected)
+    /** Drawn as paused: polling is off, so `status` is the last reading, frozen. Older servers leave it out. */
+    paused?: boolean;
+    paused_at?: string | null; // when it was paused; null if live or paused before this was recorded
     status: DeviceStatus;
     last_change: string | null;
     map_x: number;
@@ -781,7 +784,7 @@ export interface Outage {
 }
 
 /** Outages page time ranges (App\Support\OutageWindow::RANGES). */
-export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '1w' | '2w' | '1mo' | '2mo' | '3mo' | '6mo';
+export type OutageRange = '1h' | '2h' | '4h' | '6h' | '12h' | '24h' | '7d' | '30d' | '90d' | '6mo';
 
 /** A histogram segment: a map branch, a device type, "other" or "none" (not on a map). */
 export interface OutageHistogramGroup {
@@ -799,8 +802,62 @@ export interface OutageHistogram {
     to: string;
     bucket_s: number;
     groups: OutageHistogramGroup[];
+    // Recorded reboots in the range (devices the map and type filters let in); silent = no outage explains it.
+    reboots?: OutageRebootTotals;
     // Distinct devices that went down in each bar; counts by group key (each device in one group).
-    buckets: { start: string; end: string; total: number; counts: Record<string, number> }[];
+    // reboots / reboots_silent: reboots in the bar (absent from an older server).
+    buckets: { start: string; end: string; total: number; counts: Record<string, number>; reboots?: number; reboots_silent?: number }[];
+}
+
+export interface OutageRebootTotals {
+    total: number;
+    silent: number;
+}
+
+/** What a reboot most likely was: planned, part of an outage, or never seen down. */
+export type RebootHint = 'maintenance' | 'outage' | 'silent';
+
+/** A lane of the Outages page's Lanes view: a histogram group, with devices down per slice. */
+export interface OutageLane extends OutageHistogramGroup {
+    // `devices`: distinct devices down at any point in the range
+    // set on the Kind lanes; 'rebooted' = reboots no downtime explains (drawn as reboots only)
+    kind: 'down' | 'parent' | 'maintenance' | 'rebooted' | null;
+    size: number; // devices in the group (within the page's map and type filters)
+    peak: number; // the most down in one slice
+    // sparse; sample = a few device ids, by name; parent = how many of them were parent down
+    cells: [slice: number, down: number, sample: number[], parent: number][];
+    // sparse: reboots of the group's devices per slice, how many were silent, and a few of the
+    // devices (ids, by name; names in `names`)
+    reboots?: [slice: number, reboots: number, silent: number, sample: number[]][];
+}
+
+/** An opened lane's devices: the ones with the most downtime, each split by kind. */
+export interface OutageLaneDevices {
+    lane: string;
+    total: number; // devices in the lane; more than listed when it's busy
+    devices: {
+        id: number;
+        name: string;
+        alias: string | null;
+        device_type: DeviceType | null;
+        down_s: number; // in the range (for a Kind lane, in that kind)
+        segments: [start: string, end: string, kind: 'down' | 'parent' | 'maintenance'][];
+        // estimated: worked out from the last uptime reading (approximate; never counted)
+        reboots?: [at: string, hint: RebootHint, estimated: boolean][];
+    }[];
+}
+
+export interface OutageLanes {
+    range: OutageRange;
+    group_by: 'map' | 'type' | 'kind';
+    from: string;
+    to: string;
+    now: string;
+    bucket_s: number; // a histogram bar; each is split into 4 slices
+    edges: string[]; // slice boundaries, one more than the slices
+    lanes: OutageLane[];
+    reboots?: OutageRebootTotals;
+    names: Record<string, string>; // device id -> name, for the ids in the samples
 }
 
 // Live throughput event (App\Events\InterfaceUtilUpdated) - coalesced across devices.

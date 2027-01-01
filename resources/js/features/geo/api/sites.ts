@@ -29,6 +29,9 @@ export interface GeoDevice {
     /** Management address, or null when the device has none. */
     mgmt_ip: string | null;
     status: 'up' | 'down' | 'unknown';
+    /** Paused devices are only sent when Settings > Geo map shows them. */
+    paused?: boolean;
+    paused_at?: string | null;
     device_type: DeviceType;
     site_id: number | null;
     lat: number;

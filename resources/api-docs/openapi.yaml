@@ -2256,6 +2256,8 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
@@ -2305,6 +2307,8 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [open, closed] }
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
         - $ref: "#/components/parameters/OutageMapId"
         - $ref: "#/components/parameters/OutageSubmaps"
         - $ref: "#/components/parameters/OutageDeviceTypes"
@@ -2321,6 +2325,196 @@ paths:
                   data: { $ref: "#/components/schemas/OutageHistogram" }
         "403": { description: A restricted operator without the `outages` permission. }
         "422": { description: A missing or unknown range, or an unknown grouping. }
+
+  /availability:
+    get:
+      tags: [Outages]
+      summary: Every map's availability over a range
+      description: |
+        The Availability page: each device measured as a map's availability report measures it
+        (overlapping outages once, open ones running to now, parent down worked out from the parent
+        chain, maintenance left out, measured from when the device was added), then gathered per
+        visible map. Each map has `own` figures (the devices placed on it) and, when it has sub-maps,
+        `rolled` ones (those plus every device below it, each counted once). A device on several maps
+        counts in each, and once in `summary`.
+
+        Each figure set carries `cells`: for each slice of the range with anyone down,
+        `[index, devices down, devices parent down (and not down themselves), up to 4 of their ids]`;
+        `names` turns those ids into names. Slices: 144 for 12h and 24h, 168 for 7d, 180 for 30d and 90d.
+
+        Reboots: each figure set has `reboots` and `reboots_silent` (no outage explains them), and
+        `reboot_cells`: for each slice with any, `[index, reboots, of them silent, of them in
+        maintenance, up to 4 device ids]`. Only reboots the poller recorded (devices polled over
+        SNMP); `summary` has the same two totals.
+
+        `scope` (the include / except shape of `Scope`, as JSON) decides which devices count. It's
+        applied to the devices this viewer can see, so it only narrows. Same access rule as
+        `GET /outages`.
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: ["12h", "24h", "7d", "30d", "90d"], default: "7d" }
+        - name: list
+          in: query
+          description: |
+            `maps` (as above), or `sites`: `sites` with each site's `figures`, `no_site` for the devices
+            at none (null when there aren't any) and `kinds` with each kind of site's figures, in place
+            of `maps`. Sites are a `403` for a restricted operator.
+          schema: { type: string, enum: [maps, sites], default: maps }
+        - name: scope
+          in: query
+          description: 'A `Scope` as JSON, eg `{"exclude":{"device_types":["unknown"]}}`.'
+          schema: { type: string }
+      responses:
+        "200":
+          description: The summary, and every visible map's figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      range: { type: string }
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                      bucket_count: { type: integer }
+                      filtered: { type: boolean }
+                      visible_devices: { type: integer }
+                      summary: { type: object }
+                      maps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            parent_id: { type: integer, nullable: true }
+                            position: { type: integer }
+                            has_children: { type: boolean }
+                            own: { type: object }
+                            rolled: { type: object, nullable: true }
+                      names: { type: object, additionalProperties: { type: string } }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "422": { description: An unknown range, or a scope that isn't valid JSON or a valid scope. }
+  /availability/report:
+    get:
+      tags: [Outages]
+      summary: One site's, map's or device's availability
+      description: >-
+        Every device at a place, each with its uptime, downtime, outages, reboots and a strip of the
+        range, and a summary of them: `GET /maps/{map}/availability` for any place. `map` is null and
+        `maps` empty unless it's a map. Same access rule as `GET /outages`.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+        - name: range
+          in: query
+          schema: { type: string, enum: ["6h", "12h", "24h", "7d", "30d", "90d"], default: "7d" }
+        - name: submaps
+          in: query
+          description: For a map, whether the maps under it count.
+          schema: { type: boolean, default: true }
+        - name: scope
+          in: query
+          description: A `Scope` as JSON, to narrow the devices.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "404": { description: "No such place, or one this operator can't see." }
+        "422": { description: A missing or unknown place, range or scope. }
+  /places:
+    get:
+      tags: [Outages]
+      summary: What the Availability and Outages pages can look at
+      description: >-
+        Everything, the sites (null for a restricted operator) and the maps (each with its sub-maps),
+        with how many of the devices this viewer can see are there and how many are down now. Ones
+        with no devices are left out.
+      responses:
+        "200":
+          description: The places.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+  /places/search:
+    get:
+      tags: [Outages]
+      summary: Find a device to look at
+      parameters:
+        - { name: q, in: query, required: true, description: "Part of a name, alias or address.", schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 5 } }
+      responses:
+        "200":
+          description: The first matches by name; `meta.total` says how many there are.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { type: object } }
+        "403": { description: A restricted operator without the `outages` permission. }
+  /places/show:
+    get:
+      tags: [Outages]
+      summary: What a place is
+      description: Its name and, for a device, what's below it and the site and maps it's on.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+      responses:
+        "200":
+          description: The place.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "403": { description: A restricted operator without the `outages` permission. }
+        "404": { description: "No such place, or one this operator can't see." }
+  /availability/preview:
+    get:
+      tags: [Outages]
+      summary: How many devices an Availability filter matches
+      description: >-
+        For the Availability page's filter editor: how many of the devices this viewer can see a
+        scope matches, with a few of their names. Any operator who can open the page may ask.
+      parameters:
+        - $ref: "#/components/parameters/ViewPlace"
+        - $ref: "#/components/parameters/ViewOnly"
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      all: { type: boolean, description: "True when no filter was sent." }
+                      count: { type: integer }
+                      total: { type: integer, description: "Every device this viewer can see." }
+                      sample: { type: array, items: { type: object, properties: { id: { type: integer }, name: { type: string } } } }
+        "403": { description: A restricted operator without the `outages` permission. }
 
   # ------------------------------------------------------------------ Agents
   /agents:
@@ -2711,6 +2905,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Ok" }
         "422": { description: Send failed. }
+  /settings/paused-devices:
+    get:
+      tags: [Settings]
+      summary: Where paused devices show
+      description: Admin only.
+      responses:
+        "200": { description: "{ data: { geo_map: boolean, wallboards: boolean } }" }
+    put:
+      tags: [Settings]
+      summary: Set where paused devices show
+      description: Admin only. Only the keys sent change. Defaults keep paused devices off the Geo page and on shared wallboards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geo_map: { type: boolean }
+                wallboards: { type: boolean }
+      responses:
+        "200": { description: The settings after the change. }
   /settings/backup:
     get:
       tags: [Settings]
@@ -2889,6 +3105,20 @@ components:
       in: query
       description: End of the window (ISO 8601). Defaults to now.
       schema: { type: string, format: date-time }
+    ViewPlace:
+      name: view
+      in: query
+      description: |
+        Only the devices at one place: `site:12`, `map:4` (with its sub-maps, unless `submaps=0`) or
+        `device:34` (with every device below it, unless `only=1`). `site:none` is the devices with no
+        site. A place that doesn't exist, or this operator can't see, is a `404`; sites are a `403`
+        for a restricted operator.
+      schema: { type: string, example: "site:12" }
+    ViewOnly:
+      name: only
+      in: query
+      description: With `view=device:`, that device without what's below it.
+      schema: { type: boolean, default: false }
     OutageMapId:
       name: map_id
       in: query
@@ -3003,6 +3233,8 @@ components:
         mgmt_ip: { type: string, nullable: true }
         poll_method: { type: string, enum: [snmp, routeros, none] }
         monitored: { type: boolean }
+        paused: { type: boolean, description: "Drawn as paused: polling is off, so status is the last reading, frozen. False on a demo install." }
+        paused_at: { type: string, format: date-time, nullable: true, description: "When it was paused; null if live, or paused before this was recorded." }
         status: { type: string, enum: [up, down, unknown] }
         last_change: { type: string, format: date-time, nullable: true }
         map_x: { type: number, nullable: true }
