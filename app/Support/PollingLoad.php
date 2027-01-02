@@ -28,6 +28,8 @@ use Throwable;
  *  - shards: how many, and how the polled devices spread over them.
  *  - batches: per kind (ping, interfaces, metrics) the recent batch times against the interval they
  *    have to fit in, and how many were skipped because the shard's previous one was still running.
+ *  - memory: what the workers use, per pool and for every queue together, and what the server has
+ *    available (WorkerMemory).
  *  - recommendation: whether any of those settings needs raising and to what, worked out from the
  *    figures above (PollingRecommendation).
  */
@@ -38,6 +40,9 @@ class PollingLoad
 
     /** Database connections left alone when suggesting more workers (web requests, backups, psql). */
     private const KEEP_CONNECTIONS = 10;
+
+    /** Memory to leave available when suggesting more workers, in bytes. */
+    private const KEEP_MEMORY = 512 * 1024 ** 2;
 
     /** Agent results waiting longer than this mean the site's state on screen is out of date. */
     private const AGENT_WAIT = 30;
@@ -65,13 +70,51 @@ class PollingLoad
 
         $pools = $this->pools($intervals['ping']);
 
-        return [
+        return $this->withMemory([
             'pools' => $pools,
             'shards' => $this->shards($shards),
             'batches' => array_map(fn (string $kind): array => $this->batches($kind, PollStats::shardCount($kind), $intervals[$kind]), PollStats::KINDS),
             'window_seconds' => self::WINDOW,
             'recommendation' => $this->recommendation($pools, $shards, $intervals),
-        ];
+        ]);
+    }
+
+    /**
+     * Adds what the workers use and the server has free, and what each suggested change would take.
+     * All null when it can't be read (WorkerMemory).
+     *
+     * @param  array<string, mixed>  $report
+     * @return array<string, mixed>
+     */
+    private function withMemory(array $report): array
+    {
+        $memory = app(WorkerMemory::class)->read();
+        foreach ($report['pools'] as &$pool) {
+            $pool['memory'] = $memory['queues'][$pool['queue']] ?? null;
+        }
+        unset($pool);
+
+        $pools = array_column($report['pools'], null, 'env');
+        $needed = 0;
+        foreach ($report['recommendation']['changes'] as &$change) {
+            $pool = $pools[$change['env']] ?? null; // none for the shard counts, which take no memory
+            // Workers that haven't started yet still have to get theirs.
+            $change['memory_bytes'] = ($pool['memory'] ?? null) === null ? null
+                : max(0, $change['suggested'] - ($pool['running'] ?? $change['current'])) * $pool['memory']['average_bytes'];
+            $needed += (int) $change['memory_bytes'];
+        }
+        unset($change);
+
+        $free = $memory['available_bytes'] ?? null;
+        if ($needed > 0 && $free !== null && $needed + self::KEEP_MEMORY > $free) {
+            $report['recommendation']['notes'][] = sprintf(
+                'The extra workers need about %s of memory and the server has %s available, which leaves too little to spare. Add memory first.',
+                WorkerMemory::format($needed), WorkerMemory::format($free),
+            );
+        }
+        unset($memory['queues']);
+
+        return $report + ['memory' => $memory];
     }
 
     /**

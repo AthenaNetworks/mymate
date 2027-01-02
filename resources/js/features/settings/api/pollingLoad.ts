@@ -9,6 +9,7 @@ export interface PollingPool {
     waiting: number | null;
     wait_seconds: number | null;
     behind: boolean; // more waiting than a normal burst
+    memory: { average_bytes: number; total_bytes: number } | null; // the workers' own, without what they share; null: can't be read
 }
 
 export interface PollingBatches {
@@ -27,7 +28,7 @@ export interface PollingRecommendation {
     ready_in_seconds: number | null; // while measuring
     busy_percent: number | null; // the poll workers' time in use
     slowest_percent: number | null; // the slowest shard's typical batch, as a share of its interval
-    changes: { env: string; current: number; suggested: number; reason: string }[];
+    changes: { env: string; current: number; suggested: number; reason: string; memory_bytes: number | null }[];
     notes: string[];
 }
 
@@ -36,6 +37,7 @@ export interface PollingLoad {
     shards: { count: number; env: string; devices: number; per_shard_avg: number; per_shard_max: number };
     batches: PollingBatches[];
     window_seconds: number;
+    memory: { workers: number; total_bytes: number; available_bytes: number | null } | null; // every queue's workers, listed here or not
     recommendation: PollingRecommendation;
 }
 

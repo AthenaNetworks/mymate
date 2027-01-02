@@ -19,6 +19,11 @@ const SKIPPED: Record<PollingBatches['kind'], string> = {
 
 const secs = (ms: number | null) => (ms === null ? '-' : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`);
 
+const memory = (bytes: number) => {
+    const mb = bytes / 1024 ** 2;
+    return mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+};
+
 /**
  * A batch kind's health: red when more than 5% of the batches it should have run in the last
  * hour were skipped (its shard still busy), amber on any skip or when the slowest batch takes 80%
@@ -61,7 +66,10 @@ function Recommendation({ rec }: { rec: PollingRecommendation }) {
                                     </code>{' '}
                                     <span className="text-white/45">now {c.current}</span>
                                 </p>
-                                <p className="text-white/60">{c.reason}</p>
+                                <p className="text-white/60">
+                                    {c.reason}
+                                    {c.memory_bytes !== null && c.memory_bytes > 0 && ` That needs about ${memory(c.memory_bytes)} more memory.`}
+                                </p>
                             </li>
                         ))}
                     </ul>
@@ -125,6 +133,7 @@ export function PollingLoadSection() {
                                     <th className="pb-1 text-right font-normal">Running / limit</th>
                                     <th className="pb-1 text-right font-normal">Waiting</th>
                                     <th className="pb-1 text-right font-normal">Est. wait</th>
+                                    {data.memory && <th className="pb-1 text-right font-normal">Memory</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -143,11 +152,30 @@ export function PollingLoadSection() {
                                         </td>
                                         <td className="py-1.5 text-right font-mono tabular-nums text-white/80">{p.waiting ?? '-'}</td>
                                         <td className="py-1.5 text-right font-mono tabular-nums text-white/80">{p.wait_seconds === null ? '-' : `${p.wait_seconds}s`}</td>
+                                        {data.memory && (
+                                            <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-white/80">
+                                                {p.memory ? memory(p.memory.total_bytes) : '-'}
+                                                {p.memory && <span className="block text-[10px] text-white/40">{memory(p.memory.average_bytes)} each</span>}
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                         {data.pools.some((p) => p.running === null) && <p className="mt-1 text-[11px] text-white/35">Live figures are unavailable: Horizon couldn&apos;t be reached.</p>}
+                        {data.memory && (
+                            <p className="mt-2 text-[11px] leading-relaxed text-white/40">
+                                All {data.memory.workers} queue workers, including queues not listed here, use{' '}
+                                <span className="font-mono tabular-nums text-white/70">{memory(data.memory.total_bytes)}</span>.
+                                {data.memory.available_bytes !== null && (
+                                    <>
+                                        {' '}
+                                        The server has <span className="font-mono tabular-nums text-white/70">{memory(data.memory.available_bytes)}</span> available.
+                                    </>
+                                )}{' '}
+                                Each worker&apos;s database connection takes a little more, on the database server.
+                            </p>
+                        )}
                     </div>
 
                     <div>

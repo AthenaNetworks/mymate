@@ -2698,6 +2698,13 @@ paths:
                             waiting: { type: integer, nullable: true }
                             wait_seconds: { type: integer, nullable: true }
                             behind: { type: boolean }
+                            memory:
+                              type: object
+                              nullable: true
+                              description: The workers' own memory, without what they share. Null when it can't be read.
+                              properties:
+                                average_bytes: { type: integer }
+                                total_bytes: { type: integer }
                       shards:
                         type: object
                         properties:
@@ -2719,6 +2726,14 @@ paths:
                             worst_ms: { type: integer, nullable: true }
                             skipped_last_hour: { type: integer }
                       window_seconds: { type: integer }
+                      memory:
+                        type: object
+                        nullable: true
+                        description: Every queue worker together, and what the server has available. Null when it can't be read, such as with the workers on another machine.
+                        properties:
+                          workers: { type: integer }
+                          total_bytes: { type: integer }
+                          available_bytes: { type: integer, nullable: true }
                       recommendation:
                         type: object
                         description: >-
@@ -2740,6 +2755,7 @@ paths:
                                 current: { type: integer }
                                 suggested: { type: integer }
                                 reason: { type: string }
+                                memory_bytes: { type: integer, nullable: true, description: Extra memory the suggested workers need. }
                           notes: { type: array, items: { type: string } }
         "403": { description: Not an admin. }
   /settings/mail:

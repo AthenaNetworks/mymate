@@ -65,12 +65,12 @@ class PollingLoadTest extends TestCase
         $data = $this->getJson('/api/settings/polling-load')->assertOk()->json('data');
 
         $this->assertSame(
-            ['queue' => 'poll', 'env' => 'MYMATE_POLL_PROCESSES', 'configured' => 20, 'running' => 20, 'waiting' => 12, 'wait_seconds' => 42, 'behind' => true],
+            ['queue' => 'poll', 'env' => 'MYMATE_POLL_PROCESSES', 'configured' => 20, 'running' => 20, 'waiting' => 12, 'wait_seconds' => 42, 'behind' => true, 'memory' => null],
             $data['pools'][1],
         );
         // Horizon has no discover workers running yet (eg not restarted since the upgrade)
         $this->assertSame(
-            ['queue' => 'discover', 'env' => 'MYMATE_DISCOVER_PROCESSES', 'configured' => 2, 'running' => 0, 'waiting' => 0, 'wait_seconds' => 0, 'behind' => false],
+            ['queue' => 'discover', 'env' => 'MYMATE_DISCOVER_PROCESSES', 'configured' => 2, 'running' => 0, 'waiting' => 0, 'wait_seconds' => 0, 'behind' => false, 'memory' => null],
             $data['pools'][2],
         );
         $this->assertSame(['ping', false], [$data['pools'][0]['queue'], $data['pools'][0]['behind']]);

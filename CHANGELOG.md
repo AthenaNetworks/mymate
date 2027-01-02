@@ -21,7 +21,8 @@ of commit subjects.
   hour because the previous one was still running. It recommends values for `MYMATE_PING_SHARDS`,
   `MYMATE_PING_PROCESSES`, `MYMATE_POLL_SHARDS`, `MYMATE_POLL_PROCESSES` and
   `MYMATE_DISCOVER_PROCESSES` when they need raising, worked out from the last 15 minutes and the
-  database connections free.
+  database connections free. It also shows the memory each queue's workers use and what the server has
+  available, and says what the suggested workers would need.
 - `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
   discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
 
