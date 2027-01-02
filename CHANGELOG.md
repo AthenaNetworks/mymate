@@ -13,6 +13,86 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- Device-down alerts can follow map links. A new option on a device-down policy, **Use map links
+  when no parent is set**, treats a device with no parent as sitting behind the devices it's
+  linked to on the way to the internet, so when a router goes down the switches and access points
+  linked below it don't each send an alert of their own. A device linked upward more than once (a
+  router on two internet connections, say) is only held back when every way up is down. A parent
+  you set still wins. It's off by default, so existing policies behave as before.
+- Updates as a site comes back. A device-down policy can **Send updates as devices behind it come
+  back**: after a router's or switch's own recovery, at most one message a minute says which more
+  devices have returned, counting from the last message ("[+2/6]", then "[+4/4]"). A message starts
+  with 🔄 while something is still down, and ✅ when all of it is back. A switch that went down
+  before its router is reported in the router's messages instead of its own. Off by default; for
+  Email (not the Short format), Teams, Discord and Telegram. If a template of yours has
+  "✅ [RESOLVED]" typed in its recovery subject, use `{{ alert.emoji }} [{{ alert.label }}]` instead.
+- Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
+  parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
+  or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
+  subject). Each has a useful subject instead of "My Mate alert". Existing transports keep the
+  original one-line email until you pick a format. Paused devices aren't listed or counted as
+  dependents, since they never alert.
+- Links in alert messages to the site's page, every device at the site in Smokeshow, and each map's
+  availability report and Smokeshow. Templates have them as `device.site_url`,
+  `device.site_smokeshow_url`, and `availability_url` and `smokeshow_url` on each of `device.maps`.
+- A recovery starts with how things are now, then names the alert that is over: "core-sw-01
+  (10.20.0.2) is back up. The original alert was: …" instead of "Resolved: … is down". If the
+  problem is still there or its device is down, it reads "This alert is closed." instead.
+  Templates have the first line as `alert.resolved_message`. Webhook, PagerDuty and NOCgenie
+  messages keep their wording, since programs may match on it.
+- Device-down messages say what is known about the outage: when the device last replied, how long it
+  was down, whether it restarted and how long it had been up, and, when it was silent for a while
+  before it started up again, that it may have lost power. Nothing is said about a restart when My
+  Mate has no uptime reading (SNMP is off, or it hasn't been read yet). Recoveries list the uptime
+  of each device that is back. The links are grouped by device, map and site. This is the built-in
+  template's new **Device down** version; a template of yours that only has a General version is
+  used as before, and can get these from the new variables (`known`, `alert.restarted`,
+  `alert.original`, `devices`, `maps`, `sites` and more).
+- One STILL DOWN for an outage. With recovery updates on, devices that are still down after their
+  router or switch came back share one message, and then its recovery messages too, instead of
+  sending one each. A device that gets there more than a minute later has its own. Slack, SMS,
+  webhook, PagerDuty and NOCgenie transports still get one per device.
+- Message templates. Alerts → Templates holds named templates, written in Markdown with Liquid
+  placeholders (`{{ device.name }}`), that any formatted transport can use. A template can have its
+  own version per alert kind and separate alert and recovery messages, with a live preview against
+  sample data or a real device. Mistakes are shown as you type, and if a template ever fails when an
+  alert is sent, the built-in one is used so the alert still goes out.
+- Graphs in alert emails. A Rich email shows latency and packet loss around the alert, and the
+  traffic on the port or link it's about (for a device, the link to its upstream, or else the port
+  described as its "wan"), with the alert shaded. They're inside the email, so there's nothing to
+  load from My Mate. Templates place them with `{% graph "latency" %}` and `{% graph "bandwidth" %}`,
+  with an optional window; Plain emails get links. Docker and the .deb/LXC include what's needed; a manual install needs `resvg` and the
+  DejaVu fonts ([BUILD.md](BUILD.md)), and without them Rich emails link to the graphs.
+- Better Teams alerts. A Teams transport now has a **Format**: *Detail card* (the message template as
+  a card, with a red or green title and the graphs) or *Summary card* (the title, when and where).
+  Both have a **Device Overview** button. Teams limits a message to 28 KB, so the graphs are small,
+  and one that doesn't fit becomes a link.
+- Better Discord alerts. A Discord transport has the same two formats: *Detail card*, with a red or
+  green bar and full-size graphs, and *Summary card*, each with a **Device Overview** button. An optional **Mention** pings a
+  role or `@here` for new alerts; nothing else in an alert can ping anyone. Discord alerts are now
+  sent from the queue, wait when Discord says it's busy, and are retried if it can't be reached.
+- Formatted alert emails are sent from the queue and retried if the mail server can't be reached.
+- A time zone for the times in formatted alert messages (Alerts → Templates).
+
+### Changed
+- Device-down alerts wait for devices to boot after an outage upstream. When a router or switch
+  comes back, the devices behind it that were held back now get 5 minutes before they alert on
+  their own, instead of each sending a "down" and a "resolved" while they start up. Only time with
+  a working way up counts, so an upstream that drops again pauses the wait. Set it per policy with
+  **Wait after the upstream comes back (min)**; 0 turns it off. It applies to existing policies
+  that suppress dependents. A device that is still down after the wait says so: "still down, 5
+  minutes after SW-02 came back", with the label STILL DOWN if the alert upstream had counted it.
+- Device-down alerts count only the devices their policy covers as dependents, and a recovery counts
+  the ones its DOWN did.
+- Teams and Discord transports without a format now lead with the subject formatted emails use, such as
+  "⚠️ [DOWN] core-sw-01 (10.20.0.2)" or "✅ [UP] core-sw-01 (10.20.0.2), 12 min", with the
+  alert's message below it when that says more. When devices behind it were held back, the subject
+  counts them: "⚠️ [DOWN] [+3] core-sw-01 (10.20.0.2) - 3 dependent devices suppressed", then
+  "✅ [UP] [+1/3] core-sw-01 (10.20.0.2), 12 min - 1 of 3 dependents back up". The emoji says whether
+  it's new or over and the brackets say what it's about, in a recovery too. Port, probe and metric alerts
+  name the port, probe or metric.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
