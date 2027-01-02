@@ -2663,6 +2663,101 @@ paths:
         "200":
           description: Effective settings.
         "422": { $ref: "#/components/responses/ValidationError" }
+  /settings/polling-load:
+    get:
+      tags: [Settings]
+      summary: How busy the poll workers and shards are
+      description: >-
+        Admin only, read-only. The worker limits for the ping, poll and discover queues (set by
+        MYMATE_PING_PROCESSES, MYMATE_POLL_PROCESSES and MYMATE_DISCOVER_PROCESSES), and the agent queue
+        when there are agents, with Horizon's live workers, waiting jobs, estimated wait and whether
+        the queue is falling behind; the shard count (MYMATE_POLL_SHARDS) and how the polled devices spread
+        over it; and, per batch kind, the batch times over the last 15 minutes against the interval
+        and the batches skipped in the last hour because the shard was still busy. Live figures are
+        null when Horizon can't be reached.
+      responses:
+        "200":
+          description: The polling load.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      pools:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            queue: { type: string, enum: [ping, poll, discover, agent] }
+                            env: { type: string, nullable: true }
+                            configured: { type: integer, nullable: true }
+                            running: { type: integer, nullable: true }
+                            waiting: { type: integer, nullable: true }
+                            wait_seconds: { type: integer, nullable: true }
+                            behind: { type: boolean }
+                            memory:
+                              type: object
+                              nullable: true
+                              description: The workers' own memory, without what they share. Null when it can't be read.
+                              properties:
+                                average_bytes: { type: integer }
+                                total_bytes: { type: integer }
+                      shards:
+                        type: object
+                        properties:
+                          count: { type: integer }
+                          env: { type: string }
+                          devices: { type: integer }
+                          per_shard_avg: { type: number }
+                          per_shard_max: { type: integer }
+                      batches:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            kind: { type: string, enum: [ping, interfaces, metrics] }
+                            shards: { type: integer }
+                            interval_seconds: { type: integer }
+                            runs: { type: integer }
+                            typical_ms: { type: integer, nullable: true }
+                            worst_ms: { type: integer, nullable: true }
+                            skipped_last_hour: { type: integer }
+                      window_seconds: { type: integer }
+                      memory:
+                        type: object
+                        nullable: true
+                        description: Every queue worker together, and what the server has available. Null when it can't be read, such as with the workers on another machine.
+                        properties:
+                          workers: { type: integer }
+                          total_bytes: { type: integer }
+                          available_bytes: { type: integer, nullable: true }
+                      recommendation:
+                        type: object
+                        description: >-
+                          Whether the shard or worker settings for pinging, polling and discovery
+                          need raising and to what, worked out from the batch times of the window, the
+                          workers' time in use and the database connections free. "measuring" until a
+                          full window has passed since the poll loop started or the shard count changed.
+                        properties:
+                          status: { type: string, enum: [ok, change, measuring, no_data] }
+                          ready_in_seconds: { type: integer, nullable: true, description: While measuring. }
+                          busy_percent: { type: integer, nullable: true, description: The poll workers' time in use. }
+                          slowest_percent: { type: integer, nullable: true, description: The slowest shard's typical batch as a share of its interval. }
+                          changes:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                env: { type: string }
+                                current: { type: integer }
+                                suggested: { type: integer }
+                                reason: { type: string }
+                                memory_bytes: { type: integer, nullable: true, description: Extra memory the suggested workers need. }
+                          notes: { type: array, items: { type: string } }
+        "403": { description: Not an admin. }
   /settings/mail:
     get:
       tags: [Settings]

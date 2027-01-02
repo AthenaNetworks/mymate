@@ -38,7 +38,6 @@ class PollDeviceMetrics
         }
 
         $startedAt = microtime(true);
-        $now = now()->format('Y-m-d H:i:s');
         $devices = Device::with(['credential', 'routerosCredential'])->whereIn('id', $deviceIds)->get();
 
         $frames = [];      // for the live broadcast
@@ -49,6 +48,9 @@ class PollDeviceMetrics
         foreach ($devices as $device) {
             try {
                 $metrics = $this->drivers->for($device)->sample($device);
+                // when this device was read: its samples carry this rather than the batch start,
+                // because a batch reads its devices one after another (and may have queued first)
+                $readAt = now();
             } catch (\Throwable $e) {
                 // One black-holing/erroring device must not sink the batch. Driver
                 // exceptions carry host + transport error only, never credentials.
@@ -90,7 +92,7 @@ class PollDeviceMetrics
             }
 
             // per-CPU loads + uptime (and the reboot check), for the device page
-            $extras = RecordDeviceResources::deviceAttributes($device, $metrics, now());
+            $extras = RecordDeviceResources::deviceAttributes($device, $metrics, $readAt);
 
             // Latest values onto the device row (individually so one persist keeps the
             // others - no bulk upsert here, the metrics fleet is device-count, not
@@ -104,10 +106,10 @@ class PollDeviceMetrics
                 'ccq_pct' => $metrics->ccqPct,
                 'wireless_clients' => $metrics->wirelessClients,
                 'ospf_neighbors' => $ospf,
-                'metrics_at' => now(),
+                'metrics_at' => $readAt,
                 ...$extras,
             ])->save();
-            $resources[] = [$device, $metrics];
+            $resources[] = [$device, $metrics, $readAt];
 
             $frames[] = [
                 'device_id' => $device->id,
@@ -124,7 +126,7 @@ class PollDeviceMetrics
             ];
             $sampleRows[] = [
                 'device_id' => $device->id,
-                'ts' => $now,
+                'ts' => $readAt->format('Y-m-d H:i:s'),
                 'cpu_pct' => $metrics->cpuPct,
                 'mem_used_pct' => $metrics->memUsedPct,
                 'temp_c' => $metrics->tempC,

@@ -13,7 +13,7 @@ use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Throwable;
 
 /**
- * Thin queue envelope: (re)discover one device's interfaces, on the `poll`
+ * Thin queue envelope: (re)discover one device's interfaces, on the `discover`
  * queue. Runs on a slow cadence / on demand - `tries=1` + per-device overlap
  * lock (a longer window than polling, discovery walks more of the MIB).
  */
@@ -25,7 +25,7 @@ class DiscoverInterfacesJob implements ShouldQueue
 
     public function __construct(public int $deviceId)
     {
-        $this->onQueue('poll');
+        $this->onQueue('discover'); // its own pool, so it never holds up the polls (config/horizon.php)
     }
 
     public function handle(DiscoverInterfaces $discover, CaptureDeviceFacts $facts): void

@@ -95,17 +95,21 @@ class RecordDeviceResources
     }
 
     /**
-     * @param  list<array{0: Device, 1: DeviceMetrics}>  $readings
+     * @param  list<array{0: Device, 1: DeviceMetrics, 2?: CarbonInterface}>  $readings  the optional
+     *                                                                                   third entry is when that device was read, the time its samples carry
+     * @param  CarbonInterface  $now  the time for readings that don't carry their own
      */
     public function __invoke(array $readings, CarbonInterface $now): void
     {
-        $ts = $now->format('Y-m-d H:i:s');
         $history = (bool) config('mymate.history.enabled', true);
 
         $cpuRows = [];
         $storageRows = [];
         $storageDevices = [];
-        foreach ($readings as [$device, $m]) {
+        $storageTs = []; // device id => its read time, for the storage samples below
+        foreach ($readings as $reading) {
+            [$device, $m] = $reading;
+            $ts = ($reading[2] ?? $now)->format('Y-m-d H:i:s');
             foreach ($m->cpuLoads ?? [] as $index => $load) {
                 $cpuRows[] = ['device_id' => $device->id, 'cpu_index' => (int) $index, 'ts' => $ts, 'load_pct' => (float) $load];
             }
@@ -113,6 +117,7 @@ class RecordDeviceResources
                 continue; // not read this time, leave what we had
             }
             $storageDevices[$device->id] = [];
+            $storageTs[$device->id] = $ts;
             foreach ($m->storages as $s) {
                 if (isset($storageDevices[$device->id][$s->key])) {
                     continue;
@@ -167,7 +172,7 @@ class RecordDeviceResources
         foreach (DB::table('device_storages')->whereIn('device_id', array_keys($storageDevices))
             ->get(['id', 'device_id', 'used_pct', 'used_bytes', 'size_bytes']) as $row) {
             $samples[] = [
-                'storage_id' => $row->id, 'device_id' => $row->device_id, 'ts' => $ts,
+                'storage_id' => $row->id, 'device_id' => $row->device_id, 'ts' => $storageTs[$row->device_id],
                 'used_pct' => $row->used_pct, 'used_bytes' => $row->used_bytes, 'size_bytes' => $row->size_bytes,
             ];
         }

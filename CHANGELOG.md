@@ -13,6 +13,35 @@ of commit subjects.
 
 ## [Unreleased]
 
+### Added
+- **Polling load** in Settings > Engine (read-only): the ping, poll and discovery workers
+  (and the one for agent data, when there are agents) running against their limit, jobs waiting and
+  the estimated wait; the shards and how many devices each holds; and, for ping sweeps, interface and
+  device-metric polls, recent batch times against their interval and how many were skipped in the last
+  hour because the previous one was still running. It recommends values for `MYMATE_PING_SHARDS`,
+  `MYMATE_PING_PROCESSES`, `MYMATE_POLL_SHARDS`, `MYMATE_POLL_PROCESSES` and
+  `MYMATE_DISCOVER_PROCESSES` when they need raising, worked out from the last 15 minutes and the
+  database connections free. It also shows the memory each queue's workers use and what the server has
+  available, and says what the suggested workers would need.
+- `MYMATE_POLL_PROCESSES` and `MYMATE_DISCOVER_PROCESSES` set how many Horizon workers polling and
+  discovery may use (20 and 4 in production). The poll worker limit was fixed at 20 before.
+
+### Changed
+- Interface re-discovery is spread across the discover interval instead of running for every
+  device at once, and it runs, with the neighbour and MAC table reads that follow it, on its own
+  `discover` queue and workers. Before, every 10 minutes the whole fleet's discovery held the poll
+  queue up for a minute or two, and every device missed its polls: the regular gaps in short-range
+  graphs. **Restart Horizon after upgrading** so the new discovery workers start; until then
+  discovery jobs wait in their queue.
+- Port, device metric, CPU, storage and sensor samples are stamped with when each device was read,
+  not when its batch started, so a device's samples are evenly spaced and a gap on a graph is a
+  poll that really was missed.
+
+### Fixed
+- A device that reports a packet counter too large to be real no longer fails every poll with a
+  `TypeError` and goes without port data (seen on UniFi U7-LR access points). The bad counter is
+  ignored and the rest of the device polls normally.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

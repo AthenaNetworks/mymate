@@ -28,7 +28,7 @@ class ReadNeighborsJob implements ShouldQueue
 
     public function __construct(public int $deviceId)
     {
-        $this->onQueue('poll');
+        $this->onQueue('discover'); // its own pool, so it never holds up the polls (config/horizon.php)
         $this->timeout = self::timeoutSeconds();
     }
 

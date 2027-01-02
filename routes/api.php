@@ -39,6 +39,7 @@ use App\Http\Controllers\Api\MapPlaybackController;
 use App\Http\Controllers\Api\MapShareController;
 use App\Http\Controllers\Api\OutageController;
 use App\Http\Controllers\Api\PasskeyController;
+use App\Http\Controllers\Api\PollingLoadController;
 use App\Http\Controllers\Api\ProbeController;
 use App\Http\Controllers\Api\PublicWallController;
 use App\Http\Controllers\Api\RouterosUpgradeController;
@@ -127,6 +128,8 @@ Route::middleware(['auth:sanctum', EnsureAccountActive::class, EnsurePasskeyVeri
         Route::get('settings/sso', [SsoSettingController::class, 'show'])->name('settings.sso.show');
         Route::put('settings/sso', [SsoSettingController::class, 'update'])->name('settings.sso.update');
         Route::post('settings/sso/test', [SsoSettingController::class, 'test'])->middleware('throttle:10,1')->name('settings.sso.test');
+        // How busy the poll workers and shards are (read-only, Settings > Engine).
+        Route::get('settings/polling-load', PollingLoadController::class)->middleware('throttle:60,1')->name('settings.polling-load');
     });
 
     // Is a newer release out? Cached; ?fresh=1 forces a re-check (rate-limited).

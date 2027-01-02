@@ -3,10 +3,11 @@
 namespace App\Jobs;
 
 use App\Actions\Polling\PingFleet;
+use App\Jobs\Middleware\SkipWhileShardBusy;
 use App\Support\EngineLog;
+use App\Support\PollStats;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Throwable;
 
 // Thin queue envelope: configures the queue/overlap and delegates to the Action.
@@ -37,18 +38,25 @@ class PingSweepJob implements ShouldQueue
 
     public function handle(PingFleet $pingFleet): void
     {
-        $pingFleet($this->deviceIds ?? null);
+        $started = microtime(true);
+        try {
+            $pingFleet($this->deviceIds ?? null);
+        } finally {
+            // how long this shard's sweep took, for the Polling load block in Settings > Engine
+            PollStats::recordRun('ping', $this->shard ?? 0, microtime(true) - $started, count($this->deviceIds ?? []));
+        }
     }
 
     /** @return array<int, object> */
     public function middleware(): array
     {
-        // Never let a shard's sweeps pile up if one runs long; skip (don't release) overlaps.
+        // Never let a shard's sweeps pile up if one runs long; skip (don't release) overlaps,
+        // and count them (PollStats).
         // Keyed per shard so shards run in parallel; expiry tracks the fping process timeout so
         // a wedged sweep can't hold the lock forever.
         $expire = max(30, (int) config('mymate.ping.process_timeout', 30) + 5);
 
-        return [(new WithoutOverlapping('ping-sweep-'.($this->shard ?? 0)))->dontRelease()->expireAfter($expire)];
+        return [new SkipWhileShardBusy('ping-sweep-'.($this->shard ?? 0), 'ping', $expire)];
     }
 
     public function failed(Throwable $e): void
