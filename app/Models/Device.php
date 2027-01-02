@@ -28,6 +28,22 @@ class Device extends Model
                 $query->whereIn($query->getModel()->getTable().'.id', $user->visibleDeviceIds());
             }
         });
+
+        // Resuming a device that was paused while down: "down" is from before the pause, so it's
+        // unknown until the next ping says. Otherwise it could alert on that old reading.
+        static::updating(function (Device $device): void {
+            if ($device->isDirty('monitored') && $device->monitored
+                && ! $device->isDirty('status') && $device->status === DeviceStatus::Down) {
+                $device->status = DeviceStatus::Unknown;
+                $device->fail_streak = 0;
+            }
+        });
+        // The same for its service probes, which were stopped with it.
+        static::updated(function (Device $device): void {
+            if ($device->wasChanged('monitored') && $device->monitored) {
+                Probe::forgetResults(Probe::where('device_id', $device->id));
+            }
+        });
     }
 
     protected $fillable = [

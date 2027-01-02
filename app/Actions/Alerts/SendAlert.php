@@ -14,6 +14,7 @@ use App\Support\OutboundError;
 use App\Support\OutboundHostGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -25,6 +26,9 @@ class SendAlert
 {
     /** The hosted NOCgenie service; a transport can point at a self-hosted one instead. */
     public const NOCGENIE_URL = 'https://app.nocgenie.com';
+
+    /** Paused devices named in one message; the rest are counted. */
+    private const PAUSED_NAMES = 20;
 
     public function __construct(private MailSettings $mail) {}
 
@@ -90,6 +94,68 @@ class SendAlert
                 ]);
             }
         }
+    }
+
+    /**
+     * Notify that alerts were closed because their devices were paused: one message for all of
+     * them. A webhook or NOCgenie pairs a recovery with its alert by `dedupe_key`, so those get
+     * the usual `alert.resolved` for each alert instead. Best-effort + isolated per transport,
+     * like {@see send()}.
+     *
+     * @param  non-empty-list<AlertEvent>  $events  the closed alerts
+     * @param  non-empty-list<string>  $devices  the paused devices' labels
+     */
+    public function sendPaused(AlertPolicy $policy, array $events, array $devices): void
+    {
+        $message = self::pausedText($events, $devices);
+        $alerts = count($events);
+        $subject = '⏸ '.(count($devices) === 1 ? "{$devices[0]} is" : count($devices).' devices are')
+            ." paused, {$alerts} ".($alerts === 1 ? 'alert' : 'alerts').' closed';
+
+        foreach ($policy->transports->where('enabled', true) as $transport) {
+            $perAlert = in_array($transport->type, [TransportType::Webhook, TransportType::Nocgenie], true);
+            foreach ($perAlert ? $events : [null] as $event) {
+                try {
+                    if ($event === null) {
+                        $this->deliver($transport, $message, subject: $subject);
+
+                        continue;
+                    }
+                    $text = '⏸ Closed, the device is paused: '.$event->message;
+                    $context = $this->webhookContext('alert.resolved', $policy, $event);
+                    if ($transport->type === TransportType::Nocgenie) {
+                        DeliverNocgenieAlertJob::deliverLater($transport, $event, $text, $context);
+                    } else {
+                        $this->deliver($transport, $text, $context);
+                    }
+                } catch (\Throwable $e) {
+                    EngineLog::error('alert: paused transport failed', [
+                        'transport_id' => $transport->id,
+                        'type' => $transport->type->value,
+                        'error' => OutboundError::reason($e), // as in send(): never the raw message
+                    ]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  non-empty-list<AlertEvent>  $events
+     * @param  non-empty-list<string>  $devices
+     */
+    private static function pausedText(array $events, array $devices): string
+    {
+        $alerts = count($events);
+        if (count($devices) === 1) {
+            return $alerts === 1
+                ? "⏸ {$devices[0]} is paused. Its open alert is closed: {$events[0]->message}"
+                : "⏸ {$devices[0]} is paused. Its {$alerts} open alerts are closed.";
+        }
+        sort($devices, SORT_NATURAL | SORT_FLAG_CASE);
+        $more = count($devices) - self::PAUSED_NAMES;
+        $names = implode(', ', array_slice($devices, 0, self::PAUSED_NAMES)).($more > 0 ? " and {$more} more" : '');
+
+        return '⏸ '.count($devices)." devices are paused: {$names}. Their {$alerts} open alerts are closed.";
     }
 
     /**
@@ -212,15 +278,15 @@ class SendAlert
      *
      * @param  array<string, mixed>|null  $context
      */
-    public function deliver(AlertTransport $transport, string $message, ?array $context = null): void
+    public function deliver(AlertTransport $transport, string $message, ?array $context = null, string $subject = 'My Mate alert'): void
     {
         $config = $transport->config;
 
         match ($transport->type) {
             // Use the operator's SMTP server when configured; else the
             // default mailer (env). apply() returns the mailer name or null (= default).
-            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config): void {
-                $m->to($config['email'])->subject('My Mate alert');
+            TransportType::Email => Mail::mailer($this->mail->apply())->raw($message, function ($m) use ($config, $subject): void {
+                $m->to($config['email'])->subject(Str::squish($subject));
             }),
             // Slack, Teams, Messenger and a generic Webhook all take an incoming webhook that
             // accepts a {"text": ...} POST - one path for every such URL transport (Teams adds a card).
