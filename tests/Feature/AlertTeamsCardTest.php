@@ -320,6 +320,16 @@ class AlertTeamsCardTest extends TestCase
         $this->assertNull($this->postJson('/api/alert-templates/preview', ['format' => 'rich'])->json('data.bytes'));
     }
 
+    public function test_the_preview_page_colours_every_kind_of_title(): void
+    {
+        foreach (['attention', 'warning', 'good'] as $style) {
+            $card = TeamsCard::envelope('Title', [['type' => 'Container', 'style' => $style, 'items' => [['type' => 'TextBlock', 'text' => 'Title']]]])['attachments'][0]['content'];
+            $html = view('mail.teams-preview', ['card' => $card])->render();
+            $this->assertStringContainsString("<div class=\"head {$style}\">", $html);
+            $this->assertMatchesRegularExpression("/^\\.{$style} \\{ background: /m", $html);
+        }
+    }
+
     public function test_small_pictures_fit_two_to_a_card(): void
     {
         $this->app->forgetInstance(SvgToPng::class);

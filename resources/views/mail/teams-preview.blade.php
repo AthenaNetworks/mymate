@@ -20,6 +20,7 @@ body { margin: 0; padding: 20px; background: #f5f5f5; color: #242424; font: 14px
 .head { padding: 12px 16px; }
 .attention { background: #fdf3f4; color: #b10e1c; }
 .good { background: #f1faf1; color: #0e700e; }
+.warning { background: #fff4ce; color: #6b4b00; }
 .body { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
 p, ul, ol { margin: 0; overflow-wrap: anywhere; }
 ul, ol { padding-left: 20px; }

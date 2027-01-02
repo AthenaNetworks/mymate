@@ -22,11 +22,11 @@ of commit subjects.
   you set still wins. It's off by default, so existing policies behave as before.
 - Updates as a site comes back. A device-down policy can **Send updates as devices behind it come
   back**: after a router's or switch's own recovery, at most one message a minute says which more
-  devices have returned, counting from the last message ("[+2/6]", then "[+4/4]"). A message says
-  UPDATE while something is still down, and RESOLVED when all of it is back. A switch that went down
+  devices have returned, counting from the last message ("[+2/6]", then "[+4/4]"). A message starts
+  with 🔄 while something is still down, and ✅ when all of it is back. A switch that went down
   before its router is reported in the router's messages instead of its own. Off by default; for
-  Email (not the Short format), Teams, Discord and Telegram. If a template of yours has "[RESOLVED]"
-  typed in its recovery subject, use `[{{ alert.label }}]` instead.
+  Email (not the Short format), Teams, Discord and Telegram. If a template of yours has
+  "✅ [RESOLVED]" typed in its recovery subject, use `{{ alert.emoji }} [{{ alert.label }}]` instead.
 - Better alert emails. An Email transport now has a **Format**: *Rich* (HTML with the device's site,
   parent, maps, links and the dependents it's holding back, plus a plain-text copy), *Plain text*,
   or *Short* (one line, for email-to-SMS gateways, with a length limit and an optional empty
