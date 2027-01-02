@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Actions\Polling\PingFleet;
 use App\Actions\Polling\PollDeviceMetrics;
 use App\Enums\PollMethod;
 use App\Jobs\DiscoverInterfacesJob;
 use App\Jobs\Middleware\SkipWhileShardBusy;
+use App\Jobs\PingSweepJob;
 use App\Jobs\PollDeviceMetricsBatchJob;
 use App\Jobs\PollInterfacesBatchJob;
 use App\Jobs\ReadNeighborsJob;
+use App\Models\Agent;
 use App\Models\Device;
 use App\Models\User;
 use App\Support\PollingLoad;
@@ -18,6 +21,7 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Laravel\Horizon\Contracts\WorkloadRepository;
+use Mockery;
 use Tests\TestCase;
 
 /**
@@ -45,6 +49,7 @@ class PollingLoadTest extends TestCase
     {
         $this->fakeWorkload([
             ['name' => 'poll', 'length' => 12, 'wait' => 41.6, 'processes' => 20, 'split_queues' => null],
+            ['name' => 'ping', 'length' => 1, 'wait' => 1.4, 'processes' => 1, 'split_queues' => null],
             ['name' => 'default', 'length' => 0, 'wait' => 0, 'processes' => 1, 'split_queues' => null],
         ]);
         config(['mymate.poll.shards' => 4, 'horizon.defaults.supervisor-poll.maxProcesses' => 20, 'horizon.defaults.supervisor-discover.maxProcesses' => 2]);
@@ -60,14 +65,16 @@ class PollingLoadTest extends TestCase
         $data = $this->getJson('/api/settings/polling-load')->assertOk()->json('data');
 
         $this->assertSame(
-            ['queue' => 'poll', 'env' => 'MYMATE_POLL_PROCESSES', 'configured' => 20, 'running' => 20, 'waiting' => 12, 'wait_seconds' => 42],
-            $data['pools'][0],
+            ['queue' => 'poll', 'env' => 'MYMATE_POLL_PROCESSES', 'configured' => 20, 'running' => 20, 'waiting' => 12, 'wait_seconds' => 42, 'behind' => true],
+            $data['pools'][1],
         );
         // Horizon has no discover workers running yet (eg not restarted since the upgrade)
         $this->assertSame(
-            ['queue' => 'discover', 'env' => 'MYMATE_DISCOVER_PROCESSES', 'configured' => 2, 'running' => 0, 'waiting' => 0, 'wait_seconds' => 0],
-            $data['pools'][1],
+            ['queue' => 'discover', 'env' => 'MYMATE_DISCOVER_PROCESSES', 'configured' => 2, 'running' => 0, 'waiting' => 0, 'wait_seconds' => 0, 'behind' => false],
+            $data['pools'][2],
         );
+        $this->assertSame(['ping', false], [$data['pools'][0]['queue'], $data['pools'][0]['behind']]);
+        $this->assertCount(3, $data['pools']); // no agents: their queue isn't listed
         $this->assertSame(4, $data['shards']['count']);
         $this->assertSame(10, $data['shards']['devices']);
         $this->assertEquals(2.5, $data['shards']['per_shard_avg']);
@@ -112,6 +119,58 @@ class PollingLoadTest extends TestCase
         config(['mymate.poll.shards' => 4]);
         PollStats::recordRun('interfaces', 0, 9.0, 5);
         $this->assertSame('measuring', $this->getJson('/api/settings/polling-load')->json('data.recommendation.status'));
+    }
+
+    public function test_what_counts_as_behind_differs_by_queue(): void
+    {
+        Agent::factory()->create();
+        $this->actingAsUser();
+        $behind = function (string $queue, float $wait): bool {
+            $this->fakeWorkload([['name' => $queue, 'length' => 90, 'wait' => $wait, 'processes' => 20, 'split_queues' => null]]);
+
+            return collect($this->getJson('/api/settings/polling-load')->json('data.pools'))->firstWhere('queue', $queue)['behind'];
+        };
+
+        $this->assertSame([false, true], [$behind('ping', 2), $behind('ping', 6)]); // every 5s
+        $this->assertSame([false, true], [$behind('discover', 300), $behind('discover', 700)]); // every 10 minutes
+        $this->assertSame([false, true], [$behind('agent', 5), $behind('agent', 60)]);
+    }
+
+    public function test_ping_sweeps_are_timed_and_their_skips_counted(): void
+    {
+        $fleet = Mockery::mock(PingFleet::class);
+        $fleet->shouldReceive('__invoke')->once();
+        $job = new PingSweepJob([1, 2], 0);
+        $guard = $job->middleware()[0];
+        // the same lock as before, so old and new workers exclude each other mid-deploy
+        $this->assertSame((new WithoutOverlapping('ping-sweep-0'))->getLockKey($job), $guard->getLockKey($job));
+
+        $guard->handle($job, function () use ($job, $guard, $fleet): void {
+            $guard->handle($job, fn () => $this->fail('a second sweep ran alongside the first'));
+            $job->handle($fleet);
+        });
+
+        $this->actingAsUser();
+        $ping = $this->getJson('/api/settings/polling-load')->json('data.batches.0');
+        $this->assertSame(['ping', 1, 5, 1, 1], [$ping['kind'], $ping['shards'], $ping['interval_seconds'], $ping['runs'], $ping['skipped_last_hour']]);
+    }
+
+    public function test_slow_ping_sweeps_get_a_recommendation_without_any_polled_device(): void
+    {
+        $this->fakeWorkload([['name' => 'ping', 'length' => 0, 'wait' => 0, 'processes' => 1, 'split_queues' => null]]);
+        config(['mymate.ping.shards' => 1]);
+        Device::factory()->count(40)->create(['poll_method' => PollMethod::None]);
+        $this->actingAsUser();
+        PollStats::markStarted();
+        for ($i = 0; $i < 184; $i++) {
+            PollStats::recordRun('ping', 0, $i % 2 ? 1.6 : 4.4, 40);
+            $this->travel(5)->seconds();
+        }
+
+        $rec = $this->getJson('/api/settings/polling-load')->json('data.recommendation');
+
+        $this->assertSame('change', $rec['status']);
+        $this->assertContains('MYMATE_PING_SHARDS', array_column($rec['changes'], 'env'));
     }
 
     public function test_live_figures_are_null_when_horizon_cannot_be_reached(): void

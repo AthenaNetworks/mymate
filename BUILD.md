@@ -107,6 +107,8 @@ worth knowing about:
 | `MYMATE_PING_INTERVAL` | `5` | Seconds between up/down sweeps |
 | `MYMATE_POLL_INTERVAL` | `12` | Seconds between throughput polls |
 | `MYMATE_DISCOVER_INTERVAL` | `600` | Seconds between interface re-discovery |
+| `MYMATE_PING_SHARDS` | `1` | Parallel ping sweeps the devices are split over, raise it with `MYMATE_PING_PROCESSES` as the fleet grows |
+| `MYMATE_PING_PROCESSES` | `2` (production), `1` otherwise | Most Horizon workers for ping sweeps. Applies when Horizon restarts |
 | `MYMATE_POLL_SHARDS` | `16` | Throughput batch jobs per tick, raise it as the fleet grows |
 | `MYMATE_POLL_PROCESSES` | `20` (production), `3` otherwise | Most Horizon workers for the poll queue. Each holds a database connection. Applies when Horizon restarts |
 | `MYMATE_DISCOVER_PROCESSES` | `4` (production), `1` otherwise | Most Horizon workers for interface re-discovery and neighbour reads. Applies when Horizon restarts |

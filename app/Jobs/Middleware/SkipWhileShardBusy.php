@@ -8,9 +8,9 @@ use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 
 /**
- * The poll batches' overlap guard: WithoutOverlapping with dontRelease() (a shard whose previous
+ * The poll batches' and ping sweeps' overlap guard: WithoutOverlapping with dontRelease() (a shard whose previous
  * batch is still running skips this tick rather than piling up), plus a count of those skips
- * for the Polling load block in Settings > Engine. A skip is a poll that didn't happen, and
+ * for the Polling load block in Settings > Engine. A skip is a poll or a check that didn't happen, and
  * until now it left no trace anywhere.
  *
  * Same lock key as WithoutOverlapping (only handle() is replaced), so old and new workers still

@@ -5,7 +5,11 @@ namespace App\Support;
 use App\Enums\PollMethod;
 use App\Jobs\DiscoverInterfacesJob;
 use App\Jobs\ReadNeighborsJob;
+use App\Models\Agent;
 use App\Models\Device;
+use App\Services\Ping\FpingRunner;
+use App\Services\Ping\Pinger;
+use App\Services\Polling\PingDispatcher;
 use App\Services\Polling\PollDispatcher;
 use Illuminate\Support\Facades\DB;
 use Laravel\Horizon\Contracts\MetricsRepository;
@@ -14,14 +18,15 @@ use Throwable;
 
 /**
  * How busy the polling workers are, for the read-only Polling load block in Settings > Engine,
- * so an admin can tell when MYMATE_POLL_PROCESSES / MYMATE_POLL_SHARDS need raising. The worker
+ * so an admin can tell when MYMATE_POLL_PROCESSES, MYMATE_PING_PROCESSES and the like need raising. The worker
  * and shard counts are env settings (they're a deployment decision: workers need a Horizon
  * restart and each holds a database connection), so nothing here is editable.
  *
- *  - pools: the configured worker limit for the poll and discover queues, and from Horizon's
- *    live workload the workers running, jobs waiting and Horizon's estimate of the wait.
+ *  - pools: the configured worker limit for the ping, poll and discover queues (and the agent one
+ *    when there are agents), and from Horizon's live workload the workers running, jobs waiting,
+ *    Horizon's estimate of the wait, and whether that means the queue isn't keeping up.
  *  - shards: how many, and how the polled devices spread over them.
- *  - batches: per kind (interfaces, metrics) the recent batch times against the interval they
+ *  - batches: per kind (ping, interfaces, metrics) the recent batch times against the interval they
  *    have to fit in, and how many were skipped because the shard's previous one was still running.
  *  - recommendation: whether any of those settings needs raising and to what, worked out from the
  *    figures above (PollingRecommendation).
@@ -34,10 +39,15 @@ class PollingLoad
     /** Database connections left alone when suggesting more workers (web requests, backups, psql). */
     private const KEEP_CONNECTIONS = 10;
 
-    /** Horizon supervisor => [queue, env variable]. */
+    /** Agent results waiting longer than this mean the site's state on screen is out of date. */
+    private const AGENT_WAIT = 30;
+
+    /** Queue => [Horizon supervisor, env variable; null = fixed on purpose]. */
     private const POOLS = [
+        'ping' => ['supervisor-ping', 'MYMATE_PING_PROCESSES'],
         'poll' => ['supervisor-poll', 'MYMATE_POLL_PROCESSES'],
         'discover' => ['supervisor-discover', 'MYMATE_DISCOVER_PROCESSES'],
+        'agent' => ['supervisor-agent', null],
     ];
 
     public function __construct(private readonly Settings $settings) {}
@@ -45,18 +55,20 @@ class PollingLoad
     /** @return array<string, mixed> */
     public function report(): array
     {
-        $shards = max(1, (int) config('mymate.poll.shards', 16));
+        $shards = PollStats::shardCount('interfaces');
         $intervals = [
+            // what the loop ticks at: the global ping interval, or a map's own when that's faster
+            'ping' => app(PingDispatcher::class)->baseInterval($this->settings->getInt('ping.interval', 5)),
             'interfaces' => max(1, $this->settings->getInt('poll.interval', 12)),
             'metrics' => max(5, (int) config('mymate.device_metrics.interval', 30)),
         ];
 
-        $pools = $this->pools();
+        $pools = $this->pools($intervals['ping']);
 
         return [
             'pools' => $pools,
             'shards' => $this->shards($shards),
-            'batches' => array_map(fn (string $kind): array => $this->batches($kind, $shards, $intervals[$kind]), PollStats::KINDS),
+            'batches' => array_map(fn (string $kind): array => $this->batches($kind, PollStats::shardCount($kind), $intervals[$kind]), PollStats::KINDS),
             'window_seconds' => self::WINDOW,
             'recommendation' => $this->recommendation($pools, $shards, $intervals),
         ];
@@ -77,7 +89,7 @@ class PollingLoad
     }
 
     /** @return list<array<string, mixed>> */
-    private function pools(): array
+    private function pools(int $pingInterval): array
     {
         $workload = [];
         try {
@@ -91,15 +103,31 @@ class PollingLoad
 
         $out = [];
         foreach (self::POOLS as $queue => [$supervisor, $env]) {
+            if ($queue === 'agent' && ! Agent::query()->exists()) {
+                continue;
+            }
             $row = $workload[$queue] ?? null;
+            $configured = self::configuredProcesses($supervisor);
+            $running = (int) ($row['processes'] ?? 0);
+            $waiting = (int) ($row['length'] ?? 0);
+            $wait = (int) round((float) ($row['wait'] ?? 0));
             $out[] = [
                 'queue' => $queue,
                 'env' => $env,
-                'configured' => self::configuredProcesses($supervisor),
+                'configured' => $configured,
                 // null = unknown (Horizon unreachable); a queue Horizon isn't running has 0
-                'running' => $live ? (int) ($row['processes'] ?? 0) : null,
-                'waiting' => $live ? (int) ($row['length'] ?? 0) : null,
-                'wait_seconds' => $live ? (int) round((float) ($row['wait'] ?? 0)) : null,
+                'running' => $live ? $running : null,
+                'waiting' => $live ? $waiting : null,
+                'wait_seconds' => $live ? $wait : null,
+                // Jobs arrive in bursts, so some waiting is normal. What's too much differs: a sweep
+                // has to run before the next one is due, and discovery has its whole interval (it
+                // also reads every device at once when the loop starts).
+                'behind' => $live && $waiting > 0 && match ($queue) {
+                    'ping' => $wait >= $pingInterval,
+                    'discover' => $wait >= $this->discoverInterval(),
+                    'agent' => $wait >= self::AGENT_WAIT,
+                    default => $configured !== null && $running >= $configured,
+                },
             ];
         }
 
@@ -114,10 +142,11 @@ class PollingLoad
     private function recommendation(array $pools, int $shards, array $intervals): array
     {
         $runs = [];
-        foreach (PollStats::KINDS as $kind) {
+        foreach (PollStats::POLL_KINDS as $kind) {
             $runs[$kind] = PollStats::runsByShard($kind, $shards, self::WINDOW);
         }
-        [$poll, $discover] = $pools;
+        ['ping' => $ping, 'poll' => $poll, 'discover' => $discover] = array_column($pools, null, 'queue');
+        $pingShards = PollStats::shardCount('ping');
 
         return PollingRecommendation::for(
             now: now()->getTimestamp(),
@@ -132,7 +161,29 @@ class PollingLoad
             discoverWorkers: $discover['configured'],
             discoverDemand: $this->discoverDemand(),
             spareConnections: $this->spareConnections(),
+            ping: [
+                'shards' => $pingShards,
+                'interval' => $intervals['ping'],
+                'device_ids' => Device::pollable()->whereNull('agent_id')->pluck('id')->map(fn ($id): int => (int) $id)->all(),
+                'runs' => PollStats::runsByShard('ping', $pingShards, self::WINDOW),
+                'fixed_ms' => $this->sweepWaitMs(),
+                'workers' => $ping['configured'],
+                'running' => $ping['running'],
+            ],
         );
+    }
+
+    /** The part of a ping sweep that's waiting for replies, whatever the number of devices. */
+    private function sweepWaitMs(): int
+    {
+        $pinger = app(Pinger::class);
+
+        return $pinger instanceof FpingRunner ? $pinger->estimatedSweepMs(0) : 0;
+    }
+
+    private function discoverInterval(): int
+    {
+        return max(60, $this->settings->getInt('poll.discover_interval', 600));
     }
 
     /**
@@ -150,12 +201,10 @@ class PollingLoad
         if ($ms <= 0) {
             return null;
         }
-        $interval = max(60, $this->settings->getInt('poll.discover_interval', 600));
-
         // the devices LoopCommand discovers: those behind an agent are left to it
         $devices = Device::whereNull('agent_id')->whereIn('poll_method', PollMethod::throughputMethods())->count();
 
-        return $devices * $ms / 1000 / $interval;
+        return $devices * $ms / 1000 / $this->discoverInterval();
     }
 
     /** Database connections more workers could take, keeping some back. Null when it can't be read. */
@@ -200,6 +249,7 @@ class PollingLoad
 
         return [
             'kind' => $kind,
+            'shards' => $shards,
             'interval_seconds' => $interval,
             'runs' => $n,
             'typical_ms' => $n > 0 ? $times[intdiv($n, 2)] : null,

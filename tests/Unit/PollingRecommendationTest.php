@@ -195,4 +195,44 @@ class PollingRecommendationTest extends TestCase
         $this->assertSame('no_data', $this->recommend([])['status']);
         $this->assertSame('no_data', $this->recommend(['deviceIds' => []])['status']);
     }
+
+    /** A fleet of 2000 pinged every 5s whose sweeps take $fixed seconds plus $each per device. */
+    private function ping(float $fixed, float $each, array $with = []): array
+    {
+        $runs = [];
+        for ($t = self::NOW - 890; $t <= self::NOW; $t += 5) {
+            $runs[0][] = [$t, (int) round(($fixed + 2000 * $each) * 1000)];
+        }
+
+        return $this->recommend(['ping' => [
+            'shards' => 1, 'interval' => 5, 'device_ids' => range(1, 2000), 'runs' => $runs, 'fixed_ms' => (int) ($fixed * 1000),
+            'workers' => 2, 'running' => 1, ...$with,
+        ], 'deviceIds' => []]);
+    }
+
+    public function test_a_short_ping_sweep_needs_no_change(): void
+    {
+        $r = $this->ping(1.0, 0.0003);
+
+        $this->assertSame(['ok', [], []], [$r['status'], $r['changes'], $r['notes']]);
+    }
+
+    public function test_long_ping_sweeps_are_split_allowing_for_the_waiting_part(): void
+    {
+        $r = $this->ping(1.0, 0.002); // 5s of 5s, 4 of them for the devices
+
+        // at most 3s a sweep: 1s waiting leaves 2s, which is 1000 devices, so a little over 2 shards
+        $this->assertSame(3, $this->suggested($r)['MYMATE_PING_SHARDS']);
+        // and 3 x 1s + 4s = 7s of work every 5s is 1.4 workers, 70% of the 2
+        $this->assertArrayNotHasKey('MYMATE_PING_PROCESSES', $this->suggested($r));
+        $this->assertSame(3, $this->suggested($this->ping(1.0, 0.002, ['workers' => 1]))['MYMATE_PING_PROCESSES']);
+    }
+
+    public function test_sweeps_that_are_mostly_waiting_get_a_note_not_shards(): void
+    {
+        $r = $this->ping(4.0, 0.0001);
+
+        $this->assertArrayNotHasKey('MYMATE_PING_SHARDS', $this->suggested($r));
+        $this->assertStringContainsString('longer ping interval', $r['notes'][0]);
+    }
 }

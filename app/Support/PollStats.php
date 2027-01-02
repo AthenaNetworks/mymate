@@ -16,11 +16,17 @@ use Throwable;
  */
 final class PollStats
 {
-    /** The batch kinds: interface throughput and device metrics. */
-    public const KINDS = ['interfaces', 'metrics'];
+    /** The batch kinds: up/down sweeps, interface throughput and device metrics. */
+    public const KINDS = ['ping', 'interfaces', 'metrics'];
+
+    /** The ones that run on the poll workers, in the poll shards. */
+    public const POLL_KINDS = ['interfaces', 'metrics'];
 
     /** Runs kept per shard: enough to fill PollingLoad::WINDOW (15 minutes) at a 5s interval. */
     private const KEEP = 200;
+
+    /** Ping sweeps can run every second. */
+    private const KEEP_PING = 900;
 
     private const BUCKET = 600;
 
@@ -48,6 +54,12 @@ final class PollStats
         return $at === null ? null : (int) $at;
     }
 
+    /** How many shards a kind's batches are split over. */
+    public static function shardCount(string $kind): int
+    {
+        return max(1, (int) ($kind === 'ping' ? config('mymate.ping.shards', 1) : config('mymate.poll.shards', 16)));
+    }
+
     /** Record one finished batch. */
     public static function recordRun(string $kind, int $shard, float $seconds, int $devices): void
     {
@@ -56,8 +68,8 @@ final class PollStats
             $runs = Cache::get($key, []);
             $runs = is_array($runs) ? $runs : [];
             // the shard count too: after it changes, the old batches say nothing about the new shards
-            $runs[] = [now()->getTimestamp(), (int) round($seconds * 1000), $devices, max(1, (int) config('mymate.poll.shards', 16))];
-            Cache::put($key, array_slice($runs, -self::KEEP), now()->addHours(2));
+            $runs[] = [now()->getTimestamp(), (int) round($seconds * 1000), $devices, self::shardCount($kind)];
+            Cache::put($key, array_slice($runs, $kind === 'ping' ? -self::KEEP_PING : -self::KEEP), now()->addHours(2));
         } catch (Throwable) {
             // best effort
         }

@@ -2668,9 +2668,10 @@ paths:
       tags: [Settings]
       summary: How busy the poll workers and shards are
       description: >-
-        Admin only, read-only. The worker limits for the poll and discover queues (set by
-        MYMATE_POLL_PROCESSES / MYMATE_DISCOVER_PROCESSES) with Horizon's live workers, waiting jobs
-        and estimated wait; the shard count (MYMATE_POLL_SHARDS) and how the polled devices spread
+        Admin only, read-only. The worker limits for the ping, poll and discover queues (set by
+        MYMATE_PING_PROCESSES, MYMATE_POLL_PROCESSES and MYMATE_DISCOVER_PROCESSES), and the agent queue
+        when there are agents, with Horizon's live workers, waiting jobs, estimated wait and whether
+        the queue is falling behind; the shard count (MYMATE_POLL_SHARDS) and how the polled devices spread
         over it; and, per batch kind, the batch times over the last 15 minutes against the interval
         and the batches skipped in the last hour because the shard was still busy. Live figures are
         null when Horizon can't be reached.
@@ -2690,12 +2691,13 @@ paths:
                         items:
                           type: object
                           properties:
-                            queue: { type: string, enum: [poll, discover] }
-                            env: { type: string }
+                            queue: { type: string, enum: [ping, poll, discover, agent] }
+                            env: { type: string, nullable: true }
                             configured: { type: integer, nullable: true }
                             running: { type: integer, nullable: true }
                             waiting: { type: integer, nullable: true }
                             wait_seconds: { type: integer, nullable: true }
+                            behind: { type: boolean }
                       shards:
                         type: object
                         properties:
@@ -2709,7 +2711,8 @@ paths:
                         items:
                           type: object
                           properties:
-                            kind: { type: string, enum: [interfaces, metrics] }
+                            kind: { type: string, enum: [ping, interfaces, metrics] }
+                            shards: { type: integer }
                             interval_seconds: { type: integer }
                             runs: { type: integer }
                             typical_ms: { type: integer, nullable: true }
@@ -2719,7 +2722,7 @@ paths:
                       recommendation:
                         type: object
                         description: >-
-                          Whether MYMATE_POLL_SHARDS, MYMATE_POLL_PROCESSES or MYMATE_DISCOVER_PROCESSES
+                          Whether the shard or worker settings for pinging, polling and discovery
                           need raising and to what, worked out from the batch times of the window, the
                           workers' time in use and the database connections free. "measuring" until a
                           full window has passed since the poll loop started or the shard count changed.

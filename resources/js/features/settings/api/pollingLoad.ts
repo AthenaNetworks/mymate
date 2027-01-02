@@ -2,16 +2,18 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/apiClient';
 
 export interface PollingPool {
-    queue: 'poll' | 'discover';
-    env: string;
+    queue: 'ping' | 'poll' | 'discover' | 'agent'; // agent: only when there are agents
+    env: string | null; // null: fixed, nothing to set
     configured: number | null;
     running: number | null; // live figures are null when Horizon can't be reached
     waiting: number | null;
     wait_seconds: number | null;
+    behind: boolean; // more waiting than a normal burst
 }
 
 export interface PollingBatches {
-    kind: 'interfaces' | 'metrics';
+    kind: 'ping' | 'interfaces' | 'metrics';
+    shards: number;
     interval_seconds: number;
     runs: number;
     typical_ms: number | null;
