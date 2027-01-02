@@ -68,7 +68,7 @@ function Recommendation({ rec }: { rec: PollingRecommendation }) {
                                 </p>
                                 <p className="text-white/60">
                                     {c.reason}
-                                    {c.memory_bytes !== null && c.memory_bytes > 0 && ` That needs about ${memory(c.memory_bytes)} more memory.`}
+                                    {c.memory_bytes !== null && c.memory_bytes > 0 && ` That needs about ${memory(c.memory_bytes)} more memory than is in use now.`}
                                 </p>
                             </li>
                         ))}
@@ -131,9 +131,9 @@ export function PollingLoadSection() {
                                 <tr className="text-left text-white/35">
                                     <th className="pb-1 font-normal">Queue</th>
                                     <th className="pb-1 text-right font-normal">Running / limit</th>
-                                    <th className="pb-1 text-right font-normal">Waiting</th>
-                                    <th className="pb-1 text-right font-normal">Est. wait</th>
-                                    {data.memory && <th className="pb-1 text-right font-normal">Memory</th>}
+                                    <th className="pb-1 pl-2 text-right font-normal">Waiting</th>
+                                    <th className="pb-1 pl-2 text-right font-normal">Est. wait</th>
+                                    {data.memory && <th className="pb-1 pl-2 text-right font-normal">Memory</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -145,7 +145,7 @@ export function PollingLoadSection() {
                                                 {QUEUE_LABEL[p.queue]}
                                             </span>
                                             {QUEUE_NOTE[p.queue] && <span className="ml-4 block text-[11px] text-white/40">{QUEUE_NOTE[p.queue]}</span>}
-                                            {p.env && <span className="ml-4 block font-mono text-[10px] text-white/30">{p.env}</span>}
+                                            {p.env && <span className="ml-4 block font-mono text-[10px] text-white/30 [overflow-wrap:anywhere]">{p.env}</span>}
                                         </td>
                                         <td className="py-1.5 text-right font-mono tabular-nums text-white/80">
                                             {p.running ?? '-'} / {p.configured ?? '-'}
@@ -153,7 +153,7 @@ export function PollingLoadSection() {
                                         <td className="py-1.5 text-right font-mono tabular-nums text-white/80">{p.waiting ?? '-'}</td>
                                         <td className="py-1.5 text-right font-mono tabular-nums text-white/80">{p.wait_seconds === null ? '-' : `${p.wait_seconds}s`}</td>
                                         {data.memory && (
-                                            <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-white/80">
+                                            <td className="whitespace-nowrap py-1.5 pl-2 text-right font-mono tabular-nums text-white/80">
                                                 {p.memory ? memory(p.memory.total_bytes) : '-'}
                                                 {p.memory && <span className="block text-[10px] text-white/40">{memory(p.memory.average_bytes)} each</span>}
                                             </td>
